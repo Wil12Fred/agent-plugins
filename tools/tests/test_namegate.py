@@ -123,7 +123,7 @@ def test_pragma_exempts_secret_shapes_but_never_names(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     "line",
     [
-        "-----BEGIN OPENSSH PRIVATE KEY-----",
+        "-----BEGIN OPENSSH PRIVATE KEY-----",  # namegate: allow (fixture)
         "token = " + "xoxb-" + "123456789012-abcdefABCDEF",
         'api_key = "' + "0123456789abcdef" * 2 + '"',
         "SECRET: " + "123e4567-e89b-12d3-a456-426614174000",
