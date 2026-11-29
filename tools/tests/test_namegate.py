@@ -80,7 +80,7 @@ def test_two_word_phrase_fails_only_when_adjacent(tmp_path: Path) -> None:
         tmp_path,
         {
             "a.md": "Visit Quillon-Marsh today\n",
-            "b.md": "quillon is a word\nmarsh is another\n",
+            "b.md": "ends with quillon\nmarsh starts this\n",
             "c.md": "quillon and marsh\n",
         },
         [PHRASE],
@@ -153,11 +153,13 @@ def test_ordinary_hex_and_uuids_pass(tmp_path: Path, line: str) -> None:
 def test_binary_file_is_skipped_and_counted(tmp_path: Path) -> None:
     """A binary (NUL byte) is not read as text, and the skip is counted, not silent.
 
-    Control: the same bytes without the NUL are text and do fail.
+    The fixture is valid UTF-8 apart from the NUL, so it is the NUL check and not
+    a decode error that skips it. Control: the same bytes without the NUL are text
+    and do fail.
     """
     root = _repo(
         tmp_path,
-        {"img.png": b"\x89PNG\x00\x00" + PLANTED.encode(), "t.txt": "PNG " + PLANTED},
+        {"img.png": b"PNG\x00\x00" + PLANTED.encode(), "t.txt": "PNG " + PLANTED},
         [PLANTED],
     )
     report = _scan(tmp_path, root)
