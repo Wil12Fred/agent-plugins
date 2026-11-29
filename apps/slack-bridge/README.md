@@ -106,7 +106,7 @@ that name is not ours, and is neither typed into nor killed (the item is marked
 
 | the worker is… | the bridge | because |
 |---|---|---|
-| not running | `tmux new-session -d -s <session> -c <cwd> claude <route flags> --resume <recorded sid> <prompt>` (`--session-id <new uuid>` the first time) | Claude submits a command-line prompt itself (busy 0.6 s after the launch; listed 1.2 s after a bare launch), so nothing waits on the TUI; an interactive `--resume` keeps the same session id |
+| not running | `tmux new-session -d -s <session> -c <cwd> env -u CLAUDECODE -u … claude <route flags> --resume <recorded sid> <prompt>` (`--session-id <new uuid>` the first time) | Claude submits a command-line prompt itself (busy 0.6 s after the launch; listed 1.2 s after a bare launch), so nothing waits on the TUI; an interactive `--resume` keeps the same session id |
 | ours, in the route's mode | types the prompt in (`tmux send-keys`), idle or busy | text sent mid-turn is queued by Claude itself and answered after the turn |
 | ours, in another mode, idle | `tmux kill-session`, then the launch above with `--resume` | the footer shows a Shift+Tab at once; the transcript only records it with the next prompt, and calls `manual` `"default"` |
 | ours, in another mode, mid-turn | queues it; the drainer retries | killing it would lose the turn |
@@ -115,6 +115,33 @@ that name is not ours, and is neither typed into nor killed (the item is marked
 On start, after the listener connects, every tmux worker that is not running is launched
 (no prompt), and then the catch-up runs. The worker's session id and tmux session name are
 kept in the alerts state file, so a relaunch resumes the same conversation.
+
+`slackbridge worker restart --session <name> --confirm-prod-write` restarts a tmux worker
+on its recorded session (a new `--settings` allowlist only applies after one). Its steps:
+`idle`, `exit sent`, `stopped`, `stale tmux session killed`, `env: removed N session vars`,
+`launched`, `running`, and `renamed from …` when Claude came back under another name.
+
+**Launching from inside a Claude session.** A Claude Code session exports `CLAUDECODE` and
+`CLAUDE_*` variables (`CLAUDE_CODE_SESSION_ID`, `CLAUDE_CODE_MESSAGING_SOCKET`, …) to
+everything it starts. Measured 2026-11-28: a worker that inherits them is treated as a
+**child** of that session, so `--name` is ignored and `/rename` in either renames both. A
+tmux server first started from such a shell keeps them in its *global* environment and gives
+them to every later session, whoever launches it. So every launch:
+
+- runs the worker under `env -u` for each session variable (the measured list always, plus
+  any other `CLAUDE_*` present). The rule is deny-by-default: user-level settings that share
+  the prefix, such as `CLAUDE_CONFIG_DIR`, pass only because they are on the `KEEP_VARS`
+  allowlist in `tmuxworker.py`. If a new setting is being stripped, add it there;
+- runs tmux itself with a clean environment, so a server it starts is clean;
+- removes them from tmux's global environment (`tmux set-environment -gu`). A failure is
+  reported as a restart step and does not block the launch.
+
+`worker restart` will not `/rename` a worker when another live session has the same name or
+is the session the worker inherited. Renaming would rename both, so it reports the link
+instead. `slackbridge worker doctor` is read-only. For each worker it shows the pane pid,
+the session variables in its environment (`/proc`, Linux only, `unknown` elsewhere), the
+tmux global environment, and any name carried by two live sessions. It exits 1 when
+anything is tainted.
 
 **A background worker** (`terminal = "background"`) is found by name in
 `claude agents --json --all` and its mode read from the last `"permissionMode"` of its

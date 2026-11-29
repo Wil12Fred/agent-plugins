@@ -1,0 +1,45 @@
+# An agent registry for a fictitious project. Copy it to `<project>/.claude/agents.toml`.
+#
+# Relative `cwd` values resolve against the project root: the parent of `.claude/`
+# when the file lives there, otherwise the file's own directory.
+#
+# policy:
+#   ensure  — a supervisor keeps the session up; missing is a failure
+#   verify  — nothing restarts it, but `agentctl registry status` fails when it is gone
+#   manual  — started by a person when needed; missing is reported, not a failure
+
+version = 1
+project = "example-shop"
+
+[[session]]
+name = "coordinator"
+role = "Holds the plan, splits work into tickets and hands each to the session that owns it."
+cwd = "."
+policy = "ensure"
+start = "claude --name coordinator"
+owns = ["the plan and its acceptance criteria", "choosing which session takes a task"]
+never = ["writes feature code", "merges to the default branch"]
+handoff_to = ["api-worker", "docs-writer"]
+subagents = ["repo-auditor", "agent-toolkit:*"]
+notes = "Restarted by the supervisor. If it is missing, the other sessions finish their current task and wait."
+
+[[session]]
+name = "api-worker"
+role = "Implements one backend task at a time in its own worktree, with its tests."
+cwd = "services/api"
+policy = "verify"
+start = "cd services/api && claude --name api-worker"
+owns = ["services/api/**"]
+never = ["edits another service's files", "opens a merge request without the coordinator's go-ahead"]
+handoff_to = ["coordinator"]
+subagents = ["test-*"]
+
+[[session]]
+name = "docs-writer"
+role = "Keeps the user-facing documentation in step with what was merged."
+cwd = "docs"
+policy = "manual"
+start = "cd docs && claude --name docs-writer"
+owns = ["docs/**"]
+never = ["changes code"]
+handoff_to = ["coordinator"]

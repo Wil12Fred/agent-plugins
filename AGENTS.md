@@ -12,8 +12,13 @@ Not in code, not in a docstring, not in a test fixture, not in a default value.
 It is checkable, so check it before you commit:
 
 ```bash
-grep -rniE '<the names you must not use>' --include='*.py' --include='*.md' .
+make namegate       # every tracked file and path, against hashed names; CI runs it too
 ```
+
+The denylist holds SHA-256 digests, so the gate can run in public without
+publishing what it protects. Adding a term and the exception file are described
+in [`CONTRIBUTING.md`](CONTRIBUTING.md). A `grep` for names you know still
+catches more than the denylist does. Run both.
 
 Two consequences that are easy to get wrong:
 
@@ -57,10 +62,14 @@ apps/            services and CLIs, sharing `opscore` through a uv workspace
 └── slack-bridge/  drive agent sessions from a Slack thread
 
 plugins/         Claude Code plugins, installed by copying their directory
-├── agent-toolkit/  7 skills, 2 subagents, the `agentctl` CLI + MCP server
+├── agent-toolkit/  8 skills, 3 subagents, the `agentctl` CLI + MCP server
 └── workstation/    4 skills about one Arch/KDE machine
 
-tools/           things that are not Python
+tools/           things that are not packages
+├── vscode-terminal-bridge/  a VS Code extension
+└── namegate.py  the name-leak gate: stdlib only, its denylist is SHA-256 digests
+
+.github/         CI (`ci` job), CODEOWNERS, the pull-request template
 ```
 
 **`plugins/agent-toolkit` is deliberately not a workspace member.** A plugin is
@@ -70,7 +79,7 @@ apps share `opscore` because they are installed as packages.
 ## The gates
 
 ```bash
-make check          # lint + typecheck + tests + plugin manifests
+make check          # lint + typecheck + tests + plugin manifests + namegate
 make integration    # the suites that touch this machine and the network
 make fmt            # ruff format + fix
 ```
