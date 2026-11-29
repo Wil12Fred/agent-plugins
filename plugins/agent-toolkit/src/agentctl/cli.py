@@ -19,6 +19,7 @@ need one.
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Annotated, Any
@@ -39,6 +40,7 @@ from agentctl import (
 )
 from agentctl import detect as detect_module
 from agentctl import portable as portable_module
+from agentctl import registry as registry_module
 from agentctl import rules as rules_module
 from agentctl import strays as strays_module
 from agentctl.errors import AgentctlError, NotFoundError, UsageError, ValidationError
@@ -1310,3 +1312,129 @@ def drive_deliver(
     elif result["url"]:
         lines.append(f"\n  {result['url']}")
     _emit(result, as_json=as_json, human="\n".join(lines))
+
+
+# --------------------------------------------------------------------------- #
+# `agentctl registry` — which sessions exist, what each owns, who to hand off to
+# --------------------------------------------------------------------------- #
+
+registry_app = typer.Typer(
+    name="registry",
+    help="A project's declared agent sessions: validate, render, live status, context.",
+    no_args_is_help=True,
+)
+app.add_typer(registry_app, name="registry")
+
+_RegistryFile = Annotated[Path, typer.Argument(help="The registry, e.g. .claude/agents.toml.")]
+
+
+@registry_app.command("validate")
+def registry_validate(
+    file: _RegistryFile,
+    as_json: Annotated[bool, typer.Option("--json", help="Emit the JSON envelope.")] = False,
+) -> None:
+    """Strictly validate a registry: unknown keys, duplicate names, dangling hand-offs.
+
+    Every problem is reported at once, each naming its field. Exits 5 when the
+    file is invalid, 4 when it does not exist.
+    """
+    loaded = registry_module.load(file)
+    _emit(
+        loaded.as_dict(),
+        as_json=as_json,
+        human=f"{loaded.path}: valid — {len(loaded.sessions)} session(s) for {loaded.project}",
+    )
+
+
+@registry_app.command("render")
+def registry_render(
+    file: _RegistryFile,
+    plugin_dir: Annotated[
+        list[Path] | None,
+        typer.Option("--plugin-dir", help="Extra plugin directory whose agents/ to read."),
+    ] = None,
+    as_json: Annotated[bool, typer.Option("--json", help="Emit the JSON envelope.")] = False,
+) -> None:
+    """Render the registry as Markdown for people.
+
+    One section per session, the hand-off graph as a table, and every declared
+    subagent with the `description` read from its definition — `.claude/agents/`
+    in that session's cwd, user agents, and installed plugins. A declared
+    subagent with no definition is listed as such, not dropped.
+    """
+    loaded = registry_module.load(file)
+    extra = tuple(plugin_dir or ())
+    markdown = registry_module.render(
+        loaded, lambda s: registry_module.agent_definitions(s.cwd, os.environ, extra)
+    )
+    _emit({"markdown": markdown}, as_json=as_json, human=markdown)
+
+
+@registry_app.command("status")
+def registry_status(
+    file: _RegistryFile,
+    as_json: Annotated[bool, typer.Option("--json", help="Emit the JSON envelope.")] = False,
+) -> None:
+    """Cross-check the registry against the sessions `claude agents --json` reports.
+
+    Each declared session is alive, missing or duplicate-name; a live session
+    inside this project that the registry does not declare is
+    alive-but-undeclared. When `claude` is absent or answers in an unexpected
+    shape, every session is *unknown* — never reported missing on a guess.
+
+    Exits 7 when an `ensure` or `verify` session is missing or duplicated, and 2
+    when live status could not be determined.
+    """
+    loaded = registry_module.load(file)
+    report = registry_module.status(loaded, registry_module.live_sessions())
+    lines = [f"{loaded.project} — {report.live.reason}", ""]
+    for row in report.sessions:
+        flag = "!" if row.failing else " "
+        where = ", ".join(m.cwd for m in row.matches)
+        lines.append(f" {flag} {row.name:<24} {row.policy:<7} {row.state}  {where}".rstrip())
+    for stray in report.undeclared:
+        state = registry_module.STATE_UNDECLARED
+        lines.append(f"   {stray.name:<24} {'-':<7} {state}  {stray.cwd}")
+    _emit(report.as_dict(), as_json=as_json, human="\n".join(lines))
+    if not report.live.known:
+        raise typer.Exit(2)
+    if report.failing:
+        raise typer.Exit(EXIT_FINDINGS)
+
+
+@registry_app.command("context")
+def registry_context(
+    file: _RegistryFile,
+    cwd: Annotated[
+        Path | None, typer.Option("--cwd", help="Working directory to identify. Defaults to .")
+    ] = None,
+    session_id: Annotated[
+        str | None, typer.Option("--session-id", help="This session's id, if known.")
+    ] = None,
+    name: Annotated[
+        str | None, typer.Option("--name", help="This session's title, if it has one.")
+    ] = None,
+    as_json: Annotated[bool, typer.Option("--json", help="Emit the JSON envelope.")] = False,
+) -> None:
+    """Print the compact block the SessionStart hook injects (at most 60 lines).
+
+    Who this session probably is — by its session id in `claude agents --json`,
+    its title, or the declared `cwd` that contains it — the map with live
+    status, and the hand-off convention.
+    """
+    loaded = registry_module.load(file)
+    live = registry_module.live_sessions()
+    here = (cwd or Path.cwd()).resolve()
+    identity = registry_module.identify(
+        loaded, cwd=here, session_id=session_id, session_title=name, live=live
+    )
+    me = loaded.get(identity.name) if identity.name else None
+    definitions = registry_module.agent_definitions(me.cwd, os.environ) if me else []
+    text = registry_module.context(
+        loaded, registry_module.status(loaded, live), identity, definitions
+    )
+    _emit(
+        {"context": text, "identity": identity.name, "basis": identity.basis},
+        as_json=as_json,
+        human=text,
+    )

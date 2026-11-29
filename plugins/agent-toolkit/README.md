@@ -67,6 +67,56 @@ uvx --from plugins/agent-toolkit agentctl detect .
 uvx --from plugins/agent-toolkit agentctl strays .   # exits 7 when anything is undeclared
 ```
 
+## The agent registry
+
+Several long-lived sessions on one machine hand work to each other with
+`SendMessage` by session name. None of them knows the others, and a message to
+a name nobody holds — or that two sessions hold — is lost without an error. The
+registry is the map, written once by the project:
+
+```toml
+# <project>/.claude/agents.toml — full example: examples/agents.toml
+version = 1
+project = "example-shop"
+
+[[session]]
+name = "coordinator"                       # unique; the SendMessage address
+role = "Holds the plan and hands each task to its owner."
+cwd = "."                                  # relative to the project (parent of .claude/)
+policy = "ensure"                          # ensure | verify | manual
+start = "claude --name coordinator"
+owns = ["the plan"]
+never = ["writes feature code"]
+handoff_to = ["api-worker"]                # must be declared in this file
+subagents = ["repo-auditor", "agent-toolkit:*"]   # names or globs
+notes = "optional"
+```
+
+`name`, `role`, `cwd`, `policy` and `start` are required; the lists default to
+empty. `ensure` means a supervisor keeps the session up, `verify` that it is only
+checked and reported, `manual` that a person starts it when needed.
+
+| Command | Does |
+|---|---|
+| `agentctl registry validate <file>` | strict: unknown keys, duplicate names, dangling or self `handoff_to`, missing required keys — every error at once, each naming its field. Exit 5 |
+| `agentctl registry render <file>` | Markdown: a section per session, the hand-off graph, each subagent with the `description` from its definition (`.claude/agents/` in the session's cwd, user agents, installed plugins, `--plugin-dir`) |
+| `agentctl registry status <file>` | each declared session `alive` / `missing` / `duplicate-name`, plus live sessions inside the project that are `alive-but-undeclared`. Exit 7 when an `ensure` or `verify` session is missing or duplicated |
+| `agentctl registry context <file>` | the ≤ 60-line block the hook injects: who this session probably is and why, the map with live state, the hand-off convention |
+
+**Liveness comes from `claude agents --json`, time-boxed to 3 s.** When `claude`
+is not installed, times out, or answers in a shape not recognised (an array of
+objects each with a string `name` and `cwd`), every session is `unknown` and
+`status` exits 2 — never `missing` on a guess.
+
+**The SessionStart hook** (`hooks/hooks.json`) looks for `$AGENT_REGISTRY_FILE`,
+else `.claude/agents.toml` walking up from the session's cwd. No registry: no
+output, exit 0, nothing paid. A registry: its `context` as
+`hookSpecificOutput.additionalContext`. A named-but-missing or invalid registry:
+one line saying so. It runs on the machine's `python3` (3.11 or later, for
+`tomllib`) without the plugin's virtualenv — `agentctl.registry` imports only the
+standard library, so a session start never waits on a dependency install — and
+it always exits 0.
+
 ## Why it is a separate plugin
 
 It was extracted from a repository whose other skills are all about one company's

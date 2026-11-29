@@ -12,7 +12,9 @@ plugins/agent-toolkit/     a Claude Code plugin
 ├── src/agentctl/          the CLI and the MCP server
 ├── skills/                7 skills — SKILL.md, so Claude Code, Codex, Gemini and Cursor all read them
 ├── agents/                2 subagents — Claude Code only
-└── tests/                 199 tests
+├── hooks/                 a SessionStart hook: injects the project's agent registry, if it has one
+├── examples/              an agent registry for a fictitious project
+└── tests/                 253 tests
 
 plugins/workstation/       a Claude Code plugin
 └── skills/                4 skills — this Arch/KDE machine's own operations
@@ -26,7 +28,7 @@ apps/                      services and CLIs, sharing `opscore`
 
 | Package | Tests |
 |---|---|
-| `plugins/agent-toolkit` | 199 |
+| `plugins/agent-toolkit` | 253 |
 | `apps/slack-bridge` | 68 unit + 10 e2e |
 | `apps/cloudprobe` | 77 |
 | `apps/opscore` | 49 |
@@ -51,6 +53,7 @@ uvx --from plugins/agent-toolkit agentctl --help
 | `agentctl android …` | boot a headless emulator, screenshot it, tap, type, read logcat, install an APK |
 | `agentctl dev pdf\|pptx\|css\|mermaid` | extract a PDF's pages and images, **print HTML to PDF**, read and edit a PowerPoint deck, combine SVGs into a sprite, hue-shift a stylesheet, render Mermaid without a browser |
 | `agentctl drive deliver` | split a deck per task and publish `<ticket>/<task>/` to a Drive folder, from a JSON plan |
+| `agentctl registry validate\|render\|status\|context <file>` | a project's declared agent sessions: who exists, what each owns and must never do, who hands off to whom, and which are live per `claude agents --json`. `status` exits 7 when an `ensure`/`verify` session is missing or duplicated, 2 when liveness is unknown |
 | `agentctl mcp` | serve `detect` and `strays` as MCP tools over stdio |
 
 Every command takes `--json` and answers with exactly one envelope, so a script
