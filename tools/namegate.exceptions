@@ -6,7 +6,3 @@
 # matches anything fails the gate as stale, so this list cannot outlive its cause.
 LICENSE 5                                            # copyright line: MIT requires naming the holder
 LICENSE 6                                            # copyright line: MIT requires naming the holder
-plugins/agent-toolkit/.claude-plugin/plugin.json 5   # manifest author field (pending maintainer decision)
-plugins/agent-toolkit/.claude-plugin/plugin.json 6   # manifest author field (pending maintainer decision)
-plugins/workstation/.claude-plugin/plugin.json 5     # manifest author field (pending maintainer decision)
-plugins/workstation/.claude-plugin/plugin.json 6     # manifest author field (pending maintainer decision)
