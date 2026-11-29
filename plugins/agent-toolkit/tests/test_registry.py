@@ -366,7 +366,9 @@ def _raises(exc: BaseException) -> registry.Runner:
     [
         _raises(FileNotFoundError("claude")),
         _raises(TimeoutError()),
-        lambda argv, timeout: (1, ""),
+        # A failed run that still printed a parseable (empty) list must not be
+        # read as "nobody is alive" — the exit code is checked before stdout.
+        lambda argv, timeout: (1, "[]"),
         lambda argv, timeout: (0, "not json"),
         lambda argv, timeout: (0, '{"sessions": []}'),
         lambda argv, timeout: (0, '[{"name": "coordinator"}]'),
