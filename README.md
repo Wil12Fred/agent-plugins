@@ -7,6 +7,7 @@ product, no host names, no ticket numbers.
 
 ```
 tools/vscode-terminal-bridge/   a VS Code extension: type into one *specific* terminal
+tools/namegate.py               the name-leak and secret-shape gate, stdlib only
 
 plugins/agent-toolkit/     a Claude Code plugin
 ├── src/agentctl/          the CLI and the MCP server
@@ -386,7 +387,7 @@ rather than a dependency: the Klipper path needs nothing at all.
 One gate over all six packages:
 
 ```bash
-make check          # lint + typecheck + tests + plugin manifests — 425 tests
+make check          # lint + typecheck + tests + plugin manifests + namegate
 make integration    # the suites that touch this machine and the network
 make fmt            # ruff format + fix
 ```
@@ -398,6 +399,24 @@ to carry its own dependencies.
 
 Everything is `mypy --strict` clean. How to work here, and the one rule that
 governs it, is in [`AGENTS.md`](AGENTS.md).
+
+## Contributing
+
+Contributions are welcome. Read [`CONTRIBUTING.md`](CONTRIBUTING.md) first. The
+short version:
+
+- **No names.** No company, product, customer, hostname, ticket key or person's
+  account, anywhere. `make namegate` checks this against a denylist of SHA-256
+  digests, so CI can enforce the rule without publishing the names.
+- **Refuse rather than guess.** Missing configuration raises an error naming
+  the variable. It never falls back to a default.
+- **Tests are shown to fail.** Each new test names its rule, has a control, and
+  was seen going red against a mutated implementation.
+- **One feature per pull request.** Merging needs green CI (`ci`) and approval
+  from the code owner.
+
+Report vulnerabilities and leaked secrets privately, as described in
+[`SECURITY.md`](SECURITY.md).
 
 ## The idea behind all of it
 

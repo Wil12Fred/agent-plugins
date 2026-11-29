@@ -1,0 +1,17 @@
+# namegate denylist — SHA-256 digests of names this repository must not contain.
+#
+# One lowercase hex digest per line. A digest is of the term normalised the way
+# tools/namegate.py normalises text: NFKC, casefolded, split into words, joined by
+# one space, at most three words. Never write the plaintext here, in a commit
+# message, or in a review comment: this file exists so the names do not have to.
+#
+# Add one with:   python3 tools/namegate.py --add      (reads the term, no echo)
+# Entries are numbered in order; a finding reports the number, not the term.
+f9f1b27e48aedf5f00af6cc65226f1376ce06dffe7dc218edd41a2a778509897
+9064f7f1ca2da10dcf484cd78089413ee88047445ee03c5243b3c618dbbacd58
+374f354aae33dbbfa315178ff3e34e6067fc9130d45a76515dfbf171aa6a11bb
+181bf8f55132c35420197139280a9f9823263535e0dd79bf9669cbab93b8a039
+5a49d88a2f67a6bf09235b4350640043a4ea2775114b8d007d1bc14296a12751
+69be47564f956930d855696f9f2684668894bdc222624ad51bef67ffdd04e3c3
+33ab1051020272bbabda7b2e6721481fe2291790d04f51377bf9e386fb9c602e
+ebd268cde782dfe4e201586e86e2bb1aeebca25502db2bf3dfe0e841ea3e39ca
