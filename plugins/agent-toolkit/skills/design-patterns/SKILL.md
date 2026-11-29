@@ -11,7 +11,7 @@ description: >
   consequence. Do not use for checking whether a claim or test result was
   actually verified (that is `verifying-a-claim`), for debt metrics and
   ratchets (`measuring-technical-debt`), or for reviewing a finished diff
-  against the profile — delegate that to `@agent-design-reviewer`.
+  against the profile — delegate that to `@agent-agent-toolkit:design-reviewer`.
 ---
 
 # Design patterns at authoring time
@@ -121,7 +121,7 @@ gets relitigated.
 
 ## What this skill does not do
 
-- **It does not review.** For a finished diff or path, `@agent-design-reviewer`
+- **It does not review.** For a finished diff or path, `@agent-agent-toolkit:design-reviewer`
   applies the same profile read-only and returns ranked findings.
 - **It does not override the language or framework idiom.** If a framework
   requires subclassing or has its own DI, follow the framework and say so.

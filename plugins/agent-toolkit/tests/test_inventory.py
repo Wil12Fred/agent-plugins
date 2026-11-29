@@ -145,12 +145,13 @@ def test_a_subagent_is_named_after_its_file_and_says_when_not_to_use_it(agent: P
     assert re.search(r"\bdo not use\b", field(block, "description"), re.I)
 
 
-def test_the_design_reviewer_cannot_edit() -> None:
-    """Rule: "reports and never edits" is declared in frontmatter, not requested in prose."""
+def test_the_design_reviewer_has_no_write_tools_and_claims_nothing_the_runtime_ignores() -> None:
+    """Rule: only what Claude Code enforces for a PLUGIN agent may be claimed — tools and
+    disallowedTools. permissionMode is ignored for plugin agents, so it must not be set."""
     block = frontmatter(PLUGIN / "agents" / "design-reviewer.md")
     tools = {t.strip() for t in field(block, "tools").split(",")}
 
-    assert field(block, "permissionMode") == "plan"
+    assert "permissionMode" not in block
     assert not tools & {"Write", "Edit", "NotebookEdit"}
     assert {"Write", "Edit"} <= {t.strip() for t in field(block, "disallowedTools").split(",")}
 

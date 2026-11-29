@@ -13,8 +13,8 @@ its code well structured. No project knowledge, no company knowledge, no host na
 | `integration-patterns` | ten symptoms of parallel branches and gates that push toward the wrong fix, each mapped to the established pattern, what not to do, and its source |
 | `design-patterns` | before writing or restructuring code: the project's own design profile, or a default (MUST / SHOULD / AVOID with thresholds), and a catalog giving each pattern's signal, its over-engineering signal and a Python and TypeScript shape |
 | `closing-a-review-loop` | why only a Stop hook cannot be forgotten, and six ways a convergence gate fails closed while its header says it fails open |
-| `@agent-repo-auditor` | audits a repository against the rules it wrote for itself. `permissionMode: plan` — reports, never edits |
-| `@agent-design-reviewer` | reviews a diff or a path against the effective design profile; ranked findings with file:line, rule id and the smallest fix, and an honest "no finding". `permissionMode: plan` — reports, never edits |
+| `@agent-repo-auditor` | audits a repository against the rules it wrote for itself. No Write/Edit tools; Bash limited by instruction only (`permissionMode` is ignored for plugin agents) |
+| `@agent-design-reviewer` | reviews a diff or a path against the effective design profile; ranked findings with file:line, rule id and the smallest fix, and an honest "no finding". No Write/Edit tools; Bash is limited by instruction only — Claude Code ignores `permissionMode` for plugin agents |
 | `@agent-research-analyst` | evaluates external tooling by cloning and reading it. Never installs, never executes a candidate |
 
 ## Install
