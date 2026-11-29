@@ -1111,7 +1111,11 @@ def main() -> None:
     tidy message is how a crash gets reported as a configuration problem.
     """
     try:
-        app(standalone_mode=False)
+        # With `standalone_mode=False` Click *returns* the code of a
+        # `typer.Exit` instead of exiting with it. Dropping the return value
+        # turned every documented "exits 7" into exit 0 from the console script,
+        # while CliRunner — which runs standalone — kept the tests green.
+        code = app(standalone_mode=False)
     except AgentctlError as exc:
         typer.secho(f"error {exc}", err=True, fg=typer.colors.RED)
         sys.exit(exc.exit_code)
@@ -1125,6 +1129,7 @@ def main() -> None:
         typer.secho(f"error {exc.format_message()}", err=True, fg=typer.colors.RED)
         typer.secho("run with --help for the usage", err=True)
         sys.exit(2)
+    sys.exit(code if isinstance(code, int) else 0)
 
 
 if __name__ == "__main__":  # pragma: no cover
