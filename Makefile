@@ -8,7 +8,7 @@ APPS    := apps/opscore apps/cloudprobe apps/gpull apps/jiractl apps/slack-bridg
 PLUGINS := plugins/agent-toolkit
 ALL     := $(APPS) $(PLUGINS)
 
-.PHONY: help sync test lint fmt typecheck validate check integration install-claude install-agents clean
+.PHONY: help sync test lint fmt typecheck validate namegate check integration install-claude install-agents clean
 
 help: ## Show the available targets
 	@grep -hE '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) | awk -F':.*?## ' '{printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}'
@@ -43,7 +43,28 @@ typecheck: ## mypy --strict over every package
 validate: ## Every plugin manifest still parses
 	@set -e; for p in plugins/*/; do printf "%-26s " "$$p"; claude plugin validate "$$p" | tail -1; done
 
-check: lint typecheck test validate ## Everything CI runs
+# The name gate is stdlib-only and runs before anything is installed; its own
+# lint, types and tests go through `uv run --no-project` so it stays that way.
+NAMEGATE_RUFF := --line-length 100 --target-version py311 --select E,F,I,UP,B,SIM
+namegate: ## No denylisted name or secret shape in any tracked file
+	@printf "%-26s " "tools/namegate lint"; \
+		out=$$($(UV) run --quiet --no-project --with ruff \
+			ruff check $(NAMEGATE_RUFF) --output-format=concise tools) \
+			|| { echo; echo "$$out"; exit 1; }; \
+		echo "$$out" | tail -1
+	@printf "%-26s " "tools/namegate types"; \
+		out=$$($(UV) run --quiet --no-project --with mypy --with pytest \
+			mypy --strict --python-version 3.11 tools/namegate.py tools/tests) \
+			|| { echo; echo "$$out"; exit 1; }; \
+		echo "$$out" | tail -1
+	@printf "%-26s " "tools/namegate tests"; \
+		out=$$($(UV) run --quiet --no-project --with pytest \
+			pytest -q -p no:cacheprovider tools/tests) \
+			|| { echo; echo "$$out"; exit 1; }; \
+		echo "$$out" | tail -1
+	@printf "%-26s " "tools/namegate scan"; python3 tools/namegate.py
+
+check: lint typecheck test validate namegate ## Everything CI runs
 	@echo "check: all packages clean"
 
 install-claude: ## Install the plugins into Claude Code (run from your own terminal)
