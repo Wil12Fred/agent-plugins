@@ -159,3 +159,12 @@ Do **not** open a public issue for a vulnerability or a leaked secret. See
 
 By contributing you agree that your contribution is licensed under the
 repository's [MIT licence](LICENSE).
+
+## Releasing a plugin change
+
+Bump the plugin version — in its `.claude-plugin/plugin.json` **and** in the root
+`.claude-plugin/marketplace.json` — in any PR that changes what the plugin ships.
+Claude Code re-copies an installed plugin only when its version changes;
+`claude plugin update` on an unchanged version reports "already at the latest
+version" and keeps the old files (measured: a merged hook and skill stayed
+invisible until the bump).
