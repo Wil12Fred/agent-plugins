@@ -30,7 +30,7 @@ apps/                      services and CLIs, sharing `opscore`
 | Package | Tests |
 |---|---|
 | `plugins/agent-toolkit` | 274 |
-| `apps/slack-bridge` | 68 unit + 10 e2e |
+| `apps/slack-bridge` | 321 unit + 10 e2e |
 | `apps/cloudprobe` | 77 |
 | `apps/opscore` | 49 |
 | `apps/gpull` | 10 |
