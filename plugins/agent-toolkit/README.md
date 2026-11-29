@@ -1,7 +1,7 @@
 # agent-toolkit
 
-Seven skills and two subagents about **making an agent's claims checkable**. No
-project knowledge, no company knowledge, no host names, no ticket keys.
+Eight skills and three subagents about **making an agent's claims checkable**, and
+its code well structured. No project knowledge, no company knowledge, no host names, no ticket keys.
 
 | | |
 |---|---|
@@ -11,16 +11,18 @@ project knowledge, no company knowledge, no host names, no ticket keys.
 | `verified-state-contract` | every claim about a live system carries the commit it was measured against, re-checked at the moment of use |
 | `measuring-technical-debt` | the ratchet, which quality characteristic each signal erodes, and how a signal ends up unable to observe what it names |
 | `integration-patterns` | ten symptoms of parallel branches and gates that push toward the wrong fix, each mapped to the established pattern, what not to do, and its source |
+| `design-patterns` | before writing or restructuring code: the project's own design profile, or a default (MUST / SHOULD / AVOID with thresholds), and a catalog giving each pattern's signal, its over-engineering signal and a Python and TypeScript shape |
 | `closing-a-review-loop` | why only a Stop hook cannot be forgotten, and six ways a convergence gate fails closed while its header says it fails open |
-| `@agent-repo-auditor` | audits a repository against the rules it wrote for itself. `permissionMode: plan` — reports, never edits |
+| `@agent-repo-auditor` | audits a repository against the rules it wrote for itself. No Write/Edit tools; Bash limited by instruction only (`permissionMode` is ignored for plugin agents) |
+| `@agent-design-reviewer` | reviews a diff or a path against the effective design profile; ranked findings with file:line, rule id and the smallest fix, and an honest "no finding". No Write/Edit tools; Bash is limited by instruction only — Claude Code ignores `permissionMode` for plugin agents |
 | `@agent-research-analyst` | evaluates external tooling by cloning and reading it. Never installs, never executes a candidate |
 
 ## Install
 
-**`SKILL.md` is a cross-vendor standard**, so the seven skills run unmodified on
+**`SKILL.md` is a cross-vendor standard**, so the eight skills run unmodified on
 Claude Code, Codex CLI, Gemini CLI and Cursor. The *packaging* is what differs.
 
-**Claude Code** — the plugin, which carries the skills *and* the two subagents:
+**Claude Code** — the plugin, which carries the skills *and* the three subagents:
 
 ```bash
 claude plugin marketplace add https://<host>/<user>/agent-plugins.git
@@ -39,7 +41,7 @@ Codex also reads `~/.codex/skills/` if you prefer to keep them separate, and
 accepts an optional `agents/openai.yaml` inside a skill folder for its own UI
 metadata. None is required — the skills work without one.
 
-**What does not port:** the two subagents. `permissionMode`, `tools` and
+**What does not port:** the three subagents. `permissionMode`, `tools` and
 `isolation` are Claude Code frontmatter, and Codex has its own agent mechanism
 with its own format. The skills are the portable half; the subagents are not.
 

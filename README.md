@@ -1,6 +1,6 @@
 # agent-plugins
 
-Tooling for coding agents: a **CLI**, an **MCP server**, five **skills**, two
+Tooling for coding agents: a **CLI**, an **MCP server**, eight **skills**, three
 **subagents**, and a **Slack bridge** that lets you drive Claude Code and Codex
 sessions from a phone. Everything here is project-agnostic — no company, no
 product, no host names, no ticket numbers.
@@ -11,9 +11,9 @@ tools/namegate.py               the name-leak and secret-shape gate, stdlib only
 
 plugins/agent-toolkit/     a Claude Code plugin
 ├── src/agentctl/          the CLI and the MCP server
-├── skills/                7 skills — SKILL.md, so Claude Code, Codex, Gemini and Cursor all read them
-├── agents/                2 subagents — Claude Code only
-└── tests/                 199 tests
+├── skills/                8 skills — SKILL.md, so Claude Code, Codex, Gemini and Cursor all read them
+├── agents/                3 subagents — Claude Code only
+└── tests/                 224 tests
 
 plugins/workstation/       a Claude Code plugin
 └── skills/                4 skills — this Arch/KDE machine's own operations
@@ -27,7 +27,7 @@ apps/                      services and CLIs, sharing `opscore`
 
 | Package | Tests |
 |---|---|
-| `plugins/agent-toolkit` | 199 |
+| `plugins/agent-toolkit` | 224 |
 | `apps/slack-bridge` | 68 unit + 10 e2e |
 | `apps/cloudprobe` | 77 |
 | `apps/opscore` | 49 |
@@ -317,6 +317,7 @@ Codex CLI, Gemini CLI and Cursor.
 | `vetting-third-party-tooling` | never install a third-party MCP — clone, read, score 1-10, adapt or escalate |
 | `verified-state-contract` | every claim about a live system carries the commit it was measured against |
 | `measuring-technical-debt` | the ratchet, and how a debt signal ends up unable to observe what it names |
+| `design-patterns` | before writing or restructuring code: the project's design profile or a default one, and a catalog of when each pattern is needed and when it is over-engineering |
 | `closing-a-review-loop` | why only a Stop hook cannot be skipped, and six ways a convergence gate fails closed while its header says it fails open |
 
 ## This workstation
@@ -345,6 +346,7 @@ and other agents have their own mechanisms.
 | | |
 |---|---|
 | `@agent-repo-auditor` | audits a repository against the rules **it** declared for itself — read from its own `.agent-rules.toml` and prose — after detecting which practices it actually adopted. `permissionMode: plan` — reports, never edits |
+| `@agent-design-reviewer` | reviews a diff or a path against the effective design profile — ranked findings with file:line, the rule and the smallest fix. `permissionMode: plan` — reports, never edits |
 | `@agent-research-analyst` | evaluates external tooling by cloning and reading it. Never installs, never executes a candidate |
 
 ---
