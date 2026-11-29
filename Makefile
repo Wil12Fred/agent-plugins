@@ -29,7 +29,10 @@ integration: ## Run the suites that touch this machine and the network
 	  echo "$$out" | tail -1; done
 
 lint: ## Ruff over every package
-	@set -e; for p in $(ALL); do printf "%-26s " "$$p"; (cd $$p && $(UV) run ruff check src tests --output-format=concise | tail -1); done
+	@# Same as typecheck: `ruff | tail -1` alone reports tail's exit code, so a lint error never failed the gate.
+	@set -e; for p in $(ALL); do printf "%-26s " "$$p"; \
+		out=$$(cd $$p && $(UV) run ruff check src tests --output-format=concise) || { echo; echo "$$out"; exit 1; }; \
+		echo "$$out" | tail -1; done
 
 fmt: ## Ruff format (writes)
 	@set -e; for p in $(ALL); do (cd $$p && $(UV) run ruff format src tests --quiet && $(UV) run ruff check src tests --fix --quiet) || true; done
@@ -41,7 +44,10 @@ typecheck: ## mypy --strict over every package
 		echo "$$out" | tail -1; done
 
 validate: ## Every plugin manifest still parses
-	@set -e; for p in plugins/*/; do printf "%-26s " "$$p"; claude plugin validate "$$p" | tail -1; done
+	@# Same again for `claude plugin validate | tail -1`. And no `claude` on PATH fails rather than skips.
+	@set -e; for p in plugins/*/; do printf "%-26s " "$$p"; \
+		out=$$(claude plugin validate "$$p") || { echo; echo "$$out"; exit 1; }; \
+		echo "$$out" | tail -1; done
 
 # The name gate is stdlib-only and runs before anything is installed; its own
 # lint, types and tests go through `uv run --no-project` so it stays that way.
