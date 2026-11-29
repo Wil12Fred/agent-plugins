@@ -43,10 +43,12 @@ def diagnose(
     global_env = tmux.global_env()
     global_vars = tmuxworker.session_vars(global_env) if global_env is not None else None
     workers: list[dict[str, Any]] = []
+    seen: set[str] = set()
     for route in routes:
-        if route.terminal != "tmux":
-            continue
+        if route.terminal != "tmux" or route.session in seen:
+            continue  # several routes may hand over to one worker: report it once
         name = route.session
+        seen.add(name)
         pid = tmux.pane_pid(name) if tmux.exists(name) else None
         env = environ_of(pid) if pid else None
         found = tmuxworker.session_vars(env) if env is not None else None

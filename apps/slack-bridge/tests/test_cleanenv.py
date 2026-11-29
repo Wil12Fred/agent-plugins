@@ -228,13 +228,13 @@ def test_doctor_flags_a_name_carried_by_two_live_sessions() -> None:
 def test_doctor_flags_a_tainted_tmux_global_env_and_says_unknown_when_unreadable() -> None:
     """Rule: a tainted global env fails the check (the next launch inherits it); an
     unreadable /proc is "unknown", never counted as clean or as tainted; a background
-    route is not a tmux worker and is not listed."""
+    route is not a tmux worker and is not listed; two routes on one worker are one row."""
     r = _diagnose(
         {"a": 10},
         AGENTS,
         {},
         global_env={"CLAUDE_CODE_SESSION_ID": "p", "CLAUDE_CONFIG_DIR": "/c"},
-        routes=[_route("a"), _route("bg", terminal="background")],
+        routes=[_route("a"), _route("a"), _route("bg", terminal="background")],
     )
     assert not r["ok"] and r["tmux_global"]["session_var_names"] == ["CLAUDE_CODE_SESSION_ID"]
     [a] = r["workers"]
