@@ -20,6 +20,12 @@ publishing what it protects. Adding a term and the exception file are described
 in [`CONTRIBUTING.md`](CONTRIBUTING.md). A `grep` for names you know still
 catches more than the denylist does. Run both.
 
+**One exception, and it is narrow.** A package whose subject *is* a third-party service
+(`plugins/integrations/`, a provider's own app) may name that service, its public hosts and
+its published documentation — see *Integrations: public behaviour only* in
+[`CONTRIBUTING.md`](CONTRIBUTING.md). Who uses it, through which account, and anything learned
+behind a login or under partner terms stay out, and it never becomes a default elsewhere.
+
 Two consequences that are easy to get wrong:
 
 - **A default is a name.** `DEFAULT_CLUSTER = "prod-cluster-7"` is somebody's
@@ -69,11 +75,13 @@ apps/            services and CLIs, sharing `opscore` through a uv workspace
 
 plugins/         Claude Code plugins, installed by copying their directory
 ├── agent-toolkit/  8 skills, 3 subagents, the `agentctl` CLI + MCP server
-└── workstation/    5 skills about Arch machines (KDE and XFCE)
+├── workstation/    5 skills about Arch machines (KDE and XFCE)
+└── integrations/   6 skills about third-party services, from public docs only
 
 tools/           things that are not packages
 ├── vscode-terminal-bridge/  a VS Code extension
-└── namegate.py  the name-leak gate: stdlib only, its denylist is SHA-256 digests
+├── namegate.py  the name-leak gate: stdlib only, its denylist is SHA-256 digests
+└── skillcheck.py  every skill routes and links; an integration skill cites dated sources
 
 .github/         CI (`ci` job), CODEOWNERS, the pull-request template
 ```

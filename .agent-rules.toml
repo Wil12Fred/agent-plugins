@@ -21,7 +21,7 @@ half that most needs the explanation.
 [[rule]]
 name = "no-proper-nouns"
 kind = "naming"
-rule = "Nothing may name a company, a product, a customer, a hostname, a ticket key or a person's account — not in code, not in a docstring, not in a test fixture, not in a default value."
+rule = "Nothing may name a company, a product, a customer, a hostname, a ticket key or a person's account — not in code, not in a docstring, not in a test fixture, not in a default value. Exception: a package whose subject is a third-party service (plugins/integrations, a provider's own app) may name that service, its public hosts and its published documentation."
 why = """
 This is the constraint the whole repository exists under; everything else
 follows from it. Two consequences that are easy to miss: a default is a name

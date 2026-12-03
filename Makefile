@@ -47,7 +47,9 @@ typecheck: ## mypy --strict over every package
 		out=$$(cd $$p && $(UV) run mypy src) || { echo; echo "$$out"; exit 1; }; \
 		echo "$$out" | tail -1; done
 
-validate: ## Every plugin manifest still parses
+validate: ## Every plugin manifest still parses, and every skill routes, links and cites
+	@printf "%-26s " "tools/skillcheck"; out=$$(python3 tools/skillcheck.py) || { echo; echo "$$out"; exit 1; }; \
+		echo "$$out" | tail -1
 	@# Same again for `claude plugin validate | tail -1`. And no `claude` on PATH fails rather than skips.
 	@set -e; for p in plugins/*/; do printf "%-26s " "$$p"; \
 		out=$$(claude plugin validate "$$p") || { echo; echo "$$out"; exit 1; }; \
@@ -64,7 +66,7 @@ namegate: ## No denylisted name or secret shape in any tracked file
 		echo "$$out" | tail -1
 	@printf "%-26s " "tools/namegate types"; \
 		out=$$($(UV) run --quiet --no-project --with mypy --with pytest \
-			mypy --strict --python-version 3.11 tools/namegate.py tools/tests) \
+			mypy --strict --python-version 3.11 tools/namegate.py tools/skillcheck.py tools/tests) \
 			|| { echo; echo "$$out"; exit 1; }; \
 		echo "$$out" | tail -1
 	@printf "%-26s " "tools/namegate tests"; \
@@ -100,6 +102,7 @@ install-claude: ## Install the plugins into Claude Code (run from your own termi
 	cd "$(HOME)" && claude plugin marketplace add "$(CURDIR)"
 	cd "$(HOME)" && claude plugin install agent-toolkit@agent-plugins --scope user
 	cd "$(HOME)" && claude plugin install workstation@agent-plugins --scope user
+	cd "$(HOME)" && claude plugin install integrations@agent-plugins --scope user
 
 install-agents: ## Link the skills for Codex and Gemini, which have no plugin system
 	@# Both read ~/.agents/skills, so one set of links covers them.
