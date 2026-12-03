@@ -233,8 +233,9 @@ def find_session(sid_or_prefix: str, sessions: list[CodexSession] | None = None)
     if len({s.sid for s in prefixed}) == 1:
         return prefixed[0]
     if prefixed:
-        shown = max(8, len(lookup) + 4)
-        choices = ", ".join(s.sid[:shown] for s in prefixed[:6])
+        ids = sorted({s.sid for s in prefixed})
+        shown = len(os.path.commonprefix(ids)) + 4  # enough of each to tell them apart
+        choices = ", ".join(i[:shown] for i in ids[:6])
         error = AmbiguousSessionError(
             f"ambiguous session prefix '{sid_or_prefix}': it fits {len(prefixed)} sessions",
             detail=f"give more of the id: {choices}",

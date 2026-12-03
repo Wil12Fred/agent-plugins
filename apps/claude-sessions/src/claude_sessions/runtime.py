@@ -1,6 +1,6 @@
 """The Claude worker runtime: deliver to, ensure, inspect, restart a named worker.
 
-Plugged in under the ``gateway.workers`` entry point, whose port it satisfies structurally;
+Plugged in by an entry point, whose port it satisfies structurally;
 nothing here knows who calls it. ``record`` is ``{"sid": …, "tmux": …}`` (``tmux`` only for a
 tmux worker): the caller persists it per worker name and hands it back.
 

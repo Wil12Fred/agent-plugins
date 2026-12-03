@@ -84,15 +84,15 @@ def check(core: Core) -> list[str]:
                 f"no control channel for {channel.key!r}: set control_channels "
                 f"(GATEWAY_CONTROL_CHANNELS={channel.key}=<id>)"
             )
-    warnings = [*core.settings.warnings, *core.routes.warnings, *_requirements(core)]
+    warnings = [*core.settings.warnings, *core.routes.warnings, *check_requirements(core.registry)]
     if not core.settings.allowed:
         warnings.append("allowed_users is empty: anybody in the control channel drives sessions")
     return warnings
 
 
-def _requirements(core: Core) -> list[str]:
+def check_requirements(plugins: Registry) -> list[str]:
     """Refuse when no engine can run; say what a reduced one cannot do."""
-    engines = core.registry.engines()
+    engines = plugins.engines()
     if engines and all(blocked(e) for e in engines):
         rows = [r for e in engines for r in lacking(e)]
         names = sorted({str(r.get("program")) for e in engines for r in blocked(e)})

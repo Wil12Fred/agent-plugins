@@ -1,4 +1,4 @@
-"""The Codex engine, as a conversation gateway plugs it in (``gateway.engines``)."""
+"""The Codex engine, as whoever drives conversations plugs it in (an entry point)."""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from codex_sessions.transcripts import describe
 
 
 class CodexEngine:
-    """Codex behind the gateway's engine port (satisfied structurally)."""
+    """Codex behind the engine port, which it satisfies structurally."""
 
     key = ENGINE_KEY
     label = "🟣 Codex"

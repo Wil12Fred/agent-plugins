@@ -5,15 +5,13 @@ build-backend = "hatchling.build"
 [project]
 name = "slack-bridge"
 version = "0.1.0"
-description = "Drive Claude Code and Codex sessions from a private Slack channel: reply in a thread, the agent answers there."
+description = "Slack as a conversation channel of the gateway: reply in a thread, the agent answers there."
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
 dependencies = [
     "opscore",
-    "claude-sessions",
-    "codex-sessions",
-    "terminals",
+    "gateway",
     "slack-bolt>=1.21",
     "slack-sdk>=3.33",
     "mcp>=2.0",
@@ -21,11 +19,20 @@ dependencies = [
     "rich>=13.9",
 ]
 
+[project.optional-dependencies]
+# What it needs to have somebody to talk to; every one is found by entry point, none imported.
+agents = ["claude-sessions", "codex-sessions"]
+
 [project.scripts]
 slackbridge = "slackbridge.cli:main"
 
+[project.entry-points."gateway.channels"]
+slack = "slackbridge.channel:CHANNEL"
+
 [dependency-groups]
-dev = ["pytest>=8", "ruff>=0.9", "mypy>=1.14"]
+# The engines are for the tests that drive the whole stack (`tests/parity`); nothing in `src`
+# imports them.
+dev = ["pytest>=8", "ruff>=0.9", "mypy>=1.14", "claude-sessions", "codex-sessions"]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/slackbridge"]
@@ -54,6 +61,6 @@ markers = ["integration: exercises the real machine; run with -m integration"]
 
 [tool.uv.sources]
 opscore = { workspace = true }
+gateway = { workspace = true }
 claude-sessions = { workspace = true }
 codex-sessions = { workspace = true }
-terminals = { workspace = true }

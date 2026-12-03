@@ -1,13 +1,17 @@
+"""The MCP tools: their names and schemas, and where they may act."""
+
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
-from conftest import make_config
+from conftest import ALERTS, CONTROL, HUMAN, Bridge
 
 from slackbridge import mcp_server
-from slackbridge.mcp_server import _editable_reply, _thread_parent
+from slackbridge.mcp_server import Access, _editable_reply, _thread_parent
 
 
-class FakeSlack:
+class FakeThread:
     def __init__(self, messages: list[dict[str, str]]) -> None:
         self.messages = messages
 
@@ -15,52 +19,68 @@ class FakeSlack:
         return self.messages[:limit]
 
 
+def access(bridge: Bridge) -> Access:
+    return Access(bridge.channel.config, bridge.core.routes)
+
+
+def test_the_tools_and_their_schemas_are_a_contract() -> None:
+    """Rule: a worker's configuration and permissions name them."""
+    assert {t["name"]: sorted(t["schema"]["properties"]) for t in mcp_server.TOOLS} == {
+        "slack_read_thread": ["channel", "limit", "thread_ts"],
+        "slack_reply": ["channel", "text", "thread_ts"],
+        "slack_edit": ["channel", "message_ts", "text"],
+    }
+
+
 def test_reply_requires_a_top_level_parent() -> None:
     with pytest.raises(ValueError, match="top-level thread parent"):
-        _thread_parent(FakeSlack([{"ts": "1.2", "thread_ts": "1.1"}]), "C1", "1.2")  # type: ignore[arg-type]
-
-
-def test_edit_rejects_the_parent_message() -> None:
-    with pytest.raises(ValueError, match="only thread replies"):
-        _editable_reply(FakeSlack([{"ts": "1.1", "user": "U1"}]), "C1", "1.1", "U1")  # type: ignore[arg-type]
-
-
-def test_edit_rejects_someone_elses_reply() -> None:
-    with pytest.raises(ValueError, match="not posted by this account"):
-        _editable_reply(
-            FakeSlack([{"ts": "1.2", "thread_ts": "1.1", "user": "U2"}]),
-            "C1",
-            "1.2",
-            "U1",
-        )  # type: ignore[arg-type]
+        _thread_parent(FakeThread([{"ts": "1.2", "thread_ts": "1.1"}]), "C1", "1.2")  # type: ignore[arg-type]
 
 
 def test_a_parent_that_already_has_replies_is_a_parent() -> None:
     """Rule: Slack puts ``thread_ts == ts`` on a parent once it has replies."""
     parent = {"ts": "1.1", "thread_ts": "1.1"}
-    assert _thread_parent(FakeSlack([parent]), "C1", "1.1") == parent  # type: ignore[arg-type]
+    assert _thread_parent(FakeThread([parent]), "C1", "1.1") == parent  # type: ignore[arg-type]
+
+
+def test_edit_rejects_the_parent_message() -> None:
+    with pytest.raises(ValueError, match="only thread replies"):
+        _editable_reply(FakeThread([{"ts": "1.1", "user": "U1"}]), "C1", "1.1", "U1")  # type: ignore[arg-type]
+
+
+def test_edit_rejects_someone_elses_reply() -> None:
+    other = [{"ts": "1.2", "thread_ts": "1.1", "user": "U2"}]
+    with pytest.raises(ValueError, match="not posted by this account"):
+        _editable_reply(FakeThread(other), "C1", "1.2", "U1")  # type: ignore[arg-type]
 
 
 @pytest.mark.parametrize("tool", ["slack_read_thread", "slack_reply", "slack_edit"])
-@pytest.mark.parametrize("channel", ["D0PRIVATE", "C_TARGET", ""])
-def test_tools_refuse_a_channel_no_route_watches(
-    monkeypatch: pytest.MonkeyPatch, tool: str, channel: str
-) -> None:
-    """Rule: they use the operator's own token and are driven by a session that reads
-    untrusted text; any private thread the operator can see was readable through them."""
-    monkeypatch.setattr(mcp_server.SlackAPI, "user", lambda _c: pytest.fail("reached Slack"))
-    config = make_config(user_token="xoxp-test")
+@pytest.mark.parametrize("channel", ["D0PRIVATE", CONTROL, ""])
+def test_tools_refuse_a_channel_no_route_watches(routed: Bridge, tool: str, channel: str) -> None:
+    """Rule: they use the operator's own token and are driven by a session that reads untrusted
+    text; any private thread the operator can see was readable through them."""
     args = {"channel": channel, "thread_ts": "1.1", "message_ts": "1.1", "text": "x"}
     with pytest.raises(ValueError, match="not watched"):
-        mcp_server._call(tool, args, config)
+        mcp_server._call(tool, args, access(routed))
+    assert routed.slack.calls == []
 
 
-def test_a_watched_channel_is_served(monkeypatch: pytest.MonkeyPatch) -> None:
-    class Config:
-        def watched_channels(self) -> frozenset[str]:
-            return frozenset({"C1"})
+def test_a_channel_of_another_channel_plugin_is_not_watched(routed: Bridge) -> None:
+    """Rule: the guard asks the gateway for Slack's routes, not for anybody's."""
+    routed.routes = routed.routes + 'via = "chat"\n'
+    assert not access(routed.restart()).watched(ALERTS)
 
-    fake = FakeSlack([{"ts": "1.1", "user": "U1", "text": "hola"}])
-    monkeypatch.setattr(mcp_server.SlackAPI, "user", lambda _c: fake)
-    out = mcp_server._call("slack_read_thread", {"channel": "C1", "thread_ts": "1.1"}, Config())  # type: ignore[arg-type]
-    assert out["parent"]["text"] == "hola"
+
+def test_a_watched_channel_is_served_as_the_operator(routed: Bridge) -> None:
+    routed.slack.threads = {"1.1": [{"ts": "1.1", "user": HUMAN, "text": "hola"}]}
+    allowed = access(routed)
+    read = mcp_server._call("slack_read_thread", {"channel": ALERTS, "thread_ts": "1.1"}, allowed)
+    assert read["parent"]["text"] == "hola"
+    args: dict[str, Any] = {"channel": ALERTS, "thread_ts": "1.1", "text": "va"}
+    assert mcp_server._call("slack_reply", args, allowed)["ts"]
+    assert {identity for _, identity, _ in routed.slack.calls} == {"xoxp"}
+
+
+def test_an_unknown_tool_is_an_error(routed: Bridge) -> None:
+    with pytest.raises(ValueError, match="unknown MCP tool"):
+        mcp_server._call("slack_other", {"channel": ALERTS}, access(routed))

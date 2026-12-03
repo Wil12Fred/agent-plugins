@@ -1,104 +1,42 @@
-"""Who is allowed to drive a Claude/Codex session from Slack.
+"""What a Slack message is to the gateway, and who may press a button.
 
-Access control is an **allowlist by Slack user id** (``SLACK_ALLOWED_USER_IDS``, comma or
-space separated; ``SLACK_PRIVATE_USER_ID`` is accepted as a single-user fallback). Anyone
-not on the list is ignored — the bridge can run arbitrary local commands through the
-Claude CLI, so this is the security boundary, not a convenience filter.
+Slack's own facts become data on :class:`gateway.ports.Message`, and the gateway's policy
+decides on them:
 
-Two independent guards keep the bridge from answering itself, and both are needed:
+``self``    posted by the app's own user;
+``system``  an edit, a join, a deletion, a bot's post: any ``subtype`` that is not a person
+            writing (``file_share``: a message with attachments; ``thread_broadcast``: a reply
+            also sent to the channel. Dropping every subtype silently lost both);
+``tool``    posted through an app's API (``bot_id``/``app_id``), under whoever's name;
+``person``  somebody typing.
 
-1. :func:`is_bridge_post` drops anything carrying ``bot_id``/``app_id``/``subtype=bot_message``.
-   This is **config-independent**: it holds even when the allowlist env vars are empty in
-   the listener process, where :func:`is_allowed` would otherwise fail open.
-2. the allowlist itself never contains ``SLACK_BOT_USER_ID``.
-
-Regression that motivates guard 1: the app posted a completion notice as
-itself; the allowlist was empty in that process, ``is_allowed`` failed open, and the
-notice was ingested as a new top-level request — every answer spawned another session.
+The kind is **config-independent**: it holds when the allowlist is empty, where everybody may
+drive sessions. Regression that motivates it: the app posted a completion notice as itself, the
+allowlist was empty in that process, and every answer spawned another session.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
-from slackbridge import engines
-from slackbridge.config import SlackConfig
+from gateway import access
+from gateway.ports import PERSON, SELF, SYSTEM, TOOL, Message
+from gateway.settings import Settings
+
+PERSON_SUBTYPES = frozenset({"file_share", "thread_broadcast"})
+"""Subtypes that are still a person writing."""
 
 
-def is_allowed(config: SlackConfig, user_id: str | None) -> bool:
-    """True when ``user_id`` may drive sessions.
+def kind(event: dict[str, Any], bot_user_id: str) -> str:
+    if bot_user_id and event.get("user") == bot_user_id:
+        return SELF
+    if event.get("subtype") not in (None, "", *PERSON_SUBTYPES):
+        return SYSTEM
+    return TOOL if event.get("bot_id") or event.get("app_id") else PERSON
 
-    An empty allowlist means "open" for backwards compatibility with the original
-    single-user setup — set ``SLACK_ALLOWED_USER_IDS`` to lock the bridge down.
-    """
-    if not user_id or user_id == config.bot_user_id:
+
+def is_allowed(settings: Settings, bot_user_id: str, user: str | None) -> bool:
+    """True when ``user`` may drive sessions: the gateway's own rule, for a button or a command."""
+    if not user or user == bot_user_id:
         return False
-    if not config.allowed_user_ids:
-        return True
-    return user_id in config.allowed_user_ids
-
-
-def is_bridge_post(message: dict[str, Any]) -> bool:
-    """True when the message was posted by an app/bot — including this bridge itself."""
-    return bool(
-        message.get("bot_id") or message.get("app_id") or message.get("subtype") == "bot_message"
-    )
-
-
-def is_human_instruction(config: SlackConfig, message: dict[str, Any]) -> bool:
-    """True when a message counts as an actionable instruction from an allowed human."""
-    if is_bridge_post(message):
-        return False
-    return is_allowed(config, message.get("user"))
-
-
-def is_user_token_instruction(config: SlackConfig, message: dict[str, Any]) -> bool:
-    """True for an allowlisted human's post made through the API with their ``xoxp-`` token.
-
-    Slack stamps such a post with the app's ``bot_id``/``app_id``, so
-    :func:`is_bridge_post` drops it — which is what made testing a thread from a script
-    impossible. This accepts it, but narrowly, because sessions and the support worker
-    post with that same token and must never be read back as orders (the reply loop):
-
-    * the author is an allowlisted human, never the bridge bot, and the allowlist is set
-      (no fail-open here);
-    * it is a plain message (no ``subtype``);
-    * its first token is the id of an existing session — an agent's answer does not open with one.
-
-    The caller must also require the thread's parent to be the bridge bot's own post.
-    """
-    if message.get("subtype") or not (message.get("bot_id") or message.get("app_id")):
-        return False
-    user = message.get("user")
-    if not user or user == config.bot_user_id or not config.allowed_user_ids:
-        return False
-    if user not in config.allowed_user_ids:
-        return False
-    words = (message.get("text") or "").split(maxsplit=1)
-    # Looking like an id is not enough: a commit hash or a date does too.
-    return bool(words) and engines.find_token(words[0]) is not None
-
-
-def is_instruction(
-    config: SlackConfig, message: dict[str, Any], *, bridge_thread: bool = False
-) -> bool:
-    """A human instruction, or — only in a thread the bridge bot started — a user-token one."""
-    if is_human_instruction(config, message):
-        return True
-    return bridge_thread and is_user_token_instruction(config, message)
-
-
-def human_texts(
-    config: SlackConfig, messages: list[dict[str, Any]], *, bridge_thread: bool = False
-) -> list[str]:
-    """Non-empty texts of the allowed humans in ``messages``, de-duplicated in order.
-
-    ``bridge_thread`` (the thread's parent is the bridge bot's post) also admits the
-    human's own user-token posts; see :func:`is_user_token_instruction`.
-    """
-    texts = [
-        (m.get("text") or "").strip()
-        for m in messages
-        if is_instruction(config, m, bridge_thread=bridge_thread) and (m.get("text") or "").strip()
-    ]
-    return list(dict.fromkeys(texts))
+    return access.is_trusted(Message("", "", "", user, ""), settings.allowed)

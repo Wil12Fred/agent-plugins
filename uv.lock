@@ -1450,19 +1450,25 @@ name = "slack-bridge"
 version = "0.1.0"
 source = { editable = "apps/slack-bridge" }
 dependencies = [
-    { name = "claude-sessions" },
-    { name = "codex-sessions" },
+    { name = "gateway" },
     { name = "mcp" },
     { name = "opscore" },
     { name = "rich" },
     { name = "slack-bolt" },
     { name = "slack-sdk" },
-    { name = "terminals" },
     { name = "typer" },
+]
+
+[package.optional-dependencies]
+agents = [
+    { name = "claude-sessions" },
+    { name = "codex-sessions" },
 ]
 
 [package.dev-dependencies]
 dev = [
+    { name = "claude-sessions" },
+    { name = "codex-sessions" },
     { name = "mypy" },
     { name = "pytest" },
     { name = "ruff" },
@@ -1470,19 +1476,22 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "claude-sessions", editable = "apps/claude-sessions" },
-    { name = "codex-sessions", editable = "apps/codex-sessions" },
+    { name = "claude-sessions", marker = "extra == 'agents'", editable = "apps/claude-sessions" },
+    { name = "codex-sessions", marker = "extra == 'agents'", editable = "apps/codex-sessions" },
+    { name = "gateway", editable = "apps/gateway" },
     { name = "mcp", specifier = ">=2.0" },
     { name = "opscore", editable = "apps/opscore" },
     { name = "rich", specifier = ">=13.9" },
     { name = "slack-bolt", specifier = ">=1.21" },
     { name = "slack-sdk", specifier = ">=3.33" },
-    { name = "terminals", editable = "apps/terminals" },
     { name = "typer", specifier = ">=0.15" },
 ]
+provides-extras = ["agents"]
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "claude-sessions", editable = "apps/claude-sessions" },
+    { name = "codex-sessions", editable = "apps/codex-sessions" },
     { name = "mypy", specifier = ">=1.14" },
     { name = "pytest", specifier = ">=8" },
     { name = "ruff", specifier = ">=0.9" },

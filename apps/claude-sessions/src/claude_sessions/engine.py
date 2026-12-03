@@ -1,8 +1,9 @@
-"""The Claude engine, as a conversation gateway plugs it in (an entry point)."""
+"""The Claude engine, as whoever drives conversations plugs it in (an entry point)."""
 
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 from collections.abc import Sequence
@@ -16,7 +17,7 @@ from claude_sessions.transcripts import matching
 
 
 class ClaudeEngine:
-    """Claude Code behind the gateway's engine port (satisfied structurally)."""
+    """Claude Code behind the engine port, which it satisfies structurally."""
 
     key = "claude"
     label = "🔵 Claude"
@@ -39,7 +40,7 @@ class ClaudeEngine:
         found = [] if sessions.resolve_sid(sid) else matching(sid)
         if len(found) < 2:
             return ""
-        shown = max(8, len(sid) + 4)
+        shown = len(os.path.commonprefix(found)) + 4  # enough of each to tell them apart
         return said(
             "ambiguous session id '{sid}': it fits {count} sessions (give more of it: {choices})",
             "claude.ambiguous",

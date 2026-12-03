@@ -1,20 +1,15 @@
-"""The gateway between Slack and local agent sessions.
+"""Slack as a conversation channel of the gateway, and the ``slackbridge`` command.
 
-Drives the sessions of every installed engine from a private Slack channel: list them, read
-their last answer, send an instruction, and run the Socket Mode listener that does all of
-that automatically when a message arrives.
+``config``    Slack's own credentials and settings
+``api``       the Slack Web API calls made here
+``access``    what a Slack message is (kind, plain, whose thread) and who may press a button
+``inbound``   a Slack event as a :class:`gateway.ports.Message`
+``files``     attachments, fetched only from Slack
+``channel``   the plugin (``gateway.channels``: ``slack``)
+``blocks``    Block Kit rendering; ``ui`` streamed progress of a button's instruction
+``bolt_app``  the Socket Mode app; ``listeners`` buttons, slash commands, modals, home
+``mcp_server`` the tools a worker answers with
+``cli`` …     ``slackbridge``
 
-Layout:
-
-``config``   env/secret resolution (bot vs user token, allowlist, control channel)
-``api``      the Slack Web API calls the bridge makes
-``access``   the allowlist and the "never answer yourself" guards
-``engines``  the engine port and its plugins (``claude-sessions``, ``codex-sessions``)
-``sessions`` the one dispatch policy every entry point shares
-``replies``  turning a Slack thread into an instruction for a session
-``blocks``   Block Kit rendering
-``ui``       streamed progress + final answer
-``watchdog`` background health alerts
-``listeners``/``bolt_app``  the Socket Mode app
-``cli``      ``slackbridge``
+The policy (who may drive what, routes, queue, ledger, sessions) is the gateway's.
 """

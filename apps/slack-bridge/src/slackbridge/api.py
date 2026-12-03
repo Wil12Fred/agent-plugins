@@ -1,16 +1,11 @@
-"""Thin Slack Web API wrapper used by every command in this package.
-
-The three legacy scripts (``list.py``, ``codex_sessions.py``, ``clean_channel.py``) each
-carried their own copy of ``_slack_api`` / ``slack_token`` / ``slack_dm_channel`` built on
-``urllib``. They are unified here on ``slack_sdk.WebClient``, which already handles
-retries, rate-limit headers and pagination cursors.
+"""Thin Slack Web API wrapper used by everything in this package.
 
 Identity rules (load-bearing, see :mod:`slackbridge.config`):
 
 * the bridge posts as the **bot** (``SLACK_BOT_TOKEN``, ``xoxb-…``) so its own messages
-  carry a ``bot_id`` and can be filtered out of the human's instructions;
+  carry a ``bot_id`` and can be told from a person's instructions;
 * the **user** token (``SLACK_TOKEN``, ``xoxp-…``) is only used where Slack requires the
-  original author — ``chat.delete`` can only remove messages the calling identity wrote.
+  original author: ``chat.delete`` can only remove messages the calling identity wrote.
 
 Nothing in this module prints or returns a token.
 """
@@ -48,10 +43,8 @@ class SlackAPI:
 
     @classmethod
     def user(cls, config: SlackConfig) -> SlackAPI:
-        """Client acting as the human. Only for deleting the human's own messages."""
-        if not config.user_token:
-            raise ConfigError("missing secret (Slack user identity): set SLACK_TOKEN in .env")
-        return cls(config.user_token, identity="user")
+        """Client acting as the human, where the human must be the author."""
+        return cls(config.require_user_token(), identity="user")
 
     @property
     def client(self) -> WebClient:
@@ -63,14 +56,15 @@ class SlackAPI:
         """Top-level messages of ``channel``, newest first (one page)."""
         return self._messages("conversations_history", channel=channel, limit=limit)
 
-    def iter_history(self, channel: str) -> Iterator[dict[str, Any]]:
-        """Every top-level message of ``channel``, following the pagination cursor."""
+    def iter_history(self, channel: str, **since: str) -> Iterator[dict[str, Any]]:
+        """Every top-level message of ``channel`` (``oldest=`` a time), page by page."""
         cursor: str | None = None
         while True:
             resp = self._call(
                 "conversations_history",
                 channel=channel,
                 limit=_HISTORY_PAGE,
+                **since,
                 **({"cursor": cursor} if cursor else {}),
             )
             yield from resp.get("messages", [])
@@ -85,13 +79,13 @@ class SlackAPI:
     def dm_channel(self, *, email: str = "", user_id: str = "") -> str:
         """Resolve a DM channel id from a user id, or from an email as a last resort.
 
-        ``users.lookupByEmail`` needs ``users:read.email``; passing ``user_id``
-        (``SLACK_PRIVATE_USER_ID``) skips that scope entirely.
+        ``users.lookupByEmail`` needs ``users:read.email``; passing ``user_id`` skips that
+        scope entirely.
         """
         uid = user_id
         if not uid:
             if not email:
-                raise ConfigError("no Slack recipient: set SLACK_PRIVATE_USER_ID or pass an email")
+                raise ConfigError("no Slack recipient: pass a user id or set SLACK_PRIVATE_EMAIL")
             uid = self._call("users_lookupByEmail", email=email)["user"]["id"]
         return str(self._call("conversations_open", users=uid)["channel"]["id"])
 
@@ -112,9 +106,14 @@ class SlackAPI:
             kwargs["blocks"] = blocks
         return str(self._call("chat_postMessage", **kwargs)["ts"])
 
-    def edit(self, channel: str, ts: str, text: str) -> str:
+    def edit(
+        self, channel: str, ts: str, text: str, *, blocks: list[dict[str, Any]] | None = None
+    ) -> str:
         """Replace a message authored by this identity; returns its timestamp."""
-        return str(self._call("chat_update", channel=channel, ts=ts, text=text)["ts"])
+        kwargs: dict[str, Any] = {"channel": channel, "ts": ts, "text": text}
+        if blocks:
+            kwargs["blocks"] = blocks
+        return str(self._call("chat_update", **kwargs)["ts"])
 
     def auth_user_id(self) -> str:
         """Return the user id belonging to this token."""

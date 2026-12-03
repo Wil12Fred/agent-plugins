@@ -1,58 +1,170 @@
-"""Bulk channel cleanup for the private session-control channel.
-
-Ported from ``scripts/utils/sessions/clean_channel.py``. Two facts the legacy script
-encoded and this module keeps:
-
-* **thread replies must be deleted before their parent** — deleting the parent first
-  orphans the replies and they can no longer be enumerated;
-* **each identity can only delete what it wrote**, so every message is attempted with the
-  bot token first and then the user token. That is why both are resolved here.
-
-This is destructive and irreversible. Nothing deletes unless the caller passes an
-explicit confirmation through :func:`opscore.guard.check_write`.
-"""
+"""The plugin: Slack behind the gateway's channel port (``gateway.channels``)."""
 
 from __future__ import annotations
 
-import time
-from typing import Any
+import re
+from collections.abc import Callable
+from dataclasses import replace
+from logging import getLogger
+from typing import TYPE_CHECKING, Any
+from urllib.parse import parse_qs, urlsplit
 
+from gateway.ports import Message
+
+from slackbridge import config as config_mod
+from slackbridge import files, inbound
 from slackbridge.api import SlackAPI
+from slackbridge.blocks import NOTIFY_CAP, result_blocks
+from slackbridge.config import SlackConfig
 
-DELETE_PAUSE = 0.25
-"""Seconds between deletes — ``chat.delete`` is rate-limited (Tier 3, ~50/min)."""
+if TYPE_CHECKING:
+    from gateway.core import Core
 
-
-def collect_timestamps(api: SlackAPI, channel: str) -> list[str]:
-    """Every message ts in the channel, thread replies BEFORE their parent."""
-    timestamps: list[str] = []
-    for message in api.iter_history(channel):
-        ts = message.get("ts")
-        if message.get("reply_count") and ts:
-            replies = api.replies(channel, ts, limit=1000)
-            timestamps.extend(r["ts"] for r in replies[1:] if r.get("ts"))
-        if ts:
-            timestamps.append(ts)
-    return timestamps
+WORKING = "Trabajando"
+WORKING_TAG = f"🛠 {WORKING} · "
+"""Prepended to a parent message while its thread is being worked on."""
+PERMALINK = re.compile(r"/archives/([A-Z0-9]+)/p(\d{7,})")
 
 
-def purge(
-    channel: str,
-    timestamps: list[str],
-    clients: list[SlackAPI],
-    *,
-    pause: float = DELETE_PAUSE,
-) -> dict[str, Any]:
-    """Delete ``timestamps`` from ``channel``, trying each identity in turn.
+class SlackChannel:
+    """Slack. Holds no policy: the gateway decides what each message becomes."""
 
-    Returns ``{"total", "deleted", "failed"}``. A message already gone counts as deleted.
-    """
-    deleted = 0
-    failed: list[str] = []
-    for ts in timestamps:
-        if any(client.delete(channel, ts) for client in clients):
-            deleted += 1
-        else:
-            failed.append(ts)
-        time.sleep(pause)
-    return {"total": len(timestamps), "deleted": deleted, "failed": failed}
+    key = "slack"
+    label = "Slack"
+
+    def __init__(self, settings: SlackConfig | None = None) -> None:
+        self._settings = settings
+        self._core: Core | None = None
+        self.logger = getLogger("slackbridge")
+
+    # --- wiring -----------------------------------------------------------------
+    def bind(self, core: Core) -> None:
+        """The core whose sessions the buttons and commands drive."""
+        self._core = core
+
+    @property
+    def core(self) -> Core:
+        if self._core is None:
+            raise RuntimeError("the channel was not bound to a gateway core")
+        return self._core
+
+    @property
+    def config(self) -> SlackConfig:
+        """Read when first used, so an installed plugin costs nothing and reads no keyring."""
+        if self._settings is None:
+            self._settings = config_mod.load()
+        return self._settings
+
+    @property
+    def api(self) -> SlackAPI:
+        return SlackAPI.bot(self.config)
+
+    @property
+    def workspace_url(self) -> str:
+        """The routes file's, which is where the operator wrote it, else the setting."""
+        routes = self._core.routes.workspace_url if self._core else ""
+        return str(routes or self.config["workspace_url"]).rstrip("/")
+
+    # --- writing ------------------------------------------------------------------
+    def post(
+        self, channel: str, text: str, *, thread: str = "", session: str = "", preview: str = ""
+    ) -> str:
+        """A session's answer goes out as blocks with its buttons; Slack shows ``text`` only in
+        the notification then, so it carries the preview."""
+        if session:
+            return self.api.post(
+                channel,
+                (preview or text)[:NOTIFY_CAP],
+                thread_ts=thread or None,
+                blocks=result_blocks(session, text),
+            )
+        shown = preview[:NOTIFY_CAP] if preview else text
+        return self.api.post(channel, shown, thread_ts=thread or None)
+
+    def edit(self, channel: str, message: str, text: str, *, session: str = "") -> None:
+        blocks = result_blocks(session, text) if session else None
+        self.api.edit(channel, message, text[:NOTIFY_CAP] if session else text, blocks=blocks)
+
+    def delete(self, channel: str, message: str) -> None:
+        if not self.api.delete(channel, message):
+            self.logger.error("could not delete %s in %s", message, channel)
+
+    def mark_working(self, channel: str, thread: str) -> None:
+        """Prefix our own parent message with 🛠, so the active thread is obvious."""
+        found = self.api.replies(channel, thread, limit=1)
+        parent = found[0] if found else {}
+        ours = self.config.bot_user_id
+        blocks = parent.get("blocks") or []
+        if not blocks or (ours and parent.get("user") != ours):
+            return  # only ever edit our own messages
+        head = blocks[0]
+        node = head.get("text") if head.get("type") in ("header", "section") else None
+        if not node or not isinstance(node.get("text"), str) or WORKING in node["text"]:
+            return
+        node["text"] = WORKING_TAG + node["text"]
+        self.api.edit(channel, thread, WORKING, blocks=blocks)
+
+    # --- addresses ------------------------------------------------------------------
+    def link(self, channel: str, message: str, thread: str = "") -> str:
+        base = self.workspace_url
+        if not base:
+            return ""
+        link = f"{base}/archives/{channel}/p{message.replace('.', '')}"
+        if thread and thread != message:
+            link += f"?thread_ts={thread}&cid={channel}"
+        return link
+
+    def parse_link(self, text: str) -> tuple[str, str] | None:
+        """A permalink to a reply carries ``thread_ts``; the thread's first message wins."""
+        found = PERMALINK.search(text)
+        if not found:
+            return None
+        channel, digits = found.group(1), found.group(2)
+        thread = parse_qs(urlsplit(text.strip().strip("<>")).query).get("thread_ts")
+        return channel, thread[0] if thread else f"{digits[:-6]}.{digits[-6:]}"
+
+    def hyperlink(self, url: str, text: str) -> str:
+        return f"<{url}|{text}>"
+
+    def mention(self, user: str) -> str:
+        return f"<@{user}>"
+
+    # --- reading --------------------------------------------------------------------
+    def message(self, event: dict[str, Any], channel: str = "") -> Message:
+        return inbound.message(event, self.config.bot_user_id, channel)
+
+    def history(self, channel: str, since: float) -> list[Message]:
+        found = self.api.iter_history(channel, oldest=f"{since:.6f}")
+        return [self.message(m, channel) for m in found if m.get("ts")]
+
+    def context(self, message: Message, *, owner_only: bool = False) -> Message:
+        """Read the message's thread: who started it and, unless ``owner_only``, its first
+        message and what we wrote in it."""
+        limit = 1 if owner_only else self.config["thread_limit"]
+        return self.with_thread(
+            message, self.api.replies(message.channel, message.thread, limit=limit)
+        )
+
+    def with_thread(self, message: Message, messages: list[dict[str, Any]]) -> Message:
+        """``message`` with what its thread's ``messages`` (the first one first) say about it."""
+        ours = self.config.bot_user_id
+        first = messages[0] if messages else {}
+        return replace(
+            message,
+            thread_owned=bool(ours) and first.get("user") == ours,
+            thread_hint=inbound.own_text(messages[1:], ours),
+            parent=self.message(first, message.channel) if first else None,
+        )
+
+    def fetch(self, message: Message) -> Message:
+        return files.fetched(message, self.config)
+
+    # --- serving ----------------------------------------------------------------------
+    def serve(self, handler: Callable[[Message], None]) -> None:
+        """Connect Socket Mode and hand every message over. Does not return."""
+        from slackbridge.bolt_app import serve
+
+        serve(self, handler)
+
+
+CHANNEL = SlackChannel()

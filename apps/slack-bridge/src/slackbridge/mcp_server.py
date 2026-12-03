@@ -1,10 +1,13 @@
-"""MCP tools backed by the same Slack identity and route checks as the bridge."""
+"""MCP tools backed by the same Slack identity as the bridge and the gateway's routes."""
 
 from __future__ import annotations
 
 import asyncio
 import json
+from dataclasses import dataclass
 from typing import Any
+
+from gateway.routes import Routes
 
 from slackbridge.api import SlackAPI
 from slackbridge.config import SlackConfig
@@ -54,6 +57,18 @@ TOOLS: tuple[dict[str, Any], ...] = (
 )
 
 
+@dataclass(frozen=True)
+class Access:
+    """Whose token the tools act with, and where they may."""
+
+    config: SlackConfig
+    routes: Routes
+    key: str = "slack"
+
+    def watched(self, channel: str) -> bool:
+        return bool(channel) and self.routes.find(channel, self.key) is not None
+
+
 def _message(message: dict[str, Any]) -> dict[str, Any]:
     """Return the safe, non-token subset of a Slack message."""
     return {
@@ -86,16 +101,16 @@ def _editable_reply(api: SlackAPI, channel: str, ts: str, user_id: str) -> dict[
     return message
 
 
-def _call(name: str, arguments: dict[str, Any], config: SlackConfig) -> dict[str, Any]:
+def _call(name: str, arguments: dict[str, Any], allowed: Access) -> dict[str, Any]:
     channel = str(arguments.get("channel", ""))
-    if channel not in config.watched_channels():
+    if not allowed.watched(channel):
         # These tools act with the operator's own token and are driven by a session that
         # reads untrusted text: outside the routes' channels they must do nothing.
         raise ValueError(f"channel {channel!r} is not watched by any route")
     if name == "slack_read_thread":
         ts = str(arguments["thread_ts"])
         limit = min(max(int(arguments.get("limit", 50)), 1), 200)
-        messages = SlackAPI.user(config).replies(channel, ts, limit=limit)
+        messages = SlackAPI.user(allowed.config).replies(channel, ts, limit=limit)
         return {
             "channel": channel,
             "thread_ts": ts,
@@ -103,13 +118,13 @@ def _call(name: str, arguments: dict[str, Any], config: SlackConfig) -> dict[str
             "replies": [_message(message) for message in messages[1:]],
         }
     if name == "slack_reply":
-        api = SlackAPI.user(config)
+        api = SlackAPI.user(allowed.config)
         thread_ts = str(arguments["thread_ts"])
         _thread_parent(api, channel, thread_ts)
         ts = api.post(channel, str(arguments["text"]), thread_ts=thread_ts)
         return {"channel": channel, "thread_ts": thread_ts, "ts": ts}
     if name == "slack_edit":
-        api = SlackAPI.user(config)
+        api = SlackAPI.user(allowed.config)
         message_ts = str(arguments["message_ts"])
         _editable_reply(api, channel, message_ts, api.auth_user_id())
         ts = api.edit(channel, message_ts, str(arguments["text"]))
@@ -117,8 +132,8 @@ def _call(name: str, arguments: dict[str, Any], config: SlackConfig) -> dict[str
     raise ValueError(f"unknown MCP tool: {name}")
 
 
-def serve(config: SlackConfig) -> None:
-    """Serve Slack tools over MCP stdio until Claude Code disconnects."""
+def serve(allowed: Access) -> None:
+    """Serve Slack tools over MCP stdio until the client disconnects."""
     try:
         import mcp.types as types
         from mcp.server import Server
@@ -138,7 +153,7 @@ def serve(config: SlackConfig) -> None:
 
     async def handle_call_tool(_ctx: Any, params: Any) -> Any:
         try:
-            payload = await asyncio.to_thread(_call, params.name, params.arguments or {}, config)
+            payload = await asyncio.to_thread(_call, params.name, params.arguments or {}, allowed)
             content = types.TextContent(type="text", text=json.dumps(payload, ensure_ascii=False))
             return types.CallToolResult(content=[content])
         except Exception as exc:  # MCP must return an actionable tool error.

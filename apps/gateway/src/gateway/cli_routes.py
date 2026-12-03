@@ -37,7 +37,7 @@ def _store(settings: Settings, routes: Routes) -> AlertStore:
     return core.store(settings, routes, cli_common.current())
 
 
-def _inspect(route: Route, store: AlertStore) -> dict[str, Any]:
+def inspect(route: Route, store: AlertStore) -> dict[str, Any]:
     """What the next hand-over would do to a worker. Reads, never writes."""
     record = store.worker_record(route.session)
     try:
@@ -73,7 +73,7 @@ def check(
         store = _store(settings, loaded)
         for row, route in zip(rows, loaded.routes, strict=True):
             # ``worker`` named the runtime; the hand-over's answer takes its place, as always.
-            row["runtime"], row["worker"] = row["worker"], _inspect(route, store)
+            row["runtime"], row["worker"] = row["worker"], inspect(route, store)
     get_output().result(
         {"source": loaded.source or None, "routes": rows, "warnings": list(loaded.warnings)}
     )
@@ -100,7 +100,7 @@ def status(json_mode: JsonOption = False) -> None:
             "worker": name,
             "runtime": route.runtime.key,
             "pending": len(store.pending(name)),
-            **_inspect(route, store),
+            **inspect(route, store),
         }
         for name, route in sorted(routes.workers().items())
     ]

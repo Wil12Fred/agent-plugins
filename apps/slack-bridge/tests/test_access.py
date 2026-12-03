@@ -1,120 +1,169 @@
-"""Access control and the "never answer yourself" guards."""
+"""What a Slack message is, and who may press a button."""
 
 from __future__ import annotations
 
+from typing import Any
+
 import pytest
-from conftest import BOT_USER, HUMAN, FakeEngine, install, make_config
+from conftest import BOT_USER, HUMAN, PARENT_TS, SID, STRANGER, Bridge, event, make_config, reply
+from gateway import access as gateway_access
+from gateway import settings as gateway_settings
+from gateway.ports import PERSON, SELF, SYSTEM, TOOL
 
-from slackbridge.access import human_texts, is_allowed, is_bridge_post, is_human_instruction
+from slackbridge import access, inbound
 
 
-class TestAllowlist:
+def kind(**more: Any) -> str:
+    return access.kind(event("x", **more), BOT_USER)
+
+
+# --- who may press a button ---------------------------------------------------------------
+def allowed(user: str | None, allowlist: str = HUMAN) -> bool:
+    settings = gateway_settings.load({"allowed_users": allowlist}, {})
+    return access.is_allowed(settings, BOT_USER, user)
+
+
+class TestIsAllowed:
     def test_allowlisted_user_is_allowed(self) -> None:
-        assert is_allowed(make_config(), HUMAN)
+        assert allowed(HUMAN)
 
     def test_stranger_is_refused(self) -> None:
-        assert not is_allowed(make_config(), "U_STRANGER")
+        assert not allowed(STRANGER)
 
     def test_bot_user_is_never_allowed_even_when_listed(self) -> None:
-        config = make_config(allowed_user_ids=frozenset({HUMAN, BOT_USER}))
-        assert not is_allowed(config, BOT_USER)
+        assert not allowed(BOT_USER, f"{HUMAN},{BOT_USER}")
 
     def test_empty_allowlist_is_open(self) -> None:
-        assert is_allowed(make_config(allowed_user_ids=frozenset()), "U_ANYONE")
+        settings = gateway_settings.load({}, {})
+        assert access.is_allowed(settings, BOT_USER, STRANGER)
 
     def test_missing_user_is_refused(self) -> None:
-        assert not is_allowed(make_config(), None)
+        assert not allowed(None) and not allowed("")
 
 
-class TestBridgePostGuard:
-    """The reply loop: the bridge posted a completion notice, the allowlist was empty in that
-    process so ``is_allowed`` failed open, and the notice was ingested as a new request —
-    every answer spawned another session. The bot_id guard must hold regardless of config.
-    """
+# --- the kind of a message ------------------------------------------------------------------
+@pytest.mark.parametrize(
+    "stamp",
+    [
+        {"bot_id": "B1"},
+        {"app_id": "A1"},
+        {"bot_id": "B1", "app_id": "A1"},
+        {"subtype": "bot_message"},
+    ],
+)
+def test_bridge_posts_are_never_instructions(stamp: dict[str, str]) -> None:
+    """Rule: config-independent. With an empty allowlist the app's own completion notice was
+    read as a request, and every answer spawned another session."""
+    for settings_user in (HUMAN, BOT_USER, None):
+        assert access.kind({"text": "x", "user": settings_user, **stamp}, "") != PERSON
 
-    @pytest.mark.parametrize(
-        "message",
-        [
-            {"user": BOT_USER, "bot_id": "B0BRIDGE", "app_id": "A0APP", "text": "listo"},
-            {"user": BOT_USER, "subtype": "bot_message", "text": "listo"},
-            {"bot_id": "B123", "text": "listo"},
-        ],
+
+def test_human_post_is_an_instruction() -> None:
+    assert kind() == PERSON
+
+
+@pytest.mark.parametrize("subtype", ["file_share", "thread_broadcast", "", None])
+def test_a_person_writing_is_a_person_whatever_the_subtype(subtype: str | None) -> None:
+    """Rule: dropping every subtype silently lost screenshots and broadcast replies."""
+    assert kind(subtype=subtype) == PERSON
+
+
+@pytest.mark.parametrize(
+    "subtype", ["message_changed", "message_deleted", "channel_join", "bot_message"]
+)
+def test_system_subtypes_stay_ignored(subtype: str, bridge: Bridge) -> None:
+    assert kind(subtype=subtype) == SYSTEM
+    bridge.deliver(event("hola", subtype=subtype))
+    assert bridge.opened == []
+
+
+def test_our_own_post_is_ours_first() -> None:
+    assert kind(user=BOT_USER, bot_id="B1") == SELF
+    assert kind(user=BOT_USER, subtype="message_changed") == SELF
+    assert kind(bot_id="B1") == TOOL  # control: the same stamp under a person's name
+
+
+def test_without_our_own_id_nobody_is_us() -> None:
+    assert access.kind({"user": BOT_USER, "text": "x"}, "") == PERSON
+
+
+@pytest.mark.parametrize(("subtype", "plain"), [(None, True), ("", True), ("file_share", False)])
+def test_a_marked_message_is_not_plain(subtype: str | None, plain: bool) -> None:
+    """Rule: only a plain API post may be an instruction."""
+    assert inbound.message(event("x", subtype=subtype), BOT_USER).plain is plain
+
+
+# --- an instruction made through the API -------------------------------------------------------
+def user_token_post(**more: Any) -> dict[str, Any]:
+    text = more.pop("text", f"{SID[:8]} responde OK")
+    return reply(text, **{"bot_id": "B0U", "app_id": "A0U", **more})
+
+
+def is_instruction(bridge: Bridge, raw: dict[str, Any], *, owned: bool) -> bool:
+    found = bridge.core.sessions.find_token
+    allowed_users = bridge.core.settings.allowed
+    return gateway_access.is_instruction(bridge.message(raw), allowed_users, found, owned=owned)
+
+
+def test_human_user_token_post_opening_with_a_session_id_counts(bridge: Bridge) -> None:
+    assert is_instruction(bridge, user_token_post(), owned=True)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"text": "Listo, ya puse el modal."},
+        {"text": ""},
+        {"text": "deadbeef es un commit"},
+        {"user": STRANGER},
+        {"user": BOT_USER},
+        {"user": None},
+        {"subtype": "file_share"},
+        {"subtype": "bot_message"},
+    ],
+)
+def test_everything_else_is_refused(bridge: Bridge, change: dict[str, Any]) -> None:
+    assert not is_instruction(bridge, user_token_post(**change), owned=True)
+
+
+def test_never_fails_open_on_an_empty_allowlist(bridge: Bridge) -> None:
+    bridge.env = {"SLACK_ALLOWED_USER_IDS": None, "SLACK_PRIVATE_USER_ID": None}
+    assert not is_instruction(bridge.restart(), user_token_post(), owned=True)
+
+
+def test_only_a_bridge_thread_admits_it_into_the_instruction(bridge: Bridge) -> None:
+    assert not is_instruction(bridge, user_token_post(), owned=False)
+
+
+def test_keeps_order_drops_duplicates_and_bots(bridge: Bridge) -> None:
+    raw = [event("uno"), event("dos", bot_id="B1"), event("uno"), event("tres"), event(" ")]
+    texts = gateway_access.instruction_texts(
+        [bridge.message(r) for r in raw], bridge.core.settings.allowed, lambda _: None, owned=False
     )
-    def test_bridge_posts_are_never_instructions(self, message: dict[str, object]) -> None:
-        open_config = make_config(allowed_user_ids=frozenset(), bot_user_id="")
-        assert is_bridge_post(message)
-        assert not is_human_instruction(open_config, message)
-
-    def test_human_post_is_an_instruction(self) -> None:
-        message = {"user": HUMAN, "text": "revisa el MR"}
-        assert not is_bridge_post(message)
-        assert is_human_instruction(make_config(), message)
+    assert texts == ["uno", "tres"]
 
 
-class TestHumanTexts:
-    def test_keeps_order_drops_duplicates_and_bots(self) -> None:
-        config = make_config()
-        messages = [
-            {"user": HUMAN, "text": "uno"},
-            {"user": BOT_USER, "bot_id": "B1", "text": "ruido"},
-            {"user": HUMAN, "text": "uno"},
-            {"user": HUMAN, "text": "dos"},
-            {"user": "U_STRANGER", "text": "tres"},
-            {"user": HUMAN, "text": "   "},
-        ]
-        assert human_texts(config, messages) == ["uno", "dos"]
+# --- whose thread it is ---------------------------------------------------------------------------
+@pytest.mark.parametrize(
+    ("raw", "owned"),
+    [
+        (reply("x"), True),
+        (reply("x", parent_user_id=HUMAN), False),
+        (reply("x", parent_user_id=None), None),
+        (event("x"), False),
+    ],
+)
+def test_whose_thread_is_known_from_the_event_or_not_yet(
+    raw: dict[str, Any], owned: bool | None
+) -> None:
+    """Rule: Socket Mode payloads are not consistent about ``parent_user_id``; an absent one is
+    "not known", never "not ours"."""
+    assert inbound.message(raw, BOT_USER).thread_owned is owned
+    assert inbound.message(raw, "").thread_owned is False  # without our id nothing is ours
 
 
-class TestUserTokenInstruction:
-    """A post made with the human's own ``xoxp-`` token carries the app's bot_id, so the
-    bridge-post guard drops it and a thread could not be driven from a script (2026-12-02).
-    The exception is narrow because sessions and the support worker post with that same
-    token: only an allowlisted human, only a message that opens with a session id, and
-    only in a thread the bridge bot started."""
-
-    @pytest.fixture(autouse=True)
-    def _one_session(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        install(monkeypatch, FakeEngine("codex", sid="0a1b2c3d-x"))
-
-    USER_TOKEN_POST = {
-        "user": HUMAN,
-        "bot_id": "B0USERTOKEN",
-        "app_id": "A0APP",
-        "text": "0a1b2c3d responde OK",
-    }
-
-    def test_human_user_token_post_opening_with_a_session_id_counts(self) -> None:
-        from slackbridge.access import is_user_token_instruction
-
-        assert is_user_token_instruction(make_config(), self.USER_TOKEN_POST)
-
-    @pytest.mark.parametrize(
-        "change",
-        [
-            {"user": BOT_USER},  # the bridge bot itself
-            {"user": "U_STRANGER"},  # not allowlisted
-            {"text": "Listo, ya puse el modal."},  # an agent's answer: no session id first
-            {"text": "20261202 informe listo"},  # a date is eight hex characters too
-            {"text": "c4d55ad1 ya está desplegado"},  # and so is a commit
-            {"text": "cafe responde"},  # a short hex word is not an id
-            {"subtype": "bot_message"},
-            {"bot_id": None, "app_id": None},  # a plain human post: not this path
-        ],
-    )
-    def test_everything_else_is_refused(self, change: dict[str, object]) -> None:
-        from slackbridge.access import is_user_token_instruction
-
-        assert not is_user_token_instruction(make_config(), {**self.USER_TOKEN_POST, **change})
-
-    def test_never_fails_open_on_an_empty_allowlist(self) -> None:
-        from slackbridge.access import is_user_token_instruction
-
-        config = make_config(allowed_user_ids=frozenset())
-        assert not is_user_token_instruction(config, self.USER_TOKEN_POST)
-
-    def test_only_a_bridge_thread_admits_it_into_the_instruction(self) -> None:
-        config = make_config()
-        assert human_texts(config, [self.USER_TOKEN_POST]) == []
-        assert human_texts(config, [self.USER_TOKEN_POST], bridge_thread=True) == [
-            "0a1b2c3d responde OK"
-        ]
+def test_a_message_carries_what_slack_says(bridge: Bridge) -> None:
+    found = bridge.message(reply("hola", reply_count="3", files=[{"id": "F1", "name": "a b.png"}]))
+    assert (found.author, found.thread, found.is_reply) == (HUMAN, PARENT_TS, True)
+    assert found.reply_count == 3 and [a.name for a in found.attachments] == ["a_b.png"]
+    assert make_config().bot_user_id == BOT_USER

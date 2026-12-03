@@ -32,8 +32,6 @@ from typing import Any
 from slack_bolt import Ack, App, Respond
 from slack_sdk import WebClient
 
-from slackbridge import sessions
-from slackbridge.access import is_allowed
 from slackbridge.blocks import (
     MENU_ACTION,
     NOTIFY_CAP,
@@ -43,7 +41,7 @@ from slackbridge.blocks import (
     result_blocks,
     sessions_blocks,
 )
-from slackbridge.config import SlackConfig
+from slackbridge.surface import Surface
 
 
 def _bg(fn: Callable[[], None]) -> None:
@@ -58,12 +56,12 @@ def _user(body: dict[str, Any]) -> str:
     return str((body.get("user") or {}).get("id", ""))
 
 
-def _channel(body: dict[str, Any], config: SlackConfig) -> str:
+def _channel(body: dict[str, Any], surface: Surface) -> str:
     """Where to post. App Home clicks have no channel, so fall back to the control channel."""
     return str(
         (body.get("channel") or {}).get("id")
         or (body.get("container") or {}).get("channel_id")
-        or config.channel_id
+        or surface.control_channel
     )
 
 
@@ -142,8 +140,8 @@ def _noop_ack(*_args: Any, **_kwargs: Any) -> None:
     """The menu handler already acked; the routed handler's own ack() must be harmless."""
 
 
-def register(app: App, config: SlackConfig) -> None:
-    """Register every ``sess_*`` button handler."""
+def register(app: App, surface: Surface) -> None:
+    """Register every ``sess_*`` button handler: each is a thin caller of the gateway's sessions."""
     menu: dict[str, Callable[..., None]] = {}
 
     def menu_item(key: str) -> Callable[[Callable[..., None]], Callable[..., None]]:
@@ -157,11 +155,11 @@ def register(app: App, config: SlackConfig) -> None:
     @menu_item("continue")
     def _continue(ack: Ack, body: dict[str, Any], client: WebClient, logger: Logger) -> None:
         ack()
-        if not is_allowed(config, _user(body)):
+        if not surface.allowed(_user(body)):
             return
         sid = _value(body)
         metadata = json.dumps(
-            {"sid": sid, "channel": _channel(body, config), "thread_ts": _thread_ts(body)}
+            {"sid": sid, "channel": _channel(body, surface), "thread_ts": _thread_ts(body)}
         )
         try:
             client.views_open(
@@ -198,13 +196,13 @@ def register(app: App, config: SlackConfig) -> None:
     @menu_item("last")
     def _last(ack: Ack, body: dict[str, Any], client: WebClient, logger: Logger) -> None:
         ack()
-        if not is_allowed(config, _user(body)):
+        if not surface.allowed(_user(body)):
             return
         sid = _value(body)
-        channel, thread_ts = _channel(body, config), _thread_ts(body)
+        channel, thread_ts = _channel(body, surface), _thread_ts(body)
         _bg(
             lambda: _run_with_feedback(
-                client, channel, sid, lambda: sessions.dispatch(sid), logger, thread_ts=thread_ts
+                client, channel, sid, lambda: surface.dispatch(sid), logger, thread_ts=thread_ts
             )
         )
 
@@ -212,13 +210,18 @@ def register(app: App, config: SlackConfig) -> None:
     @menu_item("stop")
     def _stop(ack: Ack, body: dict[str, Any], client: WebClient, logger: Logger) -> None:
         ack()
-        if not is_allowed(config, _user(body)):
+        if not surface.allowed(_user(body)):
             return
         sid = _value(body)
-        channel, thread_ts = _channel(body, config), _thread_ts(body)
+        channel, thread_ts = _channel(body, surface), _thread_ts(body)
         _bg(
             lambda: _run_with_feedback(
-                client, channel, sid, lambda: sessions.stop(sid), logger, thread_ts=thread_ts
+                client,
+                channel,
+                sid,
+                lambda: surface.sessions.stop(sid),
+                logger,
+                thread_ts=thread_ts,
             )
         )
 
@@ -226,15 +229,15 @@ def register(app: App, config: SlackConfig) -> None:
     @menu_item("compact")
     def _compact(ack: Ack, body: dict[str, Any], client: WebClient, logger: Logger) -> None:
         ack()
-        if not is_allowed(config, _user(body)):
+        if not surface.allowed(_user(body)):
             return
         sid = _value(body)
-        channel, thread_ts = _channel(body, config), _thread_ts(body)
+        channel, thread_ts = _channel(body, surface), _thread_ts(body)
 
         def work() -> None:
             # `/compact` is a TUI command: it only means anything when injected into a live
             # terminal. Resuming a closed session with -p would just send it as plain text.
-            if not sessions.is_live(sid):
+            if not surface.sessions.is_live(sid):
                 try:
                     client.chat_postMessage(
                         channel=channel,
@@ -249,7 +252,7 @@ def register(app: App, config: SlackConfig) -> None:
                 client,
                 channel,
                 sid,
-                lambda: sessions.dispatch(f"{sid} {sessions.COMPACT_CMD}"),
+                lambda: surface.send(sid, "compact_command"),
                 logger,
                 thread_ts=thread_ts,
             )
@@ -260,15 +263,15 @@ def register(app: App, config: SlackConfig) -> None:
     @menu_item("clear")
     def _clear(ack: Ack, body: dict[str, Any], client: WebClient, logger: Logger) -> None:
         ack()
-        if not is_allowed(config, _user(body)):
+        if not surface.allowed(_user(body)):
             return
         sid = _value(body)
-        channel, thread_ts = _channel(body, config), _thread_ts(body)
+        channel, thread_ts = _channel(body, surface), _thread_ts(body)
 
         def work() -> None:
             # `/clear` is a TUI command and must never be sent as a normal prompt to a
             # closed session or to a worker that is currently generating a response.
-            if not sessions.is_live(sid):
+            if not surface.sessions.is_live(sid):
                 try:
                     client.chat_postMessage(
                         channel=channel,
@@ -283,7 +286,7 @@ def register(app: App, config: SlackConfig) -> None:
                 client,
                 channel,
                 sid,
-                lambda: sessions.dispatch(f"{sid} {sessions.CLEAR_CMD}"),
+                lambda: surface.send(sid, "clear_command"),
                 logger,
                 thread_ts=thread_ts,
             )
@@ -294,19 +297,18 @@ def register(app: App, config: SlackConfig) -> None:
     @menu_item("archive")
     def _archive(ack: Ack, body: dict[str, Any], client: WebClient, logger: Logger) -> None:
         ack()
-        if not is_allowed(config, _user(body)):
+        if not surface.allowed(_user(body)):
             return
         sid = _value(body)
         try:
-            out = sessions.archive(sid)
-            channel = _channel(body, config)
+            out = surface.sessions.archive(sid)
+            channel = _channel(body, surface)
             client.chat_postEphemeral(channel=channel, user=_user(body), text=out)
             filt = _list_filter(body) or {}
             from_home = _from_home(body)
             live_only = bool(filt.get("live"))
             all_sessions = bool(filt.get("all"))
-            rows = sessions.list_all(
-                all_projects=True,
+            rows = surface.rows(
                 live_only=live_only,
                 active_only=not live_only and not all_sessions,
                 query=str(filt.get("query", "")),
@@ -332,26 +334,25 @@ def register(app: App, config: SlackConfig) -> None:
     ) -> None:
         ack()
         user = _user(body)
-        if not is_allowed(config, user):
+        if not surface.allowed(user):
             return
         sid = _value(body)
         from_home = _from_home(body)
-        channel = _channel(body, config)
+        channel = _channel(body, surface)
         list_filter = _list_filter(body)
 
         def work() -> None:
             try:
-                out = sessions.close(sid)
+                out = surface.sessions.close(sid)
                 if from_home:
                     client.chat_postEphemeral(channel=channel, user=user, text=out)
-                    rows = sessions.list_all(all_projects=True)
+                    rows = surface.rows()
                     client.views_publish(user_id=user, view=home_view(rows))
                     return
                 respond({"response_type": "ephemeral", "replace_original": False, "text": out})
                 if list_filter is None:
                     return
-                rows = sessions.list_all(
-                    all_projects=True,
+                rows = surface.rows(
                     live_only=bool(list_filter.get("live")),
                     query=list_filter.get("query", ""),
                 )
@@ -375,7 +376,7 @@ def register(app: App, config: SlackConfig) -> None:
         ack: Ack, body: dict[str, Any], client: WebClient, respond: Respond, logger: Logger
     ) -> None:
         ack()
-        if not is_allowed(config, _user(body)):
+        if not surface.allowed(_user(body)):
             return
         selected = ((body.get("actions") or [{}])[0].get("selected_option") or {}).get("value", "")
         key, _, sid = str(selected).partition("|")
@@ -417,9 +418,9 @@ def register(app: App, config: SlackConfig) -> None:
     @app.action("sess_new")
     def _new(ack: Ack, body: dict[str, Any], client: WebClient, logger: Logger) -> None:
         ack()
-        if not is_allowed(config, _user(body)):
+        if not surface.allowed(_user(body)):
             return
-        metadata = json.dumps({"channel": _channel(body, config), "thread_ts": _thread_ts(body)})
+        metadata = json.dumps({"channel": _channel(body, surface), "thread_ts": _thread_ts(body)})
         try:
             client.views_open(
                 trigger_id=body["trigger_id"],
@@ -452,21 +453,13 @@ def register(app: App, config: SlackConfig) -> None:
                                 "placeholder": {"type": "plain_text", "text": "Default"},
                                 "options": [
                                     {
-                                        "text": {"type": "plain_text", "text": "Default"},
-                                        "value": "",
-                                    },
-                                    {
-                                        "text": {"type": "plain_text", "text": "Opus"},
-                                        "value": "opus",
-                                    },
-                                    {
-                                        "text": {"type": "plain_text", "text": "Sonnet"},
-                                        "value": "sonnet",
-                                    },
-                                    {
-                                        "text": {"type": "plain_text", "text": "Haiku"},
-                                        "value": "haiku",
-                                    },
+                                        "text": {"type": "plain_text", "text": label},
+                                        "value": value,
+                                    }
+                                    for value, label in (
+                                        ("", "Default"),
+                                        *((m, m.capitalize()) for m in surface.models),
+                                    )
                                 ],
                             },
                         },
@@ -482,7 +475,7 @@ def register(app: App, config: SlackConfig) -> None:
     ) -> None:
         ack()
         user = _user(body)
-        if not is_allowed(config, user):
+        if not surface.allowed(user):
             return
         from_home = _from_home(body)
         try:
@@ -492,7 +485,7 @@ def register(app: App, config: SlackConfig) -> None:
         live_only, query = bool(filt.get("live")), str(filt.get("query", ""))
 
         def work() -> None:
-            rows = sessions.list_all(all_projects=True, live_only=live_only, query=query)
+            rows = surface.rows(live_only=live_only, query=query)
             if from_home:
                 try:
                     client.views_publish(user_id=user, view=home_view(rows, filt))
@@ -522,19 +515,19 @@ def register(app: App, config: SlackConfig) -> None:
         ack: Ack, body: dict[str, Any], client: WebClient, logger: Logger
     ) -> None:
         ack()
-        if not is_allowed(config, _user(body)):
+        if not surface.allowed(_user(body)):
             return
         try:
             payload = dict(json.loads(_value(body) or "{}"))
         except json.JSONDecodeError:
             payload = {}
         sid, instr = str(payload.get("sid") or ""), str(payload.get("instr") or "")
-        channel, ts = _channel(body, config), _message_ts(body)
+        channel, ts = _channel(body, surface), _message_ts(body)
         if not sid or not channel or not ts:
             return
 
         def work() -> None:
-            rows = sessions.list_all(all_projects=True)
+            rows = surface.rows()
             row = next((r for r in rows if r.get("sid") == sid or r.get("short") == sid[:8]), None)
             busy = bool(row and row.get("status") == "busy" and row.get("pid"))
             status = (
