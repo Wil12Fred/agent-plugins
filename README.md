@@ -18,7 +18,7 @@ plugins/agent-toolkit/     a Claude Code plugin
 └── tests/                 274 tests
 
 plugins/workstation/       a Claude Code plugin
-└── skills/                4 skills — this Arch/KDE machine's own operations
+└── skills/                5 skills — Arch machines' own operations (KDE and XFCE)
 
 apps/                      services and CLIs, sharing `opscore`
 ├── opscore/               errors, output, secrets, env, guard, http, sql guard
@@ -328,14 +328,14 @@ Codex CLI, Gemini CLI and Cursor.
 
 ## This workstation
 
-[`plugins/workstation`](plugins/workstation) is the odd one out: four skills
-about **this Arch/KDE machine** rather than about any project — recovering the
+[`plugins/workstation`](plugins/workstation) is the odd one out: five skills
+about **Arch machines, KDE and XFCE,** rather than about any project — recovering the
 network after a system update, pacman and wedged devices, enabling or disabling
 a USB webcam per-device when one will not start, why KDE stops opening Slack
 notifications after a Slack update (and a user service that rescues the clicks
 Slack itself swallows), what breaks when the monitor cable moves from
 one GPU to the other, and where a sound setting actually lives when the machine
-keeps forgetting it.
+keeps forgetting it, and converting an Arch derivative running XFCE to plain Arch.
 
 It is here rather than in a work repository because it is about the machine, not
 the employer. A colleague cloning a company repo should not inherit skills for a

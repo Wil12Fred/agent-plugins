@@ -66,7 +66,7 @@ apps/            services and CLIs, sharing `opscore` through a uv workspace
 
 plugins/         Claude Code plugins, installed by copying their directory
 ├── agent-toolkit/  8 skills, 3 subagents, the `agentctl` CLI + MCP server
-└── workstation/    4 skills about one Arch/KDE machine
+└── workstation/    5 skills about Arch machines (KDE and XFCE)
 
 tools/           things that are not packages
 ├── vscode-terminal-bridge/  a VS Code extension
