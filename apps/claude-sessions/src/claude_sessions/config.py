@@ -21,14 +21,7 @@ NAME = "claude-sessions"
 DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434"
 
 
-def _seconds(value: Any) -> float:
-    found = opsconfig.number(value)
-    if not 0 <= found < float("inf"):
-        raise ValueError("expected a number of seconds, 0 or more")
-    return found
-
-
-def _whole_seconds(value: Any) -> int:
+def _whole(value: Any) -> int:
     found = opsconfig.integer(value)
     if found <= 0:
         raise ValueError("expected a whole number of seconds above 0")
@@ -57,9 +50,9 @@ def product() -> Product:
         (
             _setting("claude_binary", text, "claude", "The Claude Code executable."),
             _setting("claude_home", path, home, "Where Claude Code keeps its state."),
-            _setting("agents_timeout", _whole_seconds, 30, "Seconds for `claude agents`."),
-            _setting("resume_timeout", _whole_seconds, 900, "Seconds a resumed turn may take."),
-            _setting("answer_wait", _whole_seconds, 180, "Seconds to wait for a live answer."),
+            _setting("agents_timeout", _whole, 30, "Seconds for `claude agents`."),
+            _setting("resume_timeout", _whole, 900, "Seconds a resumed turn may take."),
+            _setting("answer_wait", _whole, 180, "Seconds to wait for a live answer."),
             _setting(
                 "archived_sessions",
                 path,
@@ -75,13 +68,26 @@ def product() -> Product:
             _setting("ollama_url", text, DEFAULT_OLLAMA_URL, "Ollama address."),
             _setting("ollama_token", text, "ollama", "Token sent to Ollama.", secret=True),
             _setting("ollama_context", text, "", "Context length when Ollama does not say."),
-            _setting("launch_timeout", _whole_seconds, 60, "Seconds for `claude --bg` to return."),
-            _setting("launch_grace", _seconds, 20.0, "Seconds a launched worker counts as busy."),
-            _setting("discovery_wait", _seconds, 5.0, "Seconds to wait for a launch's real id."),
+            _setting("launch_timeout", _whole, 60, "Seconds for `claude --bg` to return."),
+            _setting(
+                "launch_grace", opsconfig.seconds, 20.0, "Seconds a launched worker counts as busy."
+            ),
+            _setting(
+                "discovery_wait", opsconfig.seconds, 5.0, "Seconds to wait for a launch's real id."
+            ),
             _setting("workers_state", path, state / "workers.json", "Recorded worker sessions."),
         ),
         tables=frozenset({"worker"}),
     )
+
+
+def _read() -> Config:
+    return product().load()
+
+
+SOURCE = opsconfig.Provider("claude_settings", _read)
+current = SOURCE.current
+use = SOURCE.use
 
 
 def load(
@@ -91,7 +97,7 @@ def load(
 
 
 def get(key: str, environ: Mapping[str, str] | None = None) -> Any:
-    return load(environ)[key]
+    return (current() if environ is None else load(environ))[key]
 
 
 WORKER_EXAMPLE = """\

@@ -11,15 +11,19 @@ the errors, ``config show`` and ``config example`` from here. Two rules:
 
 from __future__ import annotations
 
+import math
 import os
 import tomllib
 from collections.abc import Callable, Mapping, Sequence
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Generic, TypeVar
 
 from opscore.errors import ConfigError
 from opscore.secrets import redact
+
+T = TypeVar("T")
 
 
 def text(value: Any) -> str:
@@ -40,6 +44,41 @@ def integer(value: Any) -> int:
     return int(float(value))
 
 
+def seconds(value: Any) -> float:
+    found = number(value)
+    if not math.isfinite(found) or found < 0:
+        raise ValueError("expected a number of seconds, 0 or more")
+    return found
+
+
+def period(value: Any) -> float:
+    found = seconds(value)
+    if not found:
+        raise ValueError("expected more than 0 seconds")
+    return found
+
+
+def count(value: Any) -> int:
+    found = integer(value)
+    if found < 0:
+        raise ValueError("expected 0 or more")
+    return found
+
+
+def size(value: Any) -> int:
+    found = integer(value)
+    if found < 1:
+        raise ValueError("expected 1 or more")
+    return found
+
+
+def program(value: Any) -> str:
+    found = text(value).strip()
+    if not found:
+        raise ValueError("expected a program name or path")
+    return found
+
+
 def flag(value: Any) -> bool:
     if isinstance(value, bool):
         return value
@@ -52,7 +91,7 @@ def flag(value: Any) -> bool:
 
 
 def path(value: Any) -> Path:
-    found = Path(text(value)).expanduser()
+    found = (value if isinstance(value, Path) else Path(text(value))).expanduser()
     # ``Path("")`` is the working directory: an empty value must not become one.
     if not str(value).strip() or not found.is_absolute():
         raise ValueError("expected an absolute path")
@@ -63,9 +102,25 @@ def words(value: Any) -> tuple[str, ...]:
     """A TOML list, or a comma/space separated string."""
     if isinstance(value, str):
         return tuple(value.replace(",", " ").split())
-    if isinstance(value, list) and all(isinstance(v, str) for v in value):
+    if isinstance(value, list | tuple) and all(isinstance(v, str) for v in value):
         return tuple(value)
     raise ValueError("expected a list of text")
+
+
+class Provider(Generic[T]):
+    """Where a product's settings come from now: :meth:`current` asks every time it is called,
+    never at import, and :meth:`use` replaces the answer (a CLI's options, a test's values)."""
+
+    def __init__(self, name: str, load: Callable[[], T]) -> None:
+        self._source: ContextVar[Callable[[], T]] = ContextVar(name, default=load)
+
+    def current(self) -> T:
+        """The settings in force now."""
+        return self._source.get()()
+
+    def use(self, source: Callable[[], T]) -> None:
+        """Take settings from ``source`` in this context instead of reading them each time."""
+        self._source.set(source)
 
 
 @dataclass(frozen=True)
@@ -162,8 +217,12 @@ class Product:
         *,
         options: Mapping[str, Any] | None = None,
         environ: Mapping[str, str] | None = None,
+        defaults: Mapping[str, Any] | None = None,
     ) -> Config:
-        """Resolve every setting; ``options`` are command-line values (``None`` = not given)."""
+        """Resolve every setting; ``options`` are command-line values (``None`` = not given).
+
+        ``defaults`` replaces documented defaults for a program built on this product.
+        """
         env = os.environ if environ is None else environ
         data, target = self.read(env)
         known = {s.key for s in self.settings}
@@ -173,7 +232,8 @@ class Product:
             if key not in known and key not in self.tables
         ]
         values = {
-            s.key: _resolve(s, options or {}, env, data, str(target or "")) for s in self.settings
+            s.key: _resolve(s, options or {}, env, data, str(target or ""), defaults or {})
+            for s in self.settings
         }
         return Config(self.name, values, self.settings, tuple(warnings), target)
 
@@ -192,6 +252,7 @@ def _resolve(
     env: Mapping[str, str],
     data: Mapping[str, Any],
     target: str,
+    defaults: Mapping[str, Any],
 ) -> Value:
     if options.get(setting.key) is not None:
         return Value(_parse(setting, options[setting.key], "option"), "option")
@@ -203,7 +264,9 @@ def _resolve(
     if setting.key in data:
         where = f"{target}: {setting.key}"
         return Value(_parse(setting, data[setting.key], where), f"file {target}")
-    return Value(setting.default, "default")
+    default = defaults.get(setting.key, setting.default)
+    # Parsed like any other value (``~`` is expanded, a list is a tuple); ``None`` is "no value".
+    return Value(None if default is None else _parse(setting, default, "default"), "default")
 
 
 def _parse(setting: Setting, raw: Any, where: str) -> Any:

@@ -1,3 +1,5 @@
+import pytest
+
 # --- the command name in the envelope ---------------------------------------
 #
 # Every one of these is about a defect that shipped: all four CLIs emitted
@@ -100,3 +102,34 @@ def test_an_error_raised_outside_a_cli_carries_an_empty_path_not_a_wrong_one() -
     from opscore.errors import ValidationError
 
     assert ValidationError("no cli here").command_path == ""
+
+
+# --- values are text, not markup ------------------------------------------------
+@pytest.mark.parametrize("text", ["[required] tmux", "see [bold]x[/bold]", "[/nothing]", "a\\[b]"])
+def test_a_value_is_printed_as_it_is(text: str, capsys: pytest.CaptureFixture[str]) -> None:
+    """Rule: brackets in a message, an answer or a cell are text. Rich read ``[required]`` as a
+    style tag and dropped it from the one message that exists to be read."""
+    from opscore.errors import ConfigError
+    from opscore.output import Output
+
+    for emit in (
+        lambda o: o.result({}, human=text),
+        lambda o: o.result(text),
+        lambda o: o.info(text),
+        lambda o: o.warn(text),
+        lambda o: o.error(text),
+        lambda o: o.step(text),
+        lambda o: o.table([{"c": text}]),
+        lambda o: o.failure(ConfigError("m", detail=text)),
+    ):
+        emit(Output())
+        shown = capsys.readouterr()
+        assert text in shown.out + shown.err
+
+
+def test_the_labels_of_the_renderer_are_still_styled(capsys: pytest.CaptureFixture[str]) -> None:
+    """Control: only values are escaped; the renderer's own ``[yellow]`` is never printed."""
+    from opscore.output import Output
+
+    Output().warn("x")
+    assert capsys.readouterr().err.strip() == "warning x"

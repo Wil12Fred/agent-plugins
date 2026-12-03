@@ -11,6 +11,9 @@ Envelope shape::
 
 Diagnostics (``info``/``warn``/``step``) always go to **stderr**, so they never
 corrupt the JSON on stdout.
+
+Every value is text, never Rich markup: ``[required]`` in a message or ``[x]`` in an answer is
+printed, not read as a style tag and swallowed.
 """
 
 from __future__ import annotations
@@ -24,6 +27,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 
 from opscore.errors import BridgeError
@@ -103,18 +107,18 @@ class Output:
     # --- diagnostics (stderr, never part of the machine payload) -----------
     def info(self, message: str) -> None:
         if not self.quiet and not self.json_mode:
-            self._stderr.print(message)
+            self._stderr.print(escape(message))
 
     def step(self, message: str) -> None:
         if not self.quiet and not self.json_mode:
-            self._stderr.print(f"[dim]→[/dim] {message}")
+            self._stderr.print(f"[dim]→[/dim] {escape(message)}")
 
     def warn(self, message: str) -> None:
         if not self.quiet:
-            self._stderr.print(f"[yellow]warning[/yellow] {message}")
+            self._stderr.print(f"[yellow]warning[/yellow] {escape(message)}")
 
     def error(self, message: str) -> None:
-        self._stderr.print(f"[red]error[/red] {message}")
+        self._stderr.print(f"[red]error[/red] {escape(message)}")
 
     # --- results (stdout) ---------------------------------------------------
     def result(
@@ -150,9 +154,9 @@ class Output:
             self._emit(payload)
             return
         if human is not None:
-            self._stdout.print(human)
+            self._stdout.print(escape(human))
         elif isinstance(data, str):
-            self._stdout.print(data)
+            self._stdout.print(escape(data))
         else:
             self._stdout.print_json(json.dumps(data, default=str))
 
@@ -174,11 +178,11 @@ class Output:
             self._stdout.print("[dim](no rows)[/dim]")
             return
         cols = list(columns) if columns else list(rows[0].keys())
-        table = Table(title=title, header_style="bold")
+        table = Table(title=title and escape(title), header_style="bold")
         for col in cols:
-            table.add_column(col)
+            table.add_column(escape(col))
         for row in rows:
-            table.add_row(*("" if row.get(c) is None else str(row.get(c)) for c in cols))
+            table.add_row(*("" if row.get(c) is None else escape(str(row[c])) for c in cols))
         self._stdout.print(table)
 
     def failure(self, exc: BridgeError) -> None:
@@ -199,7 +203,7 @@ class Output:
             return
         self.error(exc.message)
         if exc.detail:
-            self._stderr.print(f"[dim]{exc.detail}[/dim]")
+            self._stderr.print(f"[dim]{escape(exc.detail)}[/dim]")
 
     def _emit(self, payload: Mapping[str, Any]) -> None:
         sys.stdout.write(json.dumps(payload, default=str, ensure_ascii=False) + "\n")

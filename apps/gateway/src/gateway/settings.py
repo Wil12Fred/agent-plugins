@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from opscore.config import Config, Product, Setting, integer, number, text, words
+from opscore.config import Config, Product, Setting, period, seconds, size, text, words
 from opscore.errors import ConfigError
 
 from gateway import legacy
@@ -40,20 +40,6 @@ def control_channels(value: Any) -> dict[str, str]:
         items = (w.partition("=") for w in words(value))
         pairs = [(a, b) if sep else ("", a) for a, sep, b in items]
     return {k.strip(): v.strip() for k, v in pairs if v.strip()}
-
-
-def positive(value: Any) -> float:
-    found = number(value)
-    if found <= 0:
-        raise ValueError("expected a number above 0")
-    return found
-
-
-def whole(value: Any) -> int:
-    found = integer(value)
-    if found <= 0:
-        raise ValueError("expected a whole number above 0")
-    return found
 
 
 def _s(key: str, parse: Any, default: Any, text_: str, aliases: tuple[str, ...] = ()) -> Setting:
@@ -91,10 +77,10 @@ SETTINGS = (
         "",
         "Appended to every instruction; empty = the reply_directive message.",
     ),
-    _s("wait", whole, 180, "Seconds to wait for a live session's new answer."),
-    _s("new_session_wait", positive, 240.0, "Seconds to wait for a new session's first answer."),
-    _s("poll_seconds", positive, 3.0, "Seconds between reads of a new session's answer."),
-    _s("stable_polls", whole, 2, "Unchanged reads before a first answer counts as complete."),
+    _s("wait", size, 180, "Seconds to wait for a live session's new answer."),
+    _s("new_session_wait", period, 240.0, "Seconds to wait for a new session's first answer."),
+    _s("poll_seconds", period, 3.0, "Seconds between reads of a new session's answer."),
+    _s("stable_polls", size, 2, "Unchanged reads before a first answer counts as complete."),
     _s(
         "new_session_cwd",
         optional_path,
@@ -110,7 +96,7 @@ SETTINGS = (
         legacy.NEW_SESSION_TERMINAL,
     ),
     _s("new_session_model", text, "", "Model of a new session; empty = the engine's own."),
-    _s("watchdog_seconds", whole, 600, "Seconds between health probes.", legacy.WATCHDOG),
+    _s("watchdog_seconds", size, 600, "Seconds between health probes.", legacy.WATCHDOG),
     _s(
         "state_file",
         optional_path,
@@ -134,17 +120,17 @@ SETTINGS = (
         "Closing statuses beyond done, skipped and taken-by-other.",
         legacy.TERMINAL_STATUSES,
     ),
-    _s("launch_grace", number, 20.0, "Seconds after a launch during which a worker is busy."),
-    _s("drain_seconds", positive, 15.0, "Seconds between attempts to deliver queued prompts."),
+    _s("launch_grace", seconds, 20.0, "Seconds after a launch during which a worker is busy."),
+    _s("drain_seconds", period, 15.0, "Seconds between attempts to deliver queued prompts."),
     _s(
         "failure_cooldown",
-        number,
+        seconds,
         300.0,
         "Minimum seconds between two notices of the same failure.",
     ),
-    _s("reply_cap", whole, 400, "Characters of a thread reply carried into a prompt."),
-    _s("question_cap", whole, 1500, "Characters of a question carried into a prompt."),
-    _s("dedup_max", whole, 2000, "Messages remembered to recognise a redelivery."),
+    _s("reply_cap", size, 400, "Characters of a thread reply carried into a prompt."),
+    _s("question_cap", size, 1500, "Characters of a question carried into a prompt."),
+    _s("dedup_max", size, 2000, "Messages remembered to recognise a redelivery."),
     _s(
         "commands",
         lowered,

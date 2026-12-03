@@ -6,37 +6,14 @@ answer comes from: a CLI puts its options there, a test a fixed :class:`Settings
 
 from __future__ import annotations
 
-import math
 import shlex
-from collections.abc import Callable, Mapping
-from contextvars import ContextVar
-from dataclasses import dataclass, replace
+from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from opscore import config
-from opscore.config import Config, Product, Setting, Value
-
-
-def seconds(value: Any) -> float:
-    found = config.number(value)
-    if not math.isfinite(found) or found < 0:
-        raise ValueError("expected a number of seconds, 0 or more")
-    return found
-
-
-def period(value: Any) -> float:
-    found = seconds(value)
-    if not found:
-        raise ValueError("expected more than 0 seconds")
-    return found
-
-
-def program(value: Any) -> str:
-    found = config.text(value).strip()
-    if not found:
-        raise ValueError("expected a program name or path")
-    return found
+from opscore.config import Config, Product, Provider, Setting, period, program, seconds
 
 
 def arguments(value: Any) -> tuple[str, ...]:
@@ -141,11 +118,7 @@ def resolve(
     *, options: Mapping[str, Any] | None = None, environ: Mapping[str, str] | None = None
 ) -> Config:
     """Every value with its source."""
-    found = PRODUCT.load(options=options, environ=environ)
-    if found.values["home"].source != "default":
-        return found
-    home = Value(Path(DEFAULT_HOME).expanduser(), "default")
-    return replace(found, values={**found.values, "home": home})
+    return PRODUCT.load(options=options, environ=environ)
 
 
 def settings(found: Config) -> Settings:
@@ -158,14 +131,6 @@ def load(
     return settings(resolve(options=options, environ=environ))
 
 
-_provider: ContextVar[Callable[[], Settings]] = ContextVar("codex_settings", default=load)
-
-
-def current() -> Settings:
-    """The settings in force now."""
-    return _provider.get()()
-
-
-def use(provider: Callable[[], Settings]) -> None:
-    """Take settings from ``provider`` in this context instead of reading them each time."""
-    _provider.set(provider)
+SOURCE = Provider("codex_settings", load)
+current = SOURCE.current
+use = SOURCE.use

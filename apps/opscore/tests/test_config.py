@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import contextvars
 import tomllib
 from pathlib import Path
 
 import pytest
 
 from opscore import config
-from opscore.config import Product, Setting
+from opscore.config import Product, Provider, Setting, count, path, text, words
 from opscore.errors import ConfigError
 
 WAIT = Setting("wait", config.number, 1.0, "Seconds to wait.", "TOOL_WAIT", ("OLD_WAIT",))
@@ -81,6 +82,13 @@ def test_an_explicit_file_that_is_missing_is_refused(tmp_path: Path) -> None:
         (config.words, ["a"], ("a",)),
         (config.integer, "7", 7),
         (config.path, "/x", Path("/x")),
+        (config.path, Path("/x"), Path("/x")),
+        (config.words, ("a",), ("a",)),
+        (config.seconds, "0", 0.0),
+        (config.period, 0.5, 0.5),
+        (config.count, 0, 0),
+        (config.size, "1", 1),
+        (config.program, " x ", "x"),
     ],
 )
 def test_parsers_accept(parse: object, raw: object, want: object) -> None:
@@ -97,6 +105,12 @@ def test_parsers_accept(parse: object, raw: object, want: object) -> None:
         (config.path, "relative"),
         (config.words, [1]),
         (config.text, 3),
+        (config.seconds, -1),
+        (config.seconds, "nan"),
+        (config.period, 0),
+        (config.count, -1),
+        (config.size, 0),
+        (config.program, " "),
     ],
 )
 def test_parsers_refuse(parse: object, raw: object) -> None:
@@ -109,3 +123,48 @@ def test_the_example_is_valid_once_uncommented() -> None:
         line[2:] for line in TOOL.example().splitlines() if line.startswith("# ") and " = " in line
     )
     assert tomllib.loads(body) == {"wait": 1.0, "token": ""}
+
+
+def test_a_default_is_parsed_like_any_other_value() -> None:
+    """Rule: ``~`` in a default is the home directory, and a list default is a tuple. Two
+    products expanded theirs by hand, and a third one forgot."""
+    product = Product(
+        "demo",
+        (
+            Setting("home", path, "~/x", "Where."),
+            Setting("names", words, ["a"], "Which."),
+            Setting("none", path, None, "Nothing yet."),
+        ),
+    )
+    found = product.load(environ={})
+    assert found["home"] == Path.home() / "x"
+    assert found["names"] == ("a",)
+    assert found["none"] is None
+
+
+def test_a_default_that_does_not_parse_is_refused() -> None:
+    """Control: the parser does run."""
+    with pytest.raises(ConfigError):
+        Product("demo", (Setting("n", count, -1, "How many."),)).load(environ={})
+
+
+def test_a_program_may_have_its_own_defaults_below_everything_configured() -> None:
+    product = Product("demo", (Setting("command", text, "demo", "What to run.", "DEMO_COMMAND"),))
+    mine = {"command": "mine"}
+    assert product.load(environ={}, defaults=mine)["command"] == "mine"
+    assert product.load(environ={"DEMO_COMMAND": "x"}, defaults=mine)["command"] == "x"
+    assert product.load(environ={}, defaults=mine).values["command"].source == "default"
+
+
+def test_a_provider_answers_when_asked_and_can_be_replaced() -> None:
+    """Rule: nothing is fixed at import; a replacement is for this context only."""
+    asked: list[int] = []
+    provider = Provider("demo", lambda: asked.append(1) or len(asked))
+    assert (provider.current(), provider.current()) == (1, 2)
+
+    def inside() -> int:
+        provider.use(lambda: 99)
+        return provider.current()
+
+    assert contextvars.copy_context().run(inside) == 99
+    assert provider.current() == 3
