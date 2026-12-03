@@ -38,7 +38,10 @@ REQUIRED_BOT_SCOPES = ("users:read.email", "im:write", "chat:write", "im:history
 
 
 def _cache(env: Mapping[str, str]) -> Path:
-    return Path(env.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "slackbridge/attachments"
+    xdg = env.get("XDG_CACHE_HOME", "").strip()
+    # The XDG spec says a relative value is invalid and must be ignored.
+    base = Path(xdg) if xdg and Path(xdg).is_absolute() else Path.home() / ".cache"
+    return base / "slackbridge/attachments"
 
 
 def stripped(value: Any) -> str:

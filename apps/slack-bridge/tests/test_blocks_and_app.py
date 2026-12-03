@@ -350,5 +350,6 @@ def test_menu_close_asks_for_confirmation_and_closes_nothing(menu: Any) -> None:
 
 
 def test_a_stranger_presses_nothing(menu: Any) -> None:
-    engine, answers = menu(f"stop|{SID}", user="U0STRANGER")
-    assert engine.acted == [] and answers == []
+    for key in ("stop", "close"):
+        engine, answers = menu(f"{key}|{SID}", user="U0STRANGER")
+        assert engine.acted == [] and answers == []

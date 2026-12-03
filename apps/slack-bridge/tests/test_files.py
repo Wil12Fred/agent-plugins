@@ -89,6 +89,7 @@ class TestTheTokenStaysOnSlack:
             {"mode": "external"},
             {"url_private_download": "https://evil.example/x"},
             {"url_private_download": "http://files.slack.com/x"},
+            {"url_private_download": "https://evilslack.com/x"},
             {"url_private_download": "https://files.slack.com.evil.example/x"},
             {"url_private_download": "https://evil.example/@files.slack.com"},
         ],
@@ -117,3 +118,11 @@ class TestTheTokenStaysOnSlack:
         with pytest.raises(ValueError, match="pesa más de 2 MB"):
             files.download("https://files.slack.com/x", "t", 2_000_000)
         assert len(files.download("https://files.slack.com/x", "t", 3_000_000)) == 2_000_001
+
+
+def test_attachments_stay_where_they_were(tmp_path: Path) -> None:
+    """Rule: the old place, and a relative XDG value is ignored, not a folder under the cwd."""
+    cache = {"XDG_CACHE_HOME": str(tmp_path)}
+    saved = make_config(**cache)["attachments_dir"]
+    assert saved == tmp_path / "slackbridge/attachments"
+    assert make_config(XDG_CACHE_HOME="x")["attachments_dir"].is_absolute()

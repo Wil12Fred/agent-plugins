@@ -15,7 +15,6 @@ from __future__ import annotations
 import fcntl
 import json
 import os
-import tempfile
 import threading
 import time
 from collections.abc import Callable, Iterable, Iterator
@@ -84,14 +83,10 @@ class AlertStore:
 
     def _save(self) -> None:
         data = {"alerts": self._alerts, "workers": self._workers, "pending": self._pending}
-        fd, tmp = tempfile.mkstemp(prefix=self.path.name + ".", dir=self.path.parent)
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as out:
-                json.dump(data, out)
-            os.replace(tmp, self.path)
-        except BaseException:
-            Path(tmp).unlink(missing_ok=True)
-            raise
+        # Not mkstemp: its mode would take the file away from whoever could read it before.
+        tmp = self.path.with_suffix(self.path.suffix + ".tmp")
+        tmp.write_text(json.dumps(data), encoding="utf-8")
+        os.replace(tmp, self.path)
 
     # --- tracked alerts -------------------------------------------------------
     def _expired(self, message: str, alert: dict[str, Any], limit: float) -> bool:
