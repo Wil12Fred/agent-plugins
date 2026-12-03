@@ -56,7 +56,7 @@ from logging import Logger
 from pathlib import Path
 from typing import Any
 
-from claude_sessions import backend, tmuxworker, worker
+from claude_sessions import cleanenv, tmuxworker, worker
 from claude_sessions import sessions as claude
 from terminals import Tmux
 
@@ -713,7 +713,7 @@ def _recent(name: str) -> bool:
 
 def tmux_ops() -> Tmux:
     """The tmux operations in use (a seam: tests replace it)."""
-    return Tmux(backend.worker_environment)
+    return cleanenv.worker_tmux()
 
 
 def _tmux_plan(route: AlertRoute, store: AlertStore) -> tmuxworker.Plan:

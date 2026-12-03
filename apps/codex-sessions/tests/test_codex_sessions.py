@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import sqlite3
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -253,3 +255,76 @@ class TestCodexTurn:
         session = codex.CodexSession("0a1b2c3d-x", path, "/tmp", None, None, None, "", "", 0.0)
         monkeypatch.setattr(codex.time, "sleep", lambda s: None)
         assert codex.wait_for_turn(session, "T1", timeout=60) == "nueva"
+
+
+def _at(sid: str, when: float, cwd: str = "/tmp") -> codex.CodexSession:
+    stamp = datetime.fromtimestamp(when, UTC).isoformat()
+    return codex.CodexSession(sid, Path("/x"), cwd, stamp, None, None, "", "", 0.0)
+
+
+class TestMatchClients:
+    """Rule: the pid is typed into and killed. Two clients a minute apart in one directory
+    both resolved to the first, so closing one session killed the other."""
+
+    T = 1_000_000.0
+
+    @pytest.fixture(autouse=True)
+    def _home(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+        monkeypatch.setattr(codex, "CODEX_HOME", tmp_path)
+
+    def test_one_session_one_client(self) -> None:
+        found = codex.match_clients([_at("a", self.T + 3)], [(1, "/tmp", self.T)])
+        assert found == {"a": 1}
+
+    def test_distant_clients_are_told_apart(self) -> None:
+        sessions = [_at("a", self.T + 3), _at("b", self.T + 603)]
+        clients = [(1, "/tmp", self.T), (2, "/tmp", self.T + 600)]
+        assert codex.match_clients(sessions, clients) == {"a": 1, "b": 2}
+
+    def test_two_clients_that_could_be_either_session_are_refused(self) -> None:
+        sessions = [_at("a", self.T + 3), _at("b", self.T + 63)]
+        clients = [(1, "/tmp", self.T), (2, "/tmp", self.T + 60)]
+        found = codex.match_clients(sessions, clients)
+        assert found.get("b") is None and found.get("a") != 2
+
+    def test_a_closed_session_is_not_the_next_client_opened(self) -> None:
+        assert codex.match_clients([_at("old", self.T - 30)], [(2, "/tmp", self.T)]) == {}
+
+    def test_another_directory_never_matches(self) -> None:
+        assert codex.match_clients([_at("a", self.T, "/usr")], [(1, "/tmp", self.T)]) == {}
+
+
+def test_a_transcript_is_parsed_again_only_when_it_changes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    path = tmp_path / "a.jsonl"
+    path.write_text("1")
+    calls: list[Path] = []
+    monkeypatch.setattr(codex, "parse_session", lambda p: calls.append(p))
+    codex._parsed(path)
+    codex._parsed(path)
+    assert len(calls) == 1
+    path.write_text("22")
+    codex._parsed(path)
+    assert len(calls) == 2
+
+
+def test_a_live_thread_is_not_archived_and_the_date_is_in_seconds(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Rule: Codex stores `archived_at` in seconds; milliseconds is the year 58000."""
+    database = tmp_path / "state_5.sqlite"
+    with sqlite3.connect(database) as db:
+        db.execute("CREATE TABLE threads (id, archived, archived_at)")
+        db.execute("INSERT INTO threads VALUES ('a', 0, 0)")
+    monkeypatch.setattr(codex, "CODEX_HOME", tmp_path)
+    monkeypatch.setattr(codex.time, "time", lambda: 1_700_000_000.5)
+    monkeypatch.setattr(engine.ENGINE, "live_pid", lambda sid: 7)
+    assert "sigue activa" in engine.ENGINE.archive("a")
+    monkeypatch.setattr(engine.ENGINE, "live_pid", lambda sid: None)
+    assert "archivada" in engine.ENGINE.archive("a")
+    with sqlite3.connect(database) as db:
+        assert db.execute("SELECT archived, archived_at FROM threads").fetchone() == (
+            1,
+            1_700_000_000,
+        )

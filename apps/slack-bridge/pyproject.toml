@@ -13,6 +13,7 @@ dependencies = [
     "opscore",
     "claude-sessions",
     "codex-sessions",
+    "terminals",
     "slack-bolt>=1.21",
     "slack-sdk>=3.33",
     "mcp>=2.0",
@@ -55,3 +56,4 @@ markers = ["integration: exercises the real machine; run with -m integration"]
 opscore = { workspace = true }
 claude-sessions = { workspace = true }
 codex-sessions = { workspace = true }
+terminals = { workspace = true }

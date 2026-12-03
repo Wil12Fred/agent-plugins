@@ -87,7 +87,7 @@ def _no_real_tmux(monkeypatch: pytest.MonkeyPatch) -> None:
     """
     from terminals import tmux
 
-    def refuse(*args: object) -> object:
+    def refuse(*args: object, **_: object) -> object:
         raise AssertionError(f"unit test reached real tmux/systemd-run: {args!r}")
 
     monkeypatch.setattr(tmux, "_tmux", refuse)

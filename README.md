@@ -1,18 +1,21 @@
 # agent-plugins
 
-Tooling for coding agents: a **CLI**, an **MCP server**, five **skills**, two
+Tooling for coding agents: a **CLI**, an **MCP server**, eight **skills**, three
 **subagents**, and a **Slack bridge** that lets you drive Claude Code and Codex
 sessions from a phone. Everything here is project-agnostic — no company, no
 product, no host names, no ticket numbers.
 
 ```
 tools/vscode-terminal-bridge/   a VS Code extension: type into one *specific* terminal
+tools/namegate.py               the name-leak and secret-shape gate, stdlib only
 
 plugins/agent-toolkit/     a Claude Code plugin
 ├── src/agentctl/          the CLI and the MCP server
-├── skills/                7 skills — SKILL.md, so Claude Code, Codex, Gemini and Cursor all read them
-├── agents/                2 subagents — Claude Code only
-└── tests/                 199 tests
+├── skills/                8 skills — SKILL.md, so Claude Code, Codex, Gemini and Cursor all read them
+├── agents/                3 subagents — Claude Code only
+├── hooks/                 a SessionStart hook: injects the project's agent registry, if it has one
+├── examples/              an agent registry for a fictitious project
+└── tests/                 274 tests
 
 plugins/workstation/       a Claude Code plugin
 └── skills/                4 skills — this Arch/KDE machine's own operations
@@ -29,8 +32,8 @@ apps/                      services and CLIs, sharing `opscore`
 
 | Package | Tests |
 |---|---|
-| `plugins/agent-toolkit` | 199 |
-| `apps/slack-bridge` | 68 unit + 10 e2e |
+| `plugins/agent-toolkit` | 274 |
+| `apps/slack-bridge` | 321 unit + 10 e2e |
 | `apps/cloudprobe` | 77 |
 | `apps/opscore` | 49 |
 | `apps/gpull` | 10 |
@@ -54,6 +57,7 @@ uvx --from plugins/agent-toolkit agentctl --help
 | `agentctl android …` | boot a headless emulator, screenshot it, tap, type, read logcat, install an APK |
 | `agentctl dev pdf\|pptx\|css\|mermaid` | extract a PDF's pages and images, **print HTML to PDF**, read and edit a PowerPoint deck, combine SVGs into a sprite, hue-shift a stylesheet, render Mermaid without a browser |
 | `agentctl drive deliver` | split a deck per task and publish `<ticket>/<task>/` to a Drive folder, from a JSON plan |
+| `agentctl registry validate\|render\|status\|context <file>` | a project's declared agent sessions: who exists, what each owns and must never do, who hands off to whom, and which are live per `claude agents --json`. `status` exits 7 when an `ensure`/`verify` session is missing or duplicated, 2 when liveness is unknown |
 | `agentctl mcp` | serve `detect` and `strays` as MCP tools over stdio |
 
 Every command takes `--json` and answers with exactly one envelope, so a script
@@ -319,6 +323,7 @@ Codex CLI, Gemini CLI and Cursor.
 | `vetting-third-party-tooling` | never install a third-party MCP — clone, read, score 1-10, adapt or escalate |
 | `verified-state-contract` | every claim about a live system carries the commit it was measured against |
 | `measuring-technical-debt` | the ratchet, and how a debt signal ends up unable to observe what it names |
+| `design-patterns` | before writing or restructuring code: the project's design profile or a default one, and a catalog of when each pattern is needed and when it is over-engineering |
 | `closing-a-review-loop` | why only a Stop hook cannot be skipped, and six ways a convergence gate fails closed while its header says it fails open |
 
 ## This workstation
@@ -348,6 +353,7 @@ and other agents have their own mechanisms.
 | | |
 |---|---|
 | `@agent-repo-auditor` | audits a repository against the rules **it** declared for itself — read from its own `.agent-rules.toml` and prose — after detecting which practices it actually adopted. `permissionMode: plan` — reports, never edits |
+| `@agent-design-reviewer` | reviews a diff or a path against the effective design profile — ranked findings with file:line, the rule and the smallest fix. `permissionMode: plan` — reports, never edits |
 | `@agent-research-analyst` | evaluates external tooling by cloning and reading it. Never installs, never executes a candidate |
 
 ---
@@ -390,7 +396,7 @@ rather than a dependency: the Klipper path needs nothing at all.
 One gate over all six packages:
 
 ```bash
-make check          # lint + typecheck + tests + plugin manifests — 425 tests
+make check          # lint + typecheck + tests + plugin manifests + namegate
 make integration    # the suites that touch this machine and the network
 make fmt            # ruff format + fix
 ```
@@ -402,6 +408,24 @@ to carry its own dependencies.
 
 Everything is `mypy --strict` clean. How to work here, and the one rule that
 governs it, is in [`AGENTS.md`](AGENTS.md).
+
+## Contributing
+
+Contributions are welcome. Read [`CONTRIBUTING.md`](CONTRIBUTING.md) first. The
+short version:
+
+- **No names.** No company, product, customer, hostname, ticket key or person's
+  account, anywhere. `make namegate` checks this against a denylist of SHA-256
+  digests, so CI can enforce the rule without publishing the names.
+- **Refuse rather than guess.** Missing configuration raises an error naming
+  the variable. It never falls back to a default.
+- **Tests are shown to fail.** Each new test names its rule, has a control, and
+  was seen going red against a mutated implementation.
+- **One feature per pull request.** Merging needs green CI (`ci`) and approval
+  from the code owner.
+
+Report vulnerabilities and leaked secrets privately, as described in
+[`SECURITY.md`](SECURITY.md).
 
 ## The idea behind all of it
 

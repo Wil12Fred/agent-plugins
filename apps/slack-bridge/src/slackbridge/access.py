@@ -19,9 +19,9 @@ notice was ingested as a new top-level request — every answer spawned another 
 
 from __future__ import annotations
 
-import re
 from typing import Any
 
+from slackbridge import engines
 from slackbridge.config import SlackConfig
 
 
@@ -52,10 +52,6 @@ def is_human_instruction(config: SlackConfig, message: dict[str, Any]) -> bool:
     return is_allowed(config, message.get("user"))
 
 
-SESSION_ID_RE = re.compile(r"^[0-9a-f]{8}[0-9a-f-]*$", re.I)
-"""A session id (Claude or Codex) is at least 8 hex characters."""
-
-
 def is_user_token_instruction(config: SlackConfig, message: dict[str, Any]) -> bool:
     """True for an allowlisted human's post made through the API with their ``xoxp-`` token.
 
@@ -67,7 +63,7 @@ def is_user_token_instruction(config: SlackConfig, message: dict[str, Any]) -> b
     * the author is an allowlisted human, never the bridge bot, and the allowlist is set
       (no fail-open here);
     * it is a plain message (no ``subtype``);
-    * its first token is a session id — an agent's answer does not open with one.
+    * its first token is the id of an existing session — an agent's answer does not open with one.
 
     The caller must also require the thread's parent to be the bridge bot's own post.
     """
@@ -79,7 +75,8 @@ def is_user_token_instruction(config: SlackConfig, message: dict[str, Any]) -> b
     if user not in config.allowed_user_ids:
         return False
     words = (message.get("text") or "").split(maxsplit=1)
-    return bool(words) and bool(SESSION_ID_RE.match(words[0].strip("`*,;:()[]")))
+    # Looking like an id is not enough: a commit hash or a date does too.
+    return bool(words) and engines.find_token(words[0]) is not None
 
 
 def is_instruction(

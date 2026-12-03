@@ -120,7 +120,8 @@ app.add_typer(remote_app, name="remote-control")
 
 worker_app = typer.Typer(
     name="worker",
-    help="A route's tmux worker: restart it safely (new permissions need a restart).",
+    help="A route's tmux worker: restart it safely (new permissions need a restart), or "
+    "check it is not linked to another Claude session.",
     no_args_is_help=True,
 )
 app.add_typer(worker_app, name="worker")
@@ -957,3 +958,21 @@ def mcp() -> None:
     from slackbridge.mcp_server import serve
 
     serve(config.load())
+
+
+@worker_app.command("doctor")
+def worker_doctor(json_mode: ItemJsonOption = False) -> None:
+    """Say whether each tmux worker is linked to another Claude session. Changes nothing.
+
+    Per worker: its pane pid, how many ``CLAUDECODE``/``CLAUDE_*`` session variables its
+    environment holds (``/proc``, Linux; ``unknown`` elsewhere), and whether its name is
+    carried by another live session in ``claude agents --json``; plus the tmux server's
+    global environment, which every later launch inherits. Exits 1 when anything is tainted.
+    """
+    from slackbridge import alerts, doctor
+
+    _item_json(json_mode)
+    report = doctor.diagnose(list(config.load().routes()), alerts.tmux_ops(), claude.agents())
+    get_output().result(report)
+    if not report["ok"]:
+        raise SystemExit(1)

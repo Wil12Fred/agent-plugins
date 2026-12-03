@@ -11,7 +11,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from conftest import BOT_USER, HUMAN, make_config
+from conftest import BOT_USER, HUMAN, FakeEngine, install, make_config
 
 from slackbridge.listeners import messages
 from slackbridge.replies import read_thread
@@ -32,6 +32,11 @@ def user_token_post(**change: object) -> dict[str, Any]:
     }
     event.update(change)
     return event
+
+
+@pytest.fixture(autouse=True)
+def _one_session(monkeypatch: pytest.MonkeyPatch) -> None:
+    install(monkeypatch, FakeEngine("codex", sid="0a1b2c3d-x"))
 
 
 @pytest.fixture
@@ -143,7 +148,11 @@ def test_system_subtypes_stay_ignored(dispatched: list[str], subtype: str) -> No
 
 
 class TestAttachFiles:
-    SHOT = {"id": "F1", "name": "Screenshot 1.jpg", "url_private_download": "https://files/x"}
+    SHOT = {
+        "id": "F1",
+        "name": "Screenshot 1.jpg",
+        "url_private_download": "https://files.slack.com/x",
+    }
 
     def batch(self, files: tuple[dict[str, Any], ...]) -> Any:
         from slackbridge.replies import ThreadBatch
@@ -171,7 +180,7 @@ class TestAttachFiles:
         saved = list(tmp_path.rglob("F1-Screenshot_1.jpg"))
         assert len(saved) == 1 and saved[0].read_bytes() == b"\xff\xd8\xffJPEG"
         assert str(saved[0]) in out.text and out.text.startswith("modal")
-        assert fetched == [("https://files/x", "xoxp-test")]
+        assert fetched == [("https://files.slack.com/x", "xoxp-test")]
 
     def test_without_a_user_token_the_file_is_named_as_missing(self) -> None:
         from slackbridge.replies import Instruction, attach_files
@@ -253,3 +262,67 @@ def test_the_listener_passes_the_triggering_ts(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(messages, "_seen", lambda _ts: False)
     deliver(human_reply())
     assert seen and seen[0][3:] == (PARENT_TS, LOG, "1796201585.675929")
+
+
+class TestTheTokenStaysOnSlack:
+    """Rule: ``url_private`` of an external file is any URL its author chose, and urllib
+    repeats ``Authorization`` across redirects; the operator's token went to both."""
+
+    @pytest.mark.parametrize(
+        "change",
+        [
+            {"mode": "external"},
+            {"url_private_download": "https://evil.example/x"},
+            {"url_private_download": "http://files.slack.com/x"},
+            {"url_private_download": "https://files.slack.com.evil.example/x"},
+            {"url_private_download": "https://evil.example/@files.slack.com"},
+        ],
+    )
+    def test_an_external_file_is_never_fetched(self, change: dict[str, str]) -> None:
+        from slackbridge.replies import Instruction, attach_files
+
+        shot = {**TestAttachFiles.SHOT, **change}
+        out = attach_files(
+            Instruction("0a1b2c3d", "modal"),
+            TestAttachFiles().batch((shot,)),
+            make_config(user_token="xoxp-test"),
+            download=lambda *a: pytest.fail("the token left Slack"),
+        )
+        assert "enlace externo" in out.text
+
+    def test_a_redirect_out_of_slack_is_refused(self) -> None:
+        from urllib.request import Request
+
+        from slackbridge.replies import _SlackOnlyRedirects
+
+        source = Request("https://files.slack.com/x", headers={"Authorization": "Bearer t"})
+        follow = _SlackOnlyRedirects().redirect_request
+        with pytest.raises(ValueError, match="fuera de Slack"):
+            follow(source, None, 302, "Found", {}, "https://evil.example/x")
+        assert follow(source, None, 302, "Found", {}, "https://a.slack.com/x") is not None
+
+
+def test_a_reply_that_is_only_a_file_reaches_the_session() -> None:
+    """Rule: a screenshot with no words is still a message."""
+    from slackbridge.replies import ThreadBatch, attach_files, resolve_instruction
+
+    batch = ThreadBatch("C", PARENT_TS, "0a1b2c3d", [], "", files=(TestAttachFiles.SHOT,))
+    found = resolve_instruction(batch)
+    assert found is not None and found.sid == "0a1b2c3d"
+    assert attach_files(found, batch, make_config(user_token=None)).text.startswith("Revisa")
+
+
+def test_only_the_bridges_own_posts_name_the_session() -> None:
+    """Rule: an outsider's "<id> x" in the thread chose which session the operator's next
+    reply went to. Control: the same text from the bridge does name it."""
+    parent = {"user": BOT_USER, "bot_id": "B0BRIDGE", "text": "7 sesiones"}
+    mine = {"ts": "1.3", "user": HUMAN, "text": "haz deploy"}
+    for author, named in (("U_OUTSIDER", False), (BOT_USER, True)):
+        note = {"ts": "1.2", "user": author, "text": "0a1b2c3d x"}
+        batch = read_thread(
+            FakeAPI([parent, note, mine]),  # type: ignore[arg-type]
+            make_config(),
+            channel="C_TARGET",
+            thread_ts=PARENT_TS,
+        )
+        assert ("0a1b2c3d" in batch.bridge_text) is named

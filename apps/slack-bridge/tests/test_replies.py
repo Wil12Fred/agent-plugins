@@ -70,3 +70,21 @@ class TestResolveInstruction:
         assert result is not None
         assert result.sid == KNOWN
         assert result.text == "resume\ncontexto extra"
+
+    def test_the_threads_own_id_alone_asks_for_the_last_response(self) -> None:
+        """Rule: the timeout notice tells the human to reply with just the id; it was sent to
+        the session as a prompt and started another turn."""
+        result = resolve_instruction(batch(parent=KNOWN, texts=[KNOWN[:8]]))
+        assert result is not None and (result.sid, result.text) == (KNOWN, "")
+
+    def test_an_id_typed_first_is_an_address_not_part_of_the_message(self) -> None:
+        result = resolve_instruction(batch(parent=KNOWN, texts=[f"{KNOWN[:8]} stop"]))
+        assert result is not None and (result.sid, result.text) == (KNOWN, "stop")
+
+    def test_another_sessions_id_typed_first_wins_over_the_threads(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        other = "abcdef01-x"
+        install(monkeypatch, FakeEngine("a", sid=KNOWN), FakeEngine("b", sid=other))
+        result = resolve_instruction(batch(parent=KNOWN, texts=["abcdef01 sigue"]))
+        assert result is not None and (result.sid, result.text) == ("abcdef01", "sigue")

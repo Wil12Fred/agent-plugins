@@ -51,6 +51,8 @@ class CodexEngine:
         return terminals.terminate(pid)
 
     def archive(self, sid: str) -> str:
+        if self.live_pid(sid):
+            return f"No se puede archivar `{sid[:8]}` porque sigue activa."
         return sessions.archive_session(sid)
 
     def start(

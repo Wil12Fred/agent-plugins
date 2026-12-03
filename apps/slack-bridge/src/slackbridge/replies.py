@@ -32,6 +32,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from slackbridge import engines
 from slackbridge.access import human_texts, is_human_instruction, is_instruction
@@ -132,8 +133,8 @@ def _batch(
     bridge_thread = bool(config.bot_user_id) and parent.get("user") == config.bot_user_id
     bridge_parts: list[str] = []
     for message in replies:
-        if is_instruction(config, message, bridge_thread=bridge_thread):
-            continue
+        if message.get("user") != config.bot_user_id or not config.bot_user_id:
+            continue  # only the bridge's own posts name the thread's session
         bridge_parts.append(str(message.get("text") or ""))
         # Slack's rendered fallback text does not contain the session id when the
         # bridge posted Block Kit. Recover it from section text and action values so
@@ -158,11 +159,17 @@ def _batch(
     return ThreadBatch(
         channel=channel,
         thread_ts=thread_ts,
-        parent_text=(parent.get("text") or ""),
+        parent_text=(
+            (parent.get("text") or "") if bridge_thread or is_instruction(config, parent) else ""
+        ),
         texts=human_texts(config, asked, bridge_thread=bridge_thread),
         bridge_text=bridge_text,
         files=files,
     )
+
+
+def _same(one: str, other: str) -> bool:
+    return one.lower().startswith(other.lower()) or other.lower().startswith(one.lower())
 
 
 def resolve_instruction(batch: ThreadBatch) -> Instruction | None:
@@ -170,13 +177,23 @@ def resolve_instruction(batch: ThreadBatch) -> Instruction | None:
 
     Returns ``None`` when the thread carries no human text at all.
     """
-    if not batch.texts:
+    if not batch.texts and not batch.files:
         return None
 
     hint = f"{batch.parent_text}\n{batch.bridge_text}"
     sid = engines.find_token(hint)
     if sid:
-        return Instruction(sid=sid, text="\n".join(batch.texts).strip())
+        # An id the human typed first is an address, not part of the message — and when it
+        # names another session, it is the one they mean.
+        texts: list[str] = []
+        for text in batch.texts:
+            head, _, rest = text.partition(" ")
+            named = engines.find_token(head)
+            if named:
+                sid, text = (sid if _same(sid, named) else named), rest.strip()
+            if text:
+                texts.append(text)
+        return Instruction(sid=sid, text="\n".join(texts).strip())
 
     for index, text in enumerate(batch.texts):
         token = engines.find_token(text)
@@ -201,10 +218,39 @@ def attachments_dir() -> Path:
     return Path(root) / "slackbridge" / "attachments"
 
 
+MAX_ATTACHMENT_BYTES = 25_000_000
+DEFAULT_REQUEST = "Revisa los adjuntos."
+
+
+def is_slack_url(url: str) -> bool:
+    """True for an https URL on slack.com: the only place the token may be sent.
+
+    ``url_private`` of an *external* file (a Drive or remote link) is whatever URL its author
+    chose; sending the operator's token there gives it away.
+    """
+    parts = urlsplit(url)
+    host = (parts.hostname or "").lower()
+    return parts.scheme == "https" and (host == "slack.com" or host.endswith(".slack.com"))
+
+
+class _SlackOnlyRedirects(urllib.request.HTTPRedirectHandler):
+    """urllib repeats ``Authorization`` on a redirect to any host; here it may not leave Slack."""
+
+    def redirect_request(
+        self, req: Any, fp: Any, code: int, msg: str, headers: Any, newurl: str
+    ) -> Any:
+        if not is_slack_url(newurl):
+            raise ValueError("redirección fuera de Slack")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def _download(url: str, token: str) -> bytes:
     request = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})
-    with urllib.request.urlopen(request, timeout=30) as response:  # noqa: S310 - Slack file URL
-        data: bytes = response.read()
+    opener = urllib.request.build_opener(_SlackOnlyRedirects)
+    with opener.open(request, timeout=30) as response:
+        data: bytes = response.read(MAX_ATTACHMENT_BYTES + 1)
+    if len(data) > MAX_ATTACHMENT_BYTES:
+        raise ValueError(f"pesa más de {MAX_ATTACHMENT_BYTES // 1_000_000} MB")
     return data
 
 
@@ -223,8 +269,8 @@ def attach_files(
     user token has it. A file that cannot be fetched is still named, so the session
     knows something is missing instead of silently answering without it.
     """
-    if not instruction.text or not batch.files:
-        return instruction
+    if not batch.files or (batch.texts and not instruction.text):
+        return instruction  # nothing attached, or a bare id: it runs nothing
     folder = attachments_dir() / re.sub(r"[^\w.-]", "_", f"{batch.channel}-{batch.thread_ts}")
     lines: list[str] = []
     for file in batch.files:
@@ -234,6 +280,9 @@ def attach_files(
         if not target.is_file():
             if not url or not config.user_token:
                 lines.append(f"- {name} (no descargado: falta SLACK_TOKEN con files:read)")
+                continue
+            if file.get("mode") == "external" or not is_slack_url(str(url)):
+                lines.append(f"- {name} (no descargado: es un enlace externo a Slack)")
                 continue
             try:
                 data = download(str(url), config.user_token)
@@ -247,4 +296,4 @@ def attach_files(
             target.write_bytes(data)
         lines.append(f"- {target}")
     note = "\n".join([ATTACHMENTS_NOTE, *lines])
-    return replace(instruction, text=f"{instruction.text}\n\n{note}")
+    return replace(instruction, text=f"{instruction.text or DEFAULT_REQUEST}\n\n{note}")

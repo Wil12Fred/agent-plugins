@@ -133,6 +133,12 @@ def open_new_session(
     sid, where, answer = engine.start(
         prompt, Path(cwd), model=model, terminal=terminal, suffix=sessions.REPLY_DIRECTIVE
     )
+    if sid and ts:
+        # The id in the thread is what makes a follow-up sent meanwhile reach this session.
+        try:
+            client.chat_update(channel=channel, ts=ts, text=f"🆕 `{sid[:8]}` en {where} · ⏳")
+        except Exception as exc:
+            logger.error("new-session id post failed: %s", exc)
     if answer is None:
         answer = _first_answer(sid) if sid else where
     head = f"🆕 *Sesión nueva* `{sid[:8]}` en {where}" if sid else ""

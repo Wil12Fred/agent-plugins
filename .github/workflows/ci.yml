@@ -1,0 +1,59 @@
+# The same gates a contributor runs locally, in the same order, as separate steps
+# so a red run names the gate that failed. The job id `ci` is the status check a
+# branch protection rule requires — rename it and that rule silently stops
+# matching anything.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      # `claude plugin validate` needs no account; keep it from phoning home.
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      # Runs first and needs nothing installed: a leak fails the run before any
+      # dependency is resolved.
+      - name: namegate scan
+        run: python3 tools/namegate.py
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      # `make validate` runs `claude plugin validate`. Pinned so a CLI release
+      # cannot change what "valid" means under a pull request.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: install the Claude Code CLI
+        run: npm install --global @anthropic-ai/claude-code@2.1.332
+
+      - name: make sync
+        run: make sync
+      - name: make lint
+        run: make lint
+      - name: make typecheck
+        run: make typecheck
+      - name: make test
+        run: make test
+      - name: make validate
+        run: make validate
+      - name: make namegate
+        run: make namegate

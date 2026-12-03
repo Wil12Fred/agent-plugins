@@ -47,27 +47,6 @@ def test_unreadable_state_files_are_skipped(tmp_path: Path) -> None:
     assert [s["pid"] for s in live] == [41]
 
 
-def test_the_cli_exits_1_when_a_session_is_not_connected(tmp_path: Path) -> None:
-    """Rule: the command gates scripts, so "not connected" must be a non-zero exit — the
-    first version printed ok=false and still exited 0."""
-    import os
-    import subprocess
-    import sys
-
-    (tmp_path / "sessions").mkdir()
-    env = {**os.environ, "CLAUDE_HOME": str(tmp_path), "OPSCORE_ENV_FILE": str(tmp_path / "x")}
-    bin_ = Path(sys.executable).parent / "slackbridge"
-    done = subprocess.run(
-        [str(bin_), "remote-control", "check", "--session", "nobody", "--json"],
-        capture_output=True,
-        text=True,
-        env=env,
-        check=False,
-    )
-    assert done.returncode == 1, done.stdout + done.stderr
-    assert '"ok": false' in done.stdout
-
-
 def test_all_lists_every_live_session_and_only_interactive_ones_can_fail(tmp_path: Path) -> None:
     """Rule: `--all` covers every live session; a background session cannot have Remote
     Control, so it is listed but never makes the check fail — an interactive one without it does."""

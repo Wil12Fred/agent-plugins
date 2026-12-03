@@ -1411,6 +1411,7 @@ dependencies = [
     { name = "rich" },
     { name = "slack-bolt" },
     { name = "slack-sdk" },
+    { name = "terminals" },
     { name = "typer" },
 ]
 
@@ -1430,6 +1431,7 @@ requires-dist = [
     { name = "rich", specifier = ">=13.9" },
     { name = "slack-bolt", specifier = ">=1.21" },
     { name = "slack-sdk", specifier = ">=3.33" },
+    { name = "terminals", editable = "apps/terminals" },
     { name = "typer", specifier = ">=0.15" },
 ]
 

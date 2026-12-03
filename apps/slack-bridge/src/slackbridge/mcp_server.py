@@ -68,7 +68,7 @@ def _thread_parent(api: SlackAPI, channel: str, ts: str) -> dict[str, Any]:
     """Resolve and validate a top-level thread parent."""
     messages = api.replies(channel, ts, limit=1)
     parent = messages[0] if messages else {}
-    if not parent or parent.get("ts") != ts or parent.get("thread_ts"):
+    if not parent or parent.get("ts") != ts or parent.get("thread_ts") not in (None, ts):
         raise ValueError(f"{ts} is not a top-level thread parent")
     return parent
 
@@ -87,7 +87,11 @@ def _editable_reply(api: SlackAPI, channel: str, ts: str, user_id: str) -> dict[
 
 
 def _call(name: str, arguments: dict[str, Any], config: SlackConfig) -> dict[str, Any]:
-    channel = config.require_channel(str(arguments.get("channel", "")))
+    channel = str(arguments.get("channel", ""))
+    if channel not in config.watched_channels():
+        # These tools act with the operator's own token and are driven by a session that
+        # reads untrusted text: outside the routes' channels they must do nothing.
+        raise ValueError(f"channel {channel!r} is not watched by any route")
     if name == "slack_read_thread":
         ts = str(arguments["thread_ts"])
         limit = min(max(int(arguments.get("limit", 50)), 1), 200)

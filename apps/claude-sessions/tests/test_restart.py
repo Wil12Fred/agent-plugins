@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -35,6 +36,12 @@ class World:
         self.relaunch_name = NAME
         self.t = 0.0
         self.child: int | None = None  # claude in the foreground of a shell pane
+        self.others: list[dict[str, Any]] = []  # other live Claude sessions
+        self.proc_env: dict[int, dict[str, str]] = {}
+        self.launcher_env: dict[str, str] = {}
+        self.global_env: list[str] = []
+        self.scrub_error = ""
+        self.scrubbed: list[list[str]] = []
 
     # tmux
     def exists(self, _n: str) -> bool:
@@ -60,9 +67,14 @@ class World:
         self.agent = {"sessionId": SID, "pid": 200, "status": "idle", "name": self.relaunch_name}
         return True, ""
 
+    def scrub(self) -> tuple[list[str], str]:
+        removed, self.global_env = self.global_env, []
+        self.scrubbed.append(removed)
+        return removed, self.scrub_error
+
     # claude
     def agents(self) -> list[dict[str, Any]]:
-        return [self.agent] if self.agent else []
+        return ([self.agent] if self.agent else []) + self.others
 
     def stop(self, _sid: str) -> bool:
         if self.agent and self.agent["pid"] == self.child:
@@ -85,6 +97,7 @@ class World:
                 "capture": lambda _s, n: self.capture(n),
                 "kill": lambda _s, n: self.kill(n),
                 "launch": lambda _s, n, c, a: self.launch(n, c, a),
+                "scrub_global_env": lambda _s: self.scrub(),
             },
         )()
         return restart.Ops(
@@ -96,6 +109,8 @@ class World:
             sleep=lambda s: setattr(self, "t", self.t + s),
             clock=lambda: self.t,
             parent=lambda pid: self.pane_pid if pid == self.child else 1,
+            environ=lambda: self.launcher_env,
+            environ_of=lambda pid: self.proc_env.get(pid),
         )
 
 
@@ -175,9 +190,7 @@ def test_wait_lets_a_busy_worker_finish_first(tmp_path: Path) -> None:
         if w.t >= 10:
             w.pane = FOOTER
 
-    ops = restart.Ops(
-        orig.tmux, orig.agents, orig.stop, orig.send, orig.command, sleep, orig.clock, orig.parent
-    )
+    ops = dataclasses.replace(orig, sleep=sleep)
     res = restart.restart(route(tmp_path), SID, ops, wait_idle=60)
     assert res.ok, res.error
 
@@ -191,3 +204,62 @@ def test_claude_in_the_foreground_of_a_shell_pane_is_killed_only_after_stop_fail
     res = restart.restart(route(tmp_path), SID, w.ops())
     assert res.ok, res.error
     assert w.sent == [] and w.killed == 1 and w.agent and w.agent["pid"] == 200
+
+
+def test_session_vars_are_scrubbed_from_tmux_global_env_before_the_launch(tmp_path: Path) -> None:
+    """Rule (measured 2026-11-28): a tmux server started from a shell inside a Claude session
+    keeps that session's variables in its global environment and hands them to every later
+    session; the restart removes them before it launches, and counts what it neutralised."""
+    w = World()
+    w.global_env = ["CLAUDECODE", "CLAUDE_CODE_SESSION_ID"]
+    w.launcher_env = {"CLAUDE_CODE_SESSION_ID": "x", "CLAUDE_PID": "1", "HOME": "/h"}
+    res = restart.restart(route(tmp_path), SID, w.ops())
+    assert res.ok, res.error
+    assert w.scrubbed == [["CLAUDECODE", "CLAUDE_CODE_SESSION_ID"]]
+    assert "env: removed 3 session vars" in res.steps
+    assert res.steps.index("env: removed 3 session vars") < res.steps.index("launched")
+    # Control: a clean launcher and server still record the step, with zero.
+    clean = World()
+    assert "env: removed 0 session vars" in restart.restart(route(tmp_path), SID, clean.ops()).steps
+
+
+def test_a_failed_tmux_global_cleanup_is_reported_but_does_not_block(tmp_path: Path) -> None:
+    """Rule: failing to unset tmux's global variables is reported in the steps; the launch
+    still happens (the worker's own command strips them anyway)."""
+    w = World()
+    w.scrub_error = "set-environment -gu failed for ['CLAUDECODE']"
+    res = restart.restart(route(tmp_path), SID, w.ops())
+    assert res.ok, res.error
+    assert any(s.startswith("env: tmux global cleanup failed") for s in res.steps)
+    assert len(w.launched) == 1
+
+
+def test_no_rename_when_another_live_session_carries_the_name(tmp_path: Path) -> None:
+    """Rule (measured 2026-11-28): a worker linked to its launcher's session shares its name,
+    and /rename in either renames both — so a mismatch with a namesake is reported, not
+    renamed. Control: the same mismatch with no namesake is renamed (test above)."""
+    w = World()
+    w.relaunch_name = "launcher"
+    w.others = [{"sessionId": "other-sid", "pid": 4242, "name": "launcher"}]
+    res = restart.restart(route(tmp_path), SID, w.ops())
+    assert not res.ok and "would rename both" in res.error and "other-sid" in res.error
+    assert not any(t.startswith("/rename") for t in w.sent)
+    assert "running" in res.steps
+
+
+def test_no_rename_when_the_worker_inherited_another_live_session_id(tmp_path: Path) -> None:
+    """Rule: the linkage shows in the worker's environment as the launcher's
+    CLAUDE_CODE_SESSION_ID; if that session is live, renaming would rename it too."""
+    w = World()
+    w.relaunch_name = "something-else"
+    w.others = [{"sessionId": "parent-sid", "pid": 4242, "name": "parent"}]
+    w.proc_env[200] = {"CLAUDE_CODE_SESSION_ID": "parent-sid"}
+    res = restart.restart(route(tmp_path), SID, w.ops())
+    assert not res.ok and "parent-sid" in res.error
+    assert not any(t.startswith("/rename") for t in w.sent)
+    # Control: an unrelated live session (other name, not inherited) does not block.
+    w2 = World()
+    w2.relaunch_name = "something-else"
+    w2.others = [{"sessionId": "parent-sid", "pid": 4242, "name": "parent"}]
+    res2 = restart.restart(route(tmp_path), SID, w2.ops())
+    assert res2.ok and w2.sent[-1] == f"/rename {NAME}"

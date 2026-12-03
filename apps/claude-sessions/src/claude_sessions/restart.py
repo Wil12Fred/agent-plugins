@@ -23,19 +23,28 @@ wrong — and what this module does about it:
   ``/rename``.
 * a restart in the middle of a turn, or while a subagent runs, loses that work. -> it waits
   for ``idle`` and for a pane with no running subagent (``◯``) and no ``esc to interrupt``.
+
+Measured 2026-11-28: a restart run from a shell inside a Claude session handed that
+session's ``CLAUDECODE``/``CLAUDE_*`` variables to the worker (directly, and through the tmux
+server's global environment), and Claude Code linked the two: ``--name`` was ignored and a
+``/rename`` in either renamed both. -> the variables are removed from tmux's global
+environment and from the launch (step ``env: removed N session vars``), and a name mismatch
+is only fixed with ``/rename`` when no other live session shares the name or is the session
+the worker inherited — otherwise the restart reports the linkage instead.
 """
 
 from __future__ import annotations
 
+import os
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from terminals import Tmux
 
-from claude_sessions import tmuxworker
+from claude_sessions import cleanenv, tmuxworker
 from claude_sessions.spec import WorkerSpec
 
 BUSY_MARKERS = ("esc to interrupt",)
@@ -54,6 +63,10 @@ class Ops:
     sleep: Callable[[float], None] = time.sleep
     clock: Callable[[], float] = time.monotonic
     parent: Callable[[int], int | None] = lambda pid: _ppid(pid)
+    environ: Callable[[], Mapping[str, str]] = lambda: os.environ
+    """The launcher's environment, read at call time."""
+    environ_of: Callable[[int], dict[str, str] | None] = lambda pid: cleanenv.proc_environ(pid)
+    """A running process's environment; ``None`` when unreadable."""
 
 
 def _ppid(pid: int) -> int | None:
@@ -77,6 +90,20 @@ class Result:
 
 def _agent(agents: list[dict[str, Any]], sid: str) -> dict[str, Any] | None:
     return next((a for a in agents if a.get("sessionId") == sid and a.get("pid")), None)
+
+
+def linked_sessions(
+    agents: list[dict[str, Any]], sid: str, names: set[str], inherited: str | None
+) -> list[dict[str, Any]]:
+    """Other live sessions a ``/rename`` of ``sid`` would also rename: one with the same name,
+    or the session whose id the worker inherited (``CLAUDE_CODE_SESSION_ID``)."""
+    return [
+        a
+        for a in agents
+        if a.get("pid")
+        and a.get("sessionId") != sid
+        and (a.get("name") in names or bool(inherited and a.get("sessionId") == inherited))
+    ]
 
 
 def pane_busy(pane: str) -> bool:
@@ -153,6 +180,12 @@ def restart(
         ops.tmux.kill(name)
         res.steps.append("stale tmux session killed")
 
+    removed, scrub_error = ops.tmux.scrub_global_env()
+    stripped = set(removed) | set(cleanenv.session_vars(ops.environ()))
+    res.steps.append(f"env: removed {len(stripped)} session vars")
+    if scrub_error:
+        res.steps.append(f"env: tmux global cleanup failed ({scrub_error}); launching anyway")
+
     ok, info = ops.tmux.launch(name, str(route.cwd), ops.command(route, sid))
     if not ok:
         res.error = f"tmux launch failed: {info}"
@@ -173,6 +206,19 @@ def restart(
     res.steps.append("running")
     agent = _agent(ops.agents(), sid) or {}
     if agent.get("name") != name:
+        pid = agent.get("pid")
+        env = ops.environ_of(int(pid)) if pid else None
+        inherited = (env or {}).get("CLAUDE_CODE_SESSION_ID")
+        names = {str(n) for n in (name, agent.get("name")) if n}
+        linked = linked_sessions(ops.agents(), sid, names, inherited)
+        if linked:
+            who = ", ".join(f"{a.get('sessionId')} ({a.get('name')!r})" for a in linked)
+            res.error = (
+                f"running as {agent.get('name')!r}, not {name!r}, and linked to {who}: a "
+                "/rename would rename both. Restart it from a shell outside any Claude "
+                "session; `slackbridge worker doctor` shows the inherited variables"
+            )
+            return res
         ops.send(name, f"/rename {name}")
         res.steps.append(f"renamed from {agent.get('name')!r}")
     mode = tmuxworker.footer_mode(ops.tmux.capture(name))

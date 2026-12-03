@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import pytest
-from conftest import BOT_USER, HUMAN, make_config
+from conftest import BOT_USER, HUMAN, FakeEngine, install, make_config
 
 from slackbridge.access import human_texts, is_allowed, is_bridge_post, is_human_instruction
 
@@ -72,6 +72,10 @@ class TestUserTokenInstruction:
     token: only an allowlisted human, only a message that opens with a session id, and
     only in a thread the bridge bot started."""
 
+    @pytest.fixture(autouse=True)
+    def _one_session(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        install(monkeypatch, FakeEngine("codex", sid="0a1b2c3d-x"))
+
     USER_TOKEN_POST = {
         "user": HUMAN,
         "bot_id": "B0USERTOKEN",
@@ -90,6 +94,8 @@ class TestUserTokenInstruction:
             {"user": BOT_USER},  # the bridge bot itself
             {"user": "U_STRANGER"},  # not allowlisted
             {"text": "Listo, ya puse el modal."},  # an agent's answer: no session id first
+            {"text": "20261202 informe listo"},  # a date is eight hex characters too
+            {"text": "c4d55ad1 ya está desplegado"},  # and so is a commit
             {"text": "cafe responde"},  # a short hex word is not an id
             {"subtype": "bot_message"},
             {"bot_id": None, "app_id": None},  # a plain human post: not this path

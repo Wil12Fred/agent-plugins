@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import FakeEngine, install
+from conftest import HUMAN, FakeEngine, install, make_config
 
 from slackbridge import engines, ui
 
@@ -74,11 +74,15 @@ def test_the_first_word_chooses_the_engine(
 class Slack:
     def __init__(self) -> None:
         self.posts: list[str] = []
+        self.updates: list[str] = []
         self.deleted: list[str] = []
 
     def chat_postMessage(self, *, text: str, **_: Any) -> dict[str, str]:
         self.posts.append(text)
         return {"ts": "1.0"}
+
+    def chat_update(self, *, text: str, **_: Any) -> None:
+        self.updates.append(text)
 
     def chat_delete(self, *, ts: str, **_: Any) -> None:
         self.deleted.append(ts)
@@ -102,6 +106,8 @@ def test_a_new_session_posts_its_answer_and_removes_the_pending_note(
     ui.open_new_session(
         slack, "C1", "1.0", "hola", "U1", logging.getLogger("t"), engine=engine, cwd="/tmp"
     )  # type: ignore[arg-type]
+    # While the answer is awaited the thread already names its session.
+    assert all(sid[:8] in u for u in slack.updates) and bool(slack.updates) == bool(sid)
     assert slack.posts[-1] == final and slack.deleted == ["1.0"]
 
 
@@ -122,3 +128,25 @@ def test_layers_only_point_inward(package: str, forbidden: str) -> None:
     files = list((APPS / package).rglob("*.py"))
     assert files
     assert not [str(f) for f in files if pattern.search(f.read_text())]
+
+
+def test_the_health_command_lists_whatever_is_installed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Rule: an engine that is missing must not break the command that says so."""
+    from types import SimpleNamespace
+
+    from slackbridge.listeners import commands
+
+    install(monkeypatch, FakeEngine("claude"))
+    monkeypatch.setattr(commands, "_bg", lambda fn: fn())
+    handlers: dict[str, Any] = {}
+    app = SimpleNamespace(command=lambda name: lambda fn: handlers.setdefault(name, fn))
+    commands.register(app, make_config())  # type: ignore[arg-type]
+    said: list[str] = []
+    handlers["/sessions"](
+        ack=lambda: None,
+        command={"user_id": HUMAN, "text": "health"},
+        respond=said.append,
+        client=None,
+        logger=logging.getLogger("t"),
+    )
+    assert "Claude" in said[0] and "Codex" not in said[0]

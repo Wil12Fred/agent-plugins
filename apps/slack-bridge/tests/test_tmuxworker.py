@@ -443,7 +443,7 @@ def test_tmux_targets_are_exact_and_pane_commands_name_a_pane(
     hid a Shift+Tab until the transcript caught up."""
     calls: list[tuple[str, ...]] = []
 
-    def fake(*args: str) -> Any:
+    def fake(*args: Any, **_: Any) -> Any:
         calls.append(args)
         return type("R", (), {"returncode": 0, "stdout": "123\n", "stderr": ""})()
 

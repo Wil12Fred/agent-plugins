@@ -22,7 +22,7 @@ from claude_sessions.sessions import open_terminal_session
 from slack_bolt import Ack, App, Respond
 from slack_sdk import WebClient
 
-from slackbridge import sessions, watchdog
+from slackbridge import engines, sessions, watchdog
 from slackbridge.access import is_allowed
 from slackbridge.blocks import NOTIFY_CAP, result_blocks, sessions_blocks
 from slackbridge.config import SlackConfig
@@ -72,11 +72,13 @@ def sessions_command(
 
         def health_work() -> None:
             state = sessions.health()
-            claude_icon = "🟢" if state["claude_ok"] else "🔴"
-            codex_icon = "🟢" if state["codex_ok"] else "🔴"
+            icons = " · ".join(
+                f"{'🟢' if state[f'{e.key}_ok'] else '🔴'} {e.key.capitalize()} CLI"
+                for e in engines.installed()
+            )
             respond(
                 f"*Salud del daemon* · uptime {watchdog.uptime()}\n"
-                f"{claude_icon} Claude CLI · {codex_icon} Codex CLI · "
+                f"{icons} · "
                 f"🖥️ {state['live']} sesión(es) con terminal abierto"
             )
 
