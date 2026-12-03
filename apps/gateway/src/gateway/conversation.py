@@ -167,7 +167,7 @@ class Conversation:
             return
 
         def show(text: str) -> None:
-            body = self._body(instruction.sid, text)
+            body = self._body(message, instruction.sid, text)
             channel.edit(message.channel, posted, body, session=instruction.sid)
 
         def finish(text: str) -> None:
@@ -179,12 +179,12 @@ class Conversation:
         place = f"{channel.key}:{message.channel}:{message.thread}"
         follower.after(instruction.sid, before, answer, place, show, finish)
 
-    def _body(self, sid: str, text: str) -> str:
-        who = self._mention()
+    def _body(self, message: Message, sid: str, text: str) -> str:
+        who = self._mention(message)
         return self.core.sessions.texts("answer", short=sid[:8], mention=who, answer=text)
 
     def _answer(self, message: Message, sid: str, text: str) -> str | None:
-        body = self._body(sid, text)
+        body = self._body(message, sid, text)
         try:
             return self.channel.post(message.channel, body, thread=message.thread, session=sid)
         except Exception as exc:  # noqa: BLE001 - the session did its work either way
@@ -221,8 +221,12 @@ class Conversation:
             lost = tuple(replace(a, problem=str(exc)) for a in message.attachments)
             return replace(message, attachments=lost)
 
-    def _mention(self) -> str:
+    def _mention(self, message: Message) -> str:
+        """Who asked: with several people allowed, the answer is theirs. Nobody when mentions
+        are off; the configured one for a post made with a tool."""
         user = self.core.settings.mention_user(self.channel.key)
+        if user and message.kind == PERSON and message.author:
+            user = message.author
         return f"{self.channel.mention(user)} " if user else ""
 
     def _top_level(self, message: Message) -> None:

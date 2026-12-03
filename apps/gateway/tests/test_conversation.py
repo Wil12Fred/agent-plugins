@@ -177,6 +177,21 @@ def test_a_reply_goes_to_the_threads_session_and_is_answered_there(thread: World
     assert thread.chat.marked == [(CONTROL, TS)]
 
 
+def test_the_answer_mentions_who_asked(thread: World) -> None:
+    """Rule: with several people allowed, one's answer must not notify another."""
+    thread.options["allowed_users"] = [HUMAN, "U2"]
+    thread.restart()
+    thread.deliver(said("pon un modal", user="U2"))
+    assert thread.chat.posts[-1]["text"] == "0a1b2c3d <@U2> agent: pon un modal"
+
+
+def test_with_mentions_off_nobody_is_mentioned(thread: World) -> None:
+    thread.options["mention_user"] = ""
+    thread.restart()
+    thread.deliver(said("pon un modal"))
+    assert thread.chat.posts[-1]["text"] == "0a1b2c3d agent: pon un modal"
+
+
 def test_only_the_triggering_reply_is_sent(thread: World) -> None:
     """Rule: every human message of the thread went out each time, so a new request arrived
     glued to old ones."""
