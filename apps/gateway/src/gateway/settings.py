@@ -89,6 +89,8 @@ SETTINGS = (
     ),
     _s("wait", size, 180, "Seconds to wait for a live session's new answer."),
     _s("new_session_wait", period, 240.0, "Seconds to wait for a new session's first answer."),
+    _s("follow_seconds", period, 10.0, "Seconds between reads of a turn being followed."),
+    _s("follow_limit", period, 7200.0, "Seconds a turn is followed after the wait."),
     _s("poll_seconds", period, 3.0, "Seconds between reads of a new session's answer."),
     _s("stable_polls", size, 2, "Unchanged reads before a first answer counts as complete."),
     _s(

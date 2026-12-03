@@ -4,7 +4,8 @@
 daemon is alive), then — for a live session — polls the transcript read-only and edits that
 message as the answer grows. When the authoritative dispatch returns, the final answer is
 posted as a NEW thread reply and the temporary message is deleted, so Slack raises a fresh
-notification instead of silently editing an old one.
+notification instead of silently editing an old one. What the dispatch left running is followed
+(:mod:`gateway.following`): the same message is edited until the answer comes.
 
 **Concurrency**: the poll thread and the final write both touch the same message. A
 ``Lock`` plus ``stop_flag`` guarantee the final write wins — the poller only updates while
@@ -80,21 +81,30 @@ def stream_dispatch(
     if poller:
         poller.start()
 
+    follower = surface.core.follower
+    before = follower.turn(sid)
     out = surface.dispatch(f"{sid} {instruction}")
 
     stop_flag.set()
     if poller:
         poller.join(timeout=JOIN_SECONDS)
 
-    final_text = (f"<@{mention}> " if mention else "") + out
+    def shown(text: str) -> str:
+        return (f"<@{mention}> " if mention else "") + text
+
+    def post(text: str) -> str:
+        whole = shown(text)
+        answer = client.chat_postMessage(
+            channel=channel,
+            text=whole[:NOTIFY_CAP],
+            blocks=result_blocks(sid, whole, instruction),
+            thread_ts=thread_ts,
+        )
+        return str(answer.get("ts") or "")
+
     with lock:
         try:
-            client.chat_postMessage(
-                channel=channel,
-                text=final_text[:NOTIFY_CAP],
-                blocks=result_blocks(sid, final_text, instruction),
-                thread_ts=thread_ts,
-            )
+            posted = post(out)
         except Exception as exc:
             logger.error("final post failed: %s", exc)
             return
@@ -103,3 +113,24 @@ def stream_dispatch(
                 client.chat_delete(channel=channel, ts=ts)
             except Exception as exc:
                 logger.error("pending delete failed: %s", exc)
+
+    def show(text: str) -> None:
+        whole = shown(text)
+        client.chat_update(
+            channel=channel,
+            ts=posted,
+            text=whole[:NOTIFY_CAP],
+            blocks=result_blocks(sid, whole, instruction),
+        )
+
+    def finish(text: str) -> None:
+        try:
+            post(text)
+        except Exception as exc:
+            logger.error("followed answer post failed: %s", exc)
+            show(text)
+            return
+        client.chat_delete(channel=channel, ts=posted)
+
+    place = f"{surface.key}:{channel}:{thread_ts or posted}"
+    follower.after(sid, before, out, place, show, finish)

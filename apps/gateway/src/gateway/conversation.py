@@ -159,14 +159,37 @@ class Conversation:
             self.logger.error("thread read failed: %s", exc)
             return
         asked = f"{instruction.sid} {instruction.text}".strip()
+        follower = self.core.follower
+        before = follower.turn(instruction.sid)
         answer = sessions.dispatch(asked, audience=channel.label)
-        body = sessions.texts(
-            "answer", short=instruction.sid[:8], mention=self._mention(), answer=answer
-        )
+        posted = self._answer(message, instruction.sid, answer)
+        if posted is None:
+            return
+
+        def show(text: str) -> None:
+            body = self._body(instruction.sid, text)
+            channel.edit(message.channel, posted, body, session=instruction.sid)
+
+        def finish(text: str) -> None:
+            if self._answer(message, instruction.sid, text) is None:
+                show(text)  # the answer must not be lost with the message that announced it
+            else:
+                channel.delete(message.channel, posted)
+
+        place = f"{channel.key}:{message.channel}:{message.thread}"
+        follower.after(instruction.sid, before, answer, place, show, finish)
+
+    def _body(self, sid: str, text: str) -> str:
+        who = self._mention()
+        return self.core.sessions.texts("answer", short=sid[:8], mention=who, answer=text)
+
+    def _answer(self, message: Message, sid: str, text: str) -> str | None:
+        body = self._body(sid, text)
         try:
-            channel.post(message.channel, body, thread=message.thread, session=instruction.sid)
+            return self.channel.post(message.channel, body, thread=message.thread, session=sid)
         except Exception as exc:  # noqa: BLE001 - the session did its work either way
             self.logger.error("thread answer post failed: %s", exc)
+            return None
 
     def _explain(self, message: Message) -> None:
         """An id that fits several sessions is said to be so; nothing else is worth a post."""

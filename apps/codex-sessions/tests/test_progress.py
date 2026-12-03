@@ -8,8 +8,9 @@ from typing import Any
 
 import pytest
 
-from codex_sessions import drive, messages
-from codex_sessions.transcripts import parse_session, progress
+from codex_sessions import config, drive, messages, transcripts
+from codex_sessions.engine import ENGINE
+from codex_sessions.transcripts import parse_session, progress, turn
 
 STARTED = {"type": "task_started"}
 DONE = {"type": "task_complete", "last_agent_message": "final {x}"}
@@ -96,3 +97,45 @@ def test_a_dispatch_of_the_bare_id_shows_it(
 
 def test_a_time_that_is_not_one_does_not_break_it() -> None:
     assert drive._clock("x") == "?"
+
+
+# --- turns ------------------------------------------------------------------
+def event(kind: str, turn: str, **more: Any) -> dict[str, Any]:
+    return {"type": kind, "turn_id": turn, **more}
+
+
+def test_the_newest_turn_and_one_by_name(tmp_path: Path) -> None:
+    """Rule: a followed turn is found by its id although another one has begun since."""
+    path = write(
+        tmp_path / "a.jsonl",
+        event("task_started", "t1"),
+        event("task_complete", "t1", last_agent_message="una"),
+        event("task_started", "t2"),
+        note("voy"),
+    )
+    newest, named = turn(path), turn(path, "t1")
+    assert newest and (newest.id, newest.running, newest.text) == ("t2", True, "voy")
+    assert newest.at == "2026-12-03T19:43:00.000Z"
+    assert named and (named.id, named.running, named.text) == ("t1", False, "una")
+    assert turn(path, "t9") is None and turn(tmp_path / "none.jsonl") is None
+
+
+def test_an_interrupted_turn_ended_and_so_did_an_abandoned_one(tmp_path: Path) -> None:
+    """Rule: neither is followed for ever."""
+    aborted = write(tmp_path / "a.jsonl", event("task_started", "t1"), event("turn_aborted", "t1"))
+    left = write(tmp_path / "b.jsonl", event("task_started", "t1"), event("task_started", "t2"))
+    for path in (aborted, left):
+        found = turn(path, "t1")
+        assert found and (found.running, found.text) == (False, "")
+
+
+def test_the_engine_reads_a_turn_without_parsing_every_transcript(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "sessions").mkdir()
+    write(tmp_path / "sessions" / f"rollout-{SID}.jsonl", event("task_started", "t1"), note("voy"))
+    monkeypatch.setattr(config, "current", lambda: config.load(options={"home": str(tmp_path)}))
+    monkeypatch.setattr(transcripts, "load_sessions", lambda: 1 / 0)
+    found = ENGINE.turn(SID)
+    assert found and found.text == "voy" and ENGINE.turn(SID, "t9") is None
+    assert ENGINE.turn("*") is None and ENGINE.turn("") is None

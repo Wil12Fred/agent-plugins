@@ -225,6 +225,53 @@ _TURN_MARKS = (
 )
 
 
+@dataclass(frozen=True)
+class Turn:
+    """One turn: what Codex last said while it runs, its answer when it ended."""
+
+    id: str
+    running: bool
+    text: str = ""
+    at: str = ""
+
+
+def turn(path: Path, wanted: str = "") -> Turn | None:
+    """The newest turn of a transcript, or the one named ``wanted`` (``None``: not there).
+
+    An interrupted turn ended without an answer, and so did one another followed unfinished.
+    """
+    newest = True
+    for line in reversed(_tail(path)):
+        if '"task_' not in line and '"turn_aborted"' not in line:
+            continue
+        try:
+            record = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        payload = record.get("payload")
+        kind = payload.get("type") if isinstance(payload, dict) else None
+        if kind not in ("task_started", "task_complete", "turn_aborted"):
+            continue
+        mine = str(payload.get("turn_id") or payload.get("started_at") or "")
+        stamp = str(record.get("timestamp") or "")
+        if wanted and mine != wanted:
+            newest = False
+            continue
+        if kind != "task_started":
+            return Turn(mine, False, str(payload.get("last_agent_message") or ""), stamp)
+        if not newest:
+            return Turn(mine, False, "", stamp)
+        when, text = progress(path)
+        return Turn(mine, True, text, when or stamp)
+    return None
+
+
+def transcript_of(sid: str) -> Path | None:
+    """The transcript of a full session id, without parsing any."""
+    root = config.current().sessions_dir
+    return next(root.rglob(f"*{sid}.jsonl"), None) if UUID_RE.fullmatch(sid) else None
+
+
 def last_turn(path: Path) -> tuple[str, str, str]:
     """``(state, timestamp, final answer)`` of the newest turn in a transcript.
 

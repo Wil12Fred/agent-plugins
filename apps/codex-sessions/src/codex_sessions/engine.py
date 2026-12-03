@@ -11,7 +11,7 @@ from opscore.errors import BridgeError
 from opscore.said import said
 from terminals import hosts
 
-from codex_sessions import config, messages, sessions
+from codex_sessions import config, messages, sessions, transcripts
 from codex_sessions.listing import ENGINE_KEY
 from codex_sessions.transcripts import describe
 
@@ -55,6 +55,11 @@ class CodexEngine:
     def last_response(self, sid: str) -> str:
         session, _ = sessions.resolve_session(sid)
         return session.last_response if session else ""
+
+    def turn(self, sid: str, turn: str = "") -> transcripts.Turn | None:
+        """How the newest turn of a session, or the one named, is going."""
+        path = transcripts.transcript_of(sid)
+        return transcripts.turn(path, turn) if path else None
 
     def live_pid(self, sid: str) -> int | None:
         session, _ = sessions.resolve_session(sid)

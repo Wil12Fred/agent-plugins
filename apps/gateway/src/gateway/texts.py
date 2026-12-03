@@ -26,6 +26,13 @@ DEFAULTS: Mapping[str, str] = {
     # --- threads
     "sent": "{sid}\n\nEnviado; procesando...",
     "answer": "{short} {mention}{answer}",
+    "following": "⏳ Sigue trabajando. Último avance ({when}):\n{note}\n\n_Se actualiza solo._",
+    "followed_empty": "(terminó sin mensaje final)",
+    "followed_closed": "⚠️ La sesión se cerró antes de terminar. Último avance:\n{note}",
+    "followed_long": (
+        "⏳ Dejé de seguirla por el tiempo. Último avance:\n{note}\n\n"
+        "Responde solo `{short}` para ver cómo va."
+    ),
     "attachments": "Adjuntos de {channel} (ábrelos, son parte de la instrucción):",
     "attachment_missing": "{name} (no descargado: {problem})",
     "attachments_only": "Revisa los adjuntos.",

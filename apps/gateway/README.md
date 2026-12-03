@@ -44,6 +44,10 @@ What a plugin says is rendered in `language` (its own `texts`, by the code each 
 carries), and `[messages]` replaces any of them: `"engine.code" = "..."`. An agent's answer is
 never touched.
 
+An answer that takes longer than the wait is followed: the message that says so is edited with each
+thing the session says (`follow_seconds`, up to `follow_limit`), and the answer is a new message. It
+needs an engine with `turn`; what is followed is in memory, so a restart of the service ends it.
+
 A worker that waits for a person (a dialog left open) is announced in the control channel once
 per episode, saying what is queued, and again only when more queues, at growing intervals; the
 drainer delivers it when it clears. A conflict waits too, and is told. Only what a runtime *answers* as an error drops

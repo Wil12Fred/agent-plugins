@@ -197,3 +197,23 @@ def test_a_slow_progress_update_never_overwrites_the_answer(
         final = max(i for i, m in enumerate(methods) if m == "chat.postMessage")
         assert "chat.update" in methods[:final], "progress was shown"
         assert methods[final:] == ["chat.postMessage", "chat.delete"]
+
+
+def test_what_the_wait_left_running_keeps_its_message_up_to_date(
+    bridge: Bridge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule: the modal's message is edited with each progress; the answer is a new one."""
+    from gateway.ports import Turn
+
+    turns = [Turn("t0", False, "vieja"), Turn("t1", True, "uno"), Turn("t1", True, "dos")]
+    turns.append(Turn("t1", False, "final"))
+    engine = bridge.engines[0]
+    monkeypatch.setattr(engine, "pid", 7)
+    read = lambda sid, turn="": turns.pop(0) if len(turns) > 1 else turns[0]  # noqa: E731
+    monkeypatch.setattr(engine, "turn", read, raising=False)
+    client = bridge.channel.api.client
+    stream_dispatch(client, bridge.surface, CONTROL, SID, "haz", LOG, mention=HUMAN, thread_ts=TS)
+    updates = [u["text"] for u in bridge.slack.of("chat.update")]
+    assert [("uno" in u, "dos" in u) for u in updates] == [(True, False), (False, True)]
+    assert bridge.slack.posts[-1]["text"] == f"<@{HUMAN}> final"
+    assert bridge.slack.posts[-1]["thread_ts"] == TS and len(bridge.slack.of("chat.delete")) == 2

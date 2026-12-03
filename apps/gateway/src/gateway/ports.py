@@ -35,6 +35,8 @@ class Engine(Protocol):
     * ``headless: bool``: ``start(terminal="headless")`` answers once and opens nothing;
     * ``remote_status(names) -> {"sessions": rows, "ok": bool}``: which named sessions
       (``None``: every live one) are reachable from elsewhere;
+    * ``turn(sid, turn="") -> Turn | None``: how its newest turn, or the one named, is going; with
+      it, an answer that takes longer than the wait is followed until it comes;
     * ``status_label(row) -> str``: what a listing says of a row, when not its ``status``.
 
     Any plugin may have ``texts: {language: {code: template}}``: the translations of the coded
@@ -74,6 +76,17 @@ class Engine(Protocol):
     def requirements(self) -> list[dict[str, Any]]:
         """Rows of ``program``, ``level``, ``satisfied``, ``purpose``, ``install``."""
         ...
+
+
+@dataclass(frozen=True)
+class Turn:
+    """One turn of a session: what it last said while it runs, its answer when it ended."""
+
+    id: str
+    running: bool
+    text: str = ""
+    at: str = ""
+    """When it said that (ISO 8601)."""
 
 
 @dataclass(frozen=True)

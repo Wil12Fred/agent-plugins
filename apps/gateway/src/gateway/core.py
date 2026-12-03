@@ -14,6 +14,7 @@ from gateway.alerts import Limits
 from gateway.catchup import CatchUp
 from gateway.conversation import Dedup, Start, in_thread
 from gateway.delivery import Delivery
+from gateway.following import Follower
 from gateway.items import ItemLedger
 from gateway.notices import Notices
 from gateway.opening import Opener
@@ -48,6 +49,7 @@ class Core:
     store: AlertStore
     delivery: Delivery
     opener: Opener
+    follower: Follower
     limits: Limits
     dedup: Dedup
     seams: Seams
@@ -140,6 +142,7 @@ def build(
         store=records,
         delivery=_delivery(settings, plugins.channels, routes, records, seams),
         opener=Opener(sessions, seams.sleep, seams.monotonic),
+        follower=Follower(sessions, seams.start, seams.sleep, seams.monotonic),
         limits=Limits(
             settings["reply_cap"], settings["question_cap"], frozenset(settings["commands"])
         ),
