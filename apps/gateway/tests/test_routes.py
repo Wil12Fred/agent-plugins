@@ -16,8 +16,8 @@ from gateway.testing import FakeWorker
 ONE = {"worker": FakeWorker()}
 
 
-def parse(text: str, runtimes: Any = None) -> routes.Routes:
-    return routes.parse(text, "routes.toml", ONE if runtimes is None else runtimes)
+def parse(text: str, runtimes: Any = None, default: str = "") -> routes.Routes:
+    return routes.parse(text, "routes.toml", ONE if runtimes is None else runtimes, default)
 
 
 def test_a_valid_route_parses_and_its_worker_keys_reach_the_runtime(project: Path) -> None:
@@ -58,9 +58,18 @@ def test_the_runtimes_refusal_and_warnings_are_kept(project: Path) -> None:
 
 # --- which runtime ------------------------------------------------------------
 def test_with_one_runtime_a_route_need_not_name_it(project: Path) -> None:
+    """Rule: installing a second runtime does not break the routes there are: one that names
+    none keeps the configured default, else the first, and ``routes check`` says which."""
     two = {"a": FakeWorker("a"), "b": FakeWorker("b")}
-    with pytest.raises(ConfigError, match="missing key 'worker'"):
-        parse(route_toml(project), two)
+    found = parse(route_toml(project), two)
+    assert found.routes[0].runtime.key == "a"
+    [warning] = found.warnings
+    assert "a, b" in warning and "using 'a'" in warning and "default_worker" in warning
+    chosen = parse(route_toml(project), two, "b")
+    assert chosen.routes[0].runtime.key == "b" and chosen.warnings == ()
+    with pytest.raises(ConfigError, match="default_worker is 'c'"):
+        parse(route_toml(project), two, "c")
+    assert parse(route_toml(project), {"a": two["a"]}).warnings == ()
     [route] = parse(route_toml(project, worker="b"), two).routes
     assert route.runtime.key == "b"
     with pytest.raises(ConfigError, match="key 'worker' is 'c'"):
@@ -222,3 +231,40 @@ def test_half_a_set_of_old_variables_is_refused(change: dict[str, str], said: st
 
 def test_the_old_trigger_is_optional_when_every_channel_has_its_own() -> None:
     assert load({**LEGACY, "SLACK_ALERTS_TRIGGER": ""}).routes[0].trigger == ""
+
+
+def test_the_watched_channels_are_known_without_any_worker_runtime(
+    tmp_path: Path, project: Path
+) -> None:
+    """Rule: whoever only needs to know where the routes point must not need a plugin."""
+    file = tmp_path / "r.toml"
+    file.write_text(
+        route_toml(project, channels=["C1"], channel_triggers=None, test_channels=["C2"])
+        + route_toml(project, name="b", channels=["C3"], channel_triggers=None, via="chat")
+    )
+    mine = settings.load({"routes_file": str(file)}, {})
+    assert routes.watched(mine, "chat") == {"C1", "C2", "C3"}
+    assert routes.watched(mine, "slack") == {"C1", "C2"}
+    assert routes.watched(settings.load({}, {}), "chat") == frozenset()
+    old = {
+        "SLACK_ALERTS_CHANNEL_ID": "C9",
+        "SLACK_ALERTS_TRIGGER": "x",
+        "SLACK_ALERTS_SESSION_NAME": "w",
+    }
+    assert routes.watched(settings.load({}, old), "slack") == {"C9"}
+    assert routes.watched(settings.load({}, old), "chat") == frozenset()
+    file.write_text("[[route")
+    with pytest.raises(ConfigError, match="not valid TOML"):
+        routes.watched(mine, "chat")
+
+
+def test_the_old_variables_route_is_that_channels_only(project: Path) -> None:
+    """Rule: its ids are one service's."""
+    old = {
+        "SLACK_ALERTS_CHANNEL_ID": "C9",
+        "SLACK_ALERTS_TRIGGER": "x",
+        "SLACK_ALERTS_SESSION_NAME": "w",
+        "SLACK_ALERTS_SESSION_CWD": str(project),
+    }
+    found = routes.load(settings.load({}, old), {"a": FakeWorker("a")})
+    assert found.find("C9", "slack") is not None and found.find("C9", "chat") is None

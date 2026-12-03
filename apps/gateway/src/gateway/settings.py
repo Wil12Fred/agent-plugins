@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +14,15 @@ from opscore.errors import ConfigError
 from gateway import legacy
 from gateway.ports import CHANNELS, ENGINES, WORKERS
 from gateway.texts import Texts
+
+NOBODY = frozenset({""})
+"""An allowlist no author is on."""
+
+
+def _scope(entry: str) -> tuple[str, str]:
+    """``plugin=id`` as ``(plugin, id)``; a bare id is every plugin's."""
+    scope, sep, user = entry.partition("=")
+    return (scope, user) if sep else ("", entry)
 
 
 def optional_path(value: Any) -> Path | None:
@@ -61,14 +70,14 @@ SETTINGS = (
         "allowed_users",
         words,
         (),
-        "Who may drive sessions; empty = everybody in the control channel.",
+        "Who may drive sessions (id, or plugin=id); empty = everybody in the control channel.",
         legacy.ALLOWED_USERS,
     ),
     _s(
         "mention_user",
         text,
         "",
-        "Who is mentioned in an answer posted in a thread.",
+        "Who is mentioned in an answer posted in a thread (id, or plugin=id).",
         legacy.MENTION_USER,
     ),
     _s("language", text, "es", "Language of what plugins say, when they have it."),
@@ -121,6 +130,7 @@ SETTINGS = (
         "Closing statuses beyond done, skipped and taken-by-other.",
         legacy.TERMINAL_STATUSES,
     ),
+    _s("default_worker", text, "", "Worker runtime of a route that names none; empty = the first."),
     _s("launch_grace", seconds, 20.0, "Seconds after a launch during which a worker is busy."),
     _s("drain_seconds", period, 15.0, "Seconds between attempts to deliver queued prompts."),
     _s(
@@ -165,7 +175,7 @@ class Settings:
 
     config: Config
     texts: Texts
-    environ: Mapping[str, str]
+    environ: Mapping[str, str] = field(repr=False)
 
     def __getitem__(self, key: str) -> Any:
         return self.config[key]
@@ -178,9 +188,19 @@ class Settings:
     def enabled(self) -> dict[str, tuple[str, ...]]:
         return {ENGINES: self["engines"], WORKERS: self["workers"], CHANNELS: self["channels"]}
 
-    @property
-    def allowed(self) -> frozenset[str]:
-        return frozenset(self["allowed_users"])
+    def allowed(self, plugin: str) -> frozenset[str]:
+        """Who may drive sessions through a channel plugin; empty = everybody there.
+
+        An entry is an id, or ``plugin=id`` for that plugin only. A list that names nobody of
+        this plugin lets nobody in: it was written to close, not to open.
+        """
+        entries = [_scope(u) for u in self["allowed_users"]]
+        mine = frozenset(user for scope, user in entries if scope in ("", plugin))
+        return mine if mine or not entries else NOBODY
+
+    def mention_user(self, plugin: str) -> str:
+        scope, user = _scope(self["mention_user"])
+        return user if scope in ("", plugin) else ""
 
     @property
     def state_file(self) -> Path:
@@ -240,4 +260,10 @@ def load(
     if not isinstance(messages, dict):
         raise ConfigError(f"{where}: expected a table")
     config = PRODUCT.load(options=options, environ=env, defaults=defaults)
+    values = dict(config.values)
+    for key in legacy.SCOPED:
+        found = values[key]
+        if found.deprecated:  # it came from one of the old names, which are one channel's
+            values[key] = replace(found, value=legacy.scoped(found.value))
+    config = replace(config, values=values)
     return Settings(config, Texts(messages, where, config["language"]), env)

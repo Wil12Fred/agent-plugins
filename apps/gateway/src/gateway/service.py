@@ -85,8 +85,12 @@ def check(core: Core) -> list[str]:
                 f"(GATEWAY_CONTROL_CHANNELS={channel.key}=<id>)"
             )
     warnings = [*core.settings.warnings, *core.routes.warnings, *check_requirements(core.registry)]
-    if not core.settings.allowed:
-        warnings.append("allowed_users is empty: anybody in the control channel drives sessions")
+    for channel in core.registry.channels():
+        if not core.settings.allowed(channel.key):
+            warnings.append(
+                f"allowed_users is empty for {channel.key!r}: anybody in its control channel "
+                "drives sessions"
+            )
     return warnings
 
 

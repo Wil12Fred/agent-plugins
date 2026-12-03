@@ -45,14 +45,20 @@ carries), and `[messages]` replaces any of them: `"engine.code" = "..."`. An age
 never touched.
 
 A worker that waits for a person (a dialog left open) is announced in the control channel once
-per cooldown, saying what is queued; the drainer delivers it when it clears.
+per episode, saying what is queued, and again only when more queues, at growing intervals; the
+drainer delivers it when it clears. Only what a runtime *answers* as an error or a conflict drops
+its queue: one that raises is asked again, at growing intervals. A state file that cannot be
+written is said once, and memory is the authority until it can.
 
 ## Configuration
 
 Option, then environment, then `$XDG_CONFIG_HOME/gateway/config.toml` (or `GATEWAY_CONFIG`),
 then the default. `gateway config example` prints every key. `[messages]` replaces any sentence
 in `gateway.texts`. Names from before this package existed are aliases and `config show` says
-what replaces each; the ledger, the queue and `routes.toml` are read where they always were.
+what replaces each; the ids they hold are the `slack` plugin's only (`plugin=id` says the same
+under the current names). With several worker runtimes installed, a route that names none uses
+`default_worker`, else the first by name, and `routes check` says so. The ledger, the queue and
+`routes.toml` are read where they always were.
 
 ## Using it from another package
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 from conftest import ALERT_TEXT, ALERTS, CONTROL, QA, TS, TS2, World, reply, route_toml, top
@@ -81,12 +82,53 @@ def test_a_failed_hand_over_is_announced_recorded_and_dropped(
     )
 
 
-def test_a_runtime_that_raises_is_a_failure_not_a_crash(world: World) -> None:
+def test_a_runtime_that_raises_keeps_the_queue_and_is_asked_again_later(world: World) -> None:
+    """Rule: an exception is not an answer, so nothing is dropped: it is said, and offered again
+    at growing intervals so it cannot flood. Control: what the runtime itself calls an error
+    still drops (the next test but one)."""
     world.worker.raises = OSError("no program")
     world.deliver(top(ALERT_TEXT))
-    assert "worker failed: no program" in world.chat.posts[0]["text"]
+    [post] = world.chat.posts
+    assert "worker failed: no program" in post["text"] and "En cola (1)" in post["text"]
     entry = world.core.ledger.get(f"{ALERTS}:{TS}")
-    assert entry is not None and entry["status"] == "dispatch-error"
+    assert entry is not None and entry["status"] == "dispatched"
+    asked = []
+    for _ in range(400):  # an hour and a half of drains
+        world.clock.mono += 15
+        world.core.delivery.drain()
+        asked.append(len(world.worker.calls))
+    assert 5 <= asked[-1] <= 14, "growing intervals, up to a quarter of an hour"
+    assert len(world.chat.posts) == 1
+    world.worker.raises = None
+    world.clock.mono += 901
+    assert world.core.delivery.drain() == {"support-worker": "inject"}
+    assert len(world.prompts) == 1 and world.core.store.pending("support-worker") == []
+    world.deliver(top(ALERT_TEXT, ts=TS2))  # and it is asked at once again
+    assert len(world.prompts) == 2
+    world.worker.raises = OSError("again")  # another fault starts from the first interval
+    world.deliver(top(ALERT_TEXT, ts="1795564601.1"))
+    world.worker.raises = None
+    world.clock.mono += 31
+    assert world.core.delivery.drain() == {"support-worker": "inject"}
+
+
+def test_one_runtime_that_raises_does_not_hold_the_other_workers(
+    tmp_path: Path, project: Path
+) -> None:
+    class Moody(FakeWorker):
+        def deliver(self, spec: Any, record: Any, prompt: str, *, recent: bool) -> Outcome:
+            if spec.session == "bad":
+                raise RuntimeError("boom")
+            return super().deliver(spec, record, prompt, recent=recent)
+
+    routes = route_toml(project, name="a", session="bad") + route_toml(
+        project, name="b", channels=["C0B"], channel_triggers=None
+    )
+    world = World(tmp_path, routes, worker=Moody())
+    world.deliver(top(ALERT_TEXT))
+    world.deliver(top(ALERT_TEXT, channel="C0B", ts=TS2))
+    assert world.core.delivery.drain() == {"bad": "queued"}
+    assert [name for name, _ in world.worker.prompts] == ["support-worker"]
 
 
 def test_a_failed_reply_is_not_written_over_the_item(world: World) -> None:
@@ -202,3 +244,61 @@ def test_a_notice_goes_to_the_channel_the_message_came_through(
 
     handle(top(ALERT_TEXT), two, core)
     assert one.posts == [] and [p["channel"] for p in two.posts] == ["C2"]
+
+
+def test_a_notice_of_a_disabled_channels_item_goes_to_no_other(world: World) -> None:
+    """Rule: ids and links of one service mean nothing in another: it is logged. Control: an
+    entry from before sources were recorded is told through the first channel, as always."""
+    entry = {"key": "C:1", "kind": "ALERT", "prompt": "p", "ticket": None}
+    world.worker.outcome = Outcome("conflict", "x")
+    for source, told in ((("gone"), 0), ("", 1)):
+        world.core.store.enqueue("support-worker", {**entry, "source": source})
+        world.core.delivery.drain()
+        assert len(world.chat.posts) == told
+
+
+def test_an_ordinary_turn_between_two_dialogs_ends_the_episode(world: World) -> None:
+    """Rule: one notice per episode, whatever time passes; another episode is told at once."""
+    dialog = Outcome("busy", "dialog", advice="answer it")
+    world.worker.outcome = dialog
+    world.deliver(top(ALERT_TEXT))
+    for _ in range(50):
+        world.clock.mono += 600
+        world.core.delivery.drain()
+    assert len(world.chat.posts) == 1
+    world.worker.outcome = BUSY
+    world.core.delivery.drain()
+    world.worker.outcome = dialog
+    world.core.delivery.drain()
+    assert len(world.chat.posts) == 2
+
+
+def test_more_queued_behind_the_same_dialog_is_told_with_back_off(world: World) -> None:
+    """Rule: new items are news, and a busy channel must not turn them into a flood."""
+    world.worker.outcome = Outcome("busy", "dialog", advice="answer it")
+    times = []
+    for i in range(60):  # an item a minute
+        before = len(world.chat.posts)
+        world.deliver(top(f"{ALERT_TEXT} {i}", ts=f"17955{i:05d}.1"))
+        if len(world.chat.posts) > before:
+            times.append(i)
+        world.clock.mono += 60
+    assert times == [0, 5, 15, 35]
+    assert "En cola (36)" in world.chat.posts[-1]["text"]
+
+
+def test_a_waiting_notice_that_did_not_arrive_is_tried_again(world: World) -> None:
+    world.worker.outcome = Outcome("busy", "dialog", advice="answer it")
+    world.chat.broken = True
+    world.deliver(top(ALERT_TEXT))
+    world.chat.broken = False
+    world.core.delivery.drain()
+    assert len(world.chat.posts) == 1
+
+
+def test_a_worker_that_works_again_makes_its_next_failure_news(world: World) -> None:
+    bad, good = Outcome("error", "x"), OK
+    for i, outcome in enumerate((bad, bad, good, bad)):
+        world.worker.outcome = outcome
+        world.deliver(top(ALERT_TEXT, ts=f"179556{i}000.1"))
+    assert len(world.chat.posts) == 2

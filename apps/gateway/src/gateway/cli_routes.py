@@ -63,7 +63,9 @@ def check(
     settings = settings_mod.load()
     runtimes = _workers(settings)
     if file is not None:
-        loaded = routes_mod.load_file(file.expanduser(), runtimes, settings.environ)
+        loaded = routes_mod.load_file(
+            file.expanduser(), runtimes, settings.environ, settings["default_worker"]
+        )
     else:
         loaded = routes_mod.load(settings, runtimes)
     for warning in loaded.warnings:

@@ -88,6 +88,10 @@ DEFAULTS: Mapping[str, str] = {
         "En cola ({count}): {items}; se entregarán solos cuando se libere."
         "\nMotivo: {why}\nAcción: {advice}"
     ),
+    "state_unsaved": (
+        ":warning: No puedo guardar el estado de las alertas ({why}). Sigo con él en memoria: "
+        "un reinicio ahora perdería o repetiría lo que está en cola."
+    ),
     "more": " (+{count} más)",
     "advice": ("revisar el log del servicio; si no se recupera, `{command} worker restart`."),
     # --- watchdog
@@ -102,8 +106,17 @@ DEFAULTS: Mapping[str, str] = {
 }
 
 
+FAULTS = (KeyError, IndexError, ValueError, AttributeError, TypeError)
+"""What filling a template can raise."""
+
+
 def _names(template: str) -> set[str]:
-    return {name for _, name, _, _ in Formatter().parse(template) if name is not None}
+    """The names a template uses, also inside a format spec (``{count:{width}}``)."""
+    found: set[str] = set()
+    for _, name, spec, _ in Formatter().parse(template):
+        if name is not None:
+            found |= {name, *_names(spec or "")}
+    return found
 
 
 class Texts:
@@ -134,7 +147,11 @@ class Texts:
             self._all[key] = _checked(key, value, where)
 
     def __call__(self, name: str, /, **values: Any) -> str:
-        return self._all[name].format(**values)
+        try:
+            return self._all[name].format(**values)
+        except FAULTS as exc:  # a replacement whose format does not suit the value
+            getLogger("gateway.texts").error("message %r: %s", name, exc)
+            return DEFAULTS[name].format(**values)
 
     def say(self, value: Any, plugin: Any = None, **more: Any) -> str:
         """What ``plugin`` said, in the configured language.
@@ -153,7 +170,7 @@ class Texts:
         params = {k: self._param(v, plugin, more) for k, v in value.params.items()}
         try:
             return str(template.format(**{**more, **params}))
-        except (KeyError, IndexError, ValueError) as exc:
+        except FAULTS as exc:
             getLogger("gateway.texts").error("message %r: %s", code, exc)
             return str(value)
 

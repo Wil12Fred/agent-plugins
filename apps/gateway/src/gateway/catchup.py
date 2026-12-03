@@ -78,11 +78,14 @@ class CatchUp:
                 (entry or {}).get("status"),
             )
             return None
-        self.store.ledger.set_status(
-            event.key,
-            items.DISPATCHED,
-            note="re-sent by the catch-up: thread still empty, status untouched",
-            by=items.GATEWAY,
-        )
+        try:
+            self.store.ledger.set_status(
+                event.key,
+                items.DISPATCHED,
+                note="re-sent by the catch-up: thread still empty, status untouched",
+                by=items.GATEWAY,
+            )
+        except OSError as exc:  # it is still unanswered, recorded or not
+            self.logger.error("item %s: cannot record the catch-up: %s", event.key, exc)
         self.logger.info("item %s: untouched and unanswered: re-sent (catch-up)", event.key)
         return event

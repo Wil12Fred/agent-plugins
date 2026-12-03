@@ -118,7 +118,7 @@ DIALOG = Outcome("busy", "a dialog is open", advice="answer it")
 def test_a_worker_waiting_for_a_person_is_announced_and_its_queue_is_delivered_later(
     world: World,
 ) -> None:
-    """Rule: once per cooldown, saying what is queued and that nothing is lost; when it clears
+    """Rule: once per episode, saying what is queued and that nothing is lost; when it clears
     the queue goes out. Nobody was told, and the queue grew behind a dialog for hours."""
     world.worker.outcome = DIALOG
     world.deliver(top("URGENT ALERT\nTicket: ABC-1"))
@@ -127,9 +127,6 @@ def test_a_worker_waiting_for_a_person_is_announced_and_its_queue_is_delivered_l
     assert post["channel"] == CONTROL
     assert "En cola (1)" in post["text"] and "se entregarán solos" in post["text"]
     assert "a dialog is open" in post["text"] and "answer it" in post["text"]
-    world.clock.mono += 301
-    world.core.delivery.drain()
-    assert len(world.chat.posts) == 2
     world.worker.outcome = Outcome("inject")
     assert world.core.delivery.drain() == {"support-worker": "inject"}
     assert len(world.prompts) == 1 and world.core.store.pending("support-worker") == []
@@ -166,3 +163,21 @@ def test_a_channel_with_a_surface_of_its_own_is_given_the_core(world: World) -> 
     world.chat.bind = bound.append  # type: ignore[attr-defined]
     world.restart()
     assert bound == [world.core]
+
+
+@pytest.mark.parametrize("text", ["{items.x}", "{items[0]}", "{why:{absent}}", "{absent}"])
+def test_a_replacement_may_use_only_its_own_names(text: str) -> None:
+    """Rule: also inside a format spec, where the first check did not look."""
+    with pytest.raises(ConfigError):
+        Texts({"worker_waiting": text})
+
+
+def test_a_replacement_that_cannot_be_filled_falls_back_instead_of_raising() -> None:
+    """Rule: a notice must not fail the moment it is needed. Control: one that can is used."""
+    assert Texts({"not_found": "{sid:d}"})("not_found", sid="x") == "No se encontró la sesión: 'x'"
+    assert Texts({"not_found": "nada: {sid:>3}"})("not_found", sid="x") == "nada:   x"
+
+
+@pytest.mark.parametrize("template", ["{n.absent}", "{n[k]}", "{n:d} {n!r:d}", "{0}"])
+def test_a_plugins_template_that_cannot_be_filled_is_read_in_english(template: str) -> None:
+    assert Texts({"s.inner": template}).say(CLOSED.params["why"], Speaker()) == "because 3"

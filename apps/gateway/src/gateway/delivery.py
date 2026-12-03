@@ -2,7 +2,9 @@
 
 Every event is queued first and the whole queue of its worker is delivered as one prompt, in
 order. What cannot be delivered now (a busy worker, a launch moments ago) stays queued and the
-drainer offers it again; the queue is persisted, so it survives a restart.
+drainer offers it again; the queue is persisted, so it survives a restart. Only what a runtime
+**answers** as an error or a conflict drops the queue. One that raises has answered nothing:
+the queue is kept and offered again, at growing intervals (delivery is then at least once).
 """
 
 from __future__ import annotations
@@ -22,6 +24,9 @@ from gateway.prompts import Prompts
 from gateway.queue import AlertStore
 from gateway.routes import Route, Routes
 
+RETRY_FIRST, RETRY_LIMIT = 30.0, 900.0
+"""Seconds before a runtime that raised is asked again: the first wait, and the longest."""
+
 
 @dataclass
 class Delivery:
@@ -39,6 +44,9 @@ class Delivery:
     _lock: Lock = field(default_factory=Lock)
     """One hand-over at a time: two alerts arriving together must not start two workers."""
     _launched: dict[str, float] = field(default_factory=dict)
+    _crashed: dict[str, tuple[float, float]] = field(default_factory=dict)
+    """By worker whose runtime raised: when to ask it again, and the interval after that."""
+    _unsaved_told: bool = False
 
     # --- one event ------------------------------------------------------------
     def dispatch(self, event: AlertEvent, channel: Channel) -> str:
@@ -55,7 +63,9 @@ class Delivery:
             return "error"
         with self._lock:
             self.store.enqueue(route.session, self._entry(event, channel))
-            return self._deliver(route)
+            done = self._deliver(route)
+            self._tell_unsaved()
+            return done
 
     def _entry(self, event: AlertEvent, channel: Channel) -> dict[str, Any]:
         return {
@@ -75,6 +85,9 @@ class Delivery:
         """Offer every queued prompt to its worker once; ``{worker: outcome}``."""
         workers = self.routes.workers()
         out: dict[str, str] = {}
+        with self._lock:
+            self.store.flush()
+            self._tell_unsaved()
         for name in self.store.pending_names():
             route = workers.get(name)
             if route is None:
@@ -93,7 +106,7 @@ class Delivery:
         out: dict[str, str] = {}
         for name, route in self.routes.workers().items():
             with self._lock:
-                outcome = self._ask(route, "ensure")
+                outcome, _ = self._ask(route, "ensure")
                 self._remember(route, outcome)
                 if not outcome.ok:
                     self._notify(route, [], outcome)
@@ -108,8 +121,13 @@ class Delivery:
         entries = self.store.pending(name)
         if not entries:
             return "empty"
+        if self.monotonic() < self._crashed.get(name, (0.0, 0.0))[0]:
+            return "queued"
         prompt = self.prompts.combine(entries, self._label(entries))
-        outcome = self._ask(route, "deliver", prompt)
+        outcome, crashed = self._ask(route, "deliver", prompt)
+        if crashed:
+            return self._keep(route, entries, outcome)
+        self._crashed.pop(name, None)
         self._remember(route, outcome)
         if outcome.ok and not outcome.delivered:
             self.logger.info(
@@ -122,11 +140,15 @@ class Delivery:
             if outcome.advice:
                 # Somebody has to do something before the queue can move.
                 self._tell(self.notices.worker_waiting, route, entries, outcome)
+            else:
+                self.notices.cleared(name)
             return "queued"
+        self.notices.cleared(name)
         if not outcome.ok:
             self._fail(route, entries, outcome)
             return "error"
         self.store.take(name, len(entries))
+        self.notices.forget(name)
         tickets = sorted({str(e["ticket"]) for e in entries if e.get("ticket")})
         self.logger.info(
             "worker %r: %s — %s; delivered %d prompt(s) ticket=%s",
@@ -138,8 +160,19 @@ class Delivery:
         )
         return outcome.action
 
-    def _ask(self, route: Route, method: str, *args: str) -> Outcome:
-        """Call the runtime; a plugin that raises has failed, it has not stopped the rest."""
+    def _keep(self, route: Route, entries: list[dict[str, Any]], outcome: Outcome) -> str:
+        """The runtime raised: nothing is known, so nothing is dropped. Wait longer each time."""
+        _, interval = self._crashed.get(route.session, (0.0, RETRY_FIRST))
+        self._crashed[route.session] = (
+            self.monotonic() + interval,
+            min(interval * 2, RETRY_LIMIT),
+        )
+        self._tell(self.notices.worker_waiting, route, entries, outcome)
+        return "queued"
+
+    def _ask(self, route: Route, method: str, *args: str) -> tuple[Outcome, bool]:
+        """What the runtime answered, and whether it raised instead: a plugin that raises has
+        failed, it has not stopped the rest."""
         record = self.store.worker_record(route.session)
         recent = self.recent(route.session)
         try:
@@ -148,8 +181,8 @@ class Delivery:
             )
         except Exception as exc:  # noqa: BLE001 - reported to the operator with its cause
             self.logger.error("worker %r: %s raised: %s", route.session, method, exc)
-            return Outcome("error", f"worker failed: {exc}")
-        return outcome
+            return Outcome("error", f"worker failed: {exc}"), True
+        return outcome, False
 
     def recent(self, name: str) -> bool:
         """True right after a launch, when the worker may not be listed yet."""
@@ -192,14 +225,29 @@ class Delivery:
         outcome: Outcome,
     ) -> None:
         channel = self._channel(str(entries[0].get("source") or "") if entries else route.via)
-        if channel is not None:
-            notice(channel, route.session, entries, outcome, route.runtime)
+        if channel is None:
+            self.logger.error("worker %r: nobody to tell: %s", route.session, outcome.reason)
+            return
+        notice(channel, route.session, entries, outcome, route.runtime)
+
+    def _tell_unsaved(self) -> None:
+        """Say once that the state file cannot be written; again only after it could."""
+        if not self.store.problem:
+            self._unsaved_told = False
+        elif not self._unsaved_told:
+            channel = self._channel("")
+            if channel is not None:
+                self._unsaved_told = self.notices.unsaved(channel, self.store.problem)
 
     def _channel(self, key: str) -> Channel | None:
-        """The channel plugin ``key``; the first one when an old entry names none."""
+        """The channel plugin ``key``, and no other: a notice of one service's message does not
+        belong in another's. The first one for an old entry, which names none."""
         channels = self.channels()
-        return next((c for c in channels if c.key == key), channels[0] if channels else None)
+        if not key:
+            return channels[0] if channels else None
+        return next((c for c in channels if c.key == key), None)
 
     def _label(self, entries: list[dict[str, Any]]) -> str:
-        channel = self._channel(str(entries[0].get("source") or ""))
-        return channel.label if channel else ""
+        source = str(entries[0].get("source") or "")
+        channel = self._channel(source)
+        return channel.label if channel else source.capitalize()

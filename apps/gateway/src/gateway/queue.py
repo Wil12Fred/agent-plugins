@@ -8,6 +8,10 @@ Two processes write it: the service, and a command that restarts a worker. Every
 read-modify-write under an exclusive ``flock`` on a sidecar ``.lock`` file, as the ledger's are.
 Rewriting the file from memory, the service used to undo the record a restart had just stored,
 and the worker then looked like somebody else's session.
+
+A change that cannot be saved is kept in memory, which is then the authority until a save
+succeeds: read back from the old file, a prompt already handed over would go out again every
+time the queue is drained, and one just queued would be forgotten.
 """
 
 from __future__ import annotations
@@ -19,8 +23,9 @@ import threading
 import time
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
+from logging import getLogger
 from pathlib import Path
-from typing import Any
+from typing import Any, TextIO
 
 from gateway.items import ItemLedger
 from gateway.ports import Message, Record
@@ -47,6 +52,13 @@ class AlertStore:
         self._alerts: dict[str, dict[str, Any]] = {}
         self._workers: dict[str, dict[str, Any]] = {}
         self._pending: dict[str, list[dict[str, Any]]] = {}
+        self.problem = ""
+        """Why the last change is only in memory; ``""`` when the file holds everything."""
+        self._unsaved_workers: set[str] = set()
+        self._unsaved_queues: set[str] = set()
+        """What this store changed and could not save. It answers for that and for nothing else:
+        a command whose save failed would otherwise write back queues the service has emptied."""
+        self._logger = getLogger("gateway.state")
         for seed in seeds:
             self._alerts.update((_read(seed) or {}).get("alerts") or {})
         self._refresh()
@@ -57,12 +69,20 @@ class AlertStore:
         if own is None:
             return
         self._alerts.update(own.get("alerts") or {})
-        self._workers = {
+        workers = {
             name: (value if isinstance(value, dict) else {"sid": value})
             for name, value in (own.get("workers") or {}).items()
             if value
         }
-        self._pending = {k: list(v) for k, v in (own.get("pending") or {}).items() if v}
+        # Somebody else's record is news even while ours cannot be written.
+        workers |= {n: self._workers[n] for n in self._unsaved_workers}
+        self._workers = workers
+        pending = {k: list(v) for k, v in (own.get("pending") or {}).items() if v}
+        for name in self._unsaved_queues:
+            pending.pop(name, None)
+            if self._pending.get(name):
+                pending[name] = self._pending[name]
+        self._pending = pending
 
     @contextmanager
     def _reading(self) -> Iterator[None]:
@@ -72,14 +92,57 @@ class AlertStore:
 
     @contextmanager
     def _changing(self) -> Iterator[None]:
-        """Fresh from the file, changed by the caller, written back: one step for everybody."""
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        lock = self.path.with_name(self.path.name + ".lock")
-        with self._lock, open(lock, "a") as handle:
+        """Fresh from the file, changed by the caller, written back: one step for everybody.
+
+        Never raises for a file that cannot be written: the change is kept (see above).
+        """
+        with self._lock:
+            handle = self._exclusive()
+            try:
+                self._refresh()
+                yield
+                if handle is not None:
+                    self._try_save()
+            finally:
+                if handle is not None:
+                    handle.close()
+
+    def _exclusive(self) -> TextIO | None:
+        """The lock file, held; ``None``, and the problem noted, when it cannot be."""
+        handle: TextIO | None = None
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            handle = open(self.path.with_name(self.path.name + ".lock"), "a")  # noqa: SIM115
             fcntl.flock(handle, fcntl.LOCK_EX)
-            self._refresh()
-            yield
+        except OSError as exc:
+            if handle is not None:
+                handle.close()
+            self._unsaved(exc)
+            return None
+        return handle
+
+    def _try_save(self) -> None:
+        try:
             self._save()
+        except OSError as exc:
+            self._unsaved(exc)
+            return
+        if self.problem:
+            self._logger.warning("state file %s: saved again", self.path)
+        self.problem = ""
+        self._unsaved_workers.clear()
+        self._unsaved_queues.clear()
+
+    def _unsaved(self, exc: OSError) -> None:
+        if not self.problem:  # once: it is tried again with every change and every drain
+            self._logger.error("state file %s: not saved, kept in memory: %s", self.path, exc)
+        self.problem = f"{self.path}: {exc}"
+
+    def flush(self) -> None:
+        """Try again to save what could not be."""
+        if self.problem:
+            with self._changing():
+                pass
 
     def _save(self) -> None:
         data = {"alerts": self._alerts, "workers": self._workers, "pending": self._pending}
@@ -115,14 +178,19 @@ class AlertStore:
         """
         with self._reading():
             known = message.id in self._alerts
-        fresh = self.ledger.admit(
-            channel=message.channel,
-            ts=message.id,
-            kind=kind,
-            ticket=ticket,
-            permalink=permalink,
-            known=known,
-        )
+        try:
+            fresh = self.ledger.admit(
+                channel=message.channel,
+                ts=message.id,
+                kind=kind,
+                ticket=ticket,
+                permalink=permalink,
+                known=known,
+            )
+        except OSError as exc:
+            # Handed over unrecorded: a catch-up may send it twice, but nobody loses it.
+            self._logger.error("ledger %s: item not recorded: %s", self.ledger.path, exc)
+            fresh = not known
         self.track(message.id, ticket, follow, message.at)
         return fresh
 
@@ -146,12 +214,14 @@ class AlertStore:
             return
         with self._changing():
             self._workers[name] = dict(record)
+            self._unsaved_workers.add(name)
 
     # --- the pending queue ----------------------------------------------------
     def enqueue(self, name: str, entry: dict[str, Any]) -> None:
         """Append a prompt for worker ``name``; it survives a restart."""
         with self._changing():
             self._pending.setdefault(name, []).append(entry)
+            self._unsaved_queues.add(name)
 
     def pending(self, name: str) -> list[dict[str, Any]]:
         with self._reading():
@@ -164,6 +234,7 @@ class AlertStore:
     def take(self, name: str, count: int) -> None:
         """Drop the first ``count`` queued prompts of ``name`` (they were handed over)."""
         with self._changing():
+            self._unsaved_queues.add(name)
             rest = self._pending.get(name, [])[count:]
             if rest:
                 self._pending[name] = rest

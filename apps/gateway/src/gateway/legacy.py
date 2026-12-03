@@ -26,6 +26,20 @@ ROUTES_FILE = ("SLACKBRIDGE_ROUTES_FILE",)
 COMMAND = ("SLACKBRIDGE_BIN",)
 TERMINAL_STATUSES = ("SLACKBRIDGE_TERMINAL_STATUSES",)
 
+PLUGIN = "slack"
+"""The channel plugin whose ids the old variables hold: they mean nothing in another service."""
+SCOPED = ("control_channels", "allowed_users", "mention_user")
+
+
+def scoped(value: Any) -> Any:
+    """A value of one of the old variables, as that plugin's own."""
+    if isinstance(value, dict):
+        return {k or PLUGIN: v for k, v in value.items()}
+    if isinstance(value, tuple):
+        return tuple(f"{PLUGIN}={v}" for v in value)
+    return f"{PLUGIN}={value}" if value else value
+
+
 DIRECTORY = "slackbridge"
 """The directory name under the XDG bases: the state files are read where they are."""
 
@@ -146,6 +160,7 @@ def route_table(
     where = env.get(SESSION_CWD, "").strip()
     table: dict[str, Any] = {
         "name": ENV_ROUTE_NAME,
+        "via": PLUGIN,
         "channels": channels,
         "channel_triggers": per_channel,
         "session": env[SESSION].strip(),

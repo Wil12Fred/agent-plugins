@@ -199,7 +199,7 @@ class Conversation:
             return replace(message, attachments=lost)
 
     def _mention(self) -> str:
-        user = self.core.settings["mention_user"]
+        user = self.core.settings.mention_user(self.channel.key)
         return f"{self.channel.mention(user)} " if user else ""
 
     def _top_level(self, message: Message) -> None:
@@ -218,7 +218,7 @@ class Conversation:
     # --- shared -----------------------------------------------------------------
     @property
     def _allowed(self) -> frozenset[str]:
-        return self.core.settings.allowed
+        return self.core.settings.allowed(self.channel.key)
 
     def _find_token(self, text: str) -> str | None:
         return self.core.sessions.find_token(text)

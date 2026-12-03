@@ -9,16 +9,17 @@ import pytest
 from opscore.errors import ConfigError
 
 from gateway import settings, texts
-from gateway.settings import PRODUCT
+from gateway.legacy import SCOPED
+from gateway.settings import NOBODY, PRODUCT, load
 
 
 @pytest.mark.parametrize(
     ("key", "name", "raw", "value"),
     [
-        ("control_channels", "SLACK_CHANNEL_ID", "C1", {"": "C1"}),
-        ("allowed_users", "SLACK_ALLOWED_USER_IDS", "U1, U2", ("U1", "U2")),
-        ("allowed_users", "SLACK_PRIVATE_USER_ID", "U1", ("U1",)),
-        ("mention_user", "SLACK_PRIVATE_USER_ID", "U1", "U1"),
+        ("control_channels", "SLACK_CHANNEL_ID", "C1", {"slack": "C1"}),
+        ("allowed_users", "SLACK_ALLOWED_USER_IDS", "U1, U2", ("slack=U1", "slack=U2")),
+        ("allowed_users", "SLACK_PRIVATE_USER_ID", "U1", ("slack=U1",)),
+        ("mention_user", "SLACK_PRIVATE_USER_ID", "U1", "slack=U1"),
         ("new_session_cwd", "NEW_SESSION_CWD", "/w", Path("/w")),
         ("new_session_cwd", "CODEX_SESSIONS_NEW_SESSION_CWD", "/w", Path("/w")),
         ("new_session_terminal", "NEW_SESSION_TERMINAL", "t", "t"),
@@ -38,7 +39,8 @@ def test_an_old_name_works_and_says_what_replaces_it(
     row = next(r for r in found.show() if r["key"] == key)
     assert row["deprecated"] == f"use GATEWAY_{key.upper()}" and row["source"] == f"env {name}"
     new = settings.load(environ={name: "ignored", f"GATEWAY_{key.upper()}": raw})
-    assert new[key] == value  # the new name wins
+    # The new name wins; only the old one's ids are one channel's.
+    assert new[key] == (value if key not in SCOPED else settings.load({key: raw}, {})[key])
 
 
 def test_no_credential_is_an_alias() -> None:
@@ -128,3 +130,39 @@ def test_a_sentence_is_replaceable_from_the_file(tmp_path: Path) -> None:
 def test_a_template_that_would_fail_later_is_refused_now(tmp_path: Path, line: str) -> None:
     with pytest.raises(ConfigError, match="messages"):
         settings.load(environ=config_file(tmp_path, f"[messages]\n{line}\n"))
+
+
+def test_what_the_old_names_hold_is_one_channels_only() -> None:
+    """Rule: an id of one service is nobody in another, and a list written to close that one
+    does not open the rest. Control: the same values under the current names are everybody's."""
+    old = load(
+        {},
+        {"SLACK_CHANNEL_ID": "C1", "SLACK_ALLOWED_USER_IDS": "U1", "SLACK_PRIVATE_USER_ID": "U1"},
+    )
+    assert (old.control_channel("slack"), old.control_channel("chat")) == ("C1", "")
+    assert old.allowed("slack") == {"U1"} and old.allowed("chat") == NOBODY
+    assert (old.mention_user("slack"), old.mention_user("chat")) == ("U1", "")
+    now = load(
+        {},
+        {
+            "GATEWAY_CONTROL_CHANNELS": "C1",
+            "GATEWAY_ALLOWED_USERS": "U1,chat=U2",
+            "GATEWAY_MENTION_USER": "U1",
+        },
+    )
+    assert now.control_channel("chat") == "C1" and now.mention_user("chat") == "U1"
+    assert now.allowed("slack") == {"U1"} and now.allowed("chat") == {"U1", "U2"}
+    assert load({}, {}).allowed("chat") == frozenset()
+
+
+def test_nobody_is_trusted_by_a_list_that_names_nobody_here() -> None:
+    from gateway.access import is_trusted
+    from gateway.ports import Message
+
+    for author in ("U1", "", "x"):
+        assert not is_trusted(Message("C", "1", "1", author, "x"), NOBODY)
+
+
+def test_the_environment_is_in_no_repr() -> None:
+    """Rule: it holds every credential of the process."""
+    assert "xoxb-secret" not in repr(load({}, {"SLACK_BOT_TOKEN": "xoxb-secret"}))

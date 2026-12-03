@@ -187,28 +187,40 @@ def _authors(raw: Mapping[str, Any], where: str) -> dict[str, Any]:
 
 
 def _runtime(
-    raw: Mapping[str, Any], where: str, runtimes: Mapping[str, WorkerRuntime]
-) -> WorkerRuntime:
+    raw: Mapping[str, Any], where: str, runtimes: Mapping[str, WorkerRuntime], default: str
+) -> tuple[WorkerRuntime, list[str]]:
+    """The route's runtime, and a warning when it was chosen for it.
+
+    Installing a second runtime must not break the routes there are: one that names none keeps
+    the configured default, else the first installed, and is told so.
+    """
     known = ", ".join(sorted(runtimes))
     if not runtimes:
         raise ConfigError(
             f"{where}: no worker runtime is installed, so nothing can receive its alerts",
             detail="install a package with a `gateway.workers` plugin (`gateway plugins`)",
         )
-    if "worker" not in raw:
-        if len(runtimes) == 1:
-            return next(iter(runtimes.values()))
-        raise ConfigError(
-            f"{where}: missing key 'worker': several are installed", detail=f"one of: {known}"
-        )
-    chosen = values.text(raw["worker"], where, "worker")
-    if chosen not in runtimes:
-        raise ConfigError(f"{where}: key 'worker' is {chosen!r}", detail=f"expected: {known}")
-    return runtimes[chosen]
+    named = "worker" in raw
+    chosen = values.text(raw["worker"], where, "worker") if named else default
+    if chosen and chosen not in runtimes:
+        key = "key 'worker'" if named else "default_worker"
+        raise ConfigError(f"{where}: {key} is {chosen!r}", detail=f"expected: {known}")
+    if chosen:
+        return runtimes[chosen], []
+    first = next(iter(runtimes))
+    if len(runtimes) == 1:
+        return runtimes[first], []
+    return runtimes[first], [
+        f"{where}: several worker runtimes are installed ({known}) and it names none: using "
+        f"{first!r}; add worker = {first!r} to the route, or set default_worker"
+    ]
 
 
 def from_table(
-    raw: Mapping[str, Any], where: str, runtimes: Mapping[str, WorkerRuntime]
+    raw: Mapping[str, Any],
+    where: str,
+    runtimes: Mapping[str, WorkerRuntime],
+    default: str = "",
 ) -> tuple[Route, list[str]]:
     """One route's table, validated, and what was worth warning about."""
     for key in REQUIRED_KEYS:
@@ -217,8 +229,8 @@ def from_table(
                 f"{where}: missing required key {key!r}",
                 detail="required: " + ", ".join(REQUIRED_KEYS),
             )
-    runtime = _runtime(raw, where, runtimes)
-    warnings = [
+    runtime, warnings = _runtime(raw, where, runtimes, default)
+    warnings += [
         f"{where}: unknown key {key!r} ignored"
         for key in sorted(set(raw) - ROUTE_KEYS - runtime.keys())
     ]
@@ -297,24 +309,32 @@ def _label(raw: Any, index: int, source: str) -> str:
     return f"routes file {source}: route #{index + 1}"
 
 
-def parse(text: str, source: str, runtimes: Mapping[str, WorkerRuntime]) -> Routes:
-    """Parse and validate a routes file's text. ``source`` names it in every error."""
+def _tables(text: str, source: str) -> tuple[dict[str, Any], list[Any]]:
+    """The file's data and its ``[[route]]`` tables."""
     try:
         data = tomllib.loads(text)
     except tomllib.TOMLDecodeError as exc:
         raise ConfigError(f"routes file {source}: not valid TOML: {exc}") from None
-    warnings = [
-        f"routes file {source}: unknown key {k!r} ignored" for k in sorted(set(data) - TOP_KEYS)
-    ]
     tables = data.get("route", [])
     if not isinstance(tables, list) or not tables:
         raise ConfigError(
             f"routes file {source}: no [[route]] defined",
             detail="add at least one [[route]]; `routes example` prints a template",
         )
+    return data, tables
+
+
+def parse(
+    text: str, source: str, runtimes: Mapping[str, WorkerRuntime], default: str = ""
+) -> Routes:
+    """Parse and validate a routes file's text. ``source`` names it in every error."""
+    data, tables = _tables(text, source)
+    warnings = [
+        f"routes file {source}: unknown key {k!r} ignored" for k in sorted(set(data) - TOP_KEYS)
+    ]
     found: list[Route] = []
     for index, raw in enumerate(tables):
-        route, more = from_table(raw, _label(raw, index, source), runtimes)
+        route, more = from_table(raw, _label(raw, index, source), runtimes, default)
         found.append(route)
         warnings += more
     check_unique(tuple(found), source)
@@ -324,15 +344,22 @@ def parse(text: str, source: str, runtimes: Mapping[str, WorkerRuntime]) -> Rout
     return Routes(tuple(found), source, url.strip(), tuple(warnings))
 
 
-def load_file(
-    path: Path, runtimes: Mapping[str, WorkerRuntime], environ: Mapping[str, str]
-) -> Routes:
-    """Read and validate one routes file; warn about the old variables it overrides."""
+def _read(path: Path) -> str:
     try:
-        text = path.read_text(encoding="utf-8")
+        return path.read_text(encoding="utf-8")
     except OSError as exc:
         raise ConfigError(f"routes file {path}: cannot be read: {exc.strerror or exc}") from None
-    loaded = parse(text, str(path), runtimes)
+
+
+def load_file(
+    path: Path,
+    runtimes: Mapping[str, WorkerRuntime],
+    environ: Mapping[str, str],
+    default: str = "",
+) -> Routes:
+    """Read and validate one routes file; warn about the old variables it overrides."""
+    text = _read(path)
+    loaded = parse(text, str(path), runtimes, default)
     if ignored := [v for v in legacy.ROUTE_VARIABLES if environ.get(v, "").strip()]:
         warning = (
             f"routes file {path} is present: the env alert vars are ignored ({', '.join(ignored)})"
@@ -343,23 +370,55 @@ def load_file(
     return loaded
 
 
-def load(settings: Settings, runtimes: Mapping[str, WorkerRuntime]) -> Routes:
-    """The routes in use: the file's, else the old variables' one, else none."""
+def _source(settings: Settings) -> Path | None:
+    """The routes file in use; ``None`` when there is none. One asked for must exist."""
     target, origin = settings.routes_file, settings.routes_origin
     if target.is_file():
-        return load_file(target, runtimes, settings.environ)
+        return target
     if origin:
         raise ConfigError(
             f"routes file {target}: does not exist ({origin} points at it)",
             detail=f"fix the path, or unset {origin} to use the default location",
         )
-    table = legacy.route_table(
+    return None
+
+
+def _old_table(settings: Settings) -> dict[str, Any] | None:
+    return legacy.route_table(
         settings.environ,
         cwd=settings.new_session_cwd,
         default_instructions=settings.texts("default_instructions"),
     )
+
+
+def load(settings: Settings, runtimes: Mapping[str, WorkerRuntime]) -> Routes:
+    """The routes in use: the file's, else the old variables' one, else none."""
+    target, default = _source(settings), settings["default_worker"]
+    if target is not None:
+        return load_file(target, runtimes, settings.environ, default)
+    table = _old_table(settings)
     if table is None:
         return Routes()
     where = f"routes file {legacy.ENV_ROUTE_NAME}: route {legacy.ENV_ROUTE_NAME!r}"
-    route, warnings = from_table(table, where, runtimes)
+    route, warnings = from_table(table, where, runtimes, default)
     return Routes((route,), legacy.ENV_ROUTE_NAME, "", tuple(warnings))
+
+
+def watched(settings: Settings, plugin: str) -> frozenset[str]:
+    """Every channel of ``plugin`` some route watches, with no worker runtime needed to know."""
+    target = _source(settings)
+    if target is None:
+        table = _old_table(settings)
+        tables = [table] if table else []
+        source = legacy.ENV_ROUTE_NAME
+    else:
+        source = str(target)
+        tables = _tables(_read(target), source)[1]
+    found: frozenset[str] = frozenset()
+    for index, raw in enumerate(tables):
+        where = _label(raw, index, source)
+        via = values.text(raw["via"], where, "via") if "via" in raw else ""
+        if via in ("", plugin):
+            mine = _channels(raw, where)
+            found |= mine["channels"] | mine["test_channels"]
+    return found
