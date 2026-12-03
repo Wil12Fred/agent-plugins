@@ -1,0 +1,290 @@
+"""Every command: one envelope, guarded writes, and answers with nothing installed."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
+
+import pytest
+from conftest import ALERT_TEXT, ALERTS, CONTROL, QA, TS, TS2, World, route_toml, top
+from opscore.cli import run
+
+from gateway import cli, cli_common
+from gateway.core import Seams
+from gateway.ports import Outcome
+from gateway.testing import FakeEngine, Point, points
+from gateway.watchdog import Watchdog
+
+Invoke = Callable[..., tuple[int, dict[str, Any]]]
+
+
+@pytest.fixture
+def invoke(capsys: pytest.CaptureFixture[str]) -> Invoke:
+    def call(*argv: str) -> tuple[int, dict[str, Any]]:
+        capsys.readouterr()
+        with pytest.raises(SystemExit) as exit_:
+            run(cli.app, list(argv))
+        out = capsys.readouterr().out.strip().splitlines()
+        assert len(out) == 1, out  # exactly one envelope
+        return int(exit_.value.code or 0), json.loads(out[0])
+
+    return call
+
+
+def install(monkeypatch: pytest.MonkeyPatch, **kw: Any) -> None:
+    monkeypatch.setattr(cli_common, "seams", Seams(points=points(**kw)))
+
+
+@pytest.fixture
+def stack(world: World, monkeypatch: pytest.MonkeyPatch) -> World:
+    """The commands over the world's own plugins and files."""
+    world.engines[0]._rows = [{"engine": "agent", "sid": "0a1b2c3d-x", "pid": 4, "title": "t"}]
+    install(monkeypatch, engines=world.engines, workers=[world.worker], channels=[world.chat])
+    for name, value in {
+        "ROUTES_FILE": world.tmp / "routes.toml",
+        "STATE_FILE": world.tmp / "alerts.json",
+        "LEDGER_FILE": world.tmp / "items.json",
+        "CONTROL_CHANNELS": CONTROL,
+    }.items():
+        monkeypatch.setenv(f"GATEWAY_{name}", str(value))
+    return world
+
+
+# --- nothing installed ------------------------------------------------------------
+def test_everything_that_reads_answers_with_nothing_installed(
+    invoke: Invoke, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    install(monkeypatch)
+    for argv in (
+        ["plugins"],
+        ["engines"],
+        ["sessions", "list"],
+        ["items", "list"],
+        ["workers", "status"],
+    ):
+        assert invoke("--json", *argv) == (0, {"ok": True, "command": " ".join(argv), "data": []})
+    code, env = invoke("--json", "health")
+    assert code == 0 and env["data"] == {"live": 0, "requirements": [], "can_start": False}
+
+
+def test_serve_with_nothing_installed_says_what_is_missing(
+    invoke: Invoke, monkeypatch: pytest.MonkeyPatch, project: Path, tmp_path: Path
+) -> None:
+    """Rule: the missing plugins, even when a routes file would be refused first."""
+    install(monkeypatch)
+    file = tmp_path / "r.toml"
+    file.write_text(route_toml(project))
+    monkeypatch.setenv("GATEWAY_ROUTES_FILE", str(file))
+    code, env = invoke("--json", "serve", "--confirm-prod-write")
+    assert code == 2 and "gateway.channels, gateway.engines, gateway.workers" in env["message"]
+
+
+def test_plugins_say_why_one_is_not_in_use(invoke: Invoke, monkeypatch: pytest.MonkeyPatch) -> None:
+    install(monkeypatch, engines=[FakeEngine("fine"), Point("bad", ImportError("boom"))])
+    _, env = invoke("--json", "plugins")
+    assert {r["name"]: r["status"] for r in env["data"]} == {
+        "fine": "loaded",
+        "bad": "does not load: boom",
+    }
+    monkeypatch.setenv("GATEWAY_ENGINES", "fine")
+    _, env = invoke("--json", "plugins")
+    assert {r["name"]: r["status"] for r in env["data"]} == {"fine": "loaded", "bad": "disabled"}
+
+
+# --- sessions -----------------------------------------------------------------------
+def test_sessions_list_last_and_unknown(stack: World, invoke: Invoke) -> None:
+    _, env = invoke("--json", "sessions", "list", "--live")
+    assert [r["sid"] for r in env["data"]] == ["0a1b2c3d-x"]
+    _, env = invoke("--json", "sessions", "last", "0a1b2c3d")
+    assert env["data"] == {"engine": "agent", "sid": "0a1b2c3d-x", "response": "última"}
+    assert invoke("--json", "sessions", "last", "ffff0000")[0] == 4
+    code, env = invoke("--json", "sessions", "list", "--engine", "nope")
+    assert code == 7 and "installed: agent" in env["message"]
+
+
+WRITES = [
+    ["sessions", "send", "0a1b2c3d", "sigue"],
+    ["sessions", "stop", "0a1b2c3d"],
+    ["sessions", "close", "0a1b2c3d"],
+    ["sessions", "archive", "0a1b2c3d"],
+    ["sessions", "new", "hola"],
+    ["workers", "restart"],
+    ["serve"],
+]
+
+
+@pytest.mark.parametrize("argv", WRITES, ids=lambda a: " ".join(a[:2]))
+def test_a_write_refuses_unconfirmed_and_rehearses(
+    stack: World, invoke: Invoke, argv: list[str]
+) -> None:
+    """Rule: no flag refuses, ``--dry-run`` answers without acting."""
+    code, env = invoke("--json", *argv)
+    assert code == 5 and env["error"] == "GuardError"
+    code, env = invoke("--json", *argv, "--dry-run")
+    assert code == 0 and env["data"]["dry_run"] and env["data"]["would"]
+    assert stack.engines[0].sent == [] and stack.engines[0].acted == []
+    assert stack.chat.posts == []
+
+
+def test_confirmed_writes_act(stack: World, invoke: Invoke) -> None:
+    stack.engines[0].pid = 4
+    ok = "--confirm-prod-write"
+    assert invoke("--json", "sessions", "send", "0a1b2c3d", "sigue", ok)[1]["data"] == {
+        "sid": "0a1b2c3d",
+        "response": "agent: sigue",
+    }
+    invoke("--json", "sessions", "stop", "0a1b2c3d", ok)
+    invoke("--json", "sessions", "close", "0a1b2c3d", ok)
+    assert stack.engines[0].acted == ["interrupt 4", "close 4"]
+    _, env = invoke("--json", "sessions", "new", "hola", "--terminal", "none", ok)
+    assert env["data"]["sid"] == "0a1b2c3d-x" and stack.engines[0].started[0]["terminal"] == "none"
+
+
+def test_archive_refuses_a_workers_session(stack: World, invoke: Invoke) -> None:
+    ok = "--confirm-prod-write"
+    _, env = invoke("--json", "sessions", "archive", "0a1b2c3d", ok)
+    assert env["data"]["result"] == "archivada"  # control
+    stack.core.store.remember_worker("support-worker", {"sid": "0a1b2c3d-x"})
+    _, env = invoke("--json", "sessions", "archive", "0a1b2c3d", ok)
+    assert "worker `support-worker`" in env["data"]["result"]
+
+
+def test_a_listing_does_not_need_valid_routes(stack: World, invoke: Invoke) -> None:
+    """Rule: a routes file that is refused must not stop reading sessions; archiving reads it,
+    and refuses rather than guess."""
+    (stack.tmp / "routes.toml").write_text("route = 3")
+    assert invoke("--json", "sessions", "list")[0] == 0
+    argv = ["sessions", "archive", "0a1b2c3d", "--confirm-prod-write"]
+    assert invoke("--json", *argv)[0] == 2
+
+
+# --- items ------------------------------------------------------------------------------
+@pytest.fixture
+def seeded(stack: World) -> World:
+    stack.deliver(top(ALERT_TEXT))
+    stack.deliver(top("duda", channel=QA, ts=TS2))
+    return stack
+
+
+def test_items_list_get_and_set(seeded: World, invoke: Invoke) -> None:
+    key = f"{ALERTS}:{TS}"
+    _, env = invoke("items", "list", "--json")  # also after the subcommand
+    assert [r["key"] for r in env["data"]] == [key, f"{QA}:{TS2}"]
+    _, env = invoke("--json", "items", "list", "--kind", "question")
+    assert [r["key"] for r in env["data"]] == [f"{QA}:{TS2}"]
+    _, env = invoke("--json", "items", "get", seeded.chat.link(ALERTS, TS))
+    assert env["data"]["ticket"] == "ABC-123"
+    invoke("--json", "items", "set", key, "--status", "QA", "--note", "n", "--by", "triage")
+    invoke("--json", "items", "set", key, "--handler", "agent-1")
+    entry = seeded.core.ledger.get(key)
+    assert entry is not None and (entry["note"], entry["handler"]) == ("n", "agent-1")
+    assert [h["status"] for h in entry["history"]] == ["dispatched", "QA", "QA"]
+
+
+@pytest.mark.parametrize(
+    ("argv", "code"),
+    [
+        (["get", f"{QA}:1.000001"], 4),
+        (["set", f"{QA}:1.000001", "--status", "done"], 4),
+        (["set", f"{QA}:{TS2}", "--status", "QA - Done"], 7),
+        (["set", f"{QA}:{TS2}"], 7),
+        (["set", f"{QA}:{TS2}", "--handler", " "], 7),
+        (["list", "--kind", "x"], 7),
+    ],
+)
+def test_items_refusals_change_nothing(
+    seeded: World, invoke: Invoke, argv: list[str], code: int
+) -> None:
+    assert invoke("--json", "items", *argv)[0] == code
+    entry = seeded.core.ledger.get(f"{QA}:{TS2}")
+    assert entry is not None and entry["status"] == "dispatched"
+
+
+# --- routes and workers -------------------------------------------------------------------
+def test_routes_check_shows_and_refuses(
+    stack: World, invoke: Invoke, project: Path, tmp_path: Path
+) -> None:
+    code, env = invoke("--json", "routes", "check")
+    assert code == 0 and env["data"]["routes"][0]["mode"] == "auto"
+    stack.core.store.remember_worker("support-worker", {"sid": "s"})
+    _, env = invoke("--json", "routes", "check", "--workers")
+    assert env["data"]["routes"][0]["worker"] == {"sid": "s", "next": "inject", "reason": ""}
+    bad = tmp_path / "bad.toml"
+    bad.write_text(route_toml(project, mode="yolo"))
+    assert invoke("--json", "routes", "check", "--file", str(bad))[0] == 2
+
+
+def test_routes_example_names_the_installed_runtimes_keys(stack: World, invoke: Invoke) -> None:
+    _, env = invoke("--json", "routes", "example")
+    assert "[[route]]" in env["data"]["example"] and "runtime: mode" in env["data"]["example"]
+
+
+def test_workers_status_restart_and_doctor(stack: World, invoke: Invoke) -> None:
+    stack.core.store.enqueue("support-worker", {"key": "k", "prompt": "p"})
+    _, env = invoke("--json", "workers", "status")
+    assert env["data"] == [
+        {
+            "worker": "support-worker",
+            "runtime": "worker",
+            "pending": 1,
+            "next": "inject",
+            "reason": "",
+        },
+    ]
+    stack.worker.restarted = Outcome("relaunch", record={"sid": "n"}, steps=("stop",))
+    ok = "--confirm-prod-write"
+    _, env = invoke("--json", "workers", "restart", ok)
+    assert env["data"]["sid"] == "n" and env["data"]["steps"] == ["stop"]
+    saved = json.loads((stack.tmp / "alerts.json").read_text())
+    assert saved["workers"] == {"support-worker": {"sid": "n"}}
+    assert len(saved["pending"]["support-worker"]) == 1
+    stack.worker.restarted = Outcome("error", "mid-turn")
+    code, env = invoke("--json", "workers", "restart", ok)
+    assert code == 1 and not env["ok"] and env["message"] == "mid-turn"
+    assert invoke("--json", "workers", "restart", "--session", "x", ok)[0] == 7
+    assert invoke("--json", "workers", "doctor")[1]["data"]["ok"]
+    stack.worker.doctor = lambda specs: {"ok": False}  # type: ignore[method-assign]
+    assert invoke("--json", "workers", "doctor")[0] == 1
+
+
+# --- the service and the configuration ---------------------------------------------------
+def test_serve_confirmed_serves(
+    stack: World, invoke: Invoke, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    served: list[int] = []
+    stack.chat.serve = lambda handler: served.append(1)  # type: ignore[method-assign]
+    monkeypatch.delenv("GATEWAY_ROUTES_FILE")  # no routes: nothing to ensure or drain
+    monkeypatch.setattr(Watchdog, "run", lambda self, interval, sleep: None)
+    with pytest.raises(AssertionError):  # it emits no envelope: it is a service
+        invoke("--json", "serve", "--confirm-prod-write")
+    assert served == [1]
+
+
+def test_engines_and_health_show_requirements(stack: World, invoke: Invoke) -> None:
+    stack.engines[0].needs = [
+        {"program": "p", "level": "required", "satisfied": False, "purpose": "x", "install": "i"}
+    ]
+    _, env = invoke("--json", "engines")
+    assert env["data"][0]["key"] == "agent" and env["data"][0]["requirements"][0]["program"] == "p"
+    _, env = invoke("--json", "health")
+    assert env["data"]["agent_ok"] and env["data"]["can_start"] is False
+
+
+def test_config_show_and_example(stack: World, invoke: Invoke) -> None:
+    _, env = invoke("--json", "config", "show")
+    rows = {r["key"]: r for r in env["data"]}
+    assert rows["state_file"]["source"] == "env GATEWAY_STATE_FILE"
+    assert rows["wait"]["source"] == "default"
+    _, env = invoke("--json", "config", "example")
+    assert "GATEWAY_CONTROL_CHANNELS" in env["data"]["example"]
+
+
+def test_a_usage_error_is_an_envelope_too(invoke: Invoke) -> None:
+    code, env = invoke("--json", "sessions", "fly")
+    assert code == 2 and not env["ok"]
+
+
+def test_a_link_no_channel_recognises_is_refused(stack: World, invoke: Invoke) -> None:
+    assert invoke("--json", "items", "get", "https://elsewhere.example.com/C1/2.0")[0] == 7
