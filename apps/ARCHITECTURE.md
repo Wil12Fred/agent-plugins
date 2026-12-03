@@ -23,6 +23,7 @@ entry points. Nothing imports a sibling it could discover.
 | `claude-sessions`, `codex-sessions` | `opscore`, `terminals` | each other, a channel, the gateway |
 | `gateway` | `opscore` | any engine, worker, channel or terminal |
 | `slack-bridge` (configuration product `slack-channel`) | `opscore`, `gateway` | any engine, worker or terminal |
+| `transbank-sandbox` | `opscore` | an agent, a channel, the gateway |
 
 "Name" covers imports, environment variables, config paths, row values and messages. An
 engine plugin satisfies the gateway's port **structurally**: it imports nothing from it. The

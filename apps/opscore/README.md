@@ -8,6 +8,7 @@ What every read-only operations tool in this repository needs, written once.
 | `output` | one JSON envelope on stdout under `--json`, a readable table otherwise, and a failure path that never emits two envelopes |
 | `secrets` | resolve a token from the environment or the OS keyring, and `redact` — the only way one may reach a human |
 | `env` | find the project root by walking up for a marker, and export a `.env` without letting it override a real environment variable |
+| `rest` | a third party's API as calls described before they are made: injected transport, timeouts, only reads repeated, no redirects, secrets out of errors, no floats |
 | `guard` | a confirmation gate that names what a write actually touches, because a wrong-but-scary warning teaches people to skim |
 
 It exists because the alternative was three copies. Extracted from the Slack

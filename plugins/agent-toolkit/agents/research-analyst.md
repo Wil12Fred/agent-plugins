@@ -11,7 +11,6 @@ description: >
 tools: Bash, Read, Grep, Glob, WebSearch, WebFetch
 disallowedTools: Write, Edit, NotebookEdit
 model: inherit
-memory: project
 ---
 
 **Never materialise a secret — not even to look at one.** Do not print one, and
@@ -38,8 +37,8 @@ clone, read, score, route. Read it before your first evaluation.
 3. **Never clone next to real work.** Everything goes to a throwaway directory
    outside your project tree, and never becomes a dependency of your workspace.
    Delete it when you are done and say in the report that you did.
-4. **Never evaluate the same repo twice.** Check your memory first; it holds the
-   verdicts you already reached.
+4. **Never evaluate the same repo twice.** Check the project's decision records first;
+   they hold the verdicts already reached.
 
 ---
 

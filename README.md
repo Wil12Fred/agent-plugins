@@ -33,7 +33,8 @@ apps/                      services and CLIs, sharing `opscore`
 ├── gateway/               channels, engines and workers joined by routes, a queue and a ledger
 ├── slack-bridge/          Slack as a channel of the gateway, and the `slackbridge` command
 ├── cloudprobe/            GKE + Cloudflare forensics, and a deploy watcher
-└── gpull/                 read-only Gmail attachments and Drive/Sheets exports
+├── gpull/                 read-only Gmail attachments and Drive/Sheets exports
+├── transbank-sandbox/     Transbank integration environment: Oneclick Mall, Webpay Plus, test cards
 ```
 
 | Package | Tests |
@@ -46,8 +47,9 @@ apps/                      services and CLIs, sharing `opscore`
 | `apps/terminals` | 45 + 3 integration |
 | `apps/tests` (`make layers`) | 37 |
 | `apps/cloudprobe` | 77 |
-| `apps/opscore` | 96 |
+| `apps/opscore` | 163 |
 | `apps/gpull` | 10 |
+| `apps/transbank-sandbox` | 72 + 4 integration |
 | `apps/jiractl` | 22 + 4 integration |
 
 ---

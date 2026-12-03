@@ -24,12 +24,18 @@ OURS = {
     "gateway",
     "slackbridge",
     "slack_channel",
+    "transbank_sandbox",
 }
 
 AGENT = r"claude|codex|anthropic|openai|ollama"
 CHANNEL = r"slack"
 TERMINAL = r"tmux|konsole|vscode|vs code"
 GATEWAY = r"\bgateway\b"
+VENDORS = {
+    "transbank-sandbox": "transbank",
+}
+OTHER_VENDORS = r"totalpass|mercado.?pago"
+"""Vendors with a skill and no package here: a package still may not know them."""
 
 
 @dataclass(frozen=True)
@@ -87,7 +93,11 @@ LAYERS = (
     layer(
         "codex-sessions",
         "opscore terminals",
-        {"another agent": "claude|anthropic", "a channel": CHANNEL, "the gateway": GATEWAY},
+        {
+            "another agent": "claude|anthropic",
+            "a channel": CHANNEL,
+            "the gateway": GATEWAY,
+        },
     ),
     layer(
         "gateway",
@@ -101,6 +111,21 @@ LAYERS = (
         "slack-bridge",
         "opscore gateway",
         {"an engine or worker": AGENT, "a terminal": TERMINAL},
+    ),
+    *(
+        layer(
+            package,
+            "opscore",
+            {
+                "another vendor": "|".join(
+                    [OTHER_VENDORS, *(v for p, v in VENDORS.items() if p != package)]
+                ),
+                "an agent": AGENT,
+                "a channel": CHANNEL,
+                "the gateway": GATEWAY,
+            },
+        )
+        for package in VENDORS
     ),
 )
 
@@ -175,6 +200,7 @@ NAMING: dict[str, dict[str, str]] = {
     "a channel": {"": "SLACK_TOKEN"},
     "a terminal": {"": "tmux attach"},
     "the gateway": {"": "the gateway's port"},
+    "another vendor": {"": "Mercado Pago"},
 }
 
 
@@ -198,7 +224,14 @@ def test_an_exemption_is_still_needed(row: Layer) -> None:
 
 def test_every_package_of_the_stack_has_a_row() -> None:
     """Rule: a package nobody lists is a package nobody checks."""
-    stack = {"opscore", "terminals", "claude-sessions", "codex-sessions", "gateway"}
+    stack = {
+        "opscore",
+        "terminals",
+        "claude-sessions",
+        "codex-sessions",
+        "gateway",
+        *VENDORS,
+    }
     listed = {r.package for r in LAYERS}
     assert stack <= listed
     assert {p.name for p in APPS.iterdir() if p.name.startswith("slack")} <= listed

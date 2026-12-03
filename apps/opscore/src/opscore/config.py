@@ -159,6 +159,14 @@ class Config:
     def __getitem__(self, key: str) -> Any:
         return self.values[key].value
 
+    def need(self, key: str) -> Any:
+        """The value, or a refusal naming what sets it. For anything with no safe default."""
+        found = self.values[key].value
+        if found not in (None, "", ()):
+            return found
+        setting = next(s for s in self.settings if s.key == key)
+        raise ConfigError(f"{key} is not set: set {setting.env or key}", detail=setting.help)
+
     def show(self) -> list[dict[str, Any]]:
         """Rows for ``config show``: every value with its source, secrets redacted."""
         rows = []

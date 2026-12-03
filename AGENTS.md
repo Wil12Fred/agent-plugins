@@ -70,6 +70,7 @@ apps/            services and CLIs, sharing `opscore` through a uv workspace
 ├── codex-sessions/   Codex sessions, engine plugin; knows no channel
 ├── gateway/     routes, queue, ledger, dispatch; finds every plugin by entry point
 ├── slack-bridge/  Slack as a channel plugin of the gateway, and the `slackbridge` command
+├── transbank-sandbox/  Transbank integration environment
 ├── ARCHITECTURE.md  the products, the ports that join them, what each may import
 └── tests/       what reads the whole stack as text (`make layers`): no package of its own
 

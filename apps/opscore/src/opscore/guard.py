@@ -129,3 +129,22 @@ def check_write(
 
     out.warn(f"write: {intent.describe()} — {intent.notice}")
     return True
+
+
+PRODUCTION_FLAG = "--confirm-production"
+
+
+def check_production(target: str, *, confirmed: bool) -> None:
+    """Refuse to reach a production system nobody confirmed, **reads included**.
+
+    Configuring it is not enough: a variable left in a shell outlives the reason it was set.
+    Writing there additionally needs :func:`check_write`.
+
+    Raises:
+        GuardError: ``confirmed`` is false.
+    """
+    if not confirmed:
+        raise GuardError(
+            f"refusing to reach production ({target}) without {PRODUCTION_FLAG}",
+            detail="it is configured, and every call has to confirm it too",
+        )
