@@ -864,6 +864,7 @@ dev = [
     { name = "mypy" },
     { name = "pytest" },
     { name = "ruff" },
+    { name = "typer" },
 ]
 
 [package.metadata]
@@ -877,6 +878,7 @@ dev = [
     { name = "mypy", specifier = ">=1.14" },
     { name = "pytest", specifier = ">=8" },
     { name = "ruff", specifier = ">=0.9" },
+    { name = "typer", specifier = ">=0.15" },
 ]
 
 [[package]]

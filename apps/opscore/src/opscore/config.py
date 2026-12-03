@@ -1,0 +1,225 @@
+"""One configuration loader for every product: option → environment → file → default.
+
+A product declares its settings once, as :class:`Setting` values, and gets the precedence,
+the errors, ``config show`` and ``config example`` from here. Two rules:
+
+* **every value knows where it came from** — "why is it using that?" is answered by
+  ``config show``, not by reading code;
+* **an old name keeps working and says so** — a renamed variable is an alias, reported as
+  deprecated, never a silent break.
+"""
+
+from __future__ import annotations
+
+import os
+import tomllib
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from opscore.errors import ConfigError
+from opscore.secrets import redact
+
+
+def text(value: Any) -> str:
+    if not isinstance(value, str):
+        raise ValueError("expected text")
+    return value
+
+
+def number(value: Any) -> float:
+    if isinstance(value, bool):
+        raise ValueError("expected a number")
+    return float(value)
+
+
+def integer(value: Any) -> int:
+    if isinstance(value, bool) or float(value) != int(float(value)):
+        raise ValueError("expected a whole number")
+    return int(float(value))
+
+
+def flag(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    lowered = str(value).strip().lower()
+    if lowered in {"1", "true", "yes", "on"}:
+        return True
+    if lowered in {"0", "false", "no", "off"}:
+        return False
+    raise ValueError("expected true or false")
+
+
+def path(value: Any) -> Path:
+    found = Path(text(value)).expanduser()
+    # ``Path("")`` is the working directory: an empty value must not become one.
+    if not str(value).strip() or not found.is_absolute():
+        raise ValueError("expected an absolute path")
+    return found
+
+
+def words(value: Any) -> tuple[str, ...]:
+    """A TOML list, or a comma/space separated string."""
+    if isinstance(value, str):
+        return tuple(value.replace(",", " ").split())
+    if isinstance(value, list) and all(isinstance(v, str) for v in value):
+        return tuple(value)
+    raise ValueError("expected a list of text")
+
+
+@dataclass(frozen=True)
+class Setting:
+    """One configurable value."""
+
+    key: str
+    parse: Callable[[Any], Any]
+    default: Any
+    help: str
+    env: str = ""
+    aliases: tuple[str, ...] = ()
+    """Older variable names, still read (after ``env``) and reported as deprecated."""
+    secret: bool = False
+
+
+@dataclass(frozen=True)
+class Value:
+    value: Any
+    source: str
+    deprecated: str = ""
+
+
+@dataclass(frozen=True)
+class Config:
+    """The resolved settings of one product."""
+
+    product: str
+    values: Mapping[str, Value]
+    settings: tuple[Setting, ...]
+    warnings: tuple[str, ...] = ()
+    file: Path | None = None
+
+    def __getitem__(self, key: str) -> Any:
+        return self.values[key].value
+
+    def show(self) -> list[dict[str, Any]]:
+        """Rows for ``config show``: every value with its source, secrets redacted."""
+        rows = []
+        for setting in self.settings:
+            found = self.values[setting.key]
+            shown = redact(str(found.value)) if setting.secret and found.value else found.value
+            if isinstance(shown, Path):
+                shown = str(shown)
+            row = {"key": setting.key, "value": shown, "source": found.source}
+            if found.deprecated:
+                row["deprecated"] = found.deprecated
+            rows.append(row)
+        return rows
+
+
+@dataclass(frozen=True)
+class Product:
+    """A product's name and everything it can be configured with."""
+
+    name: str
+    settings: tuple[Setting, ...] = field(default_factory=tuple)
+    tables: frozenset[str] = frozenset()
+    """Top-level TOML tables the product reads itself (``routes``, ``workers`` …)."""
+
+    @property
+    def file_variable(self) -> str:
+        return f"{self.name.upper().replace('-', '_')}_CONFIG"
+
+    def file(self, environ: Mapping[str, str] | None = None) -> Path | None:
+        """The TOML file in use. An explicit path that does not exist is refused."""
+        env = os.environ if environ is None else environ
+        override = env.get(self.file_variable, "").strip()
+        if override:
+            target = Path(override).expanduser()
+            if not target.is_file():
+                raise ConfigError(
+                    f"config file {target}: does not exist ({self.file_variable} points at it)",
+                    detail=f"fix the path, or unset {self.file_variable}",
+                )
+            return target
+        xdg = env.get("XDG_CONFIG_HOME", "").strip()
+        # The XDG spec says a relative value is invalid and must be ignored.
+        base = Path(xdg) if xdg and Path(xdg).is_absolute() else Path.home() / ".config"
+        target = base / self.name / "config.toml"
+        return target if target.is_file() else None
+
+    def read(self, environ: Mapping[str, str] | None = None) -> tuple[dict[str, Any], Path | None]:
+        target = self.file(environ)
+        if target is None:
+            return {}, None
+        try:
+            return tomllib.loads(target.read_text(encoding="utf-8")), target
+        except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
+            raise ConfigError(f"config file {target}: {exc}", detail="fix the file") from exc
+
+    def load(
+        self,
+        *,
+        options: Mapping[str, Any] | None = None,
+        environ: Mapping[str, str] | None = None,
+    ) -> Config:
+        """Resolve every setting; ``options`` are command-line values (``None`` = not given)."""
+        env = os.environ if environ is None else environ
+        data, target = self.read(env)
+        known = {s.key for s in self.settings}
+        warnings = [
+            f"config file {target}: unknown key {key!r}"
+            for key in sorted(data)
+            if key not in known and key not in self.tables
+        ]
+        values = {
+            s.key: _resolve(s, options or {}, env, data, str(target or "")) for s in self.settings
+        }
+        return Config(self.name, values, self.settings, tuple(warnings), target)
+
+    def example(self) -> str:
+        """A commented template naming every setting, its variable and its default."""
+        lines = [f"# {self.name} — copy to $XDG_CONFIG_HOME/{self.name}/config.toml", ""]
+        for s in self.settings:
+            lines += [f"# {s.help}" + (f" [{s.env}]" if s.env else "")]
+            lines += [f"# {s.key} = {_toml(s.default)}", ""]
+        return "\n".join(lines)
+
+
+def _resolve(
+    setting: Setting,
+    options: Mapping[str, Any],
+    env: Mapping[str, str],
+    data: Mapping[str, Any],
+    target: str,
+) -> Value:
+    if options.get(setting.key) is not None:
+        return Value(_parse(setting, options[setting.key], "option"), "option")
+    for name in (setting.env, *setting.aliases):
+        # An empty variable is how a shell says "unset".
+        if name and env.get(name, "").strip():
+            old = f"use {setting.env}" if name != setting.env and setting.env else ""
+            return Value(_parse(setting, env[name], name), f"env {name}", old)
+    if setting.key in data:
+        where = f"{target}: {setting.key}"
+        return Value(_parse(setting, data[setting.key], where), f"file {target}")
+    return Value(setting.default, "default")
+
+
+def _parse(setting: Setting, raw: Any, where: str) -> Any:
+    try:
+        return setting.parse(raw)
+    except (TypeError, ValueError, OverflowError) as exc:
+        if setting.secret:  # the reason of a failed conversion repeats the value
+            raise ConfigError(f"{where}: {setting.key}: invalid", detail=setting.help) from None
+        raise ConfigError(f"{where}: {setting.key}: {exc}", detail=setting.help) from exc
+
+
+def _toml(value: Any) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, int | float):
+        return str(value)
+    if isinstance(value, Sequence) and not isinstance(value, str):
+        return "[" + ", ".join(_toml(v) for v in value) + "]"
+    return '"' + str("" if value is None else value).replace("\\", "\\\\").replace('"', '\\"') + '"'
