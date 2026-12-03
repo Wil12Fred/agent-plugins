@@ -1,0 +1,174 @@
+"""The composition root: everything wired once, from the settings and the registry."""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
+from logging import getLogger
+from typing import Any
+
+from gateway import routes as routes_mod
+from gateway import settings as settings_mod
+from gateway.alerts import Limits
+from gateway.catchup import CatchUp
+from gateway.conversation import Dedup, Start, in_thread
+from gateway.delivery import Delivery
+from gateway.items import ItemLedger
+from gateway.notices import Notices
+from gateway.opening import Opener
+from gateway.ports import Channel
+from gateway.prompts import Prompts
+from gateway.queue import AlertStore
+from gateway.registry import Points, Registry, installed_points
+from gateway.routes import Routes
+from gateway.sessions import Sessions
+from gateway.settings import Settings
+
+
+@dataclass(frozen=True)
+class Seams:
+    """Time, threads and plugins: what a test replaces."""
+
+    points: Points = installed_points
+    start: Start = in_thread
+    clock: Callable[[], float] = time.time
+    monotonic: Callable[[], float] = time.monotonic
+    sleep: Callable[[float], None] = time.sleep
+
+
+@dataclass(frozen=True)
+class Core:
+    """One gateway: what :func:`gateway.conversation.handle` and the service work with."""
+
+    settings: Settings
+    registry: Registry
+    routes: Routes
+    sessions: Sessions
+    store: AlertStore
+    delivery: Delivery
+    opener: Opener
+    limits: Limits
+    dedup: Dedup
+    seams: Seams
+
+    @property
+    def ledger(self) -> ItemLedger:
+        return self.store.ledger
+
+    @property
+    def start(self) -> Start:
+        return self.seams.start
+
+    def catch_up(self) -> CatchUp:
+        return CatchUp(
+            self.routes,
+            self.store,
+            self.limits,
+            self.delivery.dispatch,
+            self.seams.clock,
+            self.delivery.logger,
+        )
+
+
+def ledger(settings: Settings) -> ItemLedger:
+    return ItemLedger(settings.ledger_file, settings["terminal_statuses"])
+
+
+def store(settings: Settings, routes: Routes, seams: Seams) -> AlertStore:
+    return AlertStore(settings.state_file, ledger(settings), routes.seeds, clock=seams.clock)
+
+
+def registry(settings: Settings, seams: Seams | None = None) -> Registry:
+    return Registry((seams or Seams()).points, settings.enabled)
+
+
+def worker_of(routes: Routes, records: AlertStore) -> Callable[[str], str | None]:
+    """Who asks "is this session a worker's?" gets the worker's name, or ``None``."""
+
+    def find(sid: str) -> str | None:
+        for name, route in sorted(routes.workers().items()):
+            if route.runtime.owns(records.worker_record(name), sid):
+                return name
+        return None
+
+    return find
+
+
+def audience(plugins: Registry) -> Callable[[], str]:
+    """The label of the channel people read answers in when the caller does not say."""
+
+    def label() -> str:
+        channels = plugins.channels()
+        return channels[0].label if channels else "chat"
+
+    return label
+
+
+def sessions_only(settings: Settings, seams: Seams | None = None) -> Sessions:
+    """Sessions without the rest: a routes file that does not validate must not stop a listing.
+    The routes are read when something is archived, and then they must."""
+    seams = seams or Seams()
+    plugins = registry(settings, seams)
+
+    def find(sid: str) -> str | None:
+        routes = routes_mod.load(settings, plugins.workers())
+        return worker_of(routes, store(settings, routes, seams))(sid)
+
+    return Sessions(plugins.engines, settings, find, audience(plugins))
+
+
+def build(
+    options: Mapping[str, Any] | None = None,
+    environ: Mapping[str, str] | None = None,
+    *,
+    seams: Seams | None = None,
+) -> Core:
+    """Resolve the configuration, find the plugins and wire everything. Starts nothing."""
+    seams = seams or Seams()
+    settings = settings_mod.load(options, environ)
+    plugins = registry(settings, seams)
+    routes = routes_mod.load(settings, plugins.workers())
+    records = store(settings, routes, seams)
+    sessions = Sessions(plugins.engines, settings, worker_of(routes, records), audience(plugins))
+    return Core(
+        settings=settings,
+        registry=plugins,
+        routes=routes,
+        sessions=sessions,
+        store=records,
+        delivery=_delivery(settings, plugins.channels, routes, records, seams),
+        opener=Opener(sessions, seams.sleep, seams.monotonic),
+        limits=Limits(
+            settings["reply_cap"], settings["question_cap"], frozenset(settings["commands"])
+        ),
+        dedup=Dedup(settings["dedup_max"]),
+        seams=seams,
+    )
+
+
+def _delivery(
+    settings: Settings,
+    channels: Callable[[], tuple[Channel, ...]],
+    routes: Routes,
+    records: AlertStore,
+    seams: Seams,
+) -> Delivery:
+    notices = Notices(
+        settings.texts,
+        settings.control_channel,
+        settings["command"],
+        settings["failure_cooldown"],
+        seams.monotonic,
+        getLogger("gateway.alerts"),
+    )
+    return Delivery(
+        routes,
+        records,
+        Prompts(settings.texts, settings["command"]),
+        notices,
+        channels,
+        settings["launch_grace"],
+        seams.clock,
+        seams.monotonic,
+    )

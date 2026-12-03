@@ -1,0 +1,53 @@
+# gateway
+
+Conversation channels, agent engines and worker sessions behind one policy. It names none of
+them: each is a plugin found by entry point, and the gateway starts, and says what is missing,
+with none installed.
+
+```bash
+gateway plugins                       # what is installed, and why one is not in use
+gateway serve --dry-run               # everything serve would check, without connecting
+gateway serve --confirm-prod-write    # the service
+gateway sessions list --live
+gateway items set C0123ABC:1700000000.000100 --status done
+gateway routes check --workers
+gateway config show                   # every value and where it came from
+```
+
+## Plugins
+
+| Entry-point group | Port | What it is |
+|---|---|---|
+| `gateway.engines` | `gateway.ports.Engine` | an agent you can talk to |
+| `gateway.workers` | `gateway.ports.WorkerRuntime` | a named session kept alive to receive work |
+| `gateway.channels` | `gateway.ports.Channel` | a conversation service |
+
+A plugin is an **instance** and imports nothing from here. Run the contract in its own tests:
+
+```python
+from gateway.testing import check_channel, check_engine, check_worker
+```
+
+One that fails to load is logged and skipped, and tried again on `Registry.reload()`.
+`engines`, `workers` and `channels` in the configuration enable plugins by entry-point name, in
+that order; empty means all installed.
+
+## What happens to a message
+
+`gateway.conversation.handle` is the whole policy, and its docstring gives the order of the
+guards. A message in a channel a **route** claims belongs to the route; in the control channel a
+reply goes to its thread's session and a top-level message opens one. The differences between
+channels are data on `Message` (`kind`, `trusted`, `thread_owned`, `plain`, `email`), never a
+channel's name.
+
+## Configuration
+
+Option, then environment, then `$XDG_CONFIG_HOME/gateway/config.toml` (or `GATEWAY_CONFIG`),
+then the default. `gateway config example` prints every key. `[messages]` replaces any sentence
+in `gateway.texts`. Names from before this package existed are aliases and `config show` says
+what replaces each; the ledger, the queue and `routes.toml` are read where they always were.
+
+## Using it from another package
+
+`gateway.core.build(options)` wires everything and starts nothing. `gateway.service.serve(core)`
+runs it. A channel's own surface (buttons, slash commands) calls `core.sessions`.

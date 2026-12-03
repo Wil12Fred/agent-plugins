@@ -3,3 +3,5 @@
 # installed by copying its directory, so it has to carry its own dependencies.
 # The apps are services and share `opscore`.
 members = ["apps/*"]
+# Not a package: the tests of the whole stack (`make layers`).
+exclude = ["apps/tests"]

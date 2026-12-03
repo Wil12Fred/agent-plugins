@@ -5,11 +5,11 @@ UV ?= uv
 # `opscore` through the uv workspace; the plugin does not, because a Claude Code
 # plugin is installed by copying its directory and has to carry its own.
 APPS    := apps/opscore apps/cloudprobe apps/gpull apps/jiractl \
-           apps/terminals apps/claude-sessions apps/codex-sessions apps/slack-bridge
+           apps/terminals apps/claude-sessions apps/codex-sessions apps/gateway apps/slack-bridge
 PLUGINS := plugins/agent-toolkit
 ALL     := $(APPS) $(PLUGINS)
 
-.PHONY: help sync test lint fmt typecheck validate namegate check integration install-claude install-agents clean
+.PHONY: help sync test lint fmt typecheck validate layers namegate check integration install-claude install-agents clean
 
 help: ## Show the available targets
 	@grep -hE '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) | awk -F':.*?## ' '{printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}'
@@ -24,7 +24,7 @@ test: ## Run every offline suite. Integration is opt-in; see `make integration`
 		echo "$$out" | tail -1; done
 
 integration: ## Run the suites that touch this machine and the network
-	@set -e; for p in apps/slack-bridge apps/jiractl; do \
+	@set -e; for p in apps/gateway apps/slack-bridge apps/jiractl; do \
 	  printf "%-26s " "$$p"; \
 	  out=$$(cd $$p && $(UV) run pytest -m integration -q) || { echo; echo "$$out"; exit 1; }; \
 	  echo "$$out" | tail -1; done
@@ -71,7 +71,26 @@ namegate: ## No denylisted name or secret shape in any tracked file
 		echo "$$out" | tail -1
 	@printf "%-26s " "tools/namegate scan"; python3 tools/namegate.py
 
-check: lint typecheck test validate namegate ## Everything CI runs
+# The stack's own tests belong to no package: they read every one, as text.
+LAYERS_RUFF := --line-length 100 --target-version py311 --select E,F,I,UP,B,SIM
+layers: ## What each package of the stack may import and must never name
+	@printf "%-26s " "apps/tests lint"; \
+		out=$$($(UV) run --quiet --no-project --with ruff \
+			ruff check $(LAYERS_RUFF) --output-format=concise apps/tests) \
+			|| { echo; echo "$$out"; exit 1; }; \
+		echo "$$out" | tail -1
+	@printf "%-26s " "apps/tests types"; \
+		out=$$($(UV) run --quiet --no-project --with mypy --with pytest \
+			mypy --strict --python-version 3.11 apps/tests) \
+			|| { echo; echo "$$out"; exit 1; }; \
+		echo "$$out" | tail -1
+	@printf "%-26s " "apps/tests"; \
+		out=$$($(UV) run --quiet --no-project --with pytest \
+			pytest -q -p no:cacheprovider apps/tests) \
+			|| { echo; echo "$$out"; exit 1; }; \
+		echo "$$out" | tail -1
+
+check: lint typecheck test validate layers namegate ## Everything CI runs
 	@echo "check: all packages clean"
 
 install-claude: ## Install the plugins into Claude Code (run from your own terminal)
