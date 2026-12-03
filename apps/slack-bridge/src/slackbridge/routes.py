@@ -186,6 +186,10 @@ class AlertRoute:
             flags.append("--bare")
         for flag, value in self.launch_options().items():
             flags += [flag, value]
+        if self.mcp_config:
+            # "Explicit MCP servers" means only those: without this a logged-in worker also
+            # loads every connector of the operator's account.
+            flags.append("--strict-mcp-config")
         if self.remote_control:
             flags += ["--remote-control", self.session]
         return flags

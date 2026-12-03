@@ -535,3 +535,15 @@ def test_a_channel_a_route_owns_never_opens_a_session(
         ("ALERT", f"{CONTROL}:1795564509.2", None),
         ("THREAD_REPLY", f"{CONTROL}:1795564509.2", "sub-7"),
     ]
+
+
+def test_an_explicit_mcp_config_is_the_only_one_loaded(project: Path, tmp_path: Path) -> None:
+    """Rule: a route that names its MCP servers gets those and not the account's connectors
+    (14k tokens of them loaded into a worker). Control: without the key, no flag."""
+    mcp = tmp_path / "mcp.json"
+    mcp.write_text("{}")
+    [route] = parse(route_toml(project, mcp_config=str(mcp))).routes
+    flags = route.launch_flags()
+    assert flags[flags.index("--mcp-config") + 1] == str(mcp) and "--strict-mcp-config" in flags
+    [plain] = parse(route_toml(project)).routes
+    assert "--strict-mcp-config" not in plain.launch_flags()
