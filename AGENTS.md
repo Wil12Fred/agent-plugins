@@ -20,6 +20,12 @@ publishing what it protects. Adding a term and the exception file are described
 in [`CONTRIBUTING.md`](CONTRIBUTING.md). A `grep` for names you know still
 catches more than the denylist does. Run both.
 
+**One exception, and it is narrow.** A package whose subject *is* a third-party service
+(`plugins/integrations/`, a provider's own app) may name that service, its public hosts and
+its published documentation — see *Integrations: public behaviour only* in
+[`CONTRIBUTING.md`](CONTRIBUTING.md). Who uses it, through which account, and anything learned
+behind a login or under partner terms stay out, and it never becomes a default elsewhere.
+
 Two consequences that are easy to get wrong:
 
 - **A default is a name.** `DEFAULT_CLUSTER = "prod-cluster-7"` is somebody's
