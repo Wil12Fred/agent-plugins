@@ -2,12 +2,12 @@
 
 Hosts: `https://webpay3gint.transbank.cl` (integration), `https://webpay3g.transbank.cl`
 (production). Base path `/rswebpaytransaction/api/oneclick/v1.2`. Headers
-`Tbk-Api-Key-Id` (commerce code) and `Tbk-Api-Key-Secret`. TLS 1.2 or higher. [T2]
+`Tbk-Api-Key-Id` (commerce code) and `Tbk-Api-Key-Secret`. Channel: TLS 1.2. [T2]
 
 | Operation | Call | Limits worth knowing |
 |---|---|---|
 | start | `POST /inscriptions` | username 40, email 100, response_url 255; token is 64 |
-| finish | `PUT /inscriptions/{token}` | empty body |
+| finish | `PUT /inscriptions/{token}` | empty body (the sample shows `{}`) |
 | delete | `DELETE /inscriptions` | answers 204 |
 | authorize | `POST /transactions` | buy_order 26 for parent and child; store code 12 |
 | status | `GET /transactions/{buy_order}` | parent buy order |
@@ -24,7 +24,8 @@ HTTP: 401 bad key or secret, 404 transaction not found, 422 validation or busine
 errors carry `error_message`. [T2]
 
 Response codes: `0` approved; `-96` unknown `tbk_user`; `-97` daily amount, `-98` amount per
-payment, `-99` daily number of payments. Other rejections are listed on a separate page. [T2]
+payment, `-99` daily number of payments. [T2] The limits are defined at affiliation; the daily count is
+per user. [T1] Other rejections are listed in [T3].
 
 ## Inscription
 
@@ -53,7 +54,10 @@ the amount is withheld from later payouts. [T3]
 ## Inconsistent in the source
 
 The reference types `buy_order` as a number while allowing letters, and gives the capture
-commerce code length 6 although codes have 12 digits. Treat both as strings. [T2]
+commerce code length 6 although codes have 12 digits. [ours] Treat both as strings. [T2]
+
+T1 allows sending the token by POST or GET in one sentence and says POST in another; T2 says POST.
+[ours] Use POST and test it.
 
 ## Sources (read on 2026-12-03)
 

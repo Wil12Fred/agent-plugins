@@ -10,8 +10,8 @@
   also be refunded separately. [D1]
 - Capturing less than authorised does not shrink `application_fee_amount`: the whole fee
   is collected and can push the connected account negative. [D1]
-- A dispute debits the connected account. The dispute fee follows its fee
-  configuration. Stripe does not return the application fee whatever the outcome. [D4] [D5]
+- A dispute debits the connected account; if it cannot, responsibility depends on who answers
+  for its negative balance. The dispute fee follows its fee configuration. Stripe does not return the application fee whatever the outcome. [D4] [D5]
 - Application fee objects are created asynchronously by default; listen for
   `application_fee.created` rather than expecting one in the charge response. [D1]
 
@@ -22,8 +22,15 @@
   amount is transferred and no application-fee object exists to report on. [D2]
 - The refund debits the platform and, **by default, the destination keeps what it was
   given**. `reverse_transfer=true` pulls it back. [D2]
-- A partial capture caps the application fee at the captured amount, so the connected
-  account can end with nothing. This is the opposite of the direct-charge behaviour. [D2]
+- Capturing less than authorised limits the application fee to what was captured; a fee that
+  large leaves nothing for the connected account. Direct charges have no such limit. [D1] [D2]
+- By default the platform keeps the application fee on a refund. `refund_application_fee=true`
+  gives it back and requires reversing the transfer too; both are proportional on a partial
+  refund. [D2]
+- A refund that also attempts a reversal errors when the connected account is short, instead of
+  staying `pending`. [D4]
+- A failed or cancelled refund returns to the platform; paying the connected account again takes
+  a new transfer. If an asynchronous payment fails, Stripe reverses the transfer. [D2]
 - Refund and dispute amounts, with or without `on_behalf_of`, come from the platform. [D4] [D5]
 
 ## Separate charges and transfers
@@ -44,7 +51,7 @@
   the available balance fails, and automatic payouts can empty that balance first. [D3]
 - With an asynchronous payment method, avoid `source_transaction` and wait for
   `charge.succeeded`: if the payment fails the platform has already funded the transfer. [D3]
-- `transfer_group` is a label. It changes nothing. [D3]
+- `transfer_group` associates objects; the page gives it no effect on amounts or timing. [D3]
 
 ## Refunds, all types
 
@@ -52,18 +59,19 @@
 - Only to the original payment method. [D7]
 - The processing fee of the original payment is not returned. A refund made shortly
   after the payment may appear as a *reversal*: the charge drops off the statement and no
-  acquirer reference exists. [D7]
+  ARN is available (other references may be). The page defines a reversal as having no fees
+  withheld, which conflicts with its general sentence: verify on the balance transaction. [D7]
 - Card refunds reach the customer in about 5–10 business days; a failure can come back up
   to 30 days later. [D7]
 - An uncaptured PaymentIntent is cancelled, not refunded. [D7]
 - Bank-debit methods risk a double credit if a refund and a bank dispute cross. [D7]
-- Minimum events: `refund.created`, plus `refund.updated` and `refund.failed`.
+- Recommended minimum event: `refund.created`; `refund.updated` and `refund.failed` also exist.
   `charge.refund.updated` is deprecated. [D7]
 - In a sandbox, pending refunds do not expire. [D7]
 
 ## Disputes and reversing for them
 
-If the dispute is accepted, reverse at once. If it is contested, wait for the outcome:
+If the dispute is accepted, the transfer can be reversed at once. If it is contested, wait for the outcome:
 sending the money back after a win is a new transfer with its own surprises. Where Stripe
 is responsible for the account's negative balance, a reversal can fail for lack of funds
 and has to be retried. [D5]
@@ -82,3 +90,4 @@ under a given payout schedule. Check the pricing page of the country.
 - [D5] <https://docs.stripe.com/connect/disputes>
 - [D6] <https://docs.stripe.com/api/transfer_reversals/create>
 - [D7] <https://docs.stripe.com/refunds>
+- [D8] <https://docs.stripe.com/api/charges/object> (`refunded`, `amount_refunded`)

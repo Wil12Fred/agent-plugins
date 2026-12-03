@@ -4,6 +4,9 @@ Six skills about services a project uses and does not control. Each `SKILL.md`
 holds the decisions and traps; `references/` holds the facts, every page ending in
 its sources and the day they were read.
 
+`[ours]` marks engineering advice; what is not marked is the vendor's published
+statement. Where a vendor's pages disagree, the skill says so and what to verify.
+
 | Skill | Answers |
 |---|---|
 | `stripe-connect-money-flow` | who is debited by a refund, a dispute or a fee, per Connect charge type; webhook delivery |

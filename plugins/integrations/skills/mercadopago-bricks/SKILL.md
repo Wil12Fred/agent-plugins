@@ -13,19 +13,21 @@ description: >
 
 # Mercado Pago Bricks
 
+Lines marked **[ours]** are engineering advice, not Mercado Pago's statement. The Peru site files Bricks
+under "Integración vía Payments API (legacy)": [ours] check the Orders API before a new build.
+
 The Brick tokenises the card in the browser and gives your page form data. **Your
-server creates the payment.** Most defects are on the line between the two.
+server creates the payment.**
 
 ## Browser side
 
 - Load `https://sdk.mercadopago.com/js/v2`, build with the **public** key, create the
-  Brick on a container whose id matches the one passed to `create`. A mismatch renders
-  nothing.
+  Brick on a container whose id must match the one passed to `create`.
 - **Destroy it when leaving the view** (`cardPaymentBrickController.unmount()`) and create
-  a new one on return. In a single-page app, omitting this leaves the old instance alive.
+  a new one on return. [ours] Look here first when a single-page app renders it twice.
 - `onSubmit` returns a promise: resolve it when your server answers and reject it on
-  failure. A promise that never settles is a form stuck in its loading state.
-- Handle `onError`; logging it and continuing hides configuration errors.
+  failure. [ours] Make sure it always settles.
+- [ours] Handle `onError`; logging it and continuing hides configuration errors.
 - With the JS SDK the device id is already collected. Adding the security script by hand
   is only for pages without it; then send it as `X-meli-session-id`.
 
@@ -33,39 +35,40 @@ server creates the payment.** Most defects are on the line between the two.
 
 - Minimum body: `token`, `transaction_amount`, `installments`, `payment_method_id`,
   `payer.email`.
-- **`X-Idempotency-Key` is mandatory.** One key per *attempt to buy*, reused on retry. A new
-  UUID per HTTP call protects nothing.
-- **The amount comes from your session, not from the browser.** Compare what the Brick sent
-  with the purchase you stored.
-- The payment is what `status` says. A 2xx on creation includes rejected and pending.
+- **`X-Idempotency-Key` is mandatory.** The page suggests a UUID v4. [ours] Use one
+  key per *attempt to buy* and reuse it on retry; a new one per HTTP call cannot mark a retry.
+- The page asks to compare what the Brick sent with the purchase you stored. [ours] Take the
+  amount from your session.
+- The outcome is in `status`. [ours] Do not read a 2xx as approval.
 
 ## Webhooks
 
-The notification is a hint; the truth is a `GET` of the resource afterwards.
+[ours] The notification is a hint; the truth is a `GET` of the resource afterwards.
 
 - Answer 200 or 201 within **22 seconds**; otherwise it is retried every 15 minutes, and
-  after the third attempt at longer intervals, without stopping. Be idempotent.
-- A `notification_url` on the payment **overrides** the one configured in the panel. Look
-  there first when notifications go to the wrong place.
-- **Payments made with test credentials send no notifications.** Only the panel's simulation
-  tests the receiver, so a silent sandbox is not a broken endpoint.
+  after the third attempt at longer intervals, without stopping. [ours] Be idempotent.
+- A `notification_url` on the payment **overrides** the one configured in the panel.
+- **Test payments: the vendor's pages conflict.** The Payments API page, in its section on a
+  per-payment URL, says payments made with test credentials notify nothing and only the panel
+  configuration can be used to test; its panel section says the test URL is tested with test
+  credentials. The Orders page shows test notifications. [ours] Test with the panel's test URL
+  and simulation, and do not read a silent sandbox as a broken endpoint.
 - Validate `x-signature` with the official SDK, or by the recipe in
-  [`references/webhooks.md`](references/webhooks.md). Three details cause most false
-  rejections: `data.id` comes from the **query string**, it must be **lower-cased**, and an
+  [`references/webhooks.md`](references/webhooks.md). Check three
+  details: `data.id` comes from the **query string**, upper case is **lower-cased**, and an
   absent value is **removed** from the manifest rather than left empty.
 
 ## Sandbox
 
-The outcome is chosen by the **cardholder name** (`APRO`, `FUND`, …), not by the card. Cards,
-names and account rules: [`references/sandbox.md`](references/sandbox.md). Prefer the
+The outcome is chosen by the **cardholder name** (`APRO`, `FUND`, …), not by the card. `APRO`
+approves, `CONT` stays pending, the rest fail (`TEST` is for amount rules). Cards, names and accounts: [`references/sandbox.md`](references/sandbox.md). Validate with the
 application's test credentials; a test *account* is for scenarios that need a second signed-in
 party, and buyer and seller must be from the same country.
 
 ## Document types
 
-Do not map document labels by a list of spellings you have seen. Ask the API for the country's
-identification types, normalise accents and punctuation before comparing, and **refuse an
-unknown type** instead of defaulting it to the local id card: a default turns a foreign
-document into a wrong but valid-looking invoice.
+`GET /v1/identification_types` lists the types. [ours] Use it instead of a list of spellings,
+normalise accents and punctuation before comparing, and never default an unknown type to the local
+id card.
 
 Lifecycle and payment-creation facts with their sources: [`references/bricks.md`](references/bricks.md).

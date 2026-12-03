@@ -9,20 +9,20 @@
 | American Express | `3711 803032 57522` | 1234 | 11/30 |
 | Mastercard debit | `5178 7816 2220 2455` | 123 | 11/30 |
 
-Read the page for your country again before a test run: the set has changed over time.
+[ours] Read the page for your country again before a test run.
 
 ## Outcome by cardholder name
 
 | Name | Result | Name | Result |
 |---|---|---|---|
-| `APRO` | approved | `CARD` | missing card number |
-| `OTHE` | rejected, general | `INST` | invalid instalments |
-| `CONT` | pending | `DUPL` | duplicate payment |
-| `CALL` | needs authorisation call | `LOCK` | card disabled |
-| `FUND` | insufficient funds | `CTNA` | card type not allowed |
-| `SECU` | bad security code | `ATTE` | PIN attempts exceeded |
-| `EXPI` | expiry problem | `BLAC` | blacklisted |
-| `FORM` | form error | `UNSU` | not supported |
+| `APRO` | **approved** | `CARD` | rejected: missing card number |
+| `OTHE` | rejected: general error | `INST` | rejected: invalid instalments |
+| `CONT` | **pending** | `DUPL` | rejected: duplicate payment |
+| `CALL` | rejected: validation to authorise | `LOCK` | rejected: card disabled |
+| `FUND` | rejected: insufficient amount | `CTNA` | rejected: card type not allowed |
+| `SECU` | rejected: invalid security code | `ATTE` | rejected: PIN attempts exceeded |
+| `EXPI` | rejected: expiry date problem | `BLAC` | rejected: blacklisted |
+| `FORM` | rejected: form error | `UNSU` | not supported |
 
 `APRO` and `OTHE` are documented with document number `123456789`. Any card can be combined with
 any name. `TEST` exercises amount rules.

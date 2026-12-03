@@ -13,7 +13,8 @@ description: >
 # TotalPass partner API
 
 The documentation is public at <https://dev.totalpass.com> (index: `/llms.txt`). **Read
-the live page for any field you are about to send.** This skill is the model and the
+the live page for any field you are about to send.** Lines marked **[ours]** are engineering advice, not
+TotalPass's statement. This skill is the model and the
 rules that change a design.
 
 ## Objects
@@ -21,43 +22,43 @@ rules that change a design.
 - **Event** — a class, possibly recurring. **Occurrence** — one day of it, with its own
   `occurrenceUuid`. **Slot** — one person's reservation in an occurrence.
 - **Place** — the gym. A partner key identifies the integrator, a place key the gym.
-- Two API families with separate hosts and webhooks: **booking** and **check-in**.
+- Two API families, each with its own host, auth page and webhooks: **booking** and **check-in**.
 
-Join on `occurrenceUuid` and the slot id. `externalReference` is documented as non-unique and
-informational, so it must not be a key.
+`externalReference` is documented as a non-unique, loose identifier. [ours] Join on
+`occurrenceUuid` and the slot id.
 
 ## Rules that decide the design
 
-1. **A token lasts 24 hours and is per place.** Cache it per pair of keys, renew before expiry, and
-   never mix two places' tokens.
+1. **A token lasts 24 hours** and is obtained with a partner key and a place key. [ours] Cache it
+   per pair of keys and per API family; the docs do not say one serves both.
 2. **Cancelling a class: choose the status.** `HIDDEN` stops new bookings and keeps existing ones.
-   `INACTIVE` stops new bookings and **deletes existing ones**. Using the wrong one is
-   irreversible for the customer. Batches are limited to 20 occurrences and every
+   `INACTIVE` stops new bookings and **deletes existing ones**. [ours] Treat that as
+   irreversible. Batches are limited to 20 occurrences and every
    field is mandatory.
 3. **Slot confirmation is opt-in per place and off by default.** When on, confirm or deny within
    **5 minutes** through the `confirmation_url` in the webhook. Denying shows the booking as
-   cancelled to the user. Send one of the enumerated reasons.
+   cancelled to the user. No answer in time: effect not stated. `reason` is optional; [ours] send one.
 4. **Capacity cannot be reduced freely.** Updating a whole event never reduces slots; an occurrence
-   cannot go below its active reservations. Model "remove capacity" as a request that may be refused.
-5. **`maxTimeToCancel` marks what counts as late**, in the local `YYYY-MM-DD hh:mm AM/PM`
-   format with a separate `timezone`. `bookingWindow`, if sent, needs both limits in order, the
-   later at least a minute before the class. These, with `externalReference`, are the
-   only optional fields on creation.
-6. **The documented request formats carry no offset.** Build and compare them with the occurrence's
+   cannot go below its active reservations. [ours] Model "remove capacity" as a request that may be refused.
+5. **`maxTimeToCancel` marks what counts as late**, documented as
+   `YYYY-MM-DD 00:00 AM/PM` (the booking-window fields say `hh:mm`); `timezone` is a separate field. `bookingWindow`, if sent, needs both limits in order, the
+   later at least a minute before the class. These, with `externalReference`, are called
+   the only optional fields on creation, but the schema on the same page requires fewer. [ours]
+   Send them all.
+6. **The documented request formats carry no offset.** [ours] Build and compare them with the occurrence's
    own `timezone`, and test what a read returns before parsing a trailing `Z` as UTC.
 7. **Listing slots defaults to a week from today**; a range needs both ends and is at most 30
-   days. An empty list for an older date is not evidence that nothing existed.
+   days. [ours] An empty default list says nothing about older dates.
 8. **Check-in is a separate webhook** (`CHECK_IN_CREATED`) with its own confirmation endpoint.
-   A booking is not attendance.
+   [ours] A booking is not attendance.
 
-## Before going live
+## Before going live [ours]
 
 - Use the staging booking host listed in the spec, not a production place.
 - Reconcile on a schedule: list occurrences and slots and compare with your own, because the pages
   read do not describe webhook retries or signatures. Make every handler idempotent by slot id.
-- **Verify that the other side honours what you sent** — a denied slot disappears, a late
-  cancellation is marked. Record your own evidence; do not assume the sentence in the docs.
-- Personal data (name, email, phone, document number) arrives in every booking webhook. Log ids,
-  not payloads.
+- Test the documented effects in staging before relying on them.
+- The documented example payloads carry personal data (name, email, phone, document number). Log
+  ids, not payloads.
 
 Facts per endpoint and sources: [`references/booking-api.md`](references/booking-api.md).

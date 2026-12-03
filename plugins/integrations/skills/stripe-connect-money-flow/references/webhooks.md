@@ -15,9 +15,10 @@
 - **Duplicates.** Same event twice: compare event id. Two events for one fact: compare
   `data.object` id and `type`.
 - **Order.** Not guaranteed. Fetch what is missing instead of waiting.
-- **API version.** Fixed on the event when it occurs, not when it is read.
+- **API version.** Fixed when the event occurs, not when it is read. The same section names both
+  the account's version and the destination's specified version: check which your destination has.
 - **Connect.** Choose the scope on the destination: own account, or connected accounts.
-  A platform with both direct and destination charges needs both.
+  [ours] A platform with both direct and destination charges should expect to need both.
 
 ## Sources (read on 2026-12-03)
 
