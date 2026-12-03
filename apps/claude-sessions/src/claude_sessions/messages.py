@@ -57,5 +57,6 @@ ES: Mapping[str, str] = {
         "revisar `tmux attach -t {session}` y el log del servicio del bridge; "
         "si no se recupera, `{command} worker restart`."
     ),
+    "claude.advice_view": "abrir el worker en `tmux attach -t {session}` (Enter sobre él).",
     "claude.advice_dialog": "responder el diálogo abierto en `tmux attach -t {session}`.",
 }

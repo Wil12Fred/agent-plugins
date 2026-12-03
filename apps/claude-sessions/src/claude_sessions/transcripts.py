@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import glob
 import json
 import re
 from pathlib import Path
@@ -22,29 +23,21 @@ def find_session(sid: str) -> Path | None:
     """Locate a transcript by full session id or short prefix, across every project."""
     if not sid or not paths.PROJECTS.is_dir():
         return None
-    for project in paths.PROJECTS.iterdir():
-        if not project.is_dir():
-            continue
-        exact = project / f"{sid}.jsonl"
-        if exact.is_file():
-            return exact
-        # An ambiguous prefix is an error, not a silent pick — glob order is
-        # arbitrary, and dispatching an instruction to the wrong session is
-        # worse than refusing. Two lookups of this kind
-        # disagreed on the exact safety property the incident was about.
-        matches = sorted(project.glob(f"{sid}*.jsonl"))
-        if len(matches) == 1:
-            return matches[0]
-        if len(matches) > 1:
-            return None
-    return None
+    exact = sorted(paths.PROJECTS.glob(f"*/{glob.escape(sid)}.jsonl"))
+    if exact:
+        return exact[0]
+    # An ambiguous prefix is an error, not a silent pick — glob order is arbitrary, and
+    # dispatching an instruction to the wrong session is worse than refusing. Ambiguous across
+    # projects too: the first project that held one match used to win.
+    found = sorted(paths.PROJECTS.glob(f"*/{glob.escape(sid)}*.jsonl"))
+    return found[0] if len({p.stem for p in found}) == 1 else None
 
 
 def matching(sid: str) -> list[str]:
     """Every session id that starts with ``sid``, sorted."""
     if not sid or not paths.PROJECTS.is_dir():
         return []
-    return sorted({p.stem for p in paths.PROJECTS.glob(f"*/{sid}*.jsonl")})
+    return sorted({p.stem for p in paths.PROJECTS.glob(f"*/{glob.escape(sid)}*.jsonl")})
 
 
 def resolve_sid(sid: str) -> str | None:

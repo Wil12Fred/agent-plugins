@@ -63,9 +63,63 @@ TRANSCRIPT_ALIASES = {"default": "manual"}
 """The transcript's name for a mode, where it differs from ``--permission-mode``'s."""
 
 
+RULE = re.compile(r"^\s*─{3,}.*$")
+"""The line above and below the input box."""
+MODE_GLYPHS = ("⏵⏵", "⏸")
+
+
+@dataclass(frozen=True)
+class Screen:
+    """The bottom of a pane: what its input box holds and what is under it."""
+
+    box: tuple[str, ...]
+    footer: tuple[str, ...]
+
+
+def screen(pane: str) -> Screen | None:
+    """The input box is what the last two rules enclose; ``None`` when there are not two."""
+    lines = [line.rstrip() for line in pane.splitlines() if line.strip()]
+    rules = [i for i, line in enumerate(lines) if RULE.match(line)]
+    if len(rules) < 2:
+        return None
+    above, below = rules[-2:]
+    return Screen(tuple(lines[above + 1 : below]), tuple(lines[below + 1 :]))
+
+
+def _mode_footer(lines: tuple[str, ...]) -> bool:
+    """The footer of a conversation. The agents view has the same glyph and no ``on``."""
+    return any(
+        line.lstrip().startswith(MODE_GLYPHS) and footer_mode(line) is not None for line in lines
+    )
+
+
+def shows_agents_view(pane: str) -> bool:
+    """True when the pane is the agents view, judged by its structure and not by its words.
+
+    Captured on 2.1.335: the input box holds exactly the placeholder and the line under it is
+    ``⏵⏵ don't ask · enter to return · …``; a conversation's is ``⏵⏵ don't ask on (shift+tab to
+    cycle) …``. The phrase alone proves nothing: somebody may write it, or it may be suggested
+    in the box of a healthy worker. Only a conversation's own footer says "not the view": when
+    in doubt nothing is typed, and the prompt waits.
+    """
+    found = screen(pane)
+    if found is None:  # no input box to be seen: the end of the pane is all there is
+        end = tuple(line.rstrip() for line in pane.splitlines() if line.strip())[-4:]
+        found = Screen(end[:1] if len(end) == 1 else end[-2:-1], end)
+    if _mode_footer(found.footer):
+        return False
+    box = " ".join(line.strip() for line in found.box).removeprefix("❯").strip()
+    return box == AGENTS_VIEW or any(VIEW_FOOTER in line for line in found.footer)
+
+
 def footer_mode(pane: str) -> str | None:
-    """The mode the pane's footer shows, from its last matching line; ``None`` if none."""
-    for line in reversed(pane.splitlines()):
+    """The mode the pane's footer shows, from its last matching line; ``None`` if none.
+
+    Only what is under the input box counts when there is one: a conversation may well say
+    "plan mode on".
+    """
+    found = screen(pane)
+    for line in reversed(pane.splitlines() if found is None else found.footer):
         text = line.replace("’", "'")
         for marker, mode in FOOTER_MODES:
             if marker in text:
@@ -103,6 +157,8 @@ class Plan:
     namesakes: tuple[int, ...] = ()
     dead: bool = False
     """Nothing runs the worker's conversation: relaunch it at once, not at the next alert."""
+    needs: str = ""
+    """What only a person can do before this worker can be used: ``dialog`` | ``view``."""
     session: str | None = None
     """The live session id when it differs from the recorded one (a ``continued-in``
     successor that was adopted); the caller records it."""
@@ -110,6 +166,7 @@ class Plan:
 
 AGENTS_VIEW = "describe a task for a new session"
 """The agents view's input: text typed there starts a NEW session instead of reaching ours."""
+VIEW_FOOTER = "enter to return"
 WAITING = "waiting"
 """``status`` of a session with a dialog or menu open."""
 CHAIN_LIMIT = 8
@@ -258,13 +315,14 @@ def plan(
             return Plan("busy", "launched moments ago and not listed yet")
         why = f"no tmux session {name!r}" + (f": resuming {recorded}" if recorded else "")
         return Plan("launch", why, resume=recorded)
-    if AGENTS_VIEW in ops.capture(name):
+    if shows_agents_view(ops.capture(name)):
         # Whatever else is known about the pane: typing here starts a new session, and
-        # relaunching kills the view the operator is looking at.
+        # relaunching kills the view the operator is looking at. It passes, so the prompt waits.
         return Plan(
-            "conflict",
-            f"tmux session {name!r} shows the agents view: open the worker there (Enter)",
+            "busy",
+            f"tmux session {name!r} shows the agents view: nothing is typed into it",
             ops.pane_pid(name),
+            needs="view",
         )
     pid = ops.pane_pid(name)
     agent = next((a for a in agents if pid and a.get("pid") == pid), None)

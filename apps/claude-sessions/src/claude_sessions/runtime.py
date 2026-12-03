@@ -155,6 +155,7 @@ def _decide_tmux(spec: ClaudeWorker, record: Record, *, recent: bool) -> tmuxwor
             return replace(
                 decision,
                 action="busy",
+                needs="dialog",
                 reason=f"tmux session {spec.session!r} has a dialog open ({asked}): "
                 "nothing is typed into it",
             )
@@ -170,16 +171,19 @@ def _adopted(spec: ClaudeWorker, record: Record, decision: tmuxworker.Plan) -> R
 
 
 def _busy(spec: ClaudeWorker, decision: tmuxworker.Plan, **more: Any) -> Outcome:
-    waiting = "dialog open" in decision.reason
-    advice = (
-        said(
+    advice = ""
+    if decision.needs == "dialog":
+        advice = said(
             "answer the dialog open in `tmux attach -t {session}`",
             "claude.advice_dialog",
             session=spec.session,
         )
-        if waiting
-        else ""
-    )
+    elif decision.needs == "view":
+        advice = said(
+            "open the worker in `tmux attach -t {session}` (Enter on it)",
+            "claude.advice_view",
+            session=spec.session,
+        )
     return Outcome("busy", decision.reason, advice=advice, **more)
 
 

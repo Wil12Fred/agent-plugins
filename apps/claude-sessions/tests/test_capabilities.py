@@ -87,3 +87,19 @@ def test_advice_reads_in_spanish_through_its_code(tmp_path: Path) -> None:
         "si no se recupera, `cmd worker restart`."
     )
     assert "claude-code" in spanish[backend.code] and backend.code != usual.code
+
+
+def test_a_prefix_in_two_projects_is_ambiguous(projects: Path) -> None:
+    """Rule: the first project that held one match used to win, and an instruction went to
+    whichever session that was. Control: a full id, and one session copied in two projects."""
+    other = projects.parent / "-q"
+    other.mkdir()
+    (projects / f"{ONE}.jsonl").write_text("")
+    (other / f"{TWO}.jsonl").write_text("")
+    assert claude.resolve_sid(ONE[:8]) is None
+    assert "2 sessions" in ENGINE.lookup_error(ONE[:8])
+    assert claude.resolve_sid(ONE) == ONE
+    (other / f"{TWO}.jsonl").unlink()
+    (other / f"{ONE}.jsonl").write_text("")
+    assert claude.resolve_sid(ONE[:8]) == ONE
+    assert claude.resolve_sid("*") is None

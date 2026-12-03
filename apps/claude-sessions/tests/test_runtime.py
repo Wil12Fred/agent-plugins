@@ -441,24 +441,114 @@ def test_a_pane_that_is_not_provably_ours_is_left_alone_and_reported(
     assert world.untouched()
 
 
-def test_nothing_is_typed_into_the_agents_view(
-    world: World, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """Rule: the agents view turns typed text into a new session, so it is refused."""
+RULE_LINE = "─" * 40
+PHRASE = tmuxworker.AGENTS_VIEW
+VIEW = f"""
+ ▝▝   ▝▝   1 awaiting input · 1 working
+  Your session moved to the background · enter opens it · esc returns to it · ctrl+c twice exits
+  Needs input
+❯ ✻ parktest      OK
+  Working
+  · other  ...
+{RULE_LINE}
+❯ {PHRASE}
+{RULE_LINE}
+  ⏵⏵ don't ask · enter to return · space to reply · ctrl+x to remove · ? for shortcuts
+"""
+"""Captured from a real pane, Claude Code 2.1.335."""
+
+
+def conversation(said: str = "", box: str = "", footer: str = FOOTER["dontAsk"]) -> str:
+    return f"● {said}\n\n{RULE_LINE}\n❯ {box}\n{RULE_LINE}\n{footer}\n"
+
+
+VIEW_ADVICE = "open the worker in `tmux attach"
+
+
+def by_pid(world: World, *_: Any) -> None:
+    world.ours("dontAsk")
+
+
+def by_continuation(world: World, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    world.ours("dontAsk")
+    other = "11111111-0000-4000-8000-000000000001"
+    monkeypatch.setattr(tmuxworker, "continued_in", lambda sid: other if sid == SID else None)
+    agent = {**world.agents[0], "pid": 99, "sessionId": other, "kind": "background"}
+    world.agents = [{**agent, "cwd": str(tmp_path)}]
+
+
+def by_parked_job(world: World, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     parked(world, monkeypatch, tmp_path)
     world.agents = [job(tmp_path)]
-    world.tmux.sessions[NAME]["footer"] = "❯ " + tmuxworker.AGENTS_VIEW
-    assert world.deliver().action == "conflict" and world.untouched()
 
 
-def test_the_agents_view_is_refused_even_when_the_worker_is_known_to_be_live(
-    world: World,
-) -> None:
-    """Rule (measured): opening the view leaves no mode footer, so a worker found by its pane
-    or its `continued-in` id was relaunched under the operator's eyes."""
+def unknown(world: World, *_: Any) -> None:
     world.ours("dontAsk")
-    world.tmux.sessions[NAME]["footer"] = "❯ " + tmuxworker.AGENTS_VIEW
-    assert world.deliver().action == "conflict" and world.untouched()
+    world.agents = []
+
+
+@pytest.mark.parametrize("found", [by_pid, by_continuation, by_parked_job, unknown])
+def test_nothing_is_typed_into_the_agents_view(
+    world: World, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, found: Any
+) -> None:
+    """Rule (measured): text typed there starts a new session, and a relaunch kills the view the
+    operator is looking at, however the worker was found. The prompt waits (``busy``) with
+    advice: refused as a conflict, its queue was thrown away. Control: the same worker with the
+    view closed is not waiting for anybody."""
+    found(world, monkeypatch, tmp_path)
+    world.tmux.sessions[NAME]["footer"] = VIEW
+    out = world.deliver()
+    assert (out.action, out.delivered) == ("busy", False) and world.untouched()
+    assert VIEW_ADVICE in out.advice
+    assert world.ensure().action == "busy" and world.untouched()
+    world.tmux.sessions[NAME]["footer"] = conversation()
+    assert VIEW_ADVICE not in world.deliver().advice
+
+
+@pytest.mark.parametrize(
+    "pane",
+    [
+        conversation(said=f"alguien escribió: {PHRASE}"),
+        conversation(said=f"❯ {PHRASE}"),
+        conversation(said=VIEW),
+        conversation(box=PHRASE),  # typed as a prompt, or a ghost suggestion: the same on screen
+        conversation(box=f"{PHRASE} and more"),
+        conversation(said="plan mode on"),
+        f"{PHRASE}\n{FOOTER['dontAsk']}",
+    ],
+)
+def test_the_phrase_alone_is_not_the_agents_view(world: World, pane: str) -> None:
+    """Rule: the view is a structure. Matching the phrase anywhere, one message that quoted it
+    stopped a healthy worker and its queue was discarded."""
+    world.ours("dontAsk")
+    world.tmux.sessions[NAME]["footer"] = pane
+    assert world.deliver().action == "inject" and len(world.injected) == 1
+
+
+@pytest.mark.parametrize(
+    ("pane", "view"),
+    [
+        (VIEW, True),
+        (VIEW.replace(f"❯ {PHRASE}", "❯ half typed"), True),  # the operator is typing in it
+        (VIEW.replace("enter to return", "something new"), True),  # reworded footer
+        (VIEW.replace("❯ ", "❯\u00a0"), True),
+        (conversation() + VIEW, True),  # only the last input box is the pane's
+        (VIEW + conversation(), False),
+        (f"❯ {PHRASE}", True),  # nothing else on screen says it is a conversation
+        (conversation(box=PHRASE), False),
+        (conversation(), False),
+        ("", False),
+    ],
+)
+def test_only_a_conversations_own_footer_says_it_is_not_the_view(pane: str, view: bool) -> None:
+    """Rule: when in doubt nothing is typed and the prompt waits."""
+    assert tmuxworker.shows_agents_view(pane) is view
+
+
+def test_a_mode_named_in_the_conversation_is_not_the_mode() -> None:
+    """Rule: only what is under the input box counts. Control: without one, the last line."""
+    assert tmuxworker.footer_mode(conversation("plan mode on", footer="  ? for shortcuts")) is None
+    assert tmuxworker.footer_mode("x\n⏸ plan mode on") == "plan"
 
 
 def test_stopping_a_session_prints_nothing(
