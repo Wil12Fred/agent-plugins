@@ -43,7 +43,7 @@ apps/                      services and CLIs, sharing `opscore`
 | `apps/slack-bridge` | 216 unit + 25 integration (parity with the code before the split, standalone, e2e) |
 | `apps/gateway` | 388 + 3 integration |
 | `apps/claude-sessions` | 267 + 5 integration |
-| `apps/codex-sessions` | 68 + 2 integration |
+| `apps/codex-sessions` | 82 + 2 integration |
 | `apps/terminals` | 45 + 3 integration |
 | `apps/tests` (`make layers`) | 37 |
 | `apps/cloudprobe` | 77 |

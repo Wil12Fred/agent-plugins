@@ -51,6 +51,8 @@ class CodexSession:
     first_user: str
     last_response: str
     mtime: float
+    parent: str | None = None
+    """The thread that spawned it, when it is a subagent's."""
 
 
 def shorten(text: str, limit: int = 70) -> str:
@@ -82,7 +84,7 @@ def parse_session(path: Path) -> CodexSession | None:
     """Parse one transcript; ``None`` when it is unreadable or has no session id."""
     match = UUID_RE.search(path.name)
     sid = match.group(1) if match else None
-    cwd = started_at = model = originator = None
+    cwd = started_at = model = originator = parent = None
     first_user = last_response = ""
 
     try:
@@ -101,6 +103,7 @@ def parse_session(path: Path) -> CodexSession | None:
                     cwd = payload.get("cwd") or cwd
                     started_at = payload.get("timestamp") or started_at
                     originator = payload.get("originator") or originator
+                    parent = payload.get("parent_thread_id") or parent
                     raw_git = payload.get("git")
                     git: dict[str, Any] = raw_git if isinstance(raw_git, dict) else {}
                     model = payload.get("model") or model or git.get("model")
@@ -139,6 +142,7 @@ def parse_session(path: Path) -> CodexSession | None:
         first_user=first_user,
         last_response=last_response,
         mtime=path.stat().st_mtime,
+        parent=parent,
     )
 
 

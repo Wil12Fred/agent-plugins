@@ -1,7 +1,8 @@
 """Which running Codex client has which session open.
 
-Codex publishes no process <-> session mapping, so they are paired by directory and by when
-each started.
+Codex publishes no process <-> session mapping, so they are paired by the answers each client
+showed (:mod:`codex_sessions.evidence`) and, when it showed none, by directory and by when each
+started.
 """
 
 from __future__ import annotations
@@ -11,7 +12,7 @@ import os
 from datetime import datetime
 from pathlib import Path
 
-from codex_sessions import config
+from codex_sessions import config, evidence
 from codex_sessions.transcripts import CodexSession, load_sessions
 
 NAMES = frozenset({"codex", "codex-linux-sandbox"})
@@ -75,9 +76,27 @@ def match_clients(sessions: list[CodexSession], processes: list[Process]) -> dic
     """``{session id: pid}`` for the pairs that can only be each other.
 
     The pid is typed into and killed, so a guess is worse than nothing: a client that could
-    be two sessions, or a session that could be two clients, is left out. A marker never
+    be two sessions, or a session that could be two clients, is left out. What a client showed
+    settles it; only for one that showed nothing is its start compared. A marker never
     predates its client, which rules out a closed session and the next client opened.
     """
+    claims: dict[str, set[int]] = {}
+    settled: set[int] = set()
+    for pid, where, started in processes:
+        sid, known = evidence.thread_of(pid, where, started, sessions)
+        if known:
+            settled.add(pid)
+        if sid:
+            claims.setdefault(sid, set()).add(pid)
+    proven = {sid: next(iter(pids)) for sid, pids in claims.items() if len(pids) == 1}
+    by_start = _match_by_start(
+        [s for s in sessions if s.sid not in claims],
+        [p for p in processes if p[0] not in settled],
+    )
+    return {**by_start, **proven}
+
+
+def _match_by_start(sessions: list[CodexSession], processes: list[Process]) -> dict[str, int]:
     window = config.current().start_window
     by_session: dict[str, set[int]] = {}
     by_pid: dict[int, set[str]] = {}

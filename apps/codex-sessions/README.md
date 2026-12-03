@@ -59,3 +59,8 @@ How a terminal is typed into is configured in [`terminals`](../terminals).
 
 A client that could be two sessions, or a session that could be two clients, is never typed
 into or ended: the pid would be a guess.
+
+A client is paired with its thread by the answers it showed: it logs each one's time and size under
+its pid, and the transcript has the same. Only a client that showed nothing yet is paired by when
+it started. After `/resume` inside a client, the new thread is known once it has answered twice; after
+`/new`, the client is nobody's until then.
