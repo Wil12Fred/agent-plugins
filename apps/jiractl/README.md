@@ -10,9 +10,11 @@ uvx --from apps/jiractl jiractl --json get PROJ-123
 
 | Command | |
 |---|---|
-| `get` / `search` | one issue, or JQL |
+| `get` / `search` | one issue; JQL, or a saved `--profile` |
 | `comment` | post a comment authored as markdown — the ADF conversion is the point |
-| `comments` | list an issue's comments |
+| `comments` | list an issue's comments; `--body` prints what they say |
+| `assign` | give an existing issue an owner |
+| `mcp` | serve these commands as MCP tools |
 | `transitions` / `transition` | see and move the workflow |
 | `whois` | resolve a person to the `accountId` a mention needs |
 | `attach` / `attachments` | upload a file and get the media id that embeds it *inside* a comment |
@@ -33,6 +35,35 @@ Global `--json` before the subcommand.
 **None has a default.** A JIRA client that guesses a site reports "issue not
 found" for a ticket that exists, which is the worst answer available because it
 looks like a real one.
+
+### The project's names: `.jiractl.toml`
+
+At the project root, or wherever `JIRACTL_CONFIG` points. People and queries a project
+uses all the time, and nothing else: **the site and the token are never read from it**,
+because a file in whatever repository you stand in must not decide where a token is sent.
+
+```toml
+[aliases.support]
+account_id = "..."
+name = "@Support"
+
+[profiles.mine]
+jql = "project = PROJ AND assignee = currentUser()"
+pending = 'status != "Done"'      # added by --pending
+order = "updated DESC"
+```
+
+## MCP
+
+```json
+{"mcpServers": {"jiractl": {"command": "jiractl", "args": ["mcp"]}}}
+```
+
+Read-only: `jira_get`, `jira_search`, `jira_comments`, `jira_transitions`,
+`jira_attachments`, `jira_projects`, `jira_whois`. With `--allow-writes` it also lists
+`jira_comment`, `jira_transition`, `jira_assign` and `jira_create`; each one rehearses
+unless the call passes `confirm: true`. Start it in the project, so its `.env` and
+`.jiractl.toml` are the ones found.
 
 ## Why the ADF part is worth having
 
@@ -55,7 +86,7 @@ that lookup and reports the id.
 
 ```bash
 cd apps/jiractl
-uv sync && uv run pytest                  # 22 offline
+uv sync && uv run pytest                  # 51 offline
 uv run pytest -m integration              # 4, need JIRA_SITE and a token
 uv run ruff check src tests && uv run mypy src
 ```

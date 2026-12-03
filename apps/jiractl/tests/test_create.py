@@ -1,4 +1,4 @@
-"""`jira create` — the contract AGENTS.md imposes on a new ticket.
+"""`jira create` — what a new ticket must carry.
 
 The command shipped with no tests, its `--assignee` optional despite a commit
 message claiming it was required, and `--field` sending a string where the one
@@ -44,9 +44,9 @@ def _run(*args: str) -> subprocess.CompletedProcess[str]:
 
 
 def test_a_ticket_cannot_be_created_without_an_owner() -> None:
-    # AGENTS.md's placement rule: assignee is mandatory. An issue created with
+    # The assignee is mandatory. An issue created with
     # no owner is one nobody picks up.
-    completed = _run("--project", "OPER", "--summary", "x", "--body", "y", "--json")
+    completed = _run("--project", "PROJ", "--summary", "x", "--body", "y", "--json")
     assert completed.returncode != 0
     envelope = json.loads(completed.stdout)
     assert envelope["error"] == "ValidationError"
@@ -57,7 +57,7 @@ def test_a_field_value_that_looks_like_json_is_sent_as_json() -> None:
     """Sprint is `customfield_10020` and takes an array of ints, not "2041"."""
     completed = _run(
         "--project",
-        "OPER",
+        "PROJ",
         "--summary",
         "x",
         "--body",
@@ -76,7 +76,7 @@ def test_a_field_value_that_looks_like_json_is_sent_as_json() -> None:
 def test_a_plain_field_value_stays_a_string() -> None:
     completed = _run(
         "--project",
-        "OPER",
+        "PROJ",
         "--summary",
         "x",
         "--body",
@@ -93,7 +93,7 @@ def test_a_plain_field_value_stays_a_string() -> None:
 
 def test_creating_is_guarded_and_named_external() -> None:
     completed = _run(
-        "--project", "OPER", "--summary", "x", "--body", "y", "--assignee", "cs", "--json"
+        "--project", "PROJ", "--summary", "x", "--body", "y", "--assignee", "cs", "--json"
     )
     envelope = json.loads(completed.stdout)
     assert envelope["error"] == "GuardError"

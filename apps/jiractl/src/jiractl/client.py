@@ -97,6 +97,9 @@ class JiraClient:
             json_body={"transition": {"id": transition_id}},
         )
 
+    def assign(self, key: str, account_id: str) -> None:
+        self._http.put(f"{API_V3}/issue/{key}/assignee", json_body={"accountId": account_id})
+
     # --- users --------------------------------------------------------------
     def search_users(self, query: str, *, limit: int = 10) -> list[dict[str, Any]]:
         result = self._http.get(

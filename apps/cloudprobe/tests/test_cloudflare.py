@@ -23,7 +23,7 @@ def test_the_query_pins_host_path_and_window() -> None:
     assert sql.startswith("SELECT ")
 
 
-def test_the_oper_595_column_set_is_preserved() -> None:
+def test_the_measured_column_set_is_preserved() -> None:
     # Kept verbatim so re-running that forensics reproduces the same shape.
     sql = cloudflare.build_query()
     for column in ("rayid", "edgeresponsestatus", "clientrequestuseragent", "botscore"):

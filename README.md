@@ -48,7 +48,7 @@ apps/                      services and CLIs, sharing `opscore`
 | `apps/cloudprobe` | 77 |
 | `apps/opscore` | 96 |
 | `apps/gpull` | 10 |
-| `apps/jiractl` | 22 + 4 integration |
+| `apps/jiractl` | 51 + 4 integration |
 
 ---
 
@@ -303,7 +303,7 @@ exporting a private Sheet and downloading a Gmail attachment's bytes.
 its comment API takes **ADF**, a nested document tree, not text. Write markdown,
 get headings, tables, code blocks and resolved `@mentions`. It also does the
 obscure one — embedding an attachment *inside* a comment needs a media id that
-is not in the upload response.
+is not in the upload response. `jiractl mcp` serves it to an agent, read-only by default.
 
 ## The Slack bridge
 

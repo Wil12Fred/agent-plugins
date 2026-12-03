@@ -64,7 +64,7 @@ apps/            services and CLIs, sharing `opscore` through a uv workspace
 ├── opscore/     errors, output, secrets, env, guard, http, the SQL read-only guard
 ├── cloudprobe/  GKE + Cloudflare forensics
 ├── gpull/       Gmail attachments, Drive/Sheets exports
-├── jiractl/     JIRA Cloud, markdown → ADF
+├── jiractl/     JIRA Cloud, markdown → ADF, and an MCP server
 ├── terminals/   tmux, Konsole, VS Code behind one interface; knows no agent
 ├── claude-sessions/  Claude Code sessions, engine and worker plugin; knows no channel
 ├── codex-sessions/   Codex sessions, engine plugin; knows no channel
