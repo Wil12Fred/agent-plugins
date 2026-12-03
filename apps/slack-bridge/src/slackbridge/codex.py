@@ -24,6 +24,7 @@ import json
 import os
 import re
 import shutil
+import sqlite3
 import subprocess
 import time
 from dataclasses import dataclass
@@ -37,6 +38,7 @@ CODEX_HOME = Path(os.environ.get("CODEX_HOME", Path.home() / ".codex")).expandus
 SESSIONS_DIR = CODEX_HOME / "sessions"
 
 UUID_RE = re.compile(r"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})", re.I)
+FOLLOW_UP_RE = re.compile(r"needs_follow_up=(true|false)")
 
 RESUME_TIMEOUT = 900
 SLACK_REPLY_DIRECTIVE = "\n\n(Responde de forma concisa en español para enviar por Slack.)"
@@ -166,6 +168,150 @@ def load_sessions() -> list[CodexSession]:
     return sessions
 
 
+def thread_metadata() -> dict[str, dict[str, Any]]:
+    """Read Codex's optional local index for names and archive state.
+
+    The JSONL transcript is the portable source for dispatch.  Codex's desktop/TUI
+    names live in its SQLite state, so Slack listings need this small read-only join
+    to show names such as ``my-project`` and ``support``.
+    """
+    databases = sorted(
+        CODEX_HOME.glob("state_*.sqlite"), key=lambda p: p.stat().st_mtime, reverse=True
+    )
+    for database in databases:
+        try:
+            with sqlite3.connect(f"file:{database}?mode=ro", uri=True, timeout=1) as connection:
+                rows = connection.execute("SELECT id, name, archived, updated_at_ms FROM threads")
+                return {
+                    str(sid): {
+                        "name": str(name or ""),
+                        "archived": bool(archived),
+                        "updated_at_ms": int(updated_at_ms or 0),
+                    }
+                    for sid, name, archived, updated_at_ms in rows
+                }
+        except (OSError, sqlite3.Error):
+            continue
+    return {}
+
+
+def archive_session(sid: str) -> str:
+    """Archive a Codex thread in its local index without deleting its transcript."""
+    databases = sorted(
+        CODEX_HOME.glob("state_*.sqlite"), key=lambda p: p.stat().st_mtime, reverse=True
+    )
+    for database in databases:
+        try:
+            with sqlite3.connect(f"file:{database}?mode=rw", uri=True, timeout=2) as connection:
+                cursor = connection.execute(
+                    "UPDATE threads SET archived = 1, archived_at = ? WHERE id = ?",
+                    (int(time.time() * 1000), sid),
+                )
+                if cursor.rowcount:
+                    connection.commit()
+                    return f"📦 Sesión `{sid[:8]}` archivada (el transcript no se borró)."
+        except (OSError, sqlite3.Error):
+            continue
+    return f"No encontré la sesión Codex `{sid[:8]}` para archivarla."
+
+
+def active_turns() -> dict[str, bool]:
+    """Read Codex's last turn state for each thread, when its local log exists.
+
+    Transcript mtimes stop changing while Codex waits on the model or a tool, so they
+    cannot distinguish an idle terminal from a turn that is still processing. The
+    session-turn log records ``needs_follow_up`` for exactly that distinction.
+    """
+    database = CODEX_HOME / "logs_2.sqlite"
+    if not database.is_file():
+        return {}
+    try:
+        with sqlite3.connect(f"file:{database}?mode=ro", uri=True, timeout=1) as connection:
+            rows = connection.execute(
+                """
+                SELECT feedback_log_body
+                FROM logs
+                WHERE target = 'codex_core::session::turn'
+                  AND feedback_log_body IS NOT NULL
+                ORDER BY id DESC
+                LIMIT 5000
+                """
+            )
+            result: dict[str, bool] = {}
+            for (body,) in rows:
+                if not isinstance(body, str):
+                    continue
+                thread = re.search(r"thread_id=([0-9a-f-]{36})", body)
+                states = FOLLOW_UP_RE.findall(body)
+                if thread and states and thread.group(1) not in result:
+                    # Codex may log the field twice in one record; the final value is
+                    # the authoritative one for that turn.
+                    result[thread.group(1)] = states[-1] == "true"
+            return result
+    except (OSError, sqlite3.Error):
+        return {}
+
+
+def _codex_processes() -> list[tuple[int, str, float]]:
+    """Return interactive Codex processes as ``(pid, cwd, start_epoch)`` tuples."""
+    if not Path("/proc").is_dir():
+        return []
+    try:
+        ticks = os.sysconf("SC_CLK_TCK")
+        with Path("/proc/stat").open(encoding="utf-8") as handle:
+            boot = next(float(line.split()[1]) for line in handle if line.startswith("btime "))
+    except (OSError, StopIteration, ValueError):
+        return []
+
+    found: list[tuple[int, str, float]] = []
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            pid = int(entry.name)
+            raw_args = (entry / "cmdline").read_bytes().split(b"\0")
+            args = [arg.decode(errors="replace") for arg in raw_args if arg]
+            if not args or Path(args[0]).name not in {"codex", "codex-linux-sandbox"}:
+                continue
+            if any(arg in {"app-server", "app-server-daemon"} for arg in args[1:]):
+                continue
+            stat = (entry / "stat").read_text(encoding="utf-8")
+            start_ticks = int(stat.rsplit(")", 1)[1].split()[19])
+            cwd = str((entry / "cwd").resolve())
+        except (OSError, ValueError, IndexError):
+            continue
+        found.append((pid, cwd, boot + start_ticks / ticks))
+    return found
+
+
+def _session_process(s: CodexSession, processes: list[tuple[int, str, float]]) -> int | None:
+    """Match a Codex client to its transcript without confusing same-project sessions."""
+    if not s.cwd:
+        return None
+    epochs: list[float] = []
+    if s.started_at:
+        try:
+            from datetime import datetime
+
+            epochs.append(datetime.fromisoformat(s.started_at.replace("Z", "+00:00")).timestamp())
+        except (TypeError, ValueError):
+            pass
+    # ``codex resume --last`` starts a new client long after the thread's original
+    # session_meta timestamp. Codex writes a shell snapshot for the resumed thread,
+    # whose mtime is the reliable client-start marker in that case.
+    for snapshot in CODEX_HOME.glob(f"shell_snapshots/{s.sid}.*.sh"):
+        try:
+            epochs.append(snapshot.stat().st_mtime)
+        except OSError:
+            continue
+    for pid, cwd, process_started in processes:
+        if cwd == str(Path(s.cwd).resolve()) and any(
+            abs(process_started - epoch) <= 120 for epoch in epochs
+        ):
+            return pid
+    return None
+
+
 def resolve_session(
     sid_or_prefix: str, sessions: list[CodexSession] | None = None
 ) -> tuple[CodexSession | None, str | None]:
@@ -280,6 +426,78 @@ def parse_exec_json(stdout: str, stderr: str) -> tuple[str | None, str]:
     return thread_id, (final.strip() or stderr.strip() or stdout.strip() or "(no output)")
 
 
+def live_pid(session: CodexSession) -> int | None:
+    """PID of the interactive Codex client that has this thread open, if any.
+
+    A thread open in a terminal is locked by that client: ``codex exec resume`` on it
+    fails with ``thread-store conflict``. The caller must type into the terminal instead.
+    """
+    return _session_process(session, _codex_processes())
+
+
+TURN_TAIL_BYTES = 4_000_000
+"""How much of a transcript's end is read to find its last turn (they reach 50+ MB)."""
+
+
+def last_turn(path: Path) -> tuple[str, str, str]:
+    """``(state, timestamp, final answer)`` of the newest turn in a transcript.
+
+    ``state`` is ``"done"`` (its last turn event is ``task_complete``), ``"running"``
+    (``task_started`` with no completion yet) or ``""`` when no turn event is found.
+    """
+    try:
+        with path.open("rb") as handle:
+            handle.seek(0, os.SEEK_END)
+            size = handle.tell()
+            handle.seek(max(0, size - TURN_TAIL_BYTES))
+            tail = handle.read().decode("utf-8", errors="replace")
+    except OSError:
+        return "", "", ""
+    for line in reversed(tail.splitlines()):
+        if '"task_complete"' not in line and '"task_started"' not in line:
+            continue
+        try:
+            record = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        payload = record.get("payload") or {}
+        if payload.get("type") == "task_complete":
+            return (
+                "done",
+                str(record.get("timestamp") or ""),
+                str(payload.get("last_agent_message") or ""),
+            )
+        if payload.get("type") == "task_started":
+            return "running", str(record.get("timestamp") or ""), ""
+    return "", "", ""
+
+
+def wait_for_turn(
+    session: CodexSession,
+    before: str,
+    *,
+    timeout: int = RESUME_TIMEOUT,
+    interval: int = 3,
+) -> str:
+    """Wait until a turn started after ``before`` (a :func:`last_turn` timestamp) completes.
+
+    Any new assistant text used to count as the answer, so Codex's first progress note
+    ("Voy a empezar por…") was posted as the reply while it kept working
+    (2026-12-02). Only ``task_complete`` ends a turn. On timeout the reply
+    says the session is still working instead of passing off an older answer as new.
+    """
+    deadline = time.time() + timeout
+    while time.time() < deadline:
+        time.sleep(interval)
+        state, stamp, answer = last_turn(session.path)
+        if state == "done" and stamp > before:
+            return answer or "(la sesión terminó sin mensaje final)"
+    return (
+        f"⏳ Codex sigue trabajando (más de {timeout // 60} min). Responde solo "
+        f"`{session.sid[:8]}` en este thread para ver su última respuesta cuando termine."
+    )
+
+
 def create_session(
     prompt: str,
     cwd: Path,
@@ -321,24 +539,44 @@ def list_sessions(
 ) -> list[dict[str, Any]]:
     """Codex sessions as uniform rows (same shape as :func:`slackbridge.claude.list_sessions`).
 
-    ``pid`` is always ``None``: Codex exposes no process <-> session mapping, so a Codex row
-    can never claim to be "live in a terminal". ``status`` is an mtime heuristic.
+    ``pid`` is populated when a local Codex client can be matched by project and start time.
+    Otherwise it remains ``None`` and the row is classified from transcript recency.
     """
     sessions = load_sessions()
+    processes = _codex_processes()
+    metadata = thread_metadata()
+    turn_states = active_turns()
+    if metadata:
+        sessions = [s for s in sessions if not metadata.get(s.sid, {}).get("archived", False)]
     want = str((project or Path.cwd()).resolve())
     rows = [s for s in sessions if all_projects or s.cwd == want][:limit]
     now = time.time()
+    process_by_session = {s.sid: _session_process(s, processes) for s in rows}
+    used_pids = {pid for pid in process_by_session.values() if pid is not None}
+    # A resumed Codex client may have neither the original start time nor a fresh
+    # shell snapshot. If the remaining session/process pairing is unambiguous for a
+    # repository, use it instead of incorrectly reporting the open session inactive.
+    for cwd in {s.cwd for s in rows if s.cwd}:
+        pending_sessions = [s for s in rows if s.cwd == cwd and process_by_session[s.sid] is None]
+        pending_processes = [p for p in processes if p[1] == cwd and p[0] not in used_pids]
+        if len(pending_sessions) == len(pending_processes) == 1:
+            process_by_session[pending_sessions[0].sid] = pending_processes[0][0]
+            used_pids.add(pending_processes[0][0])
     return [
         {
             "engine": CODEX_BIN,
             "sid": s.sid,
             "short": s.sid[:8],
-            "status": "busy" if now - s.mtime <= active_window else "idle",
+            "status": (
+                "busy" if turn_states.get(s.sid, now - s.mtime <= active_window) else "idle"
+            ),
             "started": time.strftime("%m-%d %H:%M", time.localtime(s.mtime)),
             "title": shorten(s.first_user or s.last_response or "(untitled)", 100),
             "project": s.cwd or "",
             "model": s.model or "",
-            "pid": None,
+            "pid": process_by_session[s.sid],
+            "name": metadata.get(s.sid, {}).get("name", ""),
+            "updated_at": s.mtime,
         }
         for s in rows
     ]

@@ -68,10 +68,14 @@ REPLY_CAP = 400
 """Characters of a thread reply carried into the prompt."""
 QUESTION_CAP = 1500
 """How much of a question posted in a ``*`` channel reaches the session."""
+BRIDGE_COMMANDS = frozenset({"sessions", "process", "new"})
+"""Slash commands handled by the Bolt command listeners, not alert routing."""
 LAUNCH_GRACE = 20.0
 """Seconds after the bridge launched a turn during which the worker counts as busy."""
 DRAIN_SECONDS = 15.0
 """How often queued prompts are offered to their (possibly still busy) worker."""
+FAILURE_NOTICE_COOLDOWN = 300.0
+"""Minimum seconds between repeated worker-unavailable notices in the control channel."""
 
 KEY_RE = re.compile(r"\b([A-Z][A-Z0-9]+-\d+)\b")
 """An issue-tracker key (``ABC-123``): the one identifier logged per dispatch."""
@@ -83,6 +87,12 @@ FIELD_RE = re.compile(r"^[\s*_~>•-]*([A-Za-zÀ-ÿ][\wÀ-ÿ .()/-]{0,40}?)[\s*_
 def plain(text: str | None) -> str:
     """Accent-insensitive, upper-cased text: ``Crítico`` and ``CRITICO`` compare equal."""
     return unicodedata.normalize("NFKD", text or "").encode("ascii", "ignore").decode().upper()
+
+
+def is_bridge_command(text: str) -> bool:
+    """True for a top-level command already owned by a Slack command handler."""
+    match = re.match(r"^\s*/([A-Za-z][\w-]*)\b", text or "")
+    return bool(match and match.group(1).casefold() in BRIDGE_COMMANDS)
 
 
 def trigger_for(config: SlackConfig, channel: str) -> str:
@@ -364,6 +374,10 @@ def classify(event: dict[str, Any], config: SlackConfig, store: AlertStore) -> A
     text = message_text(event)
     from_files = bool(text) and not (event.get("text") or "").strip()
     thread_ts = event.get("thread_ts", "")
+    if not thread_ts and is_bridge_command(text):
+        # Slash commands are dispatched by listeners.commands. If Slack also delivers a
+        # command-shaped message event, never turn it into an owner request or alert.
+        return None
     request = bool(route.from_users)
     common: dict[str, Any] = {
         "route": route.name,
@@ -533,13 +547,54 @@ _dispatch_lock = threading.Lock()
 """One hand-over at a time: two alerts arriving together must not start two workers."""
 _launched: dict[str, float] = {}
 """When the bridge last launched a turn per worker name (monotonic seconds)."""
+_failure_notices: dict[str, float] = {}
+"""Last control-channel notice per worker and failure reason."""
+
+TMUX_SESSION_DISCOVERY_SECONDS = 5.0
+"""How long to wait for Claude to publish the real interactive session id after launch."""
+
+
+def tmux_session_id(name: str, *, wait: float = TMUX_SESSION_DISCOVERY_SECONDS) -> str | None:
+    """Return the Claude session id running in ``name``'s tmux pane.
+
+    Claude can create a new session id when an interactive ``--resume`` is relaunched with
+    changed startup flags. The requested id is therefore not authoritative; the pane pid
+    and Claude's live session listing are. A short wait covers Claude's startup race while
+    keeping a failed launch non-blocking after the deadline.
+    """
+    try:
+        pid = tmux_ops().pane_pid(name)
+    except (OSError, subprocess.SubprocessError, KeyError, ValueError):
+        return None
+    if not pid:
+        return None
+    deadline = time.monotonic() + max(0.0, wait)
+    while True:
+        try:
+            agents = claude.agents()
+        except (OSError, subprocess.SubprocessError):
+            agents = []
+        for agent in agents:
+            if agent.get("kind") == "interactive" and agent.get("pid") == pid:
+                sid = str(agent.get("sessionId") or "").strip()
+                if sid:
+                    return sid
+        if time.monotonic() >= deadline:
+            return None
+        time.sleep(0.2)
 
 
 def _route_of(event: AlertEvent, config: SlackConfig) -> AlertRoute | None:
     return config.route_for(event.channel)
 
 
-def dispatch(event: AlertEvent, config: SlackConfig, store: AlertStore, logger: Logger) -> str:
+def dispatch(
+    event: AlertEvent,
+    config: SlackConfig,
+    store: AlertStore,
+    logger: Logger,
+    client: Any | None = None,
+) -> str:
     """Queue ``event`` for its route's worker and deliver the queue if it can be.
 
     Returns what happened (for logs and tests): ``new``, ``relaunch`` or ``wake`` when a
@@ -554,12 +609,16 @@ def dispatch(event: AlertEvent, config: SlackConfig, store: AlertStore, logger: 
         "key": event.key,
         "kind": event.kind,
         "ticket": event.ticket,
+        "channel": event.channel,
+        "ts": event.ts,
+        "thread_ts": event.thread_ts,
+        "permalink": permalink(config, event.channel, event.ts, event.thread_ts),
         "prompt": build_prompt(event, config),
         "queued_at": time.time(),
     }
     with _dispatch_lock:
         store.enqueue(route.session, entry)
-        return _deliver(route, store, logger)
+        return _deliver(route, store, logger, config=config, client=client)
 
 
 def combine(entries: list[dict[str, Any]]) -> str:
@@ -582,13 +641,20 @@ def _run(command: list[str], cwd: Path) -> subprocess.CompletedProcess[str]:
     )
 
 
-def _deliver(route: AlertRoute, store: AlertStore, logger: Logger) -> str:
+def _deliver(
+    route: AlertRoute,
+    store: AlertStore,
+    logger: Logger,
+    *,
+    config: SlackConfig,
+    client: Any | None = None,
+) -> str:
     """Hand every queued prompt of ``route.session`` to its worker. Caller holds the lock."""
     entries = store.pending(route.session)
     if not entries:
         return "empty"
     if route.terminal == "tmux":
-        return _deliver_tmux(route, store, logger, entries)
+        return _deliver_tmux(route, store, logger, entries, config=config, client=client)
     name = route.session
     recent = time.monotonic() - _launched.get(name, -1e9) < LAUNCH_GRACE
     decision = worker.plan(
@@ -612,14 +678,18 @@ def _deliver(route: AlertRoute, store: AlertStore, logger: Logger) -> str:
         result = _run(decision.command(route, combine(entries)), route.cwd)
     except (OSError, subprocess.TimeoutExpired) as exc:
         logger.error("worker %r: launch failed (%s): %s", name, decision.action, exc)
-        _fail_all(entries, store, logger, f"background launch failed: {exc}")
+        why = f"background launch failed: {exc}"
+        _notify_worker_failure(client, config, route, entries, why, logger)
+        _fail_all(entries, store, logger, why)
         store.take(name, len(entries))
         return "error"
     store.take(name, len(entries))
     if result.returncode != 0:
         why = f"claude --bg exited {result.returncode}: {(result.stderr or result.stdout)[:200]}"
         logger.error("worker %r: %s (%s)", name, why.strip(), decision.action)
-        _fail_all(entries, store, logger, why.strip())
+        why = why.strip()
+        _notify_worker_failure(client, config, route, entries, why, logger)
+        _fail_all(entries, store, logger, why)
         return "error"
     _launched[name] = time.monotonic()
     logger.info(
@@ -645,13 +715,18 @@ def tmux_ops() -> tmuxworker.Tmux:
 def _tmux_plan(route: AlertRoute, store: AlertStore) -> tmuxworker.Plan:
     record = store.worker_record(route.session)
     recorded = record.get("sid") if record.get("tmux") == route.session else None
-    return tmuxworker.plan(
+    decision = tmuxworker.plan(
         route,
         claude.agents(),
         recorded=recorded or None,
         just_launched=_recent(route.session),
         tmux=tmux_ops(),
     )
+    if decision.session and decision.session != recorded:
+        # The worker continued in a new session id; follow it so the next plan and any
+        # ``--resume`` use the conversation that is actually live.
+        store.remember_worker(route.session, decision.session, tmux=route.session)
+    return decision
 
 
 def _launch_tmux(
@@ -660,27 +735,42 @@ def _launch_tmux(
     argv, sid = tmuxworker.command(route, resume=resume, prompt=prompt)
     ok, info = tmux_ops().launch(route.session, str(route.cwd), argv)
     if ok:
-        store.remember_worker(route.session, sid, tmux=route.session)
+        actual_sid = tmux_session_id(route.session) or sid
+        store.remember_worker(route.session, actual_sid, tmux=route.session)
         _launched[route.session] = time.monotonic()
-    return ok, info or f"session {sid}"
+    return ok, info or f"session {actual_sid if ok else sid}"
 
 
 def _deliver_tmux(
-    route: AlertRoute, store: AlertStore, logger: Logger, entries: list[dict[str, Any]]
+    route: AlertRoute,
+    store: AlertStore,
+    logger: Logger,
+    entries: list[dict[str, Any]],
+    *,
+    config: SlackConfig,
+    client: Any | None = None,
 ) -> str:
     """The tmux worker: inject when it is ours and in mode, else (re)launch carrying it."""
     name = route.session
     try:
-        return _deliver_tmux_unguarded(route, store, logger, entries)
+        return _deliver_tmux_unguarded(route, store, logger, entries, config=config, client=client)
     except (OSError, subprocess.SubprocessError) as exc:
         logger.error("worker %r (tmux): %s", name, exc)
-        _fail_all(entries, store, logger, f"tmux worker failed: {exc}")
+        why = f"tmux worker failed: {exc}"
+        _notify_worker_failure(client, config, route, entries, why, logger)
+        _fail_all(entries, store, logger, why)
         store.take(name, len(entries))
         return "error"
 
 
 def _deliver_tmux_unguarded(
-    route: AlertRoute, store: AlertStore, logger: Logger, entries: list[dict[str, Any]]
+    route: AlertRoute,
+    store: AlertStore,
+    logger: Logger,
+    entries: list[dict[str, Any]],
+    *,
+    config: SlackConfig,
+    client: Any | None = None,
 ) -> str:
     name = route.session
     decision = _tmux_plan(route, store)
@@ -697,6 +787,7 @@ def _deliver_tmux_unguarded(
         return "queued"
     if decision.action == "conflict":
         logger.error("worker %r (tmux): %s", name, decision.reason)
+        _notify_worker_failure(client, config, route, entries, decision.reason, logger)
         _fail_all(entries, store, logger, decision.reason)
         store.take(name, len(entries))
         return "error"
@@ -710,7 +801,9 @@ def _deliver_tmux_unguarded(
     store.take(name, len(entries))
     if not ok:
         logger.error("worker %r (tmux): %s failed: %s", name, decision.action, info)
-        _fail_all(entries, store, logger, f"{decision.action} failed: {info}")
+        why = f"{decision.action} failed: {info}"
+        _notify_worker_failure(client, config, route, entries, why, logger)
+        _fail_all(entries, store, logger, why)
         return "error"
     logger.info(
         "worker %r (tmux): %s — %s; delivered %d prompt(s) (%s)",
@@ -744,6 +837,54 @@ def _fail_all(entries: list[dict[str, Any]], store: AlertStore, logger: Logger, 
         _record_failure(str(entry.get("kind")), str(entry.get("key")), store, logger, why)
 
 
+def _failure_action(route: AlertRoute, why: str) -> str:
+    """What to do about ``why`` — the advice must match the cause, or it misleads."""
+    if why.startswith("backend "):
+        return "levantar Ollama/Qwen o cambiar este agente a `claude-code` antes de reintentar."
+    return (
+        f"revisar `tmux attach -t {route.session}` y "
+        "el log del servicio del bridge; si no se recupera, "
+        "`slackbridge worker restart`."
+    )
+
+
+def _notify_worker_failure(
+    client: Any | None,
+    config: SlackConfig,
+    route: AlertRoute,
+    entries: list[dict[str, Any]],
+    why: str,
+    logger: Logger,
+) -> None:
+    """Tell the configured control channel when a route cannot reach its worker."""
+    if client is None or not config.channel_id:
+        return
+    notice_key = f"{route.session}:{why}"
+    now = time.monotonic()
+    if now - _failure_notices.get(notice_key, -1e9) < FAILURE_NOTICE_COOLDOWN:
+        return
+
+    def message_label(entry: dict[str, Any]) -> str:
+        key = str(entry.get("key", "?"))
+        link = str(entry.get("permalink") or "").strip()
+        return f"<{link}|{key}>" if link else key
+
+    keys = ", ".join(message_label(entry) for entry in entries[:5])
+    if len(entries) > 5:
+        keys += f" (+{len(entries) - 5} más)"
+    text = (
+        ":warning: No se pudo responder el mensaje/thread "
+        f"{keys} porque el agente `{route.session}` no está disponible.\n"
+        f"Motivo: {why}\n"
+        f"Acción: {_failure_action(route, why)}"
+    )
+    try:
+        client.chat_postMessage(channel=config.channel_id, text=text)
+        _failure_notices[notice_key] = now
+    except Exception as exc:  # noqa: BLE001 - the original failure remains in the ledger
+        logger.error("worker failure notice failed: %s", exc)
+
+
 def drain(config: SlackConfig, store: AlertStore, logger: Logger) -> dict[str, str]:
     """Offer every queued prompt to its worker once; ``{session: outcome}``."""
     by_session = {r.session: r for r in config.routes()}
@@ -754,7 +895,7 @@ def drain(config: SlackConfig, store: AlertStore, logger: Logger) -> dict[str, s
             logger.error("pending prompts for %r, which no route names: kept", name)
             continue
         with _dispatch_lock:
-            out[name] = _deliver(route, store, logger)
+            out[name] = _deliver(route, store, logger, config=config)
     return out
 
 
@@ -855,9 +996,9 @@ def backfill(
                     logger.info("item %s: untouched and unanswered: re-sent (catch-up)", event.key)
                 routed.append(event)
                 if run is None:
-                    dispatch(event, config, store, logger)
+                    dispatch(event, config, store, logger, client=client)
                 else:
-                    run(dispatch, event, config, store, logger)
+                    run(dispatch, event, config, store, logger, client)
     if routed:
         logger.info("alert backfill: routed %d pending message(s)", len(routed))
     return routed
@@ -905,6 +1046,7 @@ def handle(
     config: SlackConfig,
     logger: Logger,
     *,
+    client: Any | None = None,
     store: AlertStore | None = None,
     run: Any = None,
     seen: Any = None,
@@ -927,7 +1069,12 @@ def handle(
     if skip_known(alert, logger, "live"):
         return alert
     if run is None:
-        threading.Thread(target=dispatch, args=(alert, config, store, logger), daemon=True).start()
+        threading.Thread(
+            target=dispatch,
+            args=(alert, config, store, logger),
+            kwargs={"client": client},
+            daemon=True,
+        ).start()
     else:
-        run(dispatch, alert, config, store, logger)
+        run(dispatch, alert, config, store, logger, client)
     return alert

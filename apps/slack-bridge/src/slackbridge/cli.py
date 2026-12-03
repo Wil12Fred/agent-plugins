@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import logging
 import os
+import signal
 from pathlib import Path
 from typing import Annotated
 
@@ -42,7 +43,7 @@ from slackbridge import claude, codex, config, items, requirements, sessions, wo
 from slackbridge import routes as routes_mod
 from slackbridge.api import SlackAPI
 from slackbridge.blocks import result_blocks
-from slackbridge.replies import read_thread, resolve_instruction
+from slackbridge.replies import attach_files, read_thread, resolve_instruction
 
 app = typer.Typer(
     name="slackbridge",
@@ -404,6 +405,8 @@ def process_replies(
     if instruction is None or not batch.thread_ts:
         get_output().result({"channel": batch.channel, "dispatched": False, "reason": "no replies"})
         return
+    if not dry_run:
+        instruction = attach_files(instruction, batch, cfg)
 
     intent = WriteIntent(
         consequence=Consequence.EXTERNAL,
@@ -428,7 +431,7 @@ def process_replies(
         raise NotFoundError(message)
 
     out = sessions.dispatch(f"{instruction.sid} {instruction.text}".strip())
-    body = f"{cfg.mention()}{out}"
+    body = f"{instruction.sid[:8]} {cfg.mention()}{out}"
     posted = api.post(
         batch.channel,
         body[:2900],
@@ -911,10 +914,22 @@ def worker_restart(
     def stop(s: str) -> bool:
         agent = next((a for a in claude.agents() if a.get("sessionId") == s), {})
         ref = str(agent.get("id") or s)
-        return (
-            subprocess.run([claude.CLAUDE_BIN, "stop", ref], check=False, timeout=60).returncode
-            == 0
-        )
+        result = subprocess.run([claude.CLAUDE_BIN, "stop", ref], check=False, timeout=60)
+        if result.returncode == 0:
+            return True
+        # Claude Code can lose the background-session index immediately after
+        # /exit while the worker process is still alive. Kill only the exact
+        # PID reported for this SID, never a name match or an entire daemon.
+        pid = agent.get("pid")
+        if isinstance(pid, int) and pid > 1:
+            try:
+                os.kill(pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+            except PermissionError:
+                return False
+            return True
+        return False
 
     ops = restart.Ops(
         tmux=alerts.tmux_ops(),
@@ -924,6 +939,21 @@ def worker_restart(
         command=lambda r, s: tmuxworker.command(r, resume=s, prompt=None)[0],
     )
     result = restart.restart(route, sid, ops, wait_idle=wait)
+    if result.ok:
+        actual_sid = alerts.tmux_session_id(session)
+        if actual_sid:
+            alerts.AlertStore(cfg.alerts_state_path).remember_worker(
+                session, actual_sid, tmux=session
+            )
+            sid = actual_sid
     get_output().result({"session": session, "sid": sid, **result.as_dict()})
     if not result.ok:
         raise SystemExit(1)
+
+
+@app.command("mcp")
+def mcp() -> None:
+    """Expose the bridge's safe Slack read/reply/edit tools over MCP stdio."""
+    from slackbridge.mcp_server import serve
+
+    serve(config.load())

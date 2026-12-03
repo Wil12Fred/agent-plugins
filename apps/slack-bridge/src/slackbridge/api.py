@@ -112,6 +112,14 @@ class SlackAPI:
             kwargs["blocks"] = blocks
         return str(self._call("chat_postMessage", **kwargs)["ts"])
 
+    def edit(self, channel: str, ts: str, text: str) -> str:
+        """Replace a message authored by this identity; returns its timestamp."""
+        return str(self._call("chat_update", channel=channel, ts=ts, text=text)["ts"])
+
+    def auth_user_id(self) -> str:
+        """Return the user id belonging to this token."""
+        return str(self._call("auth_test").get("user_id") or "")
+
     def delete(self, channel: str, ts: str) -> bool:
         """Delete one message. ``True`` when it is gone (already-deleted counts as gone).
 

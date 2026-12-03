@@ -37,6 +37,8 @@ permission_mode = "dontAsk"           # optional, default "auto": acceptEdits, a
                                       # bypassPermissions, manual, dontAsk, plan
 # permission_prompts = "none"         # optional: host | none; default "none" under dontAsk
 settings = "/path/to/project/.claude/worker.settings.json"  # optional: --settings
+# instructions_file = "/path/to/project/.claude/workers/support-worker/support-worker.md"
+# mcp_config = "/path/to/project/.claude/workers/support-worker/support-worker.mcp.json"
 setting_sources = "project"           # optional: user, project, local (list or "a,b").
                                       # Allow-lists MERGE across sources: a user-level
                                       # "Bash(*)" would still apply unless "user" is left out.
@@ -55,8 +57,11 @@ ignore_users = ["U0000000001"]
 session = "support-worker"
 cwd = "/path/to/project"
 terminal = "tmux"
+# bare = true                        # optional: skip CLAUDE.md/AGENTS.md auto-discovery
 permission_mode = "dontAsk"
 settings = "/path/to/project/.claude/worker.settings.json"
+# instructions_file = "/path/to/project/.claude/workers/support-worker/support-worker.md"
+# mcp_config = "/path/to/project/.claude/workers/support-worker/support-worker.mcp.json"
 setting_sources = "project"
 instructions = "Answer the question following your instructions for questions."
 
@@ -73,5 +78,7 @@ cwd = "/path/to/project"
 terminal = "tmux"
 permission_mode = "dontAsk"
 settings = "/path/to/project/.claude/worker.settings.json"
+# instructions_file = "/path/to/project/.claude/workers/support-worker/support-worker.md"
+# mcp_config = "/path/to/project/.claude/workers/support-worker/support-worker.mcp.json"
 setting_sources = "project"
 instructions = "Do what the operator asks, following your instructions for requests."

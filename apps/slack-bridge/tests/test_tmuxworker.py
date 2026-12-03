@@ -9,6 +9,7 @@ the module docstring of :mod:`slackbridge.tmuxworker`).
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import time
@@ -144,6 +145,24 @@ def test_a_recorded_worker_that_is_not_running_is_resumed(env: dict[str, Any]) -
     assert flag(argv, "--resume") == SID and "--session-id" not in argv
 
 
+def test_launch_records_the_session_id_published_by_claude(env: dict[str, Any]) -> None:
+    """A changed interactive launch may fork its requested resume id; store the pane's real id."""
+    env["tmux"].sessions["support-worker"] = {"pid": PID, "footer": FOOTER["dontAsk"]}
+    env["agents"] = [
+        {
+            "pid": PID,
+            "kind": "interactive",
+            "name": "support-worker",
+            "sessionId": "actual-session-id",
+            "status": "idle",
+        }
+    ]
+    route = env["config"].routes()[0]
+    ok, _ = alerts._launch_tmux(route, env["store"], SID, None)
+    assert ok
+    assert env["store"].worker_session("support-worker") == "actual-session-id"
+
+
 @pytest.mark.parametrize("status", ["idle", "busy"])
 def test_our_worker_in_the_route_mode_gets_the_prompt_typed_in(
     env: dict[str, Any], status: str
@@ -206,6 +225,112 @@ def test_a_tmux_session_that_is_not_the_recorded_worker_is_left_alone(
     assert env["tmux"].killed == [] and env["tmux"].launched == [] and env["injected"] == []
     entry = items.ItemLedger().get(f"{CHANNEL}:1795564509.1")
     assert entry is not None and entry["status"] == items.DISPATCH_ERROR
+
+
+NEXT = "4ade107b-b0ac-4222-9cc6-4014cd64e0b9"
+NEXT_SID = "65d9eda2-c699-4d70-8fd7-fd9d16bd2b9a"
+DAEMON_PID = 2308110
+
+
+def continued(tmp_path: Path, sid: str, into: str) -> None:
+    """Write the ``continued-in`` record Claude Code leaves in a transcript it moved out of."""
+    record = {"type": "continued-in", "sessionId": sid, "continuedInSessionId": into}
+    (tmp_path / f"{sid}.jsonl").write_text(
+        '{"type": "custom-title"}\n' + json.dumps(record) + "\n", encoding="utf-8"
+    )
+
+
+def moved_to_daemon(env: dict[str, Any], tmp_path: Path, name: str = "support-worker (5)") -> None:
+    """Measured 2026-12-01: the TUI still runs in the pane, but ``claude agents`` lists the
+    session under a daemon pid, a new session id and a suffixed name."""
+    ours(env, "dontAsk")
+    env["agents"] = [
+        {
+            "pid": DAEMON_PID,
+            "id": NEXT[:8],
+            "kind": "background",
+            "name": name,
+            "sessionId": NEXT_SID,
+            "status": "idle",
+            "cwd": str(tmp_path),
+        }
+    ]
+
+
+def test_a_worker_that_continued_in_a_daemon_session_is_still_ours(
+    env: dict[str, Any], tmp_path: Path
+) -> None:
+    """Rule: a worker the recorded transcript says it continued in is ours — typed into
+    through its pane (not the daemon pid), and recorded under its new id."""
+    moved_to_daemon(env, tmp_path)
+    continued(tmp_path, SID, NEXT)
+    assert dispatch(env) == "inject"
+    [(pid, prompt)] = env["injected"]
+    assert pid == PID and "ABC-1" in prompt
+    assert env["tmux"].launched == [] and env["tmux"].killed == []
+    assert env["store"].worker_record("support-worker") == {
+        "sid": NEXT_SID,
+        "tmux": "support-worker",
+    }
+    # The next hand-over finds it by its recorded id, still under the daemon pid.
+    assert dispatch(env, "1795564509.2") == "inject"
+    assert [pid for pid, _ in env["injected"]] == [PID, PID]
+
+
+def test_a_daemon_session_the_transcript_does_not_name_is_not_adopted(
+    env: dict[str, Any], tmp_path: Path
+) -> None:
+    """Rule: without the ``continued-in`` link it is somebody else's session — refuse."""
+    moved_to_daemon(env, tmp_path)
+    assert dispatch(env) == "error"
+    assert env["injected"] == [] and env["tmux"].killed == []
+    assert env["store"].worker_session("support-worker") == SID
+
+
+@pytest.mark.parametrize("name", ["support-worker-2", "other", "support-worker (x)"])
+def test_a_linked_session_under_another_name_is_not_adopted(
+    env: dict[str, Any], tmp_path: Path, name: str
+) -> None:
+    moved_to_daemon(env, tmp_path, name=name)
+    continued(tmp_path, SID, NEXT)
+    assert dispatch(env) == "error"
+    assert env["injected"] == []
+
+
+def test_a_linked_session_in_another_directory_is_not_adopted(
+    env: dict[str, Any], tmp_path: Path
+) -> None:
+    moved_to_daemon(env, tmp_path)
+    env["agents"][0]["cwd"] = "/somewhere/else"
+    continued(tmp_path, SID, NEXT)
+    assert dispatch(env) == "error"
+    assert env["injected"] == []
+
+
+def test_the_pane_process_reporting_its_continued_session_is_adopted(
+    env: dict[str, Any], tmp_path: Path
+) -> None:
+    """The earlier shape of the same move: pane pid unchanged, session id new."""
+    ours(env, "dontAsk")
+    env["agents"][0]["sessionId"] = NEXT_SID
+    env["agents"][0]["cwd"] = str(tmp_path)
+    continued(tmp_path, SID, NEXT_SID)
+    assert dispatch(env) == "inject"
+    assert env["store"].worker_session("support-worker") == NEXT_SID
+
+
+def test_the_continuation_chain_is_followed_and_cycle_safe() -> None:
+    links = {"a": "b", "b": "c", "c": "a"}
+    assert tmuxworker.continuation("a", links.get) == ["a", "b", "c"]
+    assert tmuxworker.continuation("z", links.get) == ["z"]
+
+
+def test_the_failure_notice_advises_by_cause(env: dict[str, Any]) -> None:
+    route = env["config"].routes()[0]
+    backend_why = "backend 'ollama' is unavailable for model 'qwen3-coder:30b'"
+    assert "Ollama" in alerts._failure_action(route, backend_why)
+    other = alerts._failure_action(route, "tmux session 'support-worker' runs no Claude session")
+    assert "Ollama" not in other and "tmux attach -t support-worker" in other
 
 
 def test_an_interactive_namesake_outside_tmux_is_never_typed_into(env: dict[str, Any]) -> None:
@@ -381,6 +506,23 @@ def test_a_recorded_session_without_a_transcript_is_started_fresh_under_its_id()
     assert argv[-2:] == ["--resume", "sid-1"]
 
 
+def test_worker_launch_carries_the_explicit_instructions_file(tmp_path: Path) -> None:
+    prompt = tmp_path / "support-worker.md"
+    prompt.write_text("rules", encoding="utf-8")
+    route = AlertRoute(
+        name="r",
+        channels=frozenset({CHANNEL}),
+        trigger="*",
+        session="w",
+        cwd=tmp_path,
+        instructions="x",
+        instructions_file=prompt,
+        permission_mode="dontAsk",
+    )
+    argv, _ = tmuxworker.command(route, resume=None, prompt=None)
+    assert argv[argv.index("--append-system-prompt-file") + 1] == str(prompt)
+
+
 def test_under_systemd_the_worker_is_launched_in_its_own_scope() -> None:
     """Rule: a restart of the bridge's unit (KillMode=control-group) must not kill the worker,
     so the tmux launch leaves the unit's cgroup through a transient scope."""
@@ -388,6 +530,22 @@ def test_under_systemd_the_worker_is_launched_in_its_own_scope() -> None:
     assert scoped[:3] == ["systemd-run", "--user", "--scope"]
     assert scoped[scoped.index("tmux") :][:4] == ["tmux", "new-session", "-d", "-s"]
     assert tmuxworker.launch_argv("w", "/srv", ["claude"], scoped=False)[0] == "tmux"
+
+
+def test_systemd_scope_forwards_backend_context_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Rule: a transient scope must not drop the context discovered by the bridge."""
+    monkeypatch.setenv("AGENT_BACKEND", "ollama")
+    monkeypatch.setenv("AGENT_MODEL", "model-not-loaded")
+    monkeypatch.setenv("OLLAMA_CONTEXT_LENGTH", "65536")
+    monkeypatch.setenv("CLAUDE_CODE_MAX_CONTEXT_TOKENS", "65536")
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:11434")
+
+    command = tmuxworker.launch_argv("w", "/srv", ["claude"], scoped=True)
+
+    assert "--setenv=CLAUDE_CODE_MAX_CONTEXT_TOKENS=65536" in command
+    assert "--setenv=ANTHROPIC_BASE_URL=http://127.0.0.1:11434" in command
 
 
 def test_remote_control_adds_the_flag_named_after_the_worker(tmp_path: Path) -> None:

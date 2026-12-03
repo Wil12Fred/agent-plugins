@@ -12,7 +12,7 @@ Dispatch policy (unchanged, it is what makes a Slack reply work):
   closed session gets ``claude --resume``;
 * if the id is not a Claude session, Codex claims it (``codex exec resume``);
 * a **bare id** returns that session's last response and runs nothing;
-* ``<sid> stop|close|compact`` are control words, not instructions.
+* ``<sid> stop|close|compact|clear`` are control words, not instructions.
 """
 
 from __future__ import annotations
@@ -30,6 +30,9 @@ CLOSE_WORDS = frozenset({"close", "cerrar", "kill", "terminar", "quit", "exit"})
 COMPACT_WORDS = frozenset({"compact", "compactar"})
 COMPACT_CMD = "/compact"
 """The actual TUI command injected to compact a live session's context."""
+CLEAR_WORDS = frozenset({"clear", "limpiar"})
+CLEAR_CMD = "/clear"
+"""The actual TUI command injected to clear a live session's context."""
 
 
 def matches(row: dict[str, Any], query: str) -> bool:
@@ -43,15 +46,16 @@ def list_all(
     project: Path | None = None,
     all_projects: bool = True,
     live_only: bool = False,
+    active_only: bool = False,
     engine: str = "all",
     limit: int = 10,
     query: str = "",
 ) -> list[dict[str, Any]]:
     """Merged Claude + Codex session rows, each tagged with ``engine``.
 
-    ``live_only`` keeps just the sessions confirmed open in a terminal. Those are Claude
-    rows with a ``pid`` (from ``claude agents``); Codex is excluded entirely because it
-    publishes no process <-> session mapping, so "live" cannot be established for it.
+    ``live_only`` keeps just the sessions confirmed open in a terminal. ``active_only`` is
+    the cross-engine view used by Slack: Claude rows need a PID and Codex rows need its
+    recent-activity heuristic. The unrestricted view includes closed transcripts.
     """
     rows: list[dict[str, Any]] = []
     if engine in ("all", "claude"):
@@ -59,12 +63,18 @@ def list_all(
             project=project,
             all_projects=all_projects,
             limit=limit,
-            include_closed=not live_only,
+            include_closed=not (live_only or active_only),
         )
-    if engine in ("all", "codex") and not live_only:
-        rows += codex.list_sessions(project=project, all_projects=all_projects, limit=limit)
+    if engine in ("all", "codex"):
+        codex_rows = codex.list_sessions(project=project, all_projects=all_projects, limit=limit)
+        rows += codex_rows
     if live_only:
         rows = [r for r in rows if r.get("pid")]
+    elif active_only:
+        # Named Codex threads are visible in Agent Center even when they are waiting
+        # for the next prompt. Keep those rows so Slack can address the same named
+        # sessions instead of showing only recently modified transcripts.
+        rows = [r for r in rows if r.get("pid") or r.get("status") == "busy" or r.get("name")]
     if query:
         rows = [r for r in rows if matches(r, query)]
     return rows
@@ -105,6 +115,17 @@ def close(sid: str) -> str:
     return f"🗙 Sesión {full[:8]} cerrada ({info})" if ok else info
 
 
+def archive(sid: str) -> str:
+    """Archive an inactive Codex or Claude session without deleting its transcript."""
+    codex_session, _ = codex.resolve_session(sid)
+    if codex_session:
+        return codex.archive_session(codex_session.sid)
+    claude_sid = claude.resolve_sid(sid)
+    if claude_sid:
+        return claude.archive_session(claude_sid)
+    return f"No se encontró la sesión: '{sid}'"
+
+
 def dispatch(text: str, *, wait_timeout: int = claude.DEFAULT_WAIT, fork: bool = False) -> str:
     """Route ``"<sid> [instruction]"`` and return the answer as text.
 
@@ -124,6 +145,8 @@ def dispatch(text: str, *, wait_timeout: int = claude.DEFAULT_WAIT, fork: bool =
             return close(sid)
         if word in COMPACT_WORDS:
             instruction = COMPACT_CMD  # inject the real TUI command
+        if word in CLEAR_WORDS:
+            instruction = CLEAR_CMD  # inject the real TUI command
 
     code, out = claude.dispatch(sid, instruction, wait_timeout=wait_timeout, fork=fork)
     if code != 2:
@@ -134,6 +157,15 @@ def dispatch(text: str, *, wait_timeout: int = claude.DEFAULT_WAIT, fork: bool =
         return error or out
     if not instruction:
         return session.last_response or "(no hay respuesta previa en esa sesión)"
+    pid = codex.live_pid(session)
+    if pid:
+        # Open in a terminal: that client holds the thread, so `codex exec resume` would
+        # fail with "thread-store conflict". Type into it, exactly as a live Claude session.
+        _, before, _ = codex.last_turn(session.path)
+        ok, info = claude.send_live(pid, instruction)
+        if not ok:
+            return f"No pude inyectar en la sesión Codex viva: {info}"
+        return codex.wait_for_turn(session, before, timeout=wait_timeout)
     _, codex_out = codex.resume(session, instruction)
     return codex_out
 

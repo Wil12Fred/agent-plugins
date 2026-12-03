@@ -1,0 +1,153 @@
+"""MCP tools backed by the same Slack identity and route checks as the bridge."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from typing import Any
+
+from slackbridge.api import SlackAPI
+from slackbridge.config import SlackConfig
+
+TOOLS: tuple[dict[str, Any], ...] = (
+    {
+        "name": "slack_read_thread",
+        "description": "Read one watched Slack thread, including its parent and replies.",
+        "schema": {
+            "type": "object",
+            "properties": {
+                "channel": {"type": "string", "description": "Slack channel id."},
+                "thread_ts": {"type": "string", "description": "Parent Slack timestamp."},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 200},
+            },
+            "required": ["channel", "thread_ts"],
+        },
+    },
+    {
+        "name": "slack_reply",
+        "description": (
+            "Post a reply in a thread of a watched Slack channel as the configured user."
+        ),
+        "schema": {
+            "type": "object",
+            "properties": {
+                "channel": {"type": "string"},
+                "thread_ts": {"type": "string"},
+                "text": {"type": "string"},
+            },
+            "required": ["channel", "thread_ts", "text"],
+        },
+    },
+    {
+        "name": "slack_edit",
+        "description": "Edit a message authored by the configured user in a watched Slack channel.",
+        "schema": {
+            "type": "object",
+            "properties": {
+                "channel": {"type": "string"},
+                "message_ts": {"type": "string"},
+                "text": {"type": "string"},
+            },
+            "required": ["channel", "message_ts", "text"],
+        },
+    },
+)
+
+
+def _message(message: dict[str, Any]) -> dict[str, Any]:
+    """Return the safe, non-token subset of a Slack message."""
+    return {
+        "ts": message.get("ts", ""),
+        "user": message.get("user") or message.get("bot_id") or "",
+        "text": message.get("text", ""),
+        "files": [f.get("name") or f.get("title") or "" for f in message.get("files") or []],
+    }
+
+
+def _thread_parent(api: SlackAPI, channel: str, ts: str) -> dict[str, Any]:
+    """Resolve and validate a top-level thread parent."""
+    messages = api.replies(channel, ts, limit=1)
+    parent = messages[0] if messages else {}
+    if not parent or parent.get("ts") != ts or parent.get("thread_ts"):
+        raise ValueError(f"{ts} is not a top-level thread parent")
+    return parent
+
+
+def _editable_reply(api: SlackAPI, channel: str, ts: str, user_id: str) -> dict[str, Any]:
+    """Resolve a message and enforce the same edit safety rules as slack-edit."""
+    messages = api.replies(channel, ts, limit=200)
+    message = next((item for item in messages if item.get("ts") == ts), None)
+    if not message:
+        raise ValueError(f"{ts} is not a message in {channel}")
+    if message.get("thread_ts") in (None, ts):
+        raise ValueError(f"{ts} is not a thread reply; only thread replies can be edited")
+    if message.get("user") != user_id:
+        raise ValueError(f"{ts} was not posted by this account; refusing to edit")
+    return message
+
+
+def _call(name: str, arguments: dict[str, Any], config: SlackConfig) -> dict[str, Any]:
+    channel = config.require_channel(str(arguments.get("channel", "")))
+    if name == "slack_read_thread":
+        ts = str(arguments["thread_ts"])
+        limit = min(max(int(arguments.get("limit", 50)), 1), 200)
+        messages = SlackAPI.user(config).replies(channel, ts, limit=limit)
+        return {
+            "channel": channel,
+            "thread_ts": ts,
+            "parent": _message(messages[0]) if messages else None,
+            "replies": [_message(message) for message in messages[1:]],
+        }
+    if name == "slack_reply":
+        api = SlackAPI.user(config)
+        thread_ts = str(arguments["thread_ts"])
+        _thread_parent(api, channel, thread_ts)
+        ts = api.post(channel, str(arguments["text"]), thread_ts=thread_ts)
+        return {"channel": channel, "thread_ts": thread_ts, "ts": ts}
+    if name == "slack_edit":
+        api = SlackAPI.user(config)
+        message_ts = str(arguments["message_ts"])
+        _editable_reply(api, channel, message_ts, api.auth_user_id())
+        ts = api.edit(channel, message_ts, str(arguments["text"]))
+        return {"channel": channel, "ts": ts}
+    raise ValueError(f"unknown MCP tool: {name}")
+
+
+def serve(config: SlackConfig) -> None:
+    """Serve Slack tools over MCP stdio until Claude Code disconnects."""
+    try:
+        import mcp.types as types
+        from mcp.server import Server
+        from mcp.server.stdio import stdio_server
+    except ImportError as exc:  # pragma: no cover - dependency is declared
+        raise SystemExit(f"the MCP SDK is not installed: {exc}") from exc
+
+    server: Any = Server("slackbridge")
+
+    async def handle_list_tools(_ctx: Any, _params: Any) -> Any:
+        return types.ListToolsResult(
+            tools=[
+                types.Tool(name=t["name"], description=t["description"], input_schema=t["schema"])
+                for t in TOOLS
+            ]
+        )
+
+    async def handle_call_tool(_ctx: Any, params: Any) -> Any:
+        try:
+            payload = await asyncio.to_thread(_call, params.name, params.arguments or {}, config)
+            content = types.TextContent(type="text", text=json.dumps(payload, ensure_ascii=False))
+            return types.CallToolResult(content=[content])
+        except Exception as exc:  # MCP must return an actionable tool error.
+            return types.CallToolResult(
+                is_error=True,
+                content=[types.TextContent(type="text", text=json.dumps({"error": str(exc)}))],
+            )
+
+    server.add_request_handler("tools/list", types.PaginatedRequestParams, handle_list_tools)
+    server.add_request_handler("tools/call", types.CallToolRequestParams, handle_call_tool)
+
+    async def run() -> None:
+        async with stdio_server() as (read_stream, write_stream):
+            await server.run(read_stream, write_stream, server.create_initialization_options())
+
+    asyncio.run(run())

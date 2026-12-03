@@ -17,6 +17,8 @@ Ported from ``scripts/utils/sessions/list.py``. The knowledge worth keeping:
 
 from __future__ import annotations
 
+import contextlib
+import gzip
 import json
 import os
 import re
@@ -40,6 +42,15 @@ CLAUDE_HOME = (
 )
 PROJECTS = CLAUDE_HOME / "projects"
 VSCODE_INBOX = CLAUDE_HOME / "vscode-inbox.jsonl"
+ARCHIVED_SESSIONS = Path(
+    os.environ.get(
+        "SLACKBRIDGE_ARCHIVED_SESSIONS",
+        Path.home() / ".config/slackbridge/archived_sessions.json",
+    )
+).expanduser()
+ARCHIVE_ROOT = Path(
+    os.environ.get("SLACKBRIDGE_CLAUDE_ARCHIVE_DIR", Path.home() / ".claude/archived-sessions")
+).expanduser()
 
 AGENTS_TIMEOUT = 30
 RESUME_TIMEOUT = int(os.environ.get("SLACK_RESUME_TIMEOUT", "900"))
@@ -244,6 +255,56 @@ def live_pid(full_sid: str) -> int | None:
     return None
 
 
+def archived_sessions() -> set[str]:
+    """Return Claude session ids hidden by SlackBridge's archive action."""
+    try:
+        data = json.loads(ARCHIVED_SESSIONS.read_text(encoding="utf-8"))
+        return {str(sid) for sid in data if isinstance(sid, str)}
+    except (OSError, json.JSONDecodeError, TypeError):
+        return set()
+
+
+def archive_session(sid: str) -> str:
+    """Compress and remove a closed Claude transcript from the resume index."""
+    matching_agent = next((agent for agent in agents() if agent.get("sessionId") == sid), None)
+    if matching_agent and not (
+        matching_agent.get("kind") == "background" and matching_agent.get("state") == "done"
+    ):
+        return f"No se puede archivar `{sid[:8]}` porque sigue activa."
+    transcript = find_session(sid)
+    if not transcript:
+        return f"No se encontró el transcript de `{sid[:8]}`."
+    archived = archived_sessions()
+    archived.add(sid)
+    destination = ARCHIVE_ROOT / transcript.parent.name / f"{transcript.name}.gz"
+    try:
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        if destination.exists():
+            return f"La sesión `{sid[:8]}` ya está archivada en `{destination}`."
+        with (
+            transcript.open("rb") as source,
+            gzip.open(destination, "wb", compresslevel=9) as target,
+        ):
+            shutil.copyfileobj(source, target)
+        try:
+            ARCHIVED_SESSIONS.parent.mkdir(parents=True, exist_ok=True)
+            ARCHIVED_SESSIONS.write_text(
+                json.dumps(sorted(archived), indent=2) + "\n", encoding="utf-8"
+            )
+        except OSError:
+            destination.unlink(missing_ok=True)
+            raise
+        try:
+            transcript.unlink()
+        except OSError as exc:
+            return f"📦 Transcript comprimido, pero no pude retirar el original: {exc}"
+    except OSError as exc:
+        with contextlib.suppress(OSError):
+            destination.unlink(missing_ok=True)
+        return f"No pude archivar `{sid[:8]}`: {exc}"
+    return f"📦 Sesión `{sid[:8]}` archivada y comprimida en `{destination}`."
+
+
 def is_busy(full_sid: str) -> bool:
     """True while the session is generating (``status == "busy"``)."""
     return any(a.get("sessionId") == full_sid and a.get("status") == "busy" for a in agents())
@@ -331,6 +392,51 @@ def _vscode_write(payload: dict[str, Any]) -> None:
         handle.write(json.dumps(payload) + "\n")
 
 
+SUBMIT_SETTLE_BASE = 0.8
+"""Seconds to wait between typing a prompt and pressing Enter."""
+SUBMIT_SETTLE_MAX = 3.0
+
+
+def submit_settle(message: str) -> float:
+    """How long to let the TUI absorb typed text before Enter is sent.
+
+    Text typed in one burst is detected by Codex as a paste: it collapses into
+    ``[Pasted Content N chars]`` while the burst is processed, and an Enter that arrives
+    inside that window is swallowed — the prompt sat unsent while the bridge waited out
+    its whole timeout (2026-12-02). Longer text needs a little longer.
+    """
+    return min(SUBMIT_SETTLE_MAX, SUBMIT_SETTLE_BASE + len(message) / 1000)
+
+
+SUBMIT_RETRIES = 4
+SUBMIT_RECHECK = 1.5
+"""Seconds between checks that the prompt left the composer."""
+
+CODEX_COMPOSER = "›"
+"""Codex draws its input line (and past prompts) with this marker; the last one is live."""
+
+
+def _konsole_unsent(qbin: str, service: str, path: str, message: str) -> bool:
+    """True while ``message`` still sits, unsent, in a Codex composer in that Konsole tab.
+
+    Only Codex is recognised (its ``›`` prompt marker); for anything else this returns
+    False, i.e. no retry — the behaviour before the check existed.
+    """
+    screen = subprocess.run(
+        [qbin, service, path, "org.kde.konsole.Session.getAllDisplayedText", "false"],
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout
+    lines = [
+        line.strip() for line in screen.splitlines() if line.lstrip().startswith(CODEX_COMPOSER)
+    ]
+    if not lines:
+        return False
+    composer = lines[-1][len(CODEX_COMPOSER) :].strip()
+    return "[Pasted Content" in composer or (bool(message) and composer.startswith(message[:30]))
+
+
 def send_live(pid: int, message: str, *, dry_run: bool = False) -> tuple[bool, str]:
     """Type ``message`` + Enter into the terminal running ``pid``.
 
@@ -350,6 +456,7 @@ def send_live(pid: int, message: str, *, dry_run: bool = False) -> tuple[bool, s
         if dry_run:
             return True, f"tmux send-keys -t {target}"
         subprocess.run(["tmux", "send-keys", "-t", target, "-l", "--", message], check=False)
+        time.sleep(submit_settle(message))
         subprocess.run(["tmux", "send-keys", "-t", target, "Enter"], check=False)
         return True, f"tmux:{target}"
 
@@ -359,8 +466,33 @@ def send_live(pid: int, message: str, *, dry_run: bool = False) -> tuple[bool, s
         if dry_run:
             return True, f"konsole sendText {service}{path}"
         send = [qbin, service, path, "org.kde.konsole.Session.sendText"]
-        subprocess.run([*send, message], check=False)
+        typed = subprocess.run([*send, message], capture_output=True, text=True, check=False)
+        if typed.returncode != 0:
+            # Konsole refuses sendText unless "Enable the security sensitive parts of the
+            # DBus API" is on (Settings → Configure Konsole → General). Unchecked, this
+            # reported success and the caller waited minutes for an answer that never came.
+            reason = (typed.stderr or typed.stdout).strip().splitlines()
+            return False, (
+                f"Konsole rechazó sendText en {service}{path}: "
+                f"{reason[-1] if reason else typed.returncode}. Activa en Konsole → Configurar "
+                "→ General → «Enable the security sensitive parts of the DBus API»."
+            )
+        time.sleep(submit_settle(message))
         subprocess.run([*send, "\r"], check=False)
+        for _ in range(SUBMIT_RETRIES):
+            # Codex can still be absorbing the paste (an image path in it is loaded as an
+            # attachment) and drop that Enter: the prompt then sat in the composer as
+            # "[Pasted Content N chars][Image #1]" (2026-12-02). Look, and
+            # press Enter again while our text is still waiting there.
+            time.sleep(SUBMIT_RECHECK)
+            if not _konsole_unsent(qbin, service, path, message):
+                break
+            subprocess.run([*send, "\r"], check=False)
+        else:
+            if _konsole_unsent(qbin, service, path, message):
+                return False, (
+                    f"el texto quedó en el cuadro de entrada de {service}{path} sin enviarse"
+                )
         return True, f"konsole:{service}{path}"
 
     if "code" in {_comm(p) for p in family}:
@@ -644,6 +776,7 @@ def _row(
     project: str,
     pid: int | None,
     name: str = "",
+    updated_at: float = 0.0,
 ) -> dict[str, Any]:
     return {
         "engine": "claude",
@@ -657,7 +790,17 @@ def _row(
         "title": shorten(title),
         "project": project,
         "pid": pid,
+        "updated_at": updated_at,
     }
+
+
+def _transcript_mtime(sid: str, cwd: str) -> float:
+    """Last-write time of a Claude transcript, used for session recency ordering."""
+    path = PROJECTS / (encode_project(Path(cwd)) + f"/{sid}.jsonl") if cwd else None
+    try:
+        return path.stat().st_mtime if path else 0.0
+    except OSError:
+        return 0.0
 
 
 def _title_for(sid: str, cwd: str, titles: dict[str, str]) -> str:
@@ -683,6 +826,7 @@ def list_sessions(
     "open in a terminal, injectable" from "saved, resumable only".
     """
     titles = history_titles()
+    archived = archived_sessions()
     rows: list[dict[str, Any]] = []
     want = str((project or Path.cwd()).resolve())
 
@@ -694,6 +838,8 @@ def list_sessions(
             continue
         started_ms = agent.get("startedAt", 0) / 1000
         sid = agent.get("sessionId", "?")
+        if sid in archived and not agent.get("pid"):
+            continue
         rows.append(
             _row(
                 sid,
@@ -705,6 +851,7 @@ def list_sessions(
                 project=cwd,
                 pid=agent.get("pid"),
                 name=str(agent.get("name") or ""),
+                updated_at=_transcript_mtime(sid, cwd),
             )
         )
 
@@ -728,6 +875,8 @@ def list_sessions(
         if added >= limit:
             break
         sid = path.stem
+        if sid in archived:
+            continue
         if sid in live_ids:
             continue
         rows.append(
@@ -738,6 +887,7 @@ def list_sessions(
                 title=titles.get(sid) or ai_title(path) or first_prompt(path) or "(untitled)",
                 project="",
                 pid=None,
+                updated_at=path.stat().st_mtime,
             )
         )
         added += 1

@@ -1,6 +1,6 @@
 """Slash commands.
 
-``/sessions [all] [texto]``  list sessions as cards (live-only by default)
+``/sessions [live] [texto]``  list recorded sessions as cards (``live`` filters terminals)
 ``/sessions health``         daemon status: uptime, both CLIs, live session count
 ``/process <sid> <instr>``   dispatch an instruction (Claude, else Codex)
 ``/process <sid>``           that session's last response — runs nothing
@@ -29,8 +29,8 @@ from slackbridge.config import SlackConfig
 
 HELP = (
     "*Comandos de sesiones*\n"
-    "`/sessions [all] [texto]` — por defecto solo sesiones *vivas* (terminal abierto); "
-    "`all`=incluye cerradas · `texto`=filtra por título/id\n"
+    "`/sessions [live] [texto]` — muestra sesiones registradas (Codex y Claude); "
+    "`live`=solo terminales abiertos · `texto`=filtra por título/id\n"
     "`/process <sid> <instrucción>` — despacha a una sesión (Claude; si no, Codex)\n"
     "`/process <sid>` — muestra la *última respuesta* de esa sesión (sin ejecutar nada)\n"
     "`/process <sid> stop` — interrumpe la generación actual (ESC; tmux/Konsole/VS Code)\n"
@@ -85,12 +85,19 @@ def sessions_command(
 
     tokens = arg.split()
     all_flag = any(t.lower() in ALL_KEYWORDS for t in tokens)
-    live_only = not all_flag  # default view = only sessions open in a terminal
+    live_only = any(t.lower() in LIVE_KEYWORDS for t in tokens)
+    active_only = live_only or not all_flag
     query = " ".join(t for t in tokens if t.lower() not in RESERVED)
     filt = {"all": all_flag, "live": live_only, "query": query}
 
     def work() -> None:
-        rows = sessions.list_all(all_projects=True, live_only=live_only, query=query, limit=50)
+        rows = sessions.list_all(
+            all_projects=True,
+            live_only=live_only,
+            active_only=active_only,
+            query=query,
+            limit=50,
+        )
         if not rows:
             if query:
                 respond(f"Ninguna sesión coincide con _{query}_.")

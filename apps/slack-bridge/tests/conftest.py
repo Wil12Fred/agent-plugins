@@ -52,6 +52,10 @@ def _isolated_routes(
         monkeypatch.setattr(claude, "CLAUDE_BIN", str(tmp_path / "no-claude-in-unit-tests"))
 
     monkeypatch.delenv("SLACKBRIDGE_ROUTES_FILE", raising=False)
+    # The operator's shell may select a worker model; with AGENT_MODEL set, 13 tests failed
+    # on a `--model` they never asked for.
+    for name in ("AGENT_BACKEND", "AGENT_MODEL", "AGENT_OLLAMA_BASE_URL", "OLLAMA_CONTEXT_LENGTH"):
+        monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg-config"))
     alerts._launched.clear()
 

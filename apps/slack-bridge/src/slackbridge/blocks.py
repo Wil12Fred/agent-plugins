@@ -90,15 +90,19 @@ MENU_ACTION = "sess_menu"
 def session_menu(sid: str, *, live: bool, busy: bool) -> dict[str, Any]:
     """One ⋯ menu instead of a row of five buttons (Slack allows at most 5 options).
 
-    ✗ Cerrar is only offered for a live session, ⏹ Stop only while it is busy — the same
-    rule the button row follows. Cerrar does not close from the menu: an overflow option
+    ✗ Cerrar is only offered for a live session, ⏹ Stop only while it is busy, and 🧹 Clear
+    only while it is live and idle. Cerrar does not close from the menu: an overflow option
     cannot carry its own confirm dialog, so the handler answers with a confirm button.
     """
     options = [("continue", "▶️ Continuar…"), ("last", "💬 Última"), ("compact", "🗜 Compact")]
+    if live and not busy:
+        options.append(("clear", "🧹 Clear"))
     if live and busy:
         options.append(("stop", "⏹ Stop"))
     if live:
         options.append(("close", "🗙 Cerrar…"))
+    else:
+        options.append(("archive", "📦 Archivar"))
     return {
         "type": "overflow",
         "action_id": MENU_ACTION,
@@ -112,7 +116,14 @@ def session_menu(sid: str, *, live: bool, busy: bool) -> dict[str, Any]:
 def session_card(row: dict[str, Any]) -> list[dict[str, Any]]:
     """One session's section, with its actions in a ⋯ menu on the right."""
     sid, short = row.get("sid", ""), row.get("short", "?")
-    emoji = "🟠" if row.get("status") == "busy" else "🟢"
+    internal_status = row.get("status")
+    if row.get("engine") == "codex":
+        display_status = (
+            "working" if internal_status == "busy" else "live" if row.get("pid") else "inactive"
+        )
+    else:
+        display_status = str(internal_status or "")
+    emoji = "🟠" if display_status in {"working", "busy"} else "🟢"
     badge = "🟣 Codex" if row.get("engine") == "codex" else "🔵 Claude"
     project = (row.get("project") or "").rstrip("/").split("/")[-1] or "—"
     title = (row.get("title") or "(untitled)")[:140]
@@ -121,6 +132,7 @@ def session_card(row: dict[str, Any]) -> list[dict[str, Any]]:
     # is doing. Show both, but not twice when Claude's auto name is the title itself.
     heading = f"*{name}*  ·  {title}" if name and name != title else f"*{title}*"
     live = bool(row.get("pid"))
+    busy = row.get("status") == "busy"
     return [
         {
             "type": "section",
@@ -129,11 +141,11 @@ def session_card(row: dict[str, Any]) -> list[dict[str, Any]]:
             "text": {
                 "type": "mrkdwn",
                 "text": (
-                    f"{emoji} {heading}\n{badge}  ·  `{short}`  ·  {row.get('status', '?')}  ·  "
+                    f"{emoji} {heading}\n{badge}  ·  `{short}`  ·  {display_status or '?'}  ·  "
                     f"{row.get('started', '?')}  ·  _{project}_"
                 ),
             },
-            "accessory": session_menu(sid, live=live, busy=row.get("status") == "busy"),
+            "accessory": session_menu(sid, live=live, busy=busy),
         }
     ]
 
@@ -206,13 +218,21 @@ def sessions_blocks(
     live = [r for r in rows if r.get("pid") and r.get("status") != "busy"]
     others = [r for r in rows if not r.get("pid")]
     shown = 0
+
+    def activity(row: dict[str, Any]) -> float:
+        """Return last transcript activity; rows without it retain stable input order."""
+        try:
+            return float(row.get("updated_at") or row.get("last_message_at") or 0)
+        except (TypeError, ValueError):
+            return 0.0
+
     for label, group in (("🛠 Working", working), ("🟢 Live", live), ("💤 Otros", others)):
         if not group:
             continue
         blocks.append(
             {"type": "section", "text": {"type": "mrkdwn", "text": f"*{label} ({len(group)})*"}}
         )
-        for row in group:
+        for row in sorted(group, key=activity, reverse=True):
             if shown >= MAX_CARDS:
                 break
             blocks.extend(session_card(row))

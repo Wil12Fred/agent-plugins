@@ -37,6 +37,8 @@ from typing import Any
 
 from opscore.errors import ConfigError
 
+from slackbridge import backend
+
 ROUTES_FILE_ENV = "SLACKBRIDGE_ROUTES_FILE"
 ENV_ROUTE_NAME = "env"
 ANY = "*"
@@ -85,6 +87,8 @@ OPTIONAL_KEYS = frozenset(
         "permission_mode",
         "permission_prompts",
         "settings",
+        "instructions_file",
+        "mcp_config",
         "setting_sources",
         "follow_thread_days",
         "backfill_hours",
@@ -92,6 +96,7 @@ OPTIONAL_KEYS = frozenset(
         "from",
         "terminal",
         "remote_control",
+        "bare",
     }
 )
 ROUTE_KEYS = frozenset(REQUIRED_KEYS) | OPTIONAL_KEYS
@@ -117,12 +122,15 @@ class AlertRoute:
     terminal: str = DEFAULT_TERMINAL
     permission_prompts: str | None = None
     settings: Path | None = None
+    instructions_file: Path | None = None
+    mcp_config: Path | None = None
     setting_sources: tuple[str, ...] = ()
     remote_control: bool = False
     """Launch the worker with ``--remote-control <session>``: it must be reachable from
     claude.ai/mobile. A worker started with ``--setting-sources project`` never reads a
     user-level ``remoteControlAtStartup``, so the flag is the only way it gets it."""
     follow_thread_days: float = DEFAULT_FOLLOW_DAYS
+    bare: bool = False
     backfill_hours: float = DEFAULT_BACKFILL_HOURS
     seed_state: Path | None = None
 
@@ -162,11 +170,20 @@ class AlertRoute:
             options["--setting-sources"] = ",".join(self.setting_sources)
         if self.settings:
             options["--settings"] = str(self.settings)
+        if self.instructions_file:
+            options["--append-system-prompt-file"] = str(self.instructions_file)
+        if self.mcp_config:
+            options["--mcp-config"] = str(self.mcp_config)
+        model = backend.current().model_option()
+        if model:
+            options[model[0]] = model[1]
         return options
 
     def launch_flags(self) -> list[str]:
         """``--name <session>`` plus :meth:`launch_options`, as ``claude`` arguments."""
         flags = ["--name", self.session]
+        if self.bare:
+            flags.append("--bare")
         for flag, value in self.launch_options().items():
             flags += [flag, value]
         if self.remote_control:
@@ -194,6 +211,8 @@ class AlertRoute:
             "backfill_hours": self.backfill_hours,
             "seed_state": str(self.seed_state) if self.seed_state else None,
             "instructions": text,
+            "instructions_file": str(self.instructions_file) if self.instructions_file else None,
+            "mcp_config": str(self.mcp_config) if self.mcp_config else None,
         }
 
 
@@ -347,6 +366,22 @@ def _route(raw: Any, index: int, source: str, warnings: list[str]) -> AlertRoute
             f"{label}: key 'settings' — {settings} does not exist",
             detail="the worker would be started without the settings that restrict it",
         )
+    instructions_file = (
+        _absolute(raw["instructions_file"], label, "instructions_file")
+        if "instructions_file" in raw
+        else None
+    )
+    if instructions_file is not None and not instructions_file.is_file():
+        raise ConfigError(
+            f"{label}: key 'instructions_file' — {instructions_file} does not exist",
+            detail="the worker would be started without its explicit instructions",
+        )
+    mcp_config = _absolute(raw["mcp_config"], label, "mcp_config") if "mcp_config" in raw else None
+    if mcp_config is not None and not mcp_config.is_file():
+        raise ConfigError(
+            f"{label}: key 'mcp_config' — {mcp_config} does not exist",
+            detail="the worker would be started without its explicit MCP configuration",
+        )
     sources = (
         parse_setting_sources(raw["setting_sources"], label) if "setting_sources" in raw else ()
     )
@@ -416,8 +451,11 @@ def _route(raw: Any, index: int, source: str, warnings: list[str]) -> AlertRoute
         terminal=str(terminal),
         permission_prompts=prompts,
         settings=settings,
+        instructions_file=instructions_file,
+        mcp_config=mcp_config,
         setting_sources=sources,
         remote_control=_flag(raw, "remote_control", label),
+        bare=_flag(raw, "bare", label),
         follow_thread_days=_number(
             raw, "follow_thread_days", DEFAULT_FOLLOW_DAYS, label, zero=False
         ),
@@ -449,9 +487,10 @@ def check_unique(routes: tuple[AlertRoute, ...], source: str) -> None:
                 )
             owner[channel] = route.name
         other = sessions.setdefault(route.session, route)
-        if (other.cwd, other.terminal, other.launch_options()) != (
+        if (other.cwd, other.terminal, other.bare, other.launch_options()) != (
             route.cwd,
             route.terminal,
+            route.bare,
             route.launch_options(),
         ):
             raise ConfigError(
@@ -581,6 +620,8 @@ permission_mode = "dontAsk"           # optional, default "auto": acceptEdits, a
                                       # bypassPermissions, manual, dontAsk, plan
 # permission_prompts = "none"         # optional: host | none; default "none" under dontAsk
 settings = "/path/to/project/.claude/worker.settings.json"  # optional: --settings
+# instructions_file = "/path/to/project/.claude/workers/support-worker/support-worker.md"
+# mcp_config = "/path/to/project/.claude/workers/support-worker/support-worker.mcp.json"
 setting_sources = "project"           # optional: user, project, local (list or "a,b").
                                       # Allow-lists MERGE across sources: a user-level
                                       # "Bash(*)" would still apply unless "user" is left out.
@@ -599,8 +640,11 @@ ignore_users = ["U0000000001"]
 session = "support-worker"
 cwd = "/path/to/project"
 terminal = "tmux"
+# bare = true                        # optional: skip CLAUDE.md/AGENTS.md auto-discovery
 permission_mode = "dontAsk"
 settings = "/path/to/project/.claude/worker.settings.json"
+# instructions_file = "/path/to/project/.claude/workers/support-worker/support-worker.md"
+# mcp_config = "/path/to/project/.claude/workers/support-worker/support-worker.mcp.json"
 setting_sources = "project"
 instructions = "Answer the question following your instructions for questions."
 
@@ -617,6 +661,8 @@ cwd = "/path/to/project"
 terminal = "tmux"
 permission_mode = "dontAsk"
 settings = "/path/to/project/.claude/worker.settings.json"
+# instructions_file = "/path/to/project/.claude/workers/support-worker/support-worker.md"
+# mcp_config = "/path/to/project/.claude/workers/support-worker/support-worker.mcp.json"
 setting_sources = "project"
 instructions = "Do what the operator asks, following your instructions for requests."
 '''

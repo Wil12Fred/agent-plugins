@@ -35,7 +35,7 @@ class TestBridgePostGuard:
     @pytest.mark.parametrize(
         "message",
         [
-            {"user": BOT_USER, "bot_id": "B0ALQFZPH8X", "app_id": "A0AM9GZA9N0", "text": "listo"},
+            {"user": BOT_USER, "bot_id": "B0BRIDGE", "app_id": "A0APP", "text": "listo"},
             {"user": BOT_USER, "subtype": "bot_message", "text": "listo"},
             {"bot_id": "B123", "text": "listo"},
         ],
@@ -63,3 +63,52 @@ class TestHumanTexts:
             {"user": HUMAN, "text": "   "},
         ]
         assert human_texts(config, messages) == ["uno", "dos"]
+
+
+class TestUserTokenInstruction:
+    """A post made with the human's own ``xoxp-`` token carries the app's bot_id, so the
+    bridge-post guard drops it and a thread could not be driven from a script (2026-12-02).
+    The exception is narrow because sessions and the support worker post with that same
+    token: only an allowlisted human, only a message that opens with a session id, and
+    only in a thread the bridge bot started."""
+
+    USER_TOKEN_POST = {
+        "user": HUMAN,
+        "bot_id": "B0USERTOKEN",
+        "app_id": "A0APP",
+        "text": "0a1b2c3d responde OK",
+    }
+
+    def test_human_user_token_post_opening_with_a_session_id_counts(self) -> None:
+        from slackbridge.access import is_user_token_instruction
+
+        assert is_user_token_instruction(make_config(), self.USER_TOKEN_POST)
+
+    @pytest.mark.parametrize(
+        "change",
+        [
+            {"user": BOT_USER},  # the bridge bot itself
+            {"user": "U_STRANGER"},  # not allowlisted
+            {"text": "Listo, ya puse el modal."},  # an agent's answer: no session id first
+            {"text": "cafe responde"},  # a short hex word is not an id
+            {"subtype": "bot_message"},
+            {"bot_id": None, "app_id": None},  # a plain human post: not this path
+        ],
+    )
+    def test_everything_else_is_refused(self, change: dict[str, object]) -> None:
+        from slackbridge.access import is_user_token_instruction
+
+        assert not is_user_token_instruction(make_config(), {**self.USER_TOKEN_POST, **change})
+
+    def test_never_fails_open_on_an_empty_allowlist(self) -> None:
+        from slackbridge.access import is_user_token_instruction
+
+        config = make_config(allowed_user_ids=frozenset())
+        assert not is_user_token_instruction(config, self.USER_TOKEN_POST)
+
+    def test_only_a_bridge_thread_admits_it_into_the_instruction(self) -> None:
+        config = make_config()
+        assert human_texts(config, [self.USER_TOKEN_POST]) == []
+        assert human_texts(config, [self.USER_TOKEN_POST], bridge_thread=True) == [
+            "0a1b2c3d responde OK"
+        ]

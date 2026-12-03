@@ -36,7 +36,9 @@ Decisions, before every hand-over (:func:`plan`):
 
 from __future__ import annotations
 
+import json
 import os
+import re
 import shutil
 import subprocess
 import uuid
@@ -44,7 +46,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from slackbridge import claude, worker
+from slackbridge import backend, claude, worker
 from slackbridge.routes import AlertRoute
 
 FOOTER_MODES = (
@@ -120,10 +122,20 @@ def launch_argv(name: str, cwd: str, argv: list[str], *, scoped: bool) -> list[s
     ``new-session`` simply joins it and the scope holds only the short-lived client.
     """
     tmux = ["tmux", "new-session", "-d", "-s", name, "-x", PANE_WIDTH, "-y", PANE_HEIGHT]
+    # tmux servers keep the environment from when the server was first created;
+    # inheriting the caller environment is therefore not enough for a restarted
+    # worker. Pass the backend values on the session itself.
+    worker_env = backend.worker_environment()
+    for key, value in worker_env.items():
+        tmux += ["-e", f"{key}={value}"]
     tmux += ["-c", cwd, *argv]
     if not scoped:
         return tmux
-    return ["systemd-run", "--user", "--scope", "--quiet", "--collect", *tmux]
+    # A transient user scope inherits the user manager's environment, not the
+    # bridge process environment. Forward the backend values explicitly or the
+    # worker loses the dynamically discovered Ollama context length.
+    forwarded = [f"--setenv={key}={value}" for key, value in worker_env.items()]
+    return ["systemd-run", "--user", "--scope", "--quiet", "--collect", *forwarded, *tmux]
 
 
 def footer_mode(pane: str) -> str | None:
@@ -140,6 +152,21 @@ def normalise(mode: str | None) -> str | None:
     return TRANSCRIPT_ALIASES.get(mode, mode) if mode else None
 
 
+def process_model(pid: int) -> str | None:
+    """Read the model flag from the live Claude process command line."""
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as handle:
+            raw = handle.read().split(b"\0")
+    except OSError:
+        return None
+    args = [part.decode(errors="replace") for part in raw if part]
+    try:
+        index = args.index("--model")
+    except ValueError:
+        return None
+    return args[index + 1] if index + 1 < len(args) else None
+
+
 @dataclass(frozen=True)
 class Plan:
     action: str
@@ -149,6 +176,75 @@ class Plan:
     resume: str | None = None
     """Recorded session id to ``--resume``; ``None`` = a fresh ``--session-id``."""
     namesakes: tuple[int, ...] = ()
+    session: str | None = None
+    """The live session id when it differs from the recorded one (a ``continued-in``
+    successor that was adopted); the caller records it."""
+
+
+CHAIN_LIMIT = 8
+"""Most ``continued-in`` hops followed from the recorded session."""
+
+
+def continued_in(sid: str) -> str | None:
+    """The id the transcript of ``sid`` says it continued in (its last ``continued-in``).
+
+    Measured with Claude Code 2.1.33x (2026-12-01): an interactive session can move to a new
+    id while the same TUI keeps running in the pane. The old transcript gets a
+    ``{"type": "continued-in", "continuedInSessionId": …}`` record, and ``claude agents``
+    then lists the session under a daemon ``bg-spare`` pid (``kind: background``, name
+    ``<name> (N)``) whose ``id`` is the prefix of that ``continuedInSessionId``. Neither the
+    pid nor the session id equals what the bridge recorded, but it is the same worker.
+    """
+    path = claude.find_session(sid)
+    if path is None:
+        return None
+    last: str | None = None
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            for line in handle:
+                if '"continued-in"' not in line:
+                    continue
+                try:
+                    record = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if record.get("type") == "continued-in" and record.get("continuedInSessionId"):
+                    last = str(record["continuedInSessionId"])
+    except OSError:
+        return None
+    return last
+
+
+def continuation(recorded: str, follow: Callable[[str], str | None] | None = None) -> list[str]:
+    """``recorded`` followed by every id it continued in, oldest first (cycle-safe)."""
+    step = follow or continued_in
+    ids = [recorded]
+    while len(ids) < CHAIN_LIMIT:
+        nxt = step(ids[-1])
+        if not nxt or nxt in ids:
+            break
+        ids.append(nxt)
+    return ids
+
+
+def _is_session(agent: dict[str, Any], sid: str) -> bool:
+    if agent.get("sessionId") == sid:
+        return True
+    short = str(agent.get("id") or "")
+    return len(short) >= 8 and sid.startswith(short)
+
+
+def _named(agent: dict[str, Any], name: str) -> bool:
+    """Its name, or its name with the ``(N)`` suffix Claude Code adds to a duplicate."""
+    label = str(agent.get("name") or "")
+    return label == name or re.fullmatch(rf"{re.escape(name)} \(\d+\)", label) is not None
+
+
+def _same_dir(agent: dict[str, Any], cwd: Any) -> bool:
+    try:
+        return os.path.realpath(str(agent.get("cwd") or "")) == os.path.realpath(str(cwd))
+    except (TypeError, ValueError):
+        return False
 
 
 def plan(
@@ -163,6 +259,12 @@ def plan(
     """Decide how a prompt reaches the tmux worker of ``route``. Reads, never changes."""
     ops = tmux or Tmux()
     name = route.session
+    selected = backend.current()
+    if not backend.available(selected):
+        return Plan(
+            "conflict",
+            f"backend {selected.name!r} is unavailable for model {selected.model!r}",
+        )
     if not ops.exists(name):
         if just_launched:
             return Plan("busy", "launched moments ago and not listed yet")
@@ -171,10 +273,34 @@ def plan(
     pid = ops.pane_pid(name)
     agent = next((a for a in agents if pid and a.get("pid") == pid), None)
     sid = str((agent or {}).get("sessionId") or "")
+    adopted: str | None = None
+    if recorded and (agent is None or sid != recorded):
+        # The same worker may have moved to a new session id (``continued-in``) and, with
+        # it, to a daemon pid outside the pane. Adopt it only when the recorded session's
+        # own transcript names it, and it carries our name and directory.
+        chain = continuation(recorded)
+        successor = next(
+            (
+                a
+                for a in agents
+                if _named(a, name)
+                and _same_dir(a, route.cwd)
+                and any(_is_session(a, c) for c in chain)
+            ),
+            None,
+        )
+        if agent is None and successor is not None:
+            agent = successor
+            sid = str(agent.get("sessionId") or "")
+        if agent is not None and any(_is_session(agent, c) for c in chain[1:]):
+            sid = str(agent.get("sessionId") or "")
+            adopted = sid or None
+            recorded = sid or recorded
+    agent_pid = (agent or {}).get("pid")
     namesakes = tuple(
         int(a["pid"])
         for a in agents
-        if a.get("name") == name and a.get("pid") and a.get("pid") != pid
+        if a.get("name") == name and a.get("pid") and a.get("pid") not in (pid, agent_pid)
     )
     if agent is None:
         if just_launched:
@@ -193,19 +319,36 @@ def plan(
         w = worker.Worker(id=sid[:8], session_id=sid, cwd=cwd, alive=True, busy=False, state="")
         live = normalise((transcript_mode or (lambda x: worker.last_mode(worker.transcript(x))))(w))
     busy = agent.get("status") == "busy"
+    expected_model = route.launch_options().get("--model")
+    actual_model = process_model(pid) if pid else None
+    if actual_model != expected_model:
+        if busy:
+            return Plan("busy", "backend/model differs, mid-turn", pid, session=adopted)
+        return Plan(
+            "relaunch",
+            f"model {actual_model or 'default'} != {expected_model or 'default'}",
+            pid,
+            resume=recorded,
+            namesakes=namesakes,
+            session=adopted,
+        )
     if live != route.permission_mode:
         if busy:
-            return Plan("busy", f"mode {live} != {route.permission_mode}, mid-turn", pid)
+            return Plan(
+                "busy", f"mode {live} != {route.permission_mode}, mid-turn", pid, session=adopted
+            )
         return Plan(
             "relaunch",
             f"mode {live or 'unknown'} != {route.permission_mode}",
             pid,
             resume=recorded,
             namesakes=namesakes,
+            session=adopted,
         )
-    return Plan(
-        "inject", f"live in mode {live}" + (", busy" if busy else ""), pid, namesakes=namesakes
-    )
+    reason = f"live in mode {live}" + (", busy" if busy else "")
+    if adopted:
+        reason += f", continued in session {adopted}"
+    return Plan("inject", reason, pid, namesakes=namesakes, session=adopted)
 
 
 def command(

@@ -92,6 +92,46 @@ def test_a_valid_route_parses_with_its_launch_flags(project: Path) -> None:
     ]
 
 
+def test_instructions_file_is_validated_and_passed_to_claude(project: Path) -> None:
+    settings = project / ".claude" / "worker.settings.json"
+    prompt = project / ".claude" / "worker.instructions.md"
+    prompt.write_text("worker rules", encoding="utf-8")
+    route = parse(
+        route_toml(
+            project,
+            settings=str(settings),
+            setting_sources="project",
+            instructions_file=str(prompt),
+        )
+    ).routes[0]
+    assert route.instructions_file == prompt
+    assert route.launch_options()["--append-system-prompt-file"] == str(prompt)
+
+
+def test_mcp_config_is_validated_and_passed_to_claude(project: Path) -> None:
+    mcp = project / ".claude" / "worker.mcp.json"
+    mcp.write_text('{"mcpServers": {}}', encoding="utf-8")
+    route = parse(route_toml(project, mcp_config=str(mcp))).routes[0]
+    assert route.mcp_config == mcp
+    assert route.launch_options()["--mcp-config"] == str(mcp)
+
+
+def test_missing_mcp_config_is_refused(project: Path) -> None:
+    with pytest.raises(ConfigError, match="mcp_config"):
+        parse(route_toml(project, mcp_config=str(project / "missing.mcp.json")))
+
+
+def test_bare_route_skips_project_instruction_discovery(project: Path) -> None:
+    route = parse(route_toml(project, bare=True)).routes[0]
+    assert route.bare is True
+    assert "--bare" in route.launch_flags()
+
+
+def test_missing_instructions_file_is_refused(project: Path) -> None:
+    with pytest.raises(ConfigError, match="instructions_file"):
+        parse(route_toml(project, instructions_file=str(project / "missing.md")))
+
+
 def test_the_shipped_example_is_the_printed_one_and_it_parses(tmp_path: Path) -> None:
     """Rule: `routes example` and routes.example.toml are one text, and it is valid once its
     placeholder paths exist."""
@@ -382,6 +422,30 @@ def test_under_from_only_those_authors_open_items(project: Path, tmp_path: Path)
     mine = {"channel": CONTROL, "ts": "1795564509.2", "user": OWNER, "text": "revisa X"}
     event = alerts.classify(mine, config, store)
     assert event is not None and event.request and event.text == "revisa X"
+
+
+def test_bridge_commands_are_not_routed_as_owner_messages(project: Path, tmp_path: Path) -> None:
+    """Rule: an accepted bridge command is handled once by its command listener, never by alerts."""
+    config = _owner_config(project)
+    store = alerts.AlertStore(tmp_path / "alerts.json")
+    event = alerts.classify(
+        {"channel": CONTROL, "ts": "1795564509.3", "user": OWNER, "text": "/sessions all"},
+        config,
+        store,
+    )
+    assert event is None
+
+
+def test_unknown_slash_text_remains_an_owner_message(project: Path, tmp_path: Path) -> None:
+    """Rule: only commands owned by the bridge are excluded; unknown text remains data."""
+    config = _owner_config(project)
+    store = alerts.AlertStore(tmp_path / "alerts.json")
+    event = alerts.classify(
+        {"channel": CONTROL, "ts": "1795564509.4", "user": OWNER, "text": "/unknown hola"},
+        config,
+        store,
+    )
+    assert event is not None and event.request and event.text == "/unknown hola"
 
 
 def test_under_from_the_authors_replies_in_an_item_thread_are_routed(

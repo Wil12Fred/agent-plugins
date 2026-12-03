@@ -13,6 +13,7 @@ dependencies = [
     "opscore",
     "slack-bolt>=1.21",
     "slack-sdk>=3.33",
+    "mcp>=2.0",
     "typer>=0.15",
     "rich>=13.9",
 ]

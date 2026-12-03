@@ -5,6 +5,8 @@
 ``sess_stop``      interrupt the current generation (ESC)
 ``sess_close``     terminate the session's process (confirmed in the button dialog)
 ``sess_compact``   send ``/compact`` — live sessions only
+``sess_clear``     send ``/clear`` — live, idle sessions only
+``sess_archive``   hide an inactive session from future listings
 ``sess_menu``      the ⋯ overflow on a listing card: routes ``<action>|<sid>`` to the handler
                    above; ``close`` answers with a confirm button instead of closing
 ``sess_new``       modal to create a new session
@@ -118,13 +120,19 @@ def _run_with_feedback(
     except Exception as exc:
         logger.error("postMessage failed: %s", exc)
     text = fn() or "(sin salida)"
+    visible_text = f"{sid[:8]} {text}"
     blocks = result_blocks(sid, text)
     try:
         if ts:
-            client.chat_update(channel=channel, ts=ts, text=text[:NOTIFY_CAP], blocks=blocks)
+            client.chat_update(
+                channel=channel, ts=ts, text=visible_text[:NOTIFY_CAP], blocks=blocks
+            )
         else:
             client.chat_postMessage(
-                channel=channel, text=text[:NOTIFY_CAP], blocks=blocks, thread_ts=thread_ts
+                channel=channel,
+                text=visible_text[:NOTIFY_CAP],
+                blocks=blocks,
+                thread_ts=thread_ts,
             )
     except Exception as exc:
         logger.error("chat_update failed: %s", exc)
@@ -247,6 +255,76 @@ def register(app: App, config: SlackConfig) -> None:
             )
 
         _bg(work)
+
+    @app.action("sess_clear")
+    @menu_item("clear")
+    def _clear(ack: Ack, body: dict[str, Any], client: WebClient, logger: Logger) -> None:
+        ack()
+        if not is_allowed(config, _user(body)):
+            return
+        sid = _value(body)
+        channel, thread_ts = _channel(body, config), _thread_ts(body)
+
+        def work() -> None:
+            # `/clear` is a TUI command and must never be sent as a normal prompt to a
+            # closed session or to a worker that is currently generating a response.
+            if not sessions.is_live(sid):
+                try:
+                    client.chat_postMessage(
+                        channel=channel,
+                        thread_ts=thread_ts,
+                        text=f"🧹 `{sid[:8]}`: Clear solo aplica a sesiones vivas "
+                        "(con terminal abierto y sin trabajar).",
+                    )
+                except Exception as exc:
+                    logger.error("clear notice failed: %s", exc)
+                return
+            _run_with_feedback(
+                client,
+                channel,
+                sid,
+                lambda: sessions.dispatch(f"{sid} {sessions.CLEAR_CMD}"),
+                logger,
+                thread_ts=thread_ts,
+            )
+
+        _bg(work)
+
+    @app.action("sess_archive")
+    @menu_item("archive")
+    def _archive(ack: Ack, body: dict[str, Any], client: WebClient, logger: Logger) -> None:
+        ack()
+        if not is_allowed(config, _user(body)):
+            return
+        sid = _value(body)
+        try:
+            out = sessions.archive(sid)
+            channel = _channel(body, config)
+            client.chat_postEphemeral(channel=channel, user=_user(body), text=out)
+            filt = _list_filter(body) or {}
+            from_home = _from_home(body)
+            live_only = bool(filt.get("live"))
+            all_sessions = bool(filt.get("all"))
+            rows = sessions.list_all(
+                all_projects=True,
+                live_only=live_only,
+                active_only=not live_only and not all_sessions,
+                query=str(filt.get("query", "")),
+                limit=50,
+            )
+            if from_home:
+                client.views_publish(user_id=_user(body), view=home_view(rows, filt))
+            else:
+                message_ts = _message_ts(body)
+                if message_ts:
+                    client.chat_update(
+                        channel=channel,
+                        ts=message_ts,
+                        blocks=sessions_blocks(rows, filt),
+                        text=f"{len(rows)} sesiones",
+                    )
+        except Exception as exc:
+            logger.error("archive failed: %s", exc)
 
     @app.action("sess_close")
     def _close(

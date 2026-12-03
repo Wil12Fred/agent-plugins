@@ -1,4 +1,4 @@
-"""Restart a route's tmux worker safely: wait for idle, exit, stop, relaunch, verify.
+"""Restart a route's tmux worker safely: wait for idle, stop, relaunch, verify.
 
 Why a restart is needed at all: a Claude session reads ``--settings`` (its permission
 allowlist) at launch, so a new tool for the worker only works after a restart.
@@ -6,13 +6,11 @@ allowlist) at launch, so a new tool for the worker only works after a restart.
 Measured 2026-11-27 (Claude Code 2.1.332, tmux 3.8), each one a way a hand-made restart went
 wrong — and what this module does about it:
 
-* ``/exit`` in the worker's pane does **not** end the session: it keeps running in the
-  **background** (``claude agents`` shows it ``idle`` with a pid) while the pane, whose own
-  process was claude, closes and takes the tmux session with it. A relaunch with
-  ``--resume <sid>`` then fails at once — *"That session is running in the background …
-  stop it there first"* — and, launched as the pane's process, the tmux session vanishes
-  with it, so the bridge logged "launch" for a worker that never ran. -> after ``/exit``
-  the session is ``claude stop``-ped, and the relaunch is verified, never assumed.
+* Typing ``/exit`` into the worker's pane is not a process-control operation: it depends on
+  the TUI accepting input and can make ``tmux send-keys`` hang while the session is busy or
+  repainting. The worker is already identified by its recorded Claude session id and exact
+  tmux pane, so restart first asks Claude to stop by id and then kills only that exact tmux
+  session if the foreground process remains. The relaunch is verified, never assumed.
 * ``tmux set-option remain-on-exit`` on the *session* does not keep the pane: it is a
   window/pane option. -> nothing here relies on the pane surviving.
 * a worker started by typing into a shell inside the tmux session has a shell as its pane
@@ -87,7 +85,7 @@ def pane_busy(pane: str) -> bool:
 
 
 def _gone_from_pane(ops: Ops, name: str, sid: str, pane_pid: int) -> bool:
-    """The session no longer runs in (or under) the pane: /exit has taken effect."""
+    """The recorded Claude session no longer runs in (or under) the pane."""
     if not ops.tmux.exists(name) or ops.tmux.pane_pid(name) != pane_pid:
         return True
     agent = _agent(ops.agents(), sid)
@@ -132,11 +130,16 @@ def restart(
         and (agent.get("pid") == pane_pid or ops.parent(int(agent["pid"])) == pane_pid)
     )
     if in_pane and pane_pid:
-        # claude is the pane's process, or runs in the foreground of a shell in it (typed by
-        # hand); `claude stop` does not end an interactive session, /exit does.
-        ops.send(name, "/exit")
-        _wait(ops, lambda: _gone_from_pane(ops, name, sid, pane_pid), 30)
-        res.steps.append("exit sent")
+        # Stop by the recorded Claude session id first. Do not type into the TUI: send-keys
+        # can block independently of the worker, and /exit is not reliable process control.
+        ops.stop(sid)
+        if not _wait(ops, lambda: _gone_from_pane(ops, name, sid, pane_pid), 10):
+            # The pane is ours (both the pane pid and recorded sid matched above), so this
+            # targeted kill is safe even when Claude's interactive process ignores stop.
+            if ops.tmux.exists(name):
+                ops.tmux.kill(name)
+                res.steps.append("owned tmux session killed")
+            _wait(ops, lambda: _gone_from_pane(ops, name, sid, pane_pid), 10)
     if _agent(ops.agents(), sid) is not None:
         ops.stop(sid)
         if not _wait(ops, lambda: _agent(ops.agents(), sid) is None, 30):

@@ -55,6 +55,32 @@ class TestBlocks:
         assert "sess_close" in ids
         assert "sess_stop" in ids
 
+    def test_live_idle_session_card_offers_clear(self) -> None:
+        row = {
+            "sid": "abc12345-x",
+            "short": "abc12345",
+            "status": "idle",
+            "pid": 42,
+            "engine": "claude",
+            "title": "t",
+            "project": "/p",
+            "started": "01-01 10:00",
+        }
+        assert "sess_clear" in _menu_ids(session_card(row))
+
+    def test_working_session_card_hides_clear(self) -> None:
+        row = {
+            "sid": "abc12345-x",
+            "short": "abc12345",
+            "status": "busy",
+            "pid": 42,
+            "engine": "claude",
+            "title": "t",
+            "project": "/p",
+            "started": "01-01 10:00",
+        }
+        assert "sess_clear" not in _menu_ids(session_card(row))
+
     def test_closed_session_card_hides_close_and_stop(self) -> None:
         row = {
             "sid": "abc12345-x",
@@ -194,8 +220,8 @@ class TestBoltApp:
     ) -> None:
         app, config = build_app(make_config())
         assert config.channel_id == "C_TARGET"
-        # 3 slash commands + 8 button actions + the ⋯ menu + 2 modals + 2 events
-        assert len(app._listeners) == 16
+        # 3 slash commands + 10 button actions + the ⋯ menu + 2 modals + 2 events
+        assert len(app._listeners) == 18
 
 
 def test_a_session_listed_twice_gets_one_card_and_unique_block_ids() -> None:
@@ -225,6 +251,33 @@ def test_block_ids_stay_unique_when_short_ids_collide() -> None:
     ]
     ids = [b["block_id"] for b in sessions_blocks(rows) if "block_id" in b]
     assert len(ids) == len(set(ids))
+
+
+def test_live_sessions_are_sorted_by_latest_transcript_activity() -> None:
+    from slackbridge.blocks import sessions_blocks
+
+    rows = [
+        {
+            "sid": "old",
+            "short": "old",
+            "status": "idle",
+            "pid": 1,
+            "title": "old",
+            "updated_at": 10,
+        },
+        {
+            "sid": "new",
+            "short": "new",
+            "status": "idle",
+            "pid": 2,
+            "title": "new",
+            "updated_at": 20,
+        },
+    ]
+    sections = [b["text"]["text"] for b in sessions_blocks(rows) if b.get("type") == "section"]
+    assert sections.index(next(text for text in sections if "new" in text)) < sections.index(
+        next(text for text in sections if "old" in text)
+    )
 
 
 class _FakeApp:
@@ -298,6 +351,15 @@ def test_menu_routes_last_and_stop_to_their_handlers(monkeypatch: pytest.MonkeyP
     """Rule: a ⋯ option does what its old button did, on the full session id."""
     assert _drive_menu(monkeypatch, f"last|{SID}")["dispatch"] == [SID]
     assert _drive_menu(monkeypatch, f"stop|{SID}")["stop"] == [SID]
+
+
+def test_menu_routes_clear_to_a_live_session(monkeypatch: pytest.MonkeyPatch) -> None:
+    from slackbridge.listeners import actions
+
+    seen: list[str] = []
+    monkeypatch.setattr(actions.sessions, "is_live", lambda _sid: True)
+    monkeypatch.setattr(actions.sessions, "dispatch", lambda arg: seen.append(arg) or "ok")
+    assert _drive_menu(monkeypatch, f"clear|{SID}")["dispatch"] == [f"{SID} /clear"]
 
 
 def test_menu_continue_opens_the_instruction_modal(monkeypatch: pytest.MonkeyPatch) -> None:

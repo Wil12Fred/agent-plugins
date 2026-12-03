@@ -64,12 +64,15 @@ class TestResolveInstruction:
         assert result is not None
         assert result.sid == KNOWN
 
-    def test_unknown_first_token_is_used_verbatim(self) -> None:
-        """Legacy fallback: an unresolvable id still reaches dispatch, which reports it."""
+    def test_unknown_first_token_is_not_dispatched(self) -> None:
         result = resolve_instruction(batch(texts=["deadbeef arregla el bug"]))
-        assert result is not None
-        assert result.sid == "deadbeef"
-        assert result.text == "arregla el bug"
+        assert result is None
+
+    def test_ordinary_prose_is_not_dispatched_to_a_fake_session(self) -> None:
+        assert (
+            resolve_instruction(batch(texts=["Si te fijas en learn, revisa los ejercicios"]))
+            is None
+        )
 
     def test_id_inside_a_later_reply_pulls_the_other_replies_in(self) -> None:
         result = resolve_instruction(batch(texts=["contexto extra", f"{KNOWN} resume"]))

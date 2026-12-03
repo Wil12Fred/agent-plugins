@@ -52,7 +52,15 @@ from slackbridge.routes import AlertRoute
 
 MODE_RE = re.compile(rb'"permissionMode"\s*:\s*"([^"]+)"')
 TAIL_CHUNK = 256 * 1024
-COMPARED_FLAGS = ("--permission-mode", "--permission-prompts", "--setting-sources", "--settings")
+COMPARED_FLAGS = (
+    "--permission-mode",
+    "--permission-prompts",
+    "--setting-sources",
+    "--settings",
+    "--append-system-prompt-file",
+    "--mcp-config",
+    "--model",
+)
 """Launch options whose saved value must match the route's (``--name`` is how it is found)."""
 
 

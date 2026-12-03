@@ -349,6 +349,27 @@ def test_alert_prompt_carries_the_fields_the_link_and_the_instructions(
         assert part in prompt
 
 
+def test_dispatch_persists_the_message_permalink_for_failure_notices(
+    store: alerts.AlertStore,
+) -> None:
+    config = alerts_config(channel_id="C_CONTROL")
+    event = alerts.classify(top("1795564509.630819", ALERT_TEXT), config, store)
+    assert event is not None
+
+    class Client:
+        calls: list[dict[str, str]] = []
+
+        def chat_postMessage(self, **kwargs: str) -> None:
+            self.calls.append(kwargs)
+
+    client = Client()
+    alerts.dispatch(event, config, store, LOG, client=client)
+    assert (
+        "<https://ws.example.test/archives/C_ALERTS/p1795564509630819|C_ALERTS:1795564509.630819>"
+        in client.calls[0]["text"]
+    )
+
+
 def test_reply_prompt_marks_the_text_as_data(store: alerts.AlertStore) -> None:
     config = alerts_config()
     alerts.classify(top(ts("100.1"), ALERT_TEXT), config, store)

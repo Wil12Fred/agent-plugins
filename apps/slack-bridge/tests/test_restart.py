@@ -14,7 +14,7 @@ FOOTER = "  ⏵⏵ don't ask on (shift+tab to cycle)"
 
 
 class World:
-    """A fake tmux + Claude that behaves as measured: /exit backgrounds the session."""
+    """A fake tmux + Claude with a foreground process that can require a kill."""
 
     def __init__(
         self, *, pane: str = FOOTER, pane_is_claude: bool = True, name: str = NAME
@@ -65,17 +65,14 @@ class World:
 
     def stop(self, _sid: str) -> bool:
         if self.agent and self.agent["pid"] == self.child:
-            return True  # measured: `claude stop` does not end an interactive session
+            if not self.session:
+                self.agent = None
+            return True  # interactive child needs its pane killed before stop completes
         self.agent = None
         return True
 
     def send(self, _n: str, text: str) -> None:
         self.sent.append(text)
-        if text == "/exit" and self.agent and self.agent["pid"] == self.pane_pid:
-            self.session = False  # the pane closes; the session keeps running in background
-            self.agent = {**self.agent, "pid": 999}
-        elif text == "/exit" and self.agent and self.agent["pid"] == self.child:
-            self.agent = {**self.agent, "pid": 999}  # shell stays; session goes to background
 
     def ops(self) -> restart.Ops:
         tmux = type(
@@ -126,12 +123,12 @@ def test_a_busy_worker_is_not_restarted(tmp_path: Path) -> None:
         assert w.sent == [] and w.launched == []
 
 
-def test_exit_backgrounds_the_session_so_it_is_stopped_before_relaunch(tmp_path: Path) -> None:
-    """Rule: after /exit the session lives on in background; resume only works once stopped."""
+def test_restart_stops_by_session_id_without_typing_into_the_tui(tmp_path: Path) -> None:
+    """Rule: process control does not depend on /exit being accepted by the TUI."""
     w = World()
     res = restart.restart(route(tmp_path), SID, w.ops())
     assert res.ok, res.error
-    assert w.sent[0] == "/exit" and "stopped" in res.steps
+    assert w.sent == [] and "stopped" not in res.steps
     assert w.launched == [["claude", "--resume", SID]]
 
 
@@ -177,10 +174,12 @@ def test_wait_lets_a_busy_worker_finish_first(tmp_path: Path) -> None:
     assert res.ok, res.error
 
 
-def test_claude_in_the_foreground_of_a_shell_pane_gets_exit_then_stop(tmp_path: Path) -> None:
-    """Rule: claude typed into a shell is a child of the pane; /exit it (stop alone fails)."""
+def test_claude_in_the_foreground_of_a_shell_pane_is_killed_only_after_stop_fails(
+    tmp_path: Path,
+) -> None:
+    """Rule: a child in our exact pane gets a targeted tmux kill, never /exit."""
     w = World(pane_is_claude=False)
     w.child = 555
     res = restart.restart(route(tmp_path), SID, w.ops())
     assert res.ok, res.error
-    assert w.sent[0] == "/exit" and w.killed == 1 and w.agent and w.agent["pid"] == 200
+    assert w.sent == [] and w.killed == 1 and w.agent and w.agent["pid"] == 200

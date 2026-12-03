@@ -257,9 +257,11 @@ def test_ledger_routed_replies_exclude_ignored_users_and_the_bridge(
 
 
 def test_a_tracked_thread_is_routed_even_when_its_item_is_closed(
-    store: alerts.AlertStore,
+    store: alerts.AlertStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Rule: today's tracked-thread routing is kept — the ledger adds threads, removes none."""
+    """Rule: today's tracked-thread routing is kept — the ledger adds threads, removes none.
+    The clock is pinned: the fixed timestamps aged out of the follow window and it went red."""
+    monkeypatch.setattr(alerts.time, "time", lambda: float(TS2) + 60)
     deliver(top(ALERTS, TS, ALERT_TEXT), store)
     items.ItemLedger().set_status(f"{ALERTS}:{TS}", "done")
     assert [e.kind for e in deliver(reply(ALERTS, TS2, TS, "reabrir"), store)] == ["THREAD_REPLY"]

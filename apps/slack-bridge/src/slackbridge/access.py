@@ -19,6 +19,7 @@ notice was ingested as a new top-level request — every answer spawned another 
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from slackbridge.config import SlackConfig
@@ -51,11 +52,56 @@ def is_human_instruction(config: SlackConfig, message: dict[str, Any]) -> bool:
     return is_allowed(config, message.get("user"))
 
 
-def human_texts(config: SlackConfig, messages: list[dict[str, Any]]) -> list[str]:
-    """Non-empty texts of the allowed humans in ``messages``, de-duplicated in order."""
+SESSION_ID_RE = re.compile(r"^[0-9a-f]{8}[0-9a-f-]*$", re.I)
+"""A session id (Claude or Codex) is at least 8 hex characters."""
+
+
+def is_user_token_instruction(config: SlackConfig, message: dict[str, Any]) -> bool:
+    """True for an allowlisted human's post made through the API with their ``xoxp-`` token.
+
+    Slack stamps such a post with the app's ``bot_id``/``app_id``, so
+    :func:`is_bridge_post` drops it — which is what made testing a thread from a script
+    impossible. This accepts it, but narrowly, because sessions and the support worker
+    post with that same token and must never be read back as orders (the reply loop):
+
+    * the author is an allowlisted human, never the bridge bot, and the allowlist is set
+      (no fail-open here);
+    * it is a plain message (no ``subtype``);
+    * its first token is a session id — an agent's answer does not open with one.
+
+    The caller must also require the thread's parent to be the bridge bot's own post.
+    """
+    if message.get("subtype") or not (message.get("bot_id") or message.get("app_id")):
+        return False
+    user = message.get("user")
+    if not user or user == config.bot_user_id or not config.allowed_user_ids:
+        return False
+    if user not in config.allowed_user_ids:
+        return False
+    words = (message.get("text") or "").split(maxsplit=1)
+    return bool(words) and bool(SESSION_ID_RE.match(words[0].strip("`*,;:()[]")))
+
+
+def is_instruction(
+    config: SlackConfig, message: dict[str, Any], *, bridge_thread: bool = False
+) -> bool:
+    """A human instruction, or — only in a thread the bridge bot started — a user-token one."""
+    if is_human_instruction(config, message):
+        return True
+    return bridge_thread and is_user_token_instruction(config, message)
+
+
+def human_texts(
+    config: SlackConfig, messages: list[dict[str, Any]], *, bridge_thread: bool = False
+) -> list[str]:
+    """Non-empty texts of the allowed humans in ``messages``, de-duplicated in order.
+
+    ``bridge_thread`` (the thread's parent is the bridge bot's post) also admits the
+    human's own user-token posts; see :func:`is_user_token_instruction`.
+    """
     texts = [
         (m.get("text") or "").strip()
         for m in messages
-        if is_human_instruction(config, m) and (m.get("text") or "").strip()
+        if is_instruction(config, m, bridge_thread=bridge_thread) and (m.get("text") or "").strip()
     ]
     return list(dict.fromkeys(texts))
