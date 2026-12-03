@@ -11,6 +11,8 @@ from urllib.request import Request, urlopen
 
 from opscore.errors import ConfigError
 
+from claude_sessions import config
+
 BACKEND_ENV = "AGENT_BACKEND"
 MODEL_ENV = "AGENT_MODEL"
 OLLAMA_BASE_URL_ENV = "AGENT_OLLAMA_BASE_URL"
@@ -33,7 +35,7 @@ def _running_context_length(model: str, base_url: str) -> str | None:
     """Read the context length negotiated by Ollama for the loaded model.
 
     Ollama exposes the effective runtime context in ``/api/ps``.  This is the
-    source of truth; a bridge environment variable is only a fallback for the
+    source of truth; a configured value is only a fallback for the
     short interval before the model has been loaded.
     """
     try:
@@ -59,7 +61,7 @@ def _preload_model(model: str, base_url: str) -> bool:
 
     The empty generation produces no learner-visible output. Ollama applies its server
     default (``OLLAMA_CONTEXT_LENGTH``) while loading the model, which lets the following
-    ``/api/ps`` call discover that value without duplicating it in the bridge environment.
+    ``/api/ps`` call discover that value without duplicating it in the configuration.
     """
     payload = json.dumps(
         {"model": model, "prompt": "", "stream": False, "keep_alive": "10m"}
@@ -98,18 +100,19 @@ class AgentBackend:
 def current(environ: MutableMapping[str, str] | None = None) -> AgentBackend:
     """Read and validate the backend configuration."""
     values = os.environ if environ is None else environ
-    name = values.get(BACKEND_ENV, CLAUDE_CODE).strip().lower()
+    found = config.load(values)
+    name = str(found["backend"]).strip().lower()
     if name not in BACKENDS:
         choices = ", ".join(sorted(BACKENDS))
         raise ConfigError(
-            f"{BACKEND_ENV} must be one of {choices}, got {name!r}",
-            detail=f"set {BACKEND_ENV} in the project .env",
+            f"backend ({BACKEND_ENV}) must be one of {choices}, got {name!r}",
+            detail="set `backend` in the config file, or CLAUDE_SESSIONS_BACKEND",
         )
-    model = values.get(MODEL_ENV, "").strip() or None
+    model = str(found["worker_model"]).strip() or None
     if name == OLLAMA and not model:
         raise ConfigError(
-            f"{MODEL_ENV} is required when {BACKEND_ENV}=ollama",
-            detail=f"set {MODEL_ENV}, for example qwen3-coder:30b",
+            f"worker_model ({MODEL_ENV}) is required when backend is ollama",
+            detail="set `worker_model` in the config file, or CLAUDE_SESSIONS_WORKER_MODEL",
         )
     return AgentBackend(name=name, model=model)
 
@@ -118,21 +121,22 @@ def configure_environment(environ: MutableMapping[str, str] | None = None) -> Ag
     """Configure a child environment for an Ollama worker.
 
     Callers should pass a copy when they need these variables for one child.
-    Mutating the bridge's own environment would make ordinary Claude sessions
+    Mutating the caller's own environment would make ordinary Claude sessions
     inherit the worker's local Ollama provider.
     """
     values = os.environ if environ is None else environ
     selected = current(values)
     if selected.uses_ollama:
-        base_url = values.get(OLLAMA_BASE_URL_ENV, "http://127.0.0.1:11434").strip()
+        found = config.load(values)
+        base_url = str(found["ollama_url"]).strip()
         values["ANTHROPIC_BASE_URL"] = base_url
-        values["ANTHROPIC_AUTH_TOKEN"] = values.get(OLLAMA_AUTH_TOKEN_ENV, "ollama").strip()
+        values["ANTHROPIC_AUTH_TOKEN"] = str(found["ollama_token"]).strip()
         values["ANTHROPIC_API_KEY"] = ""
         context_length = _running_context_length(selected.model or "", base_url)
         if context_length is None:
             context_length = values.get(CLAUDE_MAX_CONTEXT_ENV, "").strip()
         if context_length is None or not context_length:
-            context_length = values.get(OLLAMA_CONTEXT_LENGTH_ENV, "").strip()
+            context_length = str(found["ollama_context"]).strip()
         if not context_length and _preload_model(selected.model or "", base_url):
             context_length = _running_context_length(selected.model or "", base_url)
         if not context_length:
@@ -169,8 +173,7 @@ def available(selected: AgentBackend, environ: dict[str, str] | None = None) -> 
     """Return whether the selected local backend exposes the requested model."""
     if not selected.uses_ollama:
         return True
-    values = os.environ if environ is None else environ
-    base_url = values.get(OLLAMA_BASE_URL_ENV, "http://127.0.0.1:11434").strip().rstrip("/")
+    base_url = str(config.get("ollama_url", environ)).strip().rstrip("/")
     try:
         with urlopen(f"{base_url}/api/tags", timeout=1) as response:  # noqa: S310 - configured local URL
             payload = json.load(response)

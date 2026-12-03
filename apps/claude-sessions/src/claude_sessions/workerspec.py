@@ -1,0 +1,252 @@
+"""What a supervised worker is declared with: its keys, their validation, its launch flags.
+
+Validation refuses anything that would otherwise start a worker silently wrong: an unknown
+permission mode, a settings file that does not exist, a name tmux cannot use. Every error
+names where the key is. An unknown key is only a warning: a typo in an optional key must not
+take the caller down, but it must not go unnoticed either.
+"""
+
+from __future__ import annotations
+
+import re
+import shutil
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from opscore.errors import ConfigError
+
+from claude_sessions import backend
+
+DEFAULT_PERMISSION_MODE = "auto"
+PERMISSION_MODES = frozenset(
+    {"acceptEdits", "auto", "bypassPermissions", "manual", "dontAsk", "plan"}
+)
+"""What ``claude --permission-mode`` accepts (``claude --help``, 2.1.332)."""
+PERMISSION_PROMPTS = frozenset({"host", "none"})
+"""What ``claude --permission-prompts`` accepts."""
+SETTING_SOURCES = ("user", "project", "local")
+"""What ``claude --setting-sources`` accepts."""
+TERMINALS = ("tmux", "background")
+"""How the worker runs: an interactive session in a detached tmux session (default, visible
+with ``tmux attach -t <session>``), or a ``claude --bg`` background session."""
+DEFAULT_TERMINAL = "tmux"
+TMUX_NAME = re.compile(r"^[A-Za-z0-9_-]+$")
+"""A tmux worker's session name doubles as its tmux session name: ``.``/``:`` are targets."""
+
+REQUIRED_KEYS = ("session", "cwd")
+KEYS = frozenset(
+    {
+        *REQUIRED_KEYS,
+        "terminal",
+        "permission_mode",
+        "permission_prompts",
+        "settings",
+        "instructions_file",
+        "mcp_config",
+        "setting_sources",
+        "remote_control",
+        "bare",
+    }
+)
+
+
+@dataclass(frozen=True)
+class ClaudeWorker:
+    """One named worker session and how it must be started."""
+
+    session: str
+    cwd: Path
+    terminal: str = DEFAULT_TERMINAL
+    permission_mode: str = DEFAULT_PERMISSION_MODE
+    permission_prompts: str | None = None
+    settings: Path | None = None
+    instructions_file: Path | None = None
+    mcp_config: Path | None = None
+    setting_sources: tuple[str, ...] = ()
+    remote_control: bool = False
+    """Launch the worker with ``--remote-control <session>``: it must be reachable from
+    claude.ai/mobile. A worker started with ``--setting-sources project`` never reads a
+    user-level ``remoteControlAtStartup``, so the flag is the only way it gets it."""
+    bare: bool = False
+
+    @property
+    def prompts(self) -> str | None:
+        """``--permission-prompts``: the declared value, else ``none`` under ``dontAsk``.
+
+        ``dontAsk`` exists so nothing waits on a person; ``none`` makes the same promise
+        for whatever would still prompt, instead of leaving it to a host nobody is.
+        """
+        if self.permission_prompts:
+            return self.permission_prompts
+        return "none" if self.permission_mode == "dontAsk" else None
+
+    def launch_options(self) -> dict[str, str]:
+        """The options a worker must have been started with, by ``claude`` flag name."""
+        options = {"--permission-mode": self.permission_mode}
+        if self.prompts:
+            options["--permission-prompts"] = self.prompts
+        if self.setting_sources:
+            options["--setting-sources"] = ",".join(self.setting_sources)
+        if self.settings:
+            options["--settings"] = str(self.settings)
+        if self.instructions_file:
+            options["--append-system-prompt-file"] = str(self.instructions_file)
+        if self.mcp_config:
+            options["--mcp-config"] = str(self.mcp_config)
+        model = backend.current().model_option()
+        if model:
+            options[model[0]] = model[1]
+        return options
+
+    def launch_flags(self) -> list[str]:
+        """``--name <session>`` plus :meth:`launch_options`, as ``claude`` arguments."""
+        flags = ["--name", self.session]
+        if self.bare:
+            flags.append("--bare")
+        for flag, value in self.launch_options().items():
+            flags += [flag, value]
+        if self.mcp_config:
+            # "Explicit MCP servers" means only those: without this a logged-in worker also
+            # loads every connector of the operator's account.
+            flags.append("--strict-mcp-config")
+        if self.remote_control:
+            flags += ["--remote-control", self.session]
+        return flags
+
+    def summary(self) -> dict[str, Any]:
+        return {
+            "session": self.session,
+            "cwd": str(self.cwd),
+            "terminal": self.terminal,
+            "launch": self.launch_flags(),
+            "instructions_file": str(self.instructions_file) if self.instructions_file else None,
+            "mcp_config": str(self.mcp_config) if self.mcp_config else None,
+        }
+
+    def same(self, other: ClaudeWorker) -> bool:
+        """One worker has one mode: two declarations of it must launch it the same way."""
+        return (self.cwd, self.terminal, self.bare, self.launch_options()) == (
+            other.cwd,
+            other.terminal,
+            other.bare,
+            other.launch_options(),
+        )
+
+
+# --- parsing ----------------------------------------------------------------
+def _text(value: Any, where: str, key: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ConfigError(f"{where}: key {key!r} must be a non-empty string")
+    return value.strip()
+
+
+def _absolute(value: Any, where: str, key: str) -> Path:
+    path = Path(_text(value, where, key)).expanduser()
+    if not path.is_absolute():
+        raise ConfigError(
+            f"{where}: key {key!r} must be an absolute path, got {str(path)!r}",
+            detail="the caller and the worker run in different directories; a relative "
+            "path would mean two different files",
+        )
+    return path
+
+
+def _file(raw: Mapping[str, Any], key: str, where: str, without: str) -> Path | None:
+    if key not in raw:
+        return None
+    path = _absolute(raw[key], where, key)
+    if not path.is_file():
+        raise ConfigError(
+            f"{where}: key {key!r} — {path} does not exist",
+            detail=f"the worker would be started without {without}",
+        )
+    return path
+
+
+def _flag(raw: Mapping[str, Any], key: str, where: str) -> bool:
+    value = raw.get(key, False)
+    if not isinstance(value, bool):
+        raise ConfigError(f"{where}: key {key!r} must be true or false, got {value!r}")
+    return value
+
+
+def parse_setting_sources(value: Any, where: str) -> tuple[str, ...]:
+    """A list or a comma string of ``user``/``project``/``local``, order kept, no repeats."""
+    if isinstance(value, str):
+        parts = [p.strip() for p in value.split(",")]
+    elif isinstance(value, list) and all(isinstance(p, str) for p in value):
+        parts = [p.strip() for p in value]
+    else:
+        raise ConfigError(f"{where}: key 'setting_sources' must be a list or a comma string")
+    parts = [p for p in parts if p]
+    bad = [p for p in parts if p not in SETTING_SOURCES]
+    if bad or not parts:
+        raise ConfigError(
+            f"{where}: key 'setting_sources' is {value!r}",
+            detail="expected a non-empty selection of: " + ", ".join(SETTING_SOURCES),
+        )
+    return tuple(dict.fromkeys(parts))
+
+
+def _one_of(value: Any, key: str, where: str, allowed: tuple[str, ...]) -> str:
+    if value not in allowed:
+        raise ConfigError(
+            f"{where}: key {key!r} is {value!r}", detail="expected one of: " + ", ".join(allowed)
+        )
+    return str(value)
+
+
+def parse(raw: Mapping[str, Any], where: str) -> tuple[ClaudeWorker, list[str]]:
+    """A worker from its own keys. ``where`` names the declaration in every message."""
+    for key in REQUIRED_KEYS:
+        if key not in raw:
+            raise ConfigError(
+                f"{where}: missing required key {key!r}",
+                detail="required: " + ", ".join(REQUIRED_KEYS),
+            )
+    warnings = [f"{where}: unknown key {key!r} ignored" for key in sorted(set(raw) - KEYS)]
+    modes = tuple(sorted(PERMISSION_MODES))
+    mode = _one_of(
+        raw.get("permission_mode", DEFAULT_PERMISSION_MODE), "permission_mode", where, modes
+    )
+    prompts = raw.get("permission_prompts")
+    if prompts is not None:
+        _one_of(prompts, "permission_prompts", where, tuple(sorted(PERMISSION_PROMPTS)))
+    settings = _file(raw, "settings", where, "the settings that restrict it")
+    instructions = _file(raw, "instructions_file", where, "its explicit instructions")
+    mcp = _file(raw, "mcp_config", where, "its explicit MCP configuration")
+    sources = (
+        parse_setting_sources(raw["setting_sources"], where) if "setting_sources" in raw else ()
+    )
+    cwd = _absolute(raw["cwd"], where, "cwd")
+    if not cwd.is_dir():
+        raise ConfigError(f"{where}: key 'cwd' — {cwd} is not a directory")
+    terminal = _one_of(raw.get("terminal", DEFAULT_TERMINAL), "terminal", where, TERMINALS)
+    session = _text(raw["session"], where, "session")
+    if terminal == "tmux":
+        if not TMUX_NAME.match(session):
+            raise ConfigError(
+                f"{where}: key 'session' is {session!r}, which tmux cannot name",
+                detail="use letters, digits, '-' and '_' (it is also the tmux session name)",
+            )
+        if shutil.which("tmux") is None:
+            raise ConfigError(
+                f"{where}: key 'terminal' is 'tmux' but tmux is not installed",
+                detail='install tmux, or set terminal = "background" (a claude --bg worker)',
+            )
+    spec = ClaudeWorker(
+        session=session,
+        cwd=cwd,
+        terminal=terminal,
+        permission_mode=mode,
+        permission_prompts=prompts,
+        settings=settings,
+        instructions_file=instructions,
+        mcp_config=mcp,
+        setting_sources=sources,
+        remote_control=_flag(raw, "remote_control", where),
+        bare=_flag(raw, "bare", where),
+    )
+    return spec, warnings

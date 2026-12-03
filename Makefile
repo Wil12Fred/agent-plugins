@@ -24,7 +24,7 @@ test: ## Run every offline suite. Integration is opt-in; see `make integration`
 		echo "$$out" | tail -1; done
 
 integration: ## Run the suites that touch this machine and the network
-	@set -e; for p in apps/slack-bridge apps/jiractl; do \
+	@set -e; for p in apps/slack-bridge apps/jiractl apps/claude-sessions; do \
 	  printf "%-26s " "$$p"; \
 	  out=$$(cd $$p && $(UV) run pytest -m integration -q) || { echo; echo "$$out"; exit 1; }; \
 	  echo "$$out" | tail -1; done

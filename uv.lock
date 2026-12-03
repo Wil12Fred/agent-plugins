@@ -237,7 +237,9 @@ version = "0.1.0"
 source = { editable = "apps/claude-sessions" }
 dependencies = [
     { name = "opscore" },
+    { name = "rich" },
     { name = "terminals" },
+    { name = "typer" },
 ]
 
 [package.dev-dependencies]
@@ -250,7 +252,9 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "opscore", editable = "apps/opscore" },
+    { name = "rich", specifier = ">=13.9" },
     { name = "terminals", editable = "apps/terminals" },
+    { name = "typer", specifier = ">=0.15" },
 ]
 
 [package.metadata.requires-dev]

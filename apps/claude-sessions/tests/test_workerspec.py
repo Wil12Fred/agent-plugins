@@ -1,0 +1,208 @@
+"""A worker declared wrong is refused where it is declared, naming the key."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+from opscore.errors import ConfigError
+
+from claude_sessions import workerspec
+from claude_sessions.runtime import RUNTIME
+from claude_sessions.workerspec import ClaudeWorker
+
+
+@pytest.fixture
+def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.setattr(workerspec.shutil, "which", lambda _b: "/usr/bin/tmux")
+    path = tmp_path / "project"
+    path.mkdir()
+    return path
+
+
+def parse(project: Path, **keys: Any) -> ClaudeWorker:
+    raw = {"session": "support-worker", "cwd": str(project), **keys}
+    raw = {k: v for k, v in raw.items() if v is not None}
+    return RUNTIME.parse(raw, "here")[0]
+
+
+def test_a_valid_worker_parses_with_its_launch_flags(project: Path) -> None:
+    settings = project / "s.json"
+    settings.write_text("{}")
+    found = parse(
+        project, permission_mode="dontAsk", settings=str(settings), setting_sources="project"
+    )
+    assert found.launch_flags() == [
+        "--name",
+        "support-worker",
+        "--permission-mode",
+        "dontAsk",
+        "--permission-prompts",
+        "none",
+        "--setting-sources",
+        "project",
+        "--settings",
+        str(settings),
+    ]
+    assert RUNTIME.summary(found)["launch"] == found.launch_flags()
+
+
+@pytest.mark.parametrize(
+    ("key", "option"),
+    [
+        ("settings", "--settings"),
+        ("instructions_file", "--append-system-prompt-file"),
+        ("mcp_config", "--mcp-config"),
+    ],
+)
+def test_a_file_key_is_passed_on_and_must_exist_and_be_absolute(
+    project: Path, key: str, option: str
+) -> None:
+    """Rule: a worker started without the settings that restrict it is the silent failure."""
+    file = project / "f.json"
+    file.write_text("{}")
+    assert parse(project, **{key: str(file)}).launch_options()[option] == str(file)
+    with pytest.raises(ConfigError, match=f"here: key '{key}' — .* does not exist"):
+        parse(project, **{key: str(project / "missing")})
+    with pytest.raises(ConfigError, match="absolute"):
+        parse(project, **{key: "f.json"})
+
+
+def test_an_explicit_mcp_config_is_the_only_one_loaded(project: Path) -> None:
+    """Rule: a worker that names its MCP servers gets those and not the account's connectors
+    (14k tokens of them loaded into a worker). Control: without the key, no flag."""
+    mcp = project / "mcp.json"
+    mcp.write_text("{}")
+    assert "--strict-mcp-config" in parse(project, mcp_config=str(mcp)).launch_flags()
+    assert "--strict-mcp-config" not in parse(project).launch_flags()
+
+
+def test_bare_and_remote_control_add_their_flags_and_must_be_boolean(project: Path) -> None:
+    """Rule: a worker under --setting-sources project never reads the user-level
+    remoteControlAtStartup, so it is launched reachable by flag, named after the session."""
+    flags = parse(project, bare=True, remote_control=True).launch_flags()
+    assert "--bare" in flags and flags[-2:] == ["--remote-control", "support-worker"]
+    plain = parse(project).launch_flags()
+    assert "--bare" not in plain and "--remote-control" not in plain
+    for key in ("bare", "remote_control"):
+        with pytest.raises(ConfigError, match=key):
+            parse(project, **{key: "yes"})
+
+
+@pytest.mark.parametrize("mode", sorted(workerspec.PERMISSION_MODES))
+def test_every_permission_mode_is_accepted(project: Path, mode: str) -> None:
+    assert parse(project, permission_mode=mode).permission_mode == mode
+
+
+@pytest.mark.parametrize("mode", ["default", "dontask", "yolo", "", 3])
+def test_an_unknown_permission_mode_is_refused(project: Path, mode: Any) -> None:
+    """Rule: `claude --permission-mode` would reject it at the first prompt, not at startup."""
+    with pytest.raises(ConfigError, match="permission_mode"):
+        parse(project, permission_mode=mode)
+
+
+def test_permission_prompts_defaults_to_none_only_under_dont_ask(project: Path) -> None:
+    """Rule: under dontAsk nothing may wait on a person, so prompts default to `none`; other
+    modes pass no flag unless asked, and an explicit value always wins."""
+    assert parse(project, permission_mode="dontAsk").prompts == "none"
+    assert parse(project).prompts is None
+    assert parse(project, permission_mode="dontAsk", permission_prompts="host").prompts == "host"
+    with pytest.raises(ConfigError, match="permission_prompts"):
+        parse(project, permission_prompts="nobody")
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("project", ("project",)),
+        ("project, local", ("project", "local")),
+        (["local", "project", "local"], ("local", "project")),
+    ],
+)
+def test_setting_sources_accepts_a_list_or_a_comma_string(
+    project: Path, value: Any, expected: tuple[str, ...]
+) -> None:
+    found = parse(project, setting_sources=value)
+    assert found.launch_options()["--setting-sources"] == ",".join(expected)
+    assert "--setting-sources" not in parse(project).launch_options()
+
+
+@pytest.mark.parametrize("value", ["", "users", "project,global", [], 3])
+def test_an_invalid_setting_source_is_refused(project: Path, value: Any) -> None:
+    """Rule: allow-lists merge across sources; a typo that dropped the restriction silently
+    would let a user-level `Bash(*)` through."""
+    with pytest.raises(ConfigError, match="setting_sources"):
+        parse(project, setting_sources=value)
+
+
+@pytest.mark.parametrize("key", ["session", "cwd"])
+def test_a_missing_required_key_is_refused_naming_it(project: Path, key: str) -> None:
+    with pytest.raises(ConfigError, match=f"here: missing required key '{key}'"):
+        parse(project, **{key: None})
+
+
+def test_a_cwd_must_be_a_directory(project: Path) -> None:
+    with pytest.raises(ConfigError, match="is not a directory"):
+        parse(project, cwd=str(project / "nope"))
+
+
+def test_terminal_defaults_to_tmux_and_only_takes_tmux_or_background(project: Path) -> None:
+    assert parse(project).terminal == "tmux"
+    assert parse(project, terminal="background").terminal == "background"
+    for bad in ("vscode", "konsole", ""):
+        with pytest.raises(ConfigError, match="'terminal'"):
+            parse(project, terminal=bad)
+
+
+def test_a_tmux_worker_needs_tmux_and_a_name_tmux_can_use(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule: refuse at startup rather than fail at the first prompt."""
+    with pytest.raises(ConfigError, match="tmux cannot name"):
+        parse(project, session="a.b")
+    assert parse(project, session="a.b", terminal="background")
+    monkeypatch.setattr(workerspec.shutil, "which", lambda _b: None)
+    with pytest.raises(ConfigError, match="tmux is not installed"):
+        parse(project)
+    assert parse(project, terminal="background")
+
+
+def test_an_unknown_key_is_a_warning_not_a_refusal(project: Path) -> None:
+    raw = {"session": "w", "cwd": str(project), "permision_mode": "dontAsk"}
+    _, warnings = RUNTIME.parse(raw, "here")
+    assert warnings == ["here: unknown key 'permision_mode' ignored"]
+    assert RUNTIME.parse({"session": "w", "cwd": str(project)}, "here")[1] == []
+
+
+def test_only_declarations_that_launch_alike_may_share_a_worker(project: Path) -> None:
+    """Rule: one worker has one mode; two declarations disagreeing would relaunch it for ever."""
+    one = parse(project)
+    assert RUNTIME.same(one, parse(project))
+    for change in ({"permission_mode": "plan"}, {"bare": True}, {"terminal": "background"}):
+        assert not RUNTIME.same(one, parse(project, **change))
+
+
+def test_the_configured_model_is_a_launch_option(
+    project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert "--model" not in parse(project).launch_flags()
+    monkeypatch.setenv("CLAUDE_SESSIONS_WORKER_MODEL", "opus")
+    assert parse(project).launch_options()["--model"] == "opus"
+
+
+def test_keys_are_the_ones_the_parser_reads(project: Path) -> None:
+    """Contract: a gateway splits its own keys from these, so the set must be exact."""
+    assert RUNTIME.keys() == {
+        "session",
+        "cwd",
+        "terminal",
+        "permission_mode",
+        "permission_prompts",
+        "settings",
+        "instructions_file",
+        "mcp_config",
+        "setting_sources",
+        "remote_control",
+        "bare",
+    }

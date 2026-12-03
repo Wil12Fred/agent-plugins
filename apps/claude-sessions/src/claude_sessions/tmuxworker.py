@@ -3,7 +3,7 @@
 The default worker (route ``terminal = "tmux"``): visible on demand —
 ``tmux attach -t <session>`` — without opening a window or stealing focus, and reachable by
 ``tmux send-keys``. The tmux session is named after the route's ``session`` key, and the
-bridge records the Claude session id it runs in the alerts state file, so it can tell its
+supervisor records the Claude session id it runs, so it can tell its
 own worker from anything else that happens to carry the name.
 
 Measured with Claude Code 2.1.332 and tmux 3.8 (2026-11-25), in a detached session:
@@ -31,7 +31,7 @@ Decisions, before every hand-over (:func:`plan`):
 * ours, in the route's mode -> **inject** (also while busy: Claude queues it);
 * ours, in another mode -> **relaunch**: ``tmux kill-session`` and launch with
   ``--resume``; while it is mid-turn it is left to finish (**busy**, the prompt waits in the
-  bridge's queue).
+  caller's queue).
 """
 
 from __future__ import annotations
@@ -110,6 +110,8 @@ class Plan:
 
 AGENTS_VIEW = "describe a task for a new session"
 """The agents view's input: text typed there starts a NEW session instead of reaching ours."""
+WAITING = "waiting"
+"""``status`` of a session with a dialog or menu open."""
 CHAIN_LIMIT = 8
 """Most ``continued-in`` hops followed from the recorded session."""
 
@@ -122,7 +124,7 @@ def continued_in(sid: str) -> str | None:
     ``{"type": "continued-in", "continuedInSessionId": …}`` record, and ``claude agents``
     then lists the session under a daemon ``bg-spare`` pid (``kind: background``, name
     ``<name> (N)``) whose ``id`` is the prefix of that ``continuedInSessionId``. Neither the
-    pid nor the session id equals what the bridge recorded, but it is the same worker.
+    pid nor the session id equals what the supervisor recorded, but it is the same worker.
     """
     path = claude.find_session(sid)
     if path is None:
@@ -205,6 +207,32 @@ def parked_job(route: WorkerSpec, pid: int) -> str | None:
     if not job or not _named(data, route.session) or not _same_dir(data, route.cwd):
         return None
     return job if launched_for(route, pid) else None
+
+
+def waiting(pid: int, sid: str, agents: list[dict[str, Any]]) -> str | None:
+    """What the open dialog of the worker in pane ``pid`` waits for, if one is open.
+
+    Read in Claude Code 2.1.335: ``~/.claude/sessions/<pid>.json`` (and ``claude agents``)
+    carries ``status: "waiting"`` plus ``waitingFor`` while a permission prompt, a question or
+    a menu is on screen. Text typed then answers *the dialog* — an Enter may approve it. A
+    parked pane's own file stays as it was when it was parked, so there it is the job's file
+    that counts.
+    """
+    files = claude.session_files()
+    pane = next((d for d in files if d["pid"] == pid), {})
+    job = pane.get("parkedJobId")
+
+    def ours(entry: dict[str, Any]) -> bool:
+        if entry.get("pid") == pid:
+            return not job
+        return bool(sid and entry.get("sessionId") == sid) or bool(
+            job and entry.get("jobId") == job
+        )
+
+    for entry in (*files, *agents):
+        if ours(entry) and entry.get("status") == WAITING:
+            return str(entry.get("waitingFor") or WAITING)
+    return None
 
 
 def plan(

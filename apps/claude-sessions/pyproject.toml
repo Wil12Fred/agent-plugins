@@ -12,8 +12,20 @@ license = { text = "MIT" }
 dependencies = [
     "opscore",
     "terminals",
+    "typer>=0.15",
+    "rich>=13.9",
 ]
 
+[project.scripts]
+claude-sessions = "claude_sessions.cli:main"
+
+[project.entry-points."gateway.engines"]
+claude = "claude_sessions.engine:ENGINE"
+
+[project.entry-points."gateway.workers"]
+claude = "claude_sessions.runtime:RUNTIME"
+
+# The group an older gateway looks in.
 [project.entry-points."slackbridge.engines"]
 claude = "claude_sessions.engine:ENGINE"
 
