@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import subprocess
 import tomllib
+from datetime import datetime
 from importlib.metadata import entry_points
 from pathlib import Path
 from types import SimpleNamespace
@@ -56,11 +57,55 @@ def ran(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
     return calls
 
 
-def test_both_engine_groups_find_the_same_engine() -> None:
-    """Rule: the new group and the previous one, side by side."""
-    for group in ("gateway.engines", "slackbridge.engines"):
-        found = [p.load() for p in entry_points(group=group) if p.name == "codex"]
-        assert found == [ENGINE], group
+def test_the_engine_is_found_by_entry_point() -> None:
+    """Rule: one group, the gateway's; the previous one is gone with the code that read it."""
+    assert [p.load() for p in entry_points(group="gateway.engines") if p.name == "codex"] == [
+        ENGINE
+    ]
+    assert not list(entry_points(group="slackbridge.engines"))
+
+
+def test_an_ambiguous_id_is_explained_and_an_unknown_one_is_not(home: Path) -> None:
+    """Rule (port, optional ``lookup_error``): only what a reader can act on. Control: one match,
+    none, and no id at all say nothing."""
+    transcript(home, TWO)
+    why = ENGINE.lookup_error(ONE[:8])
+    assert "ambiguous" in why and "fits 2 sessions" in why
+    assert getattr(why, "code", "") == "codex.ambiguous"
+    assert [ENGINE.lookup_error(s) for s in (ONE, "ffffffff", "", " ")] == ["", "", "", ""]
+
+
+@pytest.mark.parametrize(
+    ("row", "label"),
+    [
+        ({"status": "busy", "pid": None}, "working"),
+        ({"status": "idle", "pid": 3}, "live"),
+        ({"status": "idle", "pid": None}, "inactive"),
+    ],
+)
+def test_the_status_label_tells_open_from_closed(row: dict[str, object], label: str) -> None:
+    assert ENGINE.status_label(row) == label
+
+
+def test_a_listing_never_shows_a_pid_that_live_pid_refuses(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule: what a row offers to type into is what typing would use. By elimination the only
+    session left was paired with the only client left, and that pid was then refused, or, worse,
+    closed somebody else's client. Control: a pair the matcher accepts is listed."""
+    clients: list[tuple[int, str, float]] = []
+    monkeypatch.setattr(processes, "_codex_processes", lambda: clients)
+    monkeypatch.setattr(listing, "_codex_processes", lambda: clients)
+    file = home / "sessions" / f"rollout-{ONE}.jsonl"
+    file.write_text(file.read_text().replace('"cwd"', '"timestamp": "2026-12-01T10:00:00Z", "cwd"'))
+    session = codex.find_session(ONE)
+    assert session.started_at and session.cwd
+    started = datetime.fromisoformat(session.started_at.replace("Z", "+00:00")).timestamp()
+    for start in (started + 5000, started):
+        clients[:] = [(77, str(Path(session.cwd).resolve()), start)]
+        [row] = listing.list_sessions(all_projects=True)
+        assert row["pid"] == processes.live_pid(session)
+        assert row["pid"] == (77 if start == started else None)
 
 
 def test_the_engine_says_what_it_needs(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -229,7 +274,7 @@ def test_the_example_is_valid_once_uncommented() -> None:
 def test_no_source_names_a_channel_or_another_agent() -> None:
     """Rule: the layer table. Control: the scan does find what the package is about."""
     sources = {f: f.read_text().lower() for f in Path(config.__file__).parent.rglob("*.py")}
-    # CLOCK_SLACK is a tolerance, not a service
+    # CLOCK_TOLERANCE is a tolerance, not a service
     bodies = [text.replace("clock_slack", "") for text in sources.values()]
     assert any("codex" in b for b in bodies)
     assert not [b for b in bodies if "slack" in b or "claude" in b or "import gateway" in b]

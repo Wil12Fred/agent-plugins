@@ -18,6 +18,7 @@ from pathlib import Path
 
 import terminals
 from opscore.errors import BridgeError, NotFoundError
+from opscore.said import Said, said
 
 from codex_sessions import config
 from codex_sessions.processes import live_pid
@@ -31,9 +32,12 @@ def classify_issue(text: str) -> str | None:
     """What a known Codex failure means, and what fixes it."""
     lowered = (text or "").lower()
     if "not authenticated" in lowered or ("login" in lowered and "codex" in lowered):
-        return "Codex is not logged in. Run `codex login` on this machine and try again."
+        return Said(
+            "Codex is not logged in. Run `codex login` on this machine and try again.",
+            "codex.login",
+        )
     if "session not found" in lowered or "no session" in lowered:
-        return "Codex could not find or resume that session."
+        return Said("Codex could not find or resume that session.", "codex.no_resume")
     return None
 
 
@@ -130,7 +134,9 @@ def wait_for_answer(
         time.sleep(pause)
         state, stamp, answer = last_turn(session.path)
         if state == "done" and stamp > before:
-            return answer or "(the session finished without a final message)"
+            return answer or Said(
+                "(the session finished without a final message)", "codex.no_final"
+            )
     return None
 
 
@@ -148,9 +154,13 @@ def wait_for_turn(
 
 
 def still_working(session: CodexSession, waited: float) -> str:
-    return (
-        f"⏳ Codex is still working after {waited:g}s. Ask for the last answer of "
-        f"`{session.sid[:8]}` when it finishes."
+    return said(
+        "⏳ Codex is still working after {waited:g}s. Ask for the last answer of "
+        "`{short}` when it finishes.",
+        "codex.still_working",
+        waited=waited,
+        minutes=int(waited // 60),
+        short=session.sid[:8],
     )
 
 
@@ -187,14 +197,18 @@ def dispatch(
     except BridgeError as exc:
         return (NOT_FOUND if isinstance(exc, NotFoundError) else REFUSED), describe(exc)
     if not instruction:
-        return 0, session.last_response or "(that session has no answer yet)"
+        return 0, session.last_response or Said(
+            "(that session has no answer yet)", "codex.no_answer"
+        )
     pid = live_pid(session)
     if not pid:
         return resume(session, instruction, suffix=suffix)
     _, before, _ = last_turn(session.path)
     ok, info = send_live(pid, instruction)
     if not ok:
-        return FAILED, f"Could not type into the live Codex session: {info}"
+        return FAILED, said(
+            "Could not type into the live Codex session: {info}", "codex.not_typed", info=info
+        )
     wait = config.current().wait if wait_timeout is None else wait_timeout
     answer = wait_for_answer(session, before, timeout=wait)
     return (UNFINISHED, still_working(session, wait)) if answer is None else (0, answer)

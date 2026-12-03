@@ -12,6 +12,8 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
+from opscore.said import said
+
 from codex_sessions import config
 
 FOLLOW_UP_RE = re.compile(r"needs_follow_up=(true|false)")
@@ -70,8 +72,16 @@ def archive(sid: str) -> bool:
 def archive_session(sid: str) -> str:
     """:func:`archive`, said in words."""
     if archive(sid):
-        return f"📦 Session `{sid[:8]}` archived (its transcript was kept)."
-    return f"Codex session `{sid[:8]}` is not in the local index, so it was not archived."
+        return said(
+            "📦 Session `{short}` archived (its transcript was kept).",
+            "codex.archived",
+            short=sid[:8],
+        )
+    return said(
+        "Codex session `{short}` is not in the local index, so it was not archived.",
+        "codex.not_in_index",
+        short=sid[:8],
+    )
 
 
 def active_turns() -> dict[str, bool]:

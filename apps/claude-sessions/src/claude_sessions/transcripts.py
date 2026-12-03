@@ -40,6 +40,13 @@ def find_session(sid: str) -> Path | None:
     return None
 
 
+def matching(sid: str) -> list[str]:
+    """Every session id that starts with ``sid``, sorted."""
+    if not sid or not paths.PROJECTS.is_dir():
+        return []
+    return sorted({p.stem for p in paths.PROJECTS.glob(f"*/{sid}*.jsonl")})
+
+
 def resolve_sid(sid: str) -> str | None:
     """Expand a session prefix to its full id, or ``None`` when nothing matches."""
     transcript = find_session(sid)

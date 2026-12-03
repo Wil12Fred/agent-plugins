@@ -8,9 +8,10 @@ from typing import Any
 
 import terminals
 from opscore.errors import BridgeError
+from opscore.said import said
 from terminals import hosts
 
-from codex_sessions import config, sessions
+from codex_sessions import config, messages, sessions
 from codex_sessions.listing import ENGINE_KEY
 from codex_sessions.transcripts import describe
 
@@ -23,10 +24,30 @@ class CodexEngine:
     order = 20
     wake_word = "codex"
     """A new conversation opening with this word is for this engine."""
+    texts = {"es": messages.ES}
+    """Its sentences in other languages, by the code they carry."""
 
     def resolve(self, sid: str) -> str | None:
         session, _ = sessions.resolve_session(sid)
         return session.sid if session else None
+
+    def lookup_error(self, sid: str) -> str:
+        """Why ``sid`` names no session when it is not simply unknown; ``""`` otherwise."""
+        if not sid.strip():
+            return ""
+        try:
+            sessions.find_session(sid)
+        except sessions.AmbiguousSessionError as exc:
+            return describe(exc)
+        except BridgeError:
+            return ""
+        return ""
+
+    def status_label(self, row: dict[str, Any]) -> str:
+        """What a listing says of a row: its ``status`` alone does not tell open from closed."""
+        if row.get("status") == "busy":
+            return "working"
+        return "live" if row.get("pid") else "inactive"
 
     def find_token(self, text: str) -> str | None:
         return sessions.first_session_token(text)
@@ -63,7 +84,9 @@ class CodexEngine:
         except BridgeError:
             full = sid  # the index can know a thread whose transcript is gone
         if self.live_pid(full):
-            return f"Cannot archive `{full[:8]}`: it is still open."
+            return said(
+                "Cannot archive `{short}`: it is still open.", "codex.archive_open", short=full[:8]
+            )
         return sessions.archive_session(full)
 
     def start(

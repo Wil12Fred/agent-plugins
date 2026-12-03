@@ -5,10 +5,14 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from claude_sessions import requirements, sessions
+from opscore.said import said
+
+from claude_sessions import messages, remotecontrol, requirements, sessions
+from claude_sessions.transcripts import matching
 
 
 class ClaudeEngine:
@@ -20,9 +24,29 @@ class ClaudeEngine:
     order = 10
     wake_word = ""
     """It is the default engine: no word selects it."""
+    models = ("opus", "sonnet", "haiku")
+    """Model names it understands, offered where one can be chosen."""
+    headless = True
+    """``start(terminal="headless")`` answers once and opens nothing."""
+    texts = {"es": messages.ES}
+    """Its sentences in other languages, by the code they carry."""
 
     def resolve(self, sid: str) -> str | None:
         return sessions.resolve_sid(sid)
+
+    def lookup_error(self, sid: str) -> str:
+        """Why ``sid`` names no session when it is not simply unknown; ``""`` otherwise."""
+        found = [] if sessions.resolve_sid(sid) else matching(sid)
+        if len(found) < 2:
+            return ""
+        shown = max(8, len(sid) + 4)
+        return said(
+            "ambiguous session id '{sid}': it fits {count} sessions (give more of it: {choices})",
+            "claude.ambiguous",
+            sid=sid,
+            count=len(found),
+            choices=", ".join(s[:shown] for s in found[:6]),
+        )
 
     def find_token(self, text: str) -> str | None:
         return sessions.first_session_token(text)
@@ -57,9 +81,21 @@ class ClaudeEngine:
     def start(
         self, prompt: str, cwd: Path, *, model: str = "", terminal: str = "auto", suffix: str = ""
     ) -> tuple[str | None, str, str | None]:
-        """A live terminal session; its answer arrives later, in the transcript."""
+        """A live terminal session, whose answer arrives later, in the transcript; or with
+        ``terminal="headless"`` a single answer, which is there when this returns."""
+        if terminal == "headless":
+            made, answer = sessions.create_headless(prompt, cwd, model)
+            return made, "headless", answer
         sid, where = sessions.open_terminal_session(prompt, cwd, model=model, terminal=terminal)
         return sid, where, None
+
+    def remote_status(self, names: Sequence[str] | None) -> dict[str, Any]:
+        """Which named sessions (``None``: every live one) are reachable from elsewhere."""
+        live = remotecontrol.live_sessions()
+        rows = (
+            remotecontrol.status_all(live) if names is None else remotecontrol.status(names, live)
+        )
+        return {"sessions": rows, "ok": remotecontrol.all_ok(rows)}
 
     def requirements(self) -> list[dict[str, Any]]:
         return requirements.check()

@@ -236,7 +236,7 @@ def test_an_unavailable_backend_is_a_conflict_with_its_own_advice(
     """Rule: the advice matches the cause. Control: another cause names the tmux session."""
     monkeypatch.setattr(tmuxworker.backend, "available", lambda selected: False)
     out = world.deliver()
-    assert out.action == "conflict" and "Ollama" in out.advice and world.untouched()
+    assert out.action == "conflict" and "local model server" in out.advice and world.untouched()
     other = runtime.failure_advice(world.spec, f"tmux session {NAME!r} runs no Claude session")
     assert "Ollama" not in other and f"tmux attach -t {NAME}" in other
 
@@ -854,4 +854,4 @@ def test_a_running_session_is_never_archived(
     monkeypatch.setattr(claude, "_listed_agents", list)
     monkeypatch.setattr(claude, "find_session", lambda sid: pytest.fail("must not get this far"))
     session_state(tmp_path / "s", kind="interactive", jobId=None, parkedJobId=JOB)
-    assert "sigue activa" in claude.archive_session(JOB_SID)
+    assert "still running" in claude.archive_session(JOB_SID)

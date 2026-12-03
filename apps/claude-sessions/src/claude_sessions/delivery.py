@@ -14,12 +14,15 @@ import uuid
 from pathlib import Path
 
 import terminals
+from opscore.said import Said, said
 
 from claude_sessions import config, live, paths, transcripts
 
+NO_OUTPUT = Said("(no output)", "claude.no_output")
+
 
 def classify_issue(text: str) -> str | None:
-    """Turn a known CLI failure into an explanation, in Spanish, for the conversation.
+    """Turn a known CLI failure into an explanation.
 
     These three cover almost every "it stopped answering" report:
     a suspended machine dropping the login, the account's session limit, and the
@@ -27,23 +30,31 @@ def classify_issue(text: str) -> str | None:
     """
     body = text or ""
     if "Please run /login" in body or "Invalid authentication credentials" in body:
-        return (
-            "⚠️ La sesión necesita re-login (`/login`) — probablemente la PC se suspendió "
-            "y se cayó la autenticación. Re-loguea y reintenta."
+        return Said(
+            "⚠️ The session needs a new login (`/login`): the machine probably slept and the "
+            "authentication was dropped. Log in and try again.",
+            "claude.login",
         )
     lowered = body.lower()
     if "session limit" in lowered or "hit your session limit" in lowered:
-        reset = body.split("resets", 1)[1].strip() if "resets" in body else ""
-        when = f" (se restablece {reset})" if reset else ""
-        return (
-            f"⚠️ Se alcanzó el límite de sesión de la cuenta{when}. "
-            "No es un fallo del script; reintenta cuando se restablezca."
+        reset = body.partition("resets")[2].strip()
+        if not reset:
+            return Said(
+                "⚠️ The account's session limit was reached. Try again when it resets.",
+                "claude.limit",
+            )
+        return said(
+            "⚠️ The account's session limit was reached (it resets {reset}). "
+            "Try again when it resets.",
+            "claude.limit_until",
+            reset=reset,
         )
     if "No conversation found" in body:
-        return (
-            "⚠️ No pude responder a esa sesión con `claude --resume`: o está **abierta/viva** "
-            "(no se puede resumir mientras corre — hay que inyectar en su terminal), o se "
-            "cerró/crasheó (p.ej. por suspensión). Reábrela, usa otra sesión, o `--fork`."
+        return Said(
+            "⚠️ `claude --resume` could not answer in that session: either it is **open** (an "
+            "open session cannot be resumed, it has to be typed into), or it crashed. Open it "
+            "again, use another session, or `--fork`.",
+            "claude.no_conversation",
         )
     return None
 
@@ -62,9 +73,8 @@ def wait_for_new_response(
         current = transcripts.last_response(full_sid)
         if current and current != prev and not live.is_busy(full_sid):
             return current
-    return (
-        transcripts.last_response(full_sid)
-        or "(sin respuesta nueva — ¿la sesión recibió la instrucción?)"
+    return transcripts.last_response(full_sid) or Said(
+        "(no new answer: did the session get the instruction?)", "claude.no_new_answer"
     )
 
 
@@ -103,10 +113,10 @@ def resume(
             check=False,
         )
     except FileNotFoundError:
-        return 3, "claude CLI no está en el PATH"
+        return 3, Said("the claude CLI is not on PATH", "claude.not_installed")
     except subprocess.TimeoutExpired:
-        return 3, f"claude excedió el tiempo ({limit}s)"
-    out = (result.stdout or "").strip() or (result.stderr or "").strip() or "(sin salida)"
+        return 3, said("claude timed out ({limit}s)", "claude.timed_out", limit=limit)
+    out = (result.stdout or "").strip() or (result.stderr or "").strip() or NO_OUTPUT
     issue = classify_issue(out)
     return (0 if issue else result.returncode), (issue or out)
 
@@ -130,17 +140,21 @@ def dispatch(
     """
     transcript = transcripts.find_session(sid)
     if not transcript:
-        return 2, f"No se encontró la sesión: '{sid}'"
+        return 2, said("session not found: '{sid}'", "claude.not_found", sid=sid)
     full_sid = transcript.stem
     if not instruction:
-        return 0, transcripts.last_response(full_sid) or "(no hay respuesta previa en esa sesión)"
+        return 0, transcripts.last_response(full_sid) or Said(
+            "(that session has no answer yet)", "claude.no_answer"
+        )
 
     pid = live.live_pid(full_sid)
     if pid:
         previous = transcripts.last_response(full_sid)
         ok, info = live.send_live(pid, instruction)
         if not ok:
-            return 3, f"No pude inyectar en la sesión viva: {info}"
+            return 3, said(
+                "could not type into the live session: {info}", "claude.not_typed", info=info
+            )
         answer = wait_for_new_response(full_sid, previous, timeout=wait_timeout)
         return 0, classify_issue(answer) or answer
     return resume(full_sid, instruction, fork=fork, suffix=suffix)
@@ -200,5 +214,5 @@ def create_headless(prompt: str, cwd: Path, model: str = "") -> tuple[str | None
         )
         data = json.loads(result.stdout or "{}")
     except (json.JSONDecodeError, OSError, subprocess.TimeoutExpired) as exc:
-        return None, f"No pude crear la sesión: {exc}"
-    return data.get("session_id"), (data.get("result") or "(sin salida)")
+        return None, said("could not create the session: {why}", "claude.not_created", why=exc)
+    return data.get("session_id"), (data.get("result") or NO_OUTPUT)

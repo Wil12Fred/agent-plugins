@@ -9,6 +9,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from opscore.said import said
+
 from terminals import config, vscode
 from terminals.hosts import HOSTS, Host, enabled
 from terminals.process import ancestors, comm, terminate
@@ -52,12 +54,19 @@ def interrupt(pid: int, hosts: tuple[Host, ...] | None = None) -> tuple[bool, st
     """Send ESC to the terminal running ``pid``."""
     found = locate(pid, hosts)
     if found is None:
-        return False, f"cannot interrupt pid {pid}: {no_route(pid, hosts)}"
+        return False, said(
+            "cannot interrupt pid {pid}: {why}",
+            "terminals.no_interrupt",
+            pid=pid,
+            why=no_route(pid, hosts),
+        )
     host, target = found
     try:
         return True, host.interrupt(target)
     except OSError as exc:
-        return False, f"could not interrupt pid {pid}: {exc}"
+        return False, said(
+            "could not interrupt pid {pid}: {why}", "terminals.interrupt_failed", pid=pid, why=exc
+        )
 
 
 def no_route(pid: int, hosts: tuple[Host, ...] | None = None) -> str:
@@ -85,15 +94,23 @@ def open_terminal(
         tab = "vscode" in openers and (not windows or vscode.running())
         target = "vscode" if tab else next(iter(windows), "")
     if target not in openers:
-        return False, (
-            f"cannot open a terminal in {target or 'any host'!r}; "
-            f"enabled hosts that can: {sorted(openers)}"
+        return False, said(
+            "cannot open a terminal in {target}; enabled hosts that can: {hosts}",
+            "terminals.cannot_open",
+            target=repr(target or "any host"),
+            hosts=sorted(openers),
         )
     opener: Any = openers[target]
     try:
-        return True, str(opener.open(command, cwd, name))
+        where: str = opener.open(command, cwd, name)
     except OSError as exc:
-        return False, f"could not open a terminal ({target}): {exc}"
+        return False, said(
+            "could not open a terminal ({target}): {why}",
+            "terminals.open_failed",
+            target=target,
+            why=exc,
+        )
+    return True, where
 
 
 __all__ = [

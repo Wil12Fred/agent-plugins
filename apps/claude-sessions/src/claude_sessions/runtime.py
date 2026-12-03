@@ -19,9 +19,10 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
+from opscore.said import Said, said
 from terminals import Tmux
 
-from claude_sessions import cleanenv, config, tmuxworker, worker, workerspec
+from claude_sessions import cleanenv, config, messages, tmuxworker, worker, workerspec
 from claude_sessions import doctor as doctor_module
 from claude_sessions import restart as restart_module
 from claude_sessions import sessions as claude
@@ -121,14 +122,18 @@ def _changed(new: Record | None, old: Record) -> Record | None:
 
 
 # --- advice -----------------------------------------------------------------
-def failure_advice(spec: ClaudeWorker, why: str) -> str:
+def failure_advice(spec: ClaudeWorker, why: str) -> Said:
     """What to do about ``why`` — the advice must match the cause, or it misleads."""
     if why.startswith("backend "):
-        return "levantar Ollama/Qwen o cambiar este agente a `claude-code` antes de reintentar."
-    return (
-        f"revisar `tmux attach -t {spec.session}` y "
-        "el log del servicio; si no se recupera, "
-        "`worker restart`."
+        return Said(
+            "start the local model server, or move this worker to `claude-code`, and try again",
+            "claude.advice_backend",
+        )
+    return said(
+        "look at `tmux attach -t {session}` and at the service's log; if it does not recover, "
+        "`worker restart`",
+        "claude.advice_worker",
+        session=spec.session,
     )
 
 
@@ -166,7 +171,15 @@ def _adopted(spec: ClaudeWorker, record: Record, decision: tmuxworker.Plan) -> R
 
 def _busy(spec: ClaudeWorker, decision: tmuxworker.Plan, **more: Any) -> Outcome:
     waiting = "dialog open" in decision.reason
-    advice = f"responder el diálogo abierto en `tmux attach -t {spec.session}`." if waiting else ""
+    advice = (
+        said(
+            "answer the dialog open in `tmux attach -t {session}`",
+            "claude.advice_dialog",
+            session=spec.session,
+        )
+        if waiting
+        else ""
+    )
     return Outcome("busy", decision.reason, advice=advice, **more)
 
 
@@ -300,6 +313,10 @@ class ClaudeRuntime:
     """The worker port, for Claude Code sessions."""
 
     key = "claude"
+    forward_hint = "SendMessage"
+    """The tool a worker passes a message to one of its own sub-agents with."""
+    texts = {"es": messages.ES}
+    """Its sentences in other languages, by the code they carry."""
 
     def parse(self, raw: Mapping[str, Any], where: str) -> tuple[ClaudeWorker, list[str]]:
         return workerspec.parse(raw, where)
@@ -391,6 +408,16 @@ class ClaudeRuntime:
         actual = tmux_session_id(spec.session) or sid
         new = _changed(tmux_record(actual, spec.session), record)
         return Outcome("relaunch", f"restarted session {actual}", new, launched=True, steps=steps)
+
+    def restartable(self, spec: ClaudeWorker) -> bool:
+        """Only a tmux worker is: a background one is relaunched by its next delivery."""
+        return spec.terminal == "tmux"
+
+    def session_of(self, spec: ClaudeWorker, record: Record) -> str | None:
+        """The session recorded for this worker, when the record is about this worker."""
+        if spec.terminal == "tmux":
+            return _recorded(spec, record)
+        return str(record.get("sid") or "") or None
 
     def doctor(self, specs: Sequence[ClaudeWorker]) -> dict[str, Any]:
         """Whether any tmux worker is linked to another Claude session. Changes nothing."""

@@ -23,12 +23,11 @@ def list_sessions(
 ) -> list[dict[str, Any]]:
     """Codex sessions as uniform rows.
 
-    ``pid`` is populated when a local Codex client can be matched by project and start time.
-    Otherwise it remains ``None`` and the row is classified from transcript recency.
+    ``pid`` is the client :func:`codex_sessions.processes.live_pid` answers with, and no other:
+    a row that offered one by elimination was a button that then typed into nothing, or worse.
     """
     window = config.current().active_window if active_window is None else active_window
     sessions = load_sessions()
-    processes = _codex_processes()
     metadata = thread_metadata()
     turn_states = active_turns()
     if metadata:
@@ -36,18 +35,7 @@ def list_sessions(
     want = str((project or Path.cwd()).resolve())
     rows = [s for s in sessions if all_projects or s.cwd == want][:limit]
     now = time.time()
-    matched = match_clients(sessions, processes)
-    process_by_session = {s.sid: matched.get(s.sid) for s in rows}
-    used_pids = {pid for pid in process_by_session.values() if pid is not None}
-    # A resumed Codex client may have neither the original start time nor a fresh
-    # shell snapshot. If the remaining session/process pairing is unambiguous for a
-    # repository, use it instead of incorrectly reporting the open session inactive.
-    for cwd in {s.cwd for s in rows if s.cwd}:
-        pending_sessions = [s for s in rows if s.cwd == cwd and process_by_session[s.sid] is None]
-        pending_processes = [p for p in processes if p[1] == cwd and p[0] not in used_pids]
-        if len(pending_sessions) == len(pending_processes) == 1:
-            process_by_session[pending_sessions[0].sid] = pending_processes[0][0]
-            used_pids.add(pending_processes[0][0])
+    matched = match_clients(load_sessions(), _codex_processes())
     return [
         {
             "engine": ENGINE_KEY,
@@ -58,7 +46,7 @@ def list_sessions(
             "title": shorten(s.first_user or s.last_response or "(untitled)", 100),
             "project": s.cwd or "",
             "model": s.model or "",
-            "pid": process_by_session[s.sid],
+            "pid": matched.get(s.sid),
             "name": metadata.get(s.sid, {}).get("name", ""),
             "updated_at": s.mtime,
         }

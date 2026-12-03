@@ -50,7 +50,7 @@ def _codex_processes() -> list[tuple[int, str, float]]:
     return found
 
 
-CLOCK_SLACK = 5.0
+CLOCK_TOLERANCE = 5.0
 """A marker may predate its client by this much: the clocks are not the same one."""
 
 Process = tuple[int, str, float]
@@ -86,7 +86,7 @@ def match_clients(sessions: list[CodexSession], processes: list[Process]) -> dic
             continue
         cwd, marks = str(Path(s.cwd).resolve()), _markers(s)
         for pid, where, started in processes:
-            if where == cwd and any(-CLOCK_SLACK <= m - started <= window for m in marks):
+            if where == cwd and any(-CLOCK_TOLERANCE <= m - started <= window for m in marks):
                 by_session.setdefault(s.sid, set()).add(pid)
                 by_pid.setdefault(pid, set()).add(s.sid)
     return {

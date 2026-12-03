@@ -15,11 +15,11 @@ class TestClaudeTranscript:
 
     def test_classify_issue_recognises_a_dead_login(self) -> None:
         message = claude.classify_issue("Please run /login to continue")
-        assert message is not None and "re-login" in message
+        assert message is not None and "new login" in message
 
     def test_classify_issue_explains_no_conversation_found(self) -> None:
         message = claude.classify_issue("Error: No conversation found with session ID abc")
-        assert message is not None and "abierta/viva" in message
+        assert message is not None and "**open**" in message
 
     def test_classify_issue_returns_none_for_ordinary_output(self) -> None:
         assert claude.classify_issue("todo bien, tests en verde") is None

@@ -6,6 +6,8 @@ import os
 import signal
 import time
 
+from opscore.said import said
+
 
 def ancestors(pid: int) -> list[int]:
     """``pid`` and its ancestors, walked through ``/proc/<pid>/stat``."""
@@ -36,17 +38,17 @@ def terminate(pid: int) -> tuple[bool, str]:
     try:
         os.kill(pid, signal.SIGTERM)
     except ProcessLookupError:
-        return True, f"pid {pid} no longer existed"
+        return True, said("pid {pid} no longer existed", "terminals.gone", pid=pid)
     except PermissionError:
-        return False, f"no permission to end pid {pid}"
+        return False, said("no permission to end pid {pid}", "terminals.no_permission", pid=pid)
     for _ in range(20):  # up to ~2s for a graceful exit
         time.sleep(0.1)
         try:
             os.kill(pid, 0)
         except ProcessLookupError:
-            return True, f"pid {pid} ended (SIGTERM)"
+            return True, said("pid {pid} ended (SIGTERM)", "terminals.ended", pid=pid)
     try:
         os.kill(pid, signal.SIGKILL)
     except ProcessLookupError:
-        return True, f"pid {pid} ended"
-    return True, f"pid {pid} killed (SIGKILL)"
+        return True, said("pid {pid} ended", "terminals.ended_before_kill", pid=pid)
+    return True, said("pid {pid} killed (SIGKILL)", "terminals.killed", pid=pid)
