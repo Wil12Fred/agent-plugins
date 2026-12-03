@@ -90,6 +90,39 @@ def still_queued(old: list[Any], new: list[Any]) -> bool:
     )
 
 
+def waits_instead_of_failing(old: list[Any], new: list[Any]) -> bool:
+    """Everything the same, except that each alert is queued, in order, and not a failed one."""
+    [one], [two] = json.loads(json.dumps([old, new]))
+    for entry in one[LEDGER]["items"].values():
+        last = entry["history"].pop()
+        if (last["status"], entry["status"]) != ("dispatch-error", "dispatch-error"):
+            return False
+        entry["status"], entry["note"] = "dispatched", ""
+    if two[ALERTS]["pending"].keys() != {"support-worker"}:
+        return False
+    keys = [e["key"] for e in two[ALERTS]["pending"].pop("support-worker")]
+    return list(dict.fromkeys(keys)) == list(one[LEDGER]["items"]) and without(
+        one, "updated_at"
+    ) == without(two, "updated_at")
+
+
+def told_as_waiting(*pairs: tuple[str, str]) -> Callable[[list[Any], list[Any]], bool]:
+    """The same notice, cause and advice; it says the alerts are queued, not lost."""
+
+    def accepts(old: list[Any], new: list[Any]) -> bool:
+        head = r":hourglass_flowing_sand: El agente `support-worker` no puede recibir ahora\. "
+        head += r"En cola \(\d+\): .*?; se entregarán solos cuando se libere\."
+        lost = r":warning: No se pudo responder el mensaje/thread .*? porque el agente "
+        lost += r"`support-worker` no está disponible\."
+        before = re.sub(lost, "@", text(old))
+        for pattern, with_ in pairs:
+            before = before.replace(pattern, with_)
+        after = re.sub(head, "@", text(new))
+        return "@" in before and before == after
+
+    return accepts
+
+
 def recorded_as_failed(why: str) -> Callable[[list[Any], list[Any]], bool]:
     """Everything the same, except one last history record, the status and the note saying so."""
 
@@ -293,18 +326,53 @@ RULES: tuple[Rule, ...] = (
         only_new("has a dialog open.*responder el diálogo"),
     ),
     Rule(
-        "a failed drain is announced",
+        "a conflict in the drain is announced",
         "the old drainer had no Slack client, so a queue that failed there failed in silence",
         "slack",
         "deliver_drain_fails",
-        only_new(r":warning: No se pudo responder.*\(\+2 más\).*slackbridge worker restart"),
+        only_new(r":hourglass_flowing_sand: .*En cola \(7\).*slackbridge worker restart"),
+    ),
+    Rule(
+        "a conflict in the drain keeps the queue",
+        "and it was dropped; now it waits",
+        "files",
+        "deliver_drain_fails",
+        lambda old, new: (
+            old[0][ALERTS]["pending"] == {}
+            and [e["key"] for e in new[0][ALERTS]["pending"]["support-worker"]]
+            == [f"C0ALERTS:{i}.1" for i in range(7)]
+        ),
+    ),
+    Rule(
+        "a conflict keeps the queue",
+        "asked for: nothing was typed, so the alert waits instead of being dropped",
+        "files",
+        r"deliver_(conflict_(no_record|other_session|no_claude|other_command)|backend_down|"
+        r"continued_in|parked_pane|notice_cooldown|notice_fails_then_next|failed_reply|"
+        r"old_record_shape)|start_catch_up_worker_down",
+        waits_instead_of_failing,
+    ),
+    Rule(
+        "a conflict is told as waiting",
+        "and the notice says so, with the same cause and advice",
+        "slack",
+        r"deliver_(conflict_(no_record|other_session|no_claude)|backend_down|continued_in|"
+        r"parked_pane|notice_cooldown|notice_fails_then_next|failed_reply|old_record_shape)",
+        told_as_waiting(),
+    ),
+    Rule(
+        "a conflict at the catch-up says what is queued",
+        "the old notice of the start, same cause, silenced it",
+        "slack",
+        "start_catch_up_worker_down",
+        only_new(r":hourglass_flowing_sand: .*En cola \(1\).*not ours, left alone"),
     ),
     Rule(
         "advice names the configured command",
         "asked for: the `command` setting, which SLACKBRIDGE_BIN is the old name of",
         "slack",
         "deliver_conflict_other_command",
-        replaced(("`slackbridge worker restart`", "`/opt/bin/slackbridge worker restart`")),
+        told_as_waiting(("`slackbridge worker restart`", "`/opt/bin/slackbridge worker restart`")),
     ),
     Rule(
         "help does not list terminals",

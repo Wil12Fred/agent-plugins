@@ -1,8 +1,10 @@
 """The Claude worker runtime: deliver to, ensure, inspect, restart a named worker.
 
 Plugged in by an entry point, whose port it satisfies structurally;
-nothing here knows who calls it. ``record`` is ``{"sid": …, "tmux": …}`` (``tmux`` only for a
-tmux worker): the caller persists it per worker name and hands it back.
+nothing here knows who calls it. ``record`` is ``{"sid": …, "tmux": …, "proc": …}`` (``tmux`` and
+``proc`` only for a tmux worker): the caller persists it per worker name and hands it back.
+``proc`` is the process launched, which is what the worker *is*: its session id changes when
+somebody types ``/clear``.
 
 One hand-over at a time per worker is the caller's job: two prompts arriving together must
 not start two workers.
@@ -106,8 +108,15 @@ def tmux_session_id(name: str, *, wait: float | None = None) -> str | None:
 
 
 # --- records ----------------------------------------------------------------
-def tmux_record(sid: str, name: str) -> dict[str, Any]:
-    return {"sid": sid, "tmux": name}
+def tmux_record(sid: str, name: str, proc: str | None = None) -> dict[str, Any]:
+    return {"sid": sid, "tmux": name, **({"proc": proc} if proc else {})}
+
+
+def _pane_process(name: str) -> str | None:
+    try:
+        return tmuxworker.process_id(tmux_ops().pane_pid(name))
+    except (OSError, subprocess.SubprocessError, KeyError, ValueError):
+        return None
 
 
 def _recorded(spec: ClaudeWorker, record: Record) -> str | None:
@@ -146,7 +155,12 @@ def _decide_tmux(spec: ClaudeWorker, record: Record, *, recent: bool) -> tmuxwor
     agents = claude.agents()
     recorded = _recorded(spec, record)
     decision = tmuxworker.plan(
-        spec, agents, recorded=recorded, just_launched=recent, tmux=tmux_ops()
+        spec,
+        agents,
+        recorded=recorded,
+        proc=str(record.get("proc") or "") or None,
+        just_launched=recent,
+        tmux=tmux_ops(),
     )
     if decision.action == "inject" and decision.pid:
         sid = decision.session or recorded or ""
@@ -164,10 +178,12 @@ def _decide_tmux(spec: ClaudeWorker, record: Record, *, recent: bool) -> tmuxwor
 
 def _adopted(spec: ClaudeWorker, record: Record, decision: tmuxworker.Plan) -> Record | None:
     """The worker continued in a new session id; follow it so the next plan and any
-    ``--resume`` use the conversation that is actually live."""
-    if decision.session and decision.session != _recorded(spec, record):
-        return tmux_record(decision.session, spec.session)
-    return None
+    ``--resume`` use the conversation that is actually live. A verified process is remembered
+    too: it is how the next ``/clear`` is followed."""
+    sid = decision.session or _recorded(spec, record)
+    if not sid or not (decision.session or decision.proc):
+        return None
+    return tmux_record(sid, spec.session, decision.proc or record.get("proc"))
 
 
 def _busy(spec: ClaudeWorker, decision: tmuxworker.Plan, **more: Any) -> Outcome:
@@ -195,7 +211,11 @@ def _launch_tmux(
     if not ok:
         return False, info or f"session {sid}", None
     actual = tmux_session_id(spec.session) or sid
-    return True, info or f"session {actual}", tmux_record(actual, spec.session)
+    return (
+        True,
+        info or f"session {actual}",
+        tmux_record(actual, spec.session, _pane_process(spec.session)),
+    )
 
 
 def _namesakes(spec: ClaudeWorker, pids: tuple[int, ...], which: str) -> tuple[str, ...]:
@@ -391,10 +411,16 @@ class ClaudeRuntime:
             return _failed(spec, decision.reason, action="conflict", warnings=warnings)
         return Outcome(decision.action, decision.reason, warnings=warnings)
 
-    def restart(self, spec: ClaudeWorker, record: Record, *, wait: float) -> Outcome:
+    restarts_fresh = True
+    """:meth:`restart` takes ``fresh``."""
+
+    def restart(
+        self, spec: ClaudeWorker, record: Record, *, wait: float, fresh: bool = False
+    ) -> Outcome:
         """Restart a tmux worker on its recorded session: wait idle, stop, relaunch, verify.
 
-        Its conversation continues (same session id, same flags). Refuses while the worker is
+        Its conversation continues (same session id, same flags), or a new one starts when
+        ``fresh``. Refuses while the worker is
         mid-turn or a subagent runs, unless ``wait`` gives it time to finish.
         """
         if spec.terminal != "tmux":
@@ -403,14 +429,16 @@ class ClaudeRuntime:
         if not sid:
             return Outcome("error", f"no recorded session for worker {spec.session!r}")
         try:
-            result = restart_module.restart(spec, sid, restart_ops(), wait_idle=wait)
+            sid = _decide_tmux(spec, record, recent=False).session or sid
+            result = restart_module.restart(spec, sid, restart_ops(), wait_idle=wait, fresh=fresh)
         except (OSError, subprocess.SubprocessError) as exc:
             return _failed(spec, f"tmux worker failed: {exc}")
         steps = tuple(result.steps)
         if not result.ok:
             return _failed(spec, result.error, steps=steps)
-        actual = tmux_session_id(spec.session) or sid
-        new = _changed(tmux_record(actual, spec.session), record)
+        actual = tmux_session_id(spec.session) or result.session or sid
+        proc = _pane_process(spec.session)
+        new = _changed(tmux_record(actual, spec.session, proc), record)
         return Outcome("relaunch", f"restarted session {actual}", new, launched=True, steps=steps)
 
     def restartable(self, spec: ClaudeWorker) -> bool:

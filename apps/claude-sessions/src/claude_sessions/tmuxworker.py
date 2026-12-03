@@ -42,6 +42,7 @@ import re
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from terminals import Tmux
@@ -161,7 +162,9 @@ class Plan:
     """What only a person can do before this worker can be used: ``dialog`` | ``view``."""
     session: str | None = None
     """The live session id when it differs from the recorded one (a ``continued-in``
-    successor that was adopted); the caller records it."""
+    successor, or ours after ``/clear``, that was adopted); the caller records it."""
+    proc: str | None = None
+    """The pane's own process, once verified to be the worker (:func:`process_id`)."""
 
 
 AGENTS_VIEW = "describe a task for a new session"
@@ -243,6 +246,18 @@ def _argv(pid: int) -> list[str]:
         return []
 
 
+def process_id(pid: int | None) -> str | None:
+    """Which process ``pid`` is now: ``pid@boot:start``, so a reused pid is another one."""
+    if not pid:
+        return None
+    try:
+        boot = Path("/proc/sys/kernel/random/boot_id").read_text(encoding="ascii").strip()
+        stat = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace")
+        return f"{pid}@{boot}:{stat.rsplit(')', 1)[1].split()[19]}"
+    except (OSError, IndexError):
+        return None
+
+
 def launched_for(route: WorkerSpec, pid: int) -> bool:
     """True when ``pid`` was started with this route's ``--name`` (and ``--settings``)."""
     argv = _argv(pid)
@@ -297,6 +312,7 @@ def plan(
     agents: list[dict[str, Any]],
     *,
     recorded: str | None,
+    proc: str | None = None,
     just_launched: bool = False,
     tmux: Tmux | None = None,
     transcript_mode: Callable[[worker.Worker], str | None] | None = None,
@@ -350,6 +366,11 @@ def plan(
             sid = str(agent.get("sessionId") or "")
             adopted = sid or None
             recorded = sid or recorded
+    in_pane = agent is not None and agent.get("pid") == pid
+    if in_pane and recorded and sid and sid != recorded and proc and proc == process_id(pid):
+        # ``/clear`` (or ``/resume``) in our own pane: another session id, the very process the
+        # supervisor launched. The conversation changed; the worker did not.
+        adopted = recorded = sid
     if agent is None and pid:
         job = parked_job(route, pid)
         if job:
@@ -388,6 +409,7 @@ def plan(
             f"{recorded or '(none recorded)'}: not ours, left alone",
             pid,
         )
+    verified = process_id(pid) if in_pane else None
     live_mode = footer_mode(ops.capture(name))
     if live_mode is None:
         cwd = str(agent.get("cwd") or route.cwd)
@@ -400,7 +422,9 @@ def plan(
     actual_model = process_model(pid) if pid else None
     if actual_model != expected_model:
         if busy:
-            return Plan("busy", "backend/model differs, mid-turn", pid, session=adopted)
+            return Plan(
+                "busy", "backend/model differs, mid-turn", pid, session=adopted, proc=verified
+            )
         return Plan(
             "relaunch",
             f"model {actual_model or 'default'} != {expected_model or 'default'}",
@@ -408,6 +432,7 @@ def plan(
             resume=recorded,
             namesakes=namesakes,
             session=adopted,
+            proc=verified,
         )
     if live_mode != route.permission_mode:
         if busy:
@@ -416,6 +441,7 @@ def plan(
                 f"mode {live_mode} != {route.permission_mode}, mid-turn",
                 pid,
                 session=adopted,
+                proc=verified,
             )
         return Plan(
             "relaunch",
@@ -424,11 +450,12 @@ def plan(
             resume=recorded,
             namesakes=namesakes,
             session=adopted,
+            proc=verified,
         )
     reason = f"live in mode {live_mode}" + (", busy" if busy else "")
     if adopted:
         reason += f", continued in session {adopted}"
-    return Plan("inject", reason, pid, namesakes=namesakes, session=adopted)
+    return Plan("inject", reason, pid, namesakes=namesakes, session=adopted, proc=verified)
 
 
 def command(

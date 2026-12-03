@@ -117,11 +117,14 @@ def restart(
     wait: Annotated[
         float, typer.Option("--wait", help="Seconds to wait for the worker to be idle.")
     ] = 0.0,
+    fresh: Annotated[
+        bool, typer.Option("--fresh", help="Start an empty conversation instead.")
+    ] = False,
     dry_run: DryRunOption = False,
     confirm: ConfirmOption = False,
     json_mode: JsonOption = False,
 ) -> None:
-    """Restart a worker on its recorded session: the conversation continues."""
+    """Restart a worker on its recorded session: the conversation continues, unless --fresh."""
     json_after(json_mode)
     settings, routes = _loaded()
     known = routes.workers()
@@ -131,6 +134,8 @@ def restart(
     route = known.get(name)
     if route is None:
         raise ValidationError(f"{name!r} is not a worker; known: {sorted(known)}")
+    if fresh and not getattr(route.runtime, "restarts_fresh", False):
+        raise ValidationError(f"worker {name!r} cannot be restarted with --fresh")
     record = _store(settings, routes).worker_record(name)
     if not permitted(
         Consequence.LOCAL_PROCESS,
@@ -141,7 +146,8 @@ def restart(
         confirm=confirm,
     ):
         return
-    outcome = route.runtime.restart(route.spec, record, wait=wait)
+    how = {"fresh": True} if fresh else {}
+    outcome = route.runtime.restart(route.spec, record, wait=wait, **how)
     if outcome.record is not None:
         # Read again: the listener may have queued something while the worker restarted.
         _store(settings, routes).remember_worker(name, outcome.record)

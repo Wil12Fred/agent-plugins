@@ -31,7 +31,7 @@ from conftest import (
 )
 
 from gateway import alerts
-from gateway.ports import SELF, SYSTEM, TOOL, Message
+from gateway.ports import SELF, SYSTEM, TOOL, Message, Outcome
 from gateway.queue import TRACK_SECONDS
 
 RICH = (
@@ -308,6 +308,20 @@ def test_the_command_a_worker_runs_is_configurable(tmp_path: Path, project: Path
 def catch_up(world: World, **past: list[Message]) -> list[alerts.AlertEvent]:
     world.chat.past = past
     return world.core.catch_up().run(world.chat)
+
+
+def test_the_catch_up_does_not_queue_again_what_is_still_queued(world: World) -> None:
+    """Rule: a restart while the worker cannot be used must not deliver an alert twice.
+    Control: once it is no longer queued, an unanswered one is re-sent."""
+    world.worker.outcome = Outcome("conflict", "not ours")
+    world.deliver(top(ALERT_TEXT))
+    past = {ALERTS: [top(ALERT_TEXT)]}
+    world = world.restart()
+    assert catch_up(world, **past) == []
+    assert len(world.core.store.pending("support-worker")) == 1
+    world.core.store.take("support-worker", 1)
+    world.worker.outcome = Outcome("inject")
+    assert len(catch_up(world, **past)) == 1
 
 
 def test_the_catch_up_sends_what_nobody_sent_oldest_first(world: World) -> None:

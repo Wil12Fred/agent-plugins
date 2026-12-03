@@ -2,8 +2,9 @@
 
 Every event is queued first and the whole queue of its worker is delivered as one prompt, in
 order. What cannot be delivered now (a busy worker, a launch moments ago) stays queued and the
-drainer offers it again; the queue is persisted, so it survives a restart. Only what a runtime
-**answers** as an error or a conflict drops the queue. One that raises has answered nothing:
+drainer offers it again; the queue is persisted, so it survives a restart. A conflict is such a
+case (nothing was typed, and a person can clear it). Only what a runtime **answers** as an error
+drops the queue. One that raises has answered nothing:
 the queue is kept and offered again, at growing intervals (delivery is then at least once).
 """
 
@@ -26,6 +27,10 @@ from gateway.routes import Route, Routes
 
 RETRY_FIRST, RETRY_LIMIT = 30.0, 900.0
 """Seconds before a runtime that raised is asked again: the first wait, and the longest."""
+
+
+WAITS = frozenset({"busy", "idle", "conflict"})
+"""Answers that keep the prompt queued: nothing was typed, so nothing is lost by waiting."""
 
 
 @dataclass
@@ -129,7 +134,7 @@ class Delivery:
             return self._keep(route, entries, outcome)
         self._crashed.pop(name, None)
         self._remember(route, outcome)
-        if outcome.ok and not outcome.delivered:
+        if outcome.action in WAITS:
             self.logger.info(
                 "worker %r %s (%s): %d prompt(s) queued",
                 name,
@@ -137,7 +142,7 @@ class Delivery:
                 outcome.reason,
                 len(entries),
             )
-            if outcome.advice:
+            if outcome.advice or not outcome.ok:
                 # Somebody has to do something before the queue can move.
                 self._tell(self.notices.worker_waiting, route, entries, outcome)
             else:

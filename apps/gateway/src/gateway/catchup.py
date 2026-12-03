@@ -70,6 +70,12 @@ class CatchUp:
             return None
         if not event.known:
             return event
+        if any(
+            e.get("key") == event.key and e.get("kind") == ALERT
+            for e in self.store.pending(route.session)
+        ):
+            self.logger.info("item %s: still queued: not re-sent (catch-up)", event.key)
+            return None
         entry = self.store.ledger.get(event.key)
         if not items.untouched(entry):
             self.logger.info(

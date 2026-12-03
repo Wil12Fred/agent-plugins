@@ -868,8 +868,10 @@ def test_restart_needs_a_tmux_worker_with_a_record(
     """Rule: refused before anything is stopped. Control: with a record it is attempted."""
     asked: list[Any] = []
 
-    def fake(spec: Any, sid: str, ops: Any, *, wait_idle: float) -> restart_module.Result:
-        asked.append((sid, wait_idle))
+    def fake(
+        spec: Any, sid: str, ops: Any, *, wait_idle: float, fresh: bool
+    ) -> restart_module.Result:
+        asked.append((sid, wait_idle, fresh))
         return restart_module.Result(ok=True, steps=["idle", "launched"])
 
     monkeypatch.setattr(restart_module, "restart", fake)
@@ -880,7 +882,7 @@ def test_restart_needs_a_tmux_worker_with_a_record(
         assert out.action == "error" and "no recorded session" in out.reason
     assert asked == []
     out = RUNTIME.restart(world.spec, RECORD, wait=7)
-    assert asked == [(SID, 7)]
+    assert asked == [(SID, 7, False)]
     assert (out.action, out.steps, out.record) == ("relaunch", ("idle", "launched"), None)
 
 
@@ -945,3 +947,85 @@ def test_a_running_session_is_never_archived(
     monkeypatch.setattr(claude, "find_session", lambda sid: pytest.fail("must not get this far"))
     session_state(tmp_path / "s", kind="interactive", jobId=None, parkedJobId=JOB)
     assert "still running" in claude.archive_session(JOB_SID)
+
+
+# --- /clear -----------------------------------------------------------------
+PROC = f"{PID}@boot:1"
+
+
+@pytest.fixture
+def cleared(world: World, monkeypatch: pytest.MonkeyPatch) -> World:
+    """Our worker, its process recorded, after ``/clear``: same process, another session."""
+    monkeypatch.setattr(tmuxworker, "process_id", lambda pid: PROC if pid == PID else None)
+    world.ours("dontAsk")
+    assert world.deliver("uno").record == {**RECORD, "proc": PROC}
+    world.agents[0]["sessionId"] = NEXT_SID
+    return world
+
+
+def test_a_cleared_worker_is_followed_by_its_process(cleared: World) -> None:
+    """Rule: /clear changes the conversation, not the worker: the next prompt reaches it and the
+    new session is the one a relaunch resumes."""
+    out = cleared.deliver("dos")
+    assert out.action == "inject" and out.record == {"sid": NEXT_SID, "tmux": NAME, "proc": PROC}
+    assert [m for _, m in cleared.injected] == ["uno", "dos"]
+    assert cleared.deliver("tres").record is None  # nothing new to store
+
+
+def test_inspecting_a_cleared_worker_says_it_would_be_used(cleared: World) -> None:
+    assert RUNTIME.inspect(cleared.spec, cleared.record).action == "inject"
+    assert cleared.ensure().record == {"sid": NEXT_SID, "tmux": NAME, "proc": PROC}
+
+
+@pytest.mark.parametrize("proc", [f"{PID}@boot:2", f"{PID}@other:1", "999@boot:1", "", None])
+def test_another_process_with_another_session_is_still_not_ours(
+    cleared: World, proc: str | None
+) -> None:
+    """Rule: the same pid started at another moment (reused, or after a reboot) is a stranger,
+    and so is a pane nobody recorded."""
+    cleared.record = {**RECORD, **({} if proc is None else {"proc": proc})}
+    before = len(cleared.injected)
+    out = cleared.deliver("dos")
+    assert out.action == "conflict" and "not ours" in out.reason
+    assert len(cleared.injected) == before and not cleared.tmux.killed
+
+
+def test_the_process_of_a_worker_under_another_name_is_not_used(cleared: World) -> None:
+    """Rule: a record of another tmux session vouches for nothing here."""
+    cleared.record = {"sid": SID, "tmux": "other", "proc": PROC}
+    assert cleared.deliver("dos").action == "conflict"
+
+
+def test_the_record_is_completed_the_first_time_the_worker_is_recognised(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule: a record from before processes were kept gains one, without a restart."""
+    monkeypatch.setattr(tmuxworker, "process_id", lambda pid: PROC)
+    world.ours("dontAsk")
+    assert world.ensure().record == {**RECORD, "proc": PROC}
+
+
+def test_a_cleared_worker_restarts_on_its_new_session(
+    cleared: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked: list[Any] = []
+
+    def fake(spec: Any, sid: str, ops: Any, **how: Any) -> restart_module.Result:
+        asked.append((sid, how["fresh"]))
+        return restart_module.Result(ok=True)
+
+    monkeypatch.setattr(restart_module, "restart", fake)
+    RUNTIME.restart(cleared.spec, cleared.record, wait=0, fresh=True)
+    assert asked == [(NEXT_SID, True)]
+
+
+def test_a_process_is_told_from_another_with_its_pid() -> None:
+    mine = tmuxworker.process_id(os.getpid())
+    assert (
+        mine and mine.startswith(f"{os.getpid()}@") and mine == tmuxworker.process_id(os.getpid())
+    )
+    boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+    assert f"@{boot}:" in mine
+    parent = tmuxworker.process_id(os.getppid())
+    assert parent != mine
+    assert tmuxworker.process_id(None) is None and tmuxworker.process_id(2**22 + 1) is None

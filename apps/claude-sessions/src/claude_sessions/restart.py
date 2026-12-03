@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import os
 import time
+import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -83,6 +84,8 @@ class Result:
     ok: bool
     steps: list[str] = field(default_factory=list)
     error: str = ""
+    session: str = ""
+    """The session launched: another one than asked for when ``fresh``."""
 
     def as_dict(self) -> dict[str, Any]:
         return {"ok": self.ok, "steps": self.steps, "error": self.error}
@@ -113,6 +116,14 @@ def pane_busy(pane: str) -> bool:
     return any(line.lstrip().startswith(SUBAGENT_RUNNING) for line in pane.splitlines())
 
 
+def _stranger(ops: Ops, name: str, sid: str) -> str | None:
+    """The session in our pane when it is another one: killing it would lose somebody's work."""
+    pid = ops.tmux.pane_pid(name) if ops.tmux.exists(name) else None
+    found = next((a for a in ops.agents() if pid and a.get("pid") == pid), None)
+    other = str((found or {}).get("sessionId") or "")
+    return other if other and other != sid else None
+
+
 def _gone_from_pane(ops: Ops, name: str, sid: str, pane_pid: int) -> bool:
     """The recorded Claude session no longer runs in (or under) the pane."""
     if not ops.tmux.exists(name) or ops.tmux.pane_pid(name) != pane_pid:
@@ -134,9 +145,18 @@ def _wait(ops: Ops, until: Callable[[], bool], timeout: float, step: float = 2.0
 
 
 def restart(
-    route: WorkerSpec, sid: str, ops: Ops, *, wait_idle: float = 0.0, settle: float = 30.0
+    route: WorkerSpec,
+    sid: str,
+    ops: Ops,
+    *,
+    wait_idle: float = 0.0,
+    settle: float = 30.0,
+    fresh: bool = False,
 ) -> Result:
-    """Restart the worker of ``route`` running session ``sid``; ``wait_idle`` = seconds to wait."""
+    """Restart the worker of ``route`` running session ``sid``; ``wait_idle`` = seconds to wait.
+
+    ``fresh`` starts an empty conversation instead of resuming ``sid``.
+    """
     res = Result(ok=False)
     name = route.session
 
@@ -146,6 +166,13 @@ def restart(
             return False
         return not (ops.tmux.exists(name) and pane_busy(ops.tmux.capture(name)))
 
+    stranger = _stranger(ops, name, sid)
+    if stranger:
+        res.error = (
+            f"tmux {name!r} runs session {stranger}, which is not the recorded worker {sid}: "
+            "not touched. Close it, or stop recording it, first"
+        )
+        return res
     if not _wait(ops, idle, wait_idle):
         res.error = f"worker {name!r} is busy (a turn or a subagent is running); not restarted"
         return res
@@ -186,6 +213,9 @@ def restart(
     if scrub_error:
         res.steps.append(f"env: tmux global cleanup failed ({scrub_error}); launching anyway")
 
+    if fresh:
+        sid = str(uuid.uuid4())  # no transcript has it: launched as a new session
+    res.session = sid
     ok, info = ops.tmux.launch(name, str(route.cwd), ops.command(route, sid))
     if not ok:
         res.error = f"tmux launch failed: {info}"

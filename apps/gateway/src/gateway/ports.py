@@ -109,6 +109,7 @@ class WorkerRuntime(Protocol):
     * ``forward_hint: str``: the tool a worker uses to pass a message to one of its own
       sub-agents; the prompt names it;
     * ``restartable(spec) -> bool``: whether :meth:`restart` applies to it (absent: it does);
+    * ``restarts_fresh: bool``: :meth:`restart` takes ``fresh=True``, an empty conversation;
     * ``session_of(spec, record) -> str | None``: the session the record holds for it;
     * ``texts``, as for :class:`Engine`.
     """

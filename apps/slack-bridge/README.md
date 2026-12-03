@@ -141,6 +141,10 @@ On start, after the listener connects, every tmux worker that is not running is 
 (no prompt), and then the catch-up runs. The worker's session id and tmux session name are
 kept in the alerts state file, so a relaunch resumes the same conversation.
 
+Typing `/clear` in a worker's pane is safe: its process is followed to the new session. To start
+empty from outside: `slackbridge worker restart --fresh`. A pane running another session is never
+killed.
+
 `slackbridge worker restart --session <name> --confirm-prod-write` restarts a tmux worker
 on its recorded session (a new `--settings` allowlist only applies after one). Its steps:
 `idle`, `exit sent`, `stopped`, `stale tmux session killed`, `env: removed N session vars`,

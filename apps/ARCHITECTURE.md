@@ -75,7 +75,7 @@ class Outcome:
     record: Record | None = None    # store this when not None
     launched: bool = False          # start the "recently launched" grace
     warnings: tuple[str, ...] = ()
-    advice: str = ""                # what the operator should do about an error/conflict
+    advice: str = ""                # what the operator should do; a conflict stays queued
     steps: tuple[str, ...] = ()
     @property
     def ok(self) -> bool: return self.action not in ("conflict", "error")

@@ -48,7 +48,8 @@ tmux attach -t my-worker                                       # watch it (Ctrl-
 What it guarantees, each measured the hard way and documented where it is enforced:
 
 * only the recorded session, in the tmux session of that name, is ever typed into or killed;
-  a namesake is a **conflict** and left alone;
+  a namesake is a **conflict** and left alone; the worker is the *process* that was launched, so
+  `/clear` in its pane is followed, and `worker restart --fresh` starts an empty conversation;
 * before every delivery the live mode is read from the pane; a worker someone moved with
   Shift+Tab is relaunched in its mode, resuming the same conversation (never mid-turn);
 * with a permission prompt or menu open, nothing is typed: the delivery is **busy**;

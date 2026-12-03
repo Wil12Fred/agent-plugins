@@ -244,6 +244,18 @@ def test_workers_status_restart_and_doctor(stack: World, invoke: Invoke) -> None
     code, env = invoke("--json", "workers", "restart", ok)
     assert code == 1 and not env["ok"] and env["message"] == "mid-turn"
     assert invoke("--json", "workers", "restart", "--session", "x", ok)[0] == 7
+    code, env = invoke("--json", "workers", "restart", "--fresh", ok)
+    assert code == 7 and "--fresh" in env["message"]
+    asked: list[dict[str, Any]] = []
+    stack.worker.restarts_fresh = True  # type: ignore[attr-defined]
+
+    def fresh(*_: Any, **how: Any) -> Outcome:
+        asked.append(how)
+        return Outcome("relaunch")
+
+    stack.worker.restart = fresh  # type: ignore[method-assign]
+    assert invoke("--json", "workers", "restart", "--fresh", ok)[0] == 0
+    assert asked == [{"wait": 0.0, "fresh": True}]
     assert invoke("--json", "workers", "doctor")[1]["data"]["ok"]
     stack.worker.doctor = lambda specs: {"ok": False}  # type: ignore[method-assign]
     assert invoke("--json", "workers", "doctor")[0] == 1

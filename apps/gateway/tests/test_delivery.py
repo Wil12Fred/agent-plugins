@@ -58,9 +58,23 @@ def test_only_the_drainer_passes_over_a_worker_no_route_names(world: World) -> N
     assert len(world.core.store.pending("gone")) == 1
 
 
-@pytest.mark.parametrize(
-    "outcome", [Outcome("conflict", "not ours", advice="mirar el panel"), Outcome("error", "x")]
-)
+@pytest.mark.parametrize("advice", ["mirar el panel", ""])
+def test_a_conflict_keeps_the_queue_and_is_told(world: World, advice: str) -> None:
+    """Rule: nothing was typed, so nothing is lost: it waits, somebody is told once, and it is
+    delivered by itself when the conflict is over."""
+    world.worker.outcome = Outcome("conflict", "not ours", advice=advice)
+    world.deliver(top(ALERT_TEXT))
+    assert world.core.delivery.drain() == {"support-worker": "queued"}
+    entry = world.core.ledger.get(f"{ALERTS}:{TS}")
+    assert entry is not None and entry["status"] == "dispatched"
+    [post] = world.chat.posts
+    assert "En cola (1)" in post["text"] and "not ours" in post["text"]
+    world.worker.outcome = OK
+    assert world.restart().core.delivery.drain() == {"support-worker": "inject"}
+    assert len(world.prompts) == 1
+
+
+@pytest.mark.parametrize("outcome", [Outcome("error", "x", advice="y"), Outcome("error", "x")])
 def test_a_failed_hand_over_is_announced_recorded_and_dropped(
     world: World, outcome: Outcome
 ) -> None:
@@ -250,7 +264,7 @@ def test_a_notice_of_a_disabled_channels_item_goes_to_no_other(world: World) -> 
     """Rule: ids and links of one service mean nothing in another: it is logged. Control: an
     entry from before sources were recorded is told through the first channel, as always."""
     entry = {"key": "C:1", "kind": "ALERT", "prompt": "p", "ticket": None}
-    world.worker.outcome = Outcome("conflict", "x")
+    world.worker.outcome = Outcome("error", "x")
     for source, told in ((("gone"), 0), ("", 1)):
         world.core.store.enqueue("support-worker", {**entry, "source": source})
         world.core.delivery.drain()

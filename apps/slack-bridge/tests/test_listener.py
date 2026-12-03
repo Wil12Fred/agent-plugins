@@ -325,7 +325,7 @@ def test_catch_up_reads_slack_as_the_listener_does(routed: Bridge) -> None:
 
 def test_a_worker_that_cannot_be_used_is_announced_in_the_control_channel(routed: Bridge) -> None:
     routed.env = {"SLACK_WORKSPACE_URL": "https://team.slack.com"}
-    routed.restart().worker.outcome = Outcome("conflict", "not ours")
+    routed.restart().worker.outcome = Outcome("error", "not ours")
     routed.deliver(alert())
     [post] = routed.slack.posts
     assert post["channel"] == CONTROL and "Motivo: not ours" in post["text"]

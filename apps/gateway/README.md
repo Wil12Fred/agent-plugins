@@ -46,7 +46,7 @@ never touched.
 
 A worker that waits for a person (a dialog left open) is announced in the control channel once
 per episode, saying what is queued, and again only when more queues, at growing intervals; the
-drainer delivers it when it clears. Only what a runtime *answers* as an error or a conflict drops
+drainer delivers it when it clears. A conflict waits too, and is told. Only what a runtime *answers* as an error drops
 its queue: one that raises is asked again, at growing intervals. A state file that cannot be
 written is said once, and memory is the authority until it can.
 

@@ -263,3 +263,34 @@ def test_no_rename_when_the_worker_inherited_another_live_session_id(tmp_path: P
     w2.others = [{"sessionId": "parent-sid", "pid": 4242, "name": "parent"}]
     res2 = restart.restart(route(tmp_path), SID, w2.ops())
     assert res2.ok and w2.sent[-1] == f"/rename {NAME}"
+
+
+def test_a_session_that_is_not_the_recorded_one_is_never_killed(tmp_path: Path) -> None:
+    """Rule: the pane holds somebody's conversation; a restart used to kill it as a stale shell."""
+    w = World()
+    assert w.agent is not None
+    w.agent["sessionId"] = "another"
+    res = restart.restart(route(tmp_path), SID, w.ops())
+    assert not res.ok and "not the recorded worker" in res.error
+    assert w.killed == 0 and w.launched == [] and w.agent is not None
+
+
+def test_fresh_launches_an_empty_conversation(tmp_path: Path) -> None:
+    """Rule: another session id, never the recorded one. Control: without it, the recorded one."""
+    for fresh in (False, True):
+        w = World()
+        asked: list[str] = []
+        ops = w.ops()
+        ops.command = lambda _r, sid, seen=asked: (seen.append(sid), ["claude", sid])[1]  # type: ignore[misc]
+        launch = w.launch
+
+        def started(n: str, cwd: str, argv: list[str], go: Any = launch, w: World = w) -> Any:
+            out = go(n, cwd, argv)
+            assert w.agent is not None
+            w.agent["sessionId"] = argv[1]
+            return out
+
+        ops.tmux.launch = started  # type: ignore[method-assign]
+        res = restart.restart(route(tmp_path), SID, ops, fresh=fresh)
+        assert res.ok, res.error
+        assert asked == [res.session] and (res.session == SID) is not fresh

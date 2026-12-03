@@ -422,6 +422,9 @@ def worker_send(
 def worker_restart(
     name: OneNameOption = None,
     wait: Annotated[float, typer.Option("--wait", help="Seconds to wait for it to be idle.")] = 0.0,
+    fresh: Annotated[
+        bool, typer.Option("--fresh", help="Start an empty conversation instead of resuming.")
+    ] = False,
     dry_run: DryRunOption = False,
     confirm: ConfirmOption = False,
 ) -> None:
@@ -439,7 +442,7 @@ def worker_restart(
     ):
         return
     with locked(config.get("workers_state")) as state:
-        outcome = RUNTIME.restart(spec, state.record(spec.session), wait=wait)
+        outcome = RUNTIME.restart(spec, state.record(spec.session), wait=wait, fresh=fresh)
         state.store(spec.session, outcome)
     row = _row(spec, outcome)
     _finish(row, ok=outcome.ok, text=_human([row]))
