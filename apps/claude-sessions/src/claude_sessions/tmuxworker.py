@@ -258,6 +258,14 @@ def plan(
             return Plan("busy", "launched moments ago and not listed yet")
         why = f"no tmux session {name!r}" + (f": resuming {recorded}" if recorded else "")
         return Plan("launch", why, resume=recorded)
+    if AGENTS_VIEW in ops.capture(name):
+        # Whatever else is known about the pane: typing here starts a new session, and
+        # relaunching kills the view the operator is looking at.
+        return Plan(
+            "conflict",
+            f"tmux session {name!r} shows the agents view: open the worker there (Enter)",
+            ops.pane_pid(name),
+        )
     pid = ops.pane_pid(name)
     agent = next((a for a in agents if pid and a.get("pid") == pid), None)
     sid = str((agent or {}).get("sessionId") or "")
@@ -299,12 +307,6 @@ def plan(
                     pid,
                     resume=recorded,
                     dead=True,
-                )
-            if live and AGENTS_VIEW in ops.capture(name):
-                return Plan(
-                    "conflict",
-                    f"tmux session {name!r} shows the agents view: open the worker there (Enter)",
-                    pid,
                 )
             if live:
                 agent = live[0]

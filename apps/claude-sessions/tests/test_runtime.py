@@ -451,6 +451,29 @@ def test_nothing_is_typed_into_the_agents_view(
     assert world.deliver().action == "conflict" and world.untouched()
 
 
+def test_the_agents_view_is_refused_even_when_the_worker_is_known_to_be_live(
+    world: World,
+) -> None:
+    """Rule (measured): opening the view leaves no mode footer, so a worker found by its pane
+    or its `continued-in` id was relaunched under the operator's eyes."""
+    world.ours("dontAsk")
+    world.tmux.sessions[NAME]["footer"] = "❯ " + tmuxworker.AGENTS_VIEW
+    assert world.deliver().action == "conflict" and world.untouched()
+
+
+def test_stopping_a_session_prints_nothing(
+    monkeypatch: pytest.MonkeyPatch, capfd: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    """Rule: `claude stop` writes to stdout, where the CLI owes exactly one envelope."""
+    program = tmp_path / "claude"
+    program.write_text("#!/bin/sh\necho stopped\n")
+    program.chmod(0o755)
+    monkeypatch.setattr(claude, "CLAUDE_BIN", str(program))
+    monkeypatch.setattr(claude, "agents", list)
+    assert runtime._stop("abc")
+    assert capfd.readouterr().out == ""
+
+
 # --- an open dialog -----------------------------------------------------------
 def test_nothing_is_typed_into_an_open_dialog(world: World) -> None:
     """Rule: with status `waiting` a menu or permission prompt is on screen, and text plus

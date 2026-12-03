@@ -264,7 +264,9 @@ def _type(name: str, text: str) -> None:
 def _stop(sid: str) -> bool:
     agent = next((a for a in claude.agents() if a.get("sessionId") == sid), {})
     ref = str(agent.get("id") or sid)
-    result = subprocess.run([claude.CLAUDE_BIN, "stop", ref], check=False, timeout=60)
+    result = subprocess.run(
+        [claude.CLAUDE_BIN, "stop", ref], capture_output=True, check=False, timeout=60
+    )  # it prints "stopped …", which would break a caller's JSON on stdout
     if result.returncode == 0:
         return True
     # Claude Code can lose the background-session index immediately after
