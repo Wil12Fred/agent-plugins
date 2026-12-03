@@ -71,6 +71,7 @@ SETTINGS = (
         "Who is mentioned in an answer posted in a thread.",
         legacy.MENTION_USER,
     ),
+    _s("language", text, "es", "Language of what plugins say, when they have it."),
     _s(
         "reply_directive",
         text,
@@ -228,7 +229,9 @@ class Settings:
 
 
 def load(
-    options: Mapping[str, Any] | None = None, environ: Mapping[str, str] | None = None
+    options: Mapping[str, Any] | None = None,
+    environ: Mapping[str, str] | None = None,
+    defaults: Mapping[str, Any] | None = None,
 ) -> Settings:
     env = os.environ if environ is None else environ
     data, target = PRODUCT.read(env)
@@ -236,5 +239,5 @@ def load(
     where = f"{target}: messages"
     if not isinstance(messages, dict):
         raise ConfigError(f"{where}: expected a table")
-    config = PRODUCT.load(options=options, environ=env)
-    return Settings(config, Texts(messages, where), env)
+    config = PRODUCT.load(options=options, environ=env, defaults=defaults)
+    return Settings(config, Texts(messages, where, config["language"]), env)

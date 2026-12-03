@@ -122,16 +122,17 @@ def build(
     options: Mapping[str, Any] | None = None,
     environ: Mapping[str, str] | None = None,
     *,
+    defaults: Mapping[str, Any] | None = None,
     seams: Seams | None = None,
 ) -> Core:
     """Resolve the configuration, find the plugins and wire everything. Starts nothing."""
     seams = seams or Seams()
-    settings = settings_mod.load(options, environ)
+    settings = settings_mod.load(options, environ, defaults)
     plugins = registry(settings, seams)
     routes = routes_mod.load(settings, plugins.workers())
     records = store(settings, routes, seams)
     sessions = Sessions(plugins.engines, settings, worker_of(routes, records), audience(plugins))
-    return Core(
+    core = Core(
         settings=settings,
         registry=plugins,
         routes=routes,
@@ -145,6 +146,11 @@ def build(
         dedup=Dedup(settings["dedup_max"]),
         seams=seams,
     )
+    for channel in plugins.channels():
+        bind = getattr(channel, "bind", None)
+        if bind is not None:
+            bind(core)
+    return core
 
 
 def _delivery(

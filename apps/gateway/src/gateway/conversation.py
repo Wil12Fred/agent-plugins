@@ -36,6 +36,9 @@ from gateway.routes import Route
 if TYPE_CHECKING:
     from gateway.core import Core
 
+ID_LENGTH = 8
+"""Shorter than this is a word, whatever sessions it happens to be the beginning of."""
+
 Start = Callable[[Callable[[], object], str], None]
 
 
@@ -86,6 +89,9 @@ class Conversation:
         control = self.core.settings.control_channel(self.channel.key)
         if control and message.channel != control:
             return
+        if message.email:
+            # The text came out of a forwarded email's file: an item for a route, never an order.
+            message = replace(message, text="", email=False)
         if message.kind != PERSON:
             # Asked in this order: finding out who started a thread may call the service.
             if not access.is_tool_instruction(message, self._allowed, self._find_token):
@@ -144,6 +150,7 @@ class Conversation:
             message = channel.context(message)
             instruction = self._instruction(message)
             if instruction is None:
+                self._explain(message)
                 return
             if instruction.text:
                 note = sessions.texts("sent", sid=instruction.sid)
@@ -160,6 +167,15 @@ class Conversation:
             channel.post(message.channel, body, thread=message.thread, session=instruction.sid)
         except Exception as exc:  # noqa: BLE001 - the session did its work either way
             self.logger.error("thread answer post failed: %s", exc)
+
+    def _explain(self, message: Message) -> None:
+        """An id that fits several sessions is said to be so; nothing else is worth a post."""
+        opening = message.text.split(maxsplit=1)
+        if message.kind != PERSON or not opening or len(opening[0]) < ID_LENGTH:
+            return
+        why = self.core.sessions.lookup_error(opening[0])
+        if why:
+            self.channel.post(message.channel, why, thread=message.thread)
 
     def _instruction(self, message: Message) -> threads.Instruction | None:
         owned = bool(message.thread_owned)
@@ -215,7 +231,7 @@ class Conversation:
         if message.thread_owned is not None or not message.is_reply:
             return message
         try:
-            return self.channel.context(message)
+            return self.channel.context(message, owner_only=True)
         except Exception as exc:  # noqa: BLE001 - the safe answer is "somebody else's"
             self.logger.error("thread owner unknown: %s", exc)
             return replace(message, thread_owned=False)

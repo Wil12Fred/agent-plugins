@@ -73,7 +73,7 @@ def test_a_failed_hand_over_is_announced_recorded_and_dropped(
     [post] = world.chat.posts
     link = f"<https://chat.example.com/{ALERTS}/{TS}|{ALERTS}:{TS}>"
     advice = outcome.advice or (
-        "revisar el log del servicio; si no se recupera, `gateway workers restart`."
+        "revisar el log del servicio; si no se recupera, `gateway worker restart`."
     )
     assert post["channel"] == CONTROL and post["text"] == (
         f":warning: No se pudo responder el mensaje/thread {link} porque el agente "

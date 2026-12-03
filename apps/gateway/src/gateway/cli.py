@@ -36,6 +36,7 @@ for each in (
     config_app,
 ):
     app.add_typer(each)
+app.add_typer(cli_routes.workers_app, name="worker", hidden=True)
 
 
 @app.callback()
