@@ -7,36 +7,19 @@ tell whether its program took the text — an ``unsent`` check.
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any
 
-from terminals import konsole, vscode
-from terminals.konsole import Konsole
+from terminals import config, vscode
+from terminals.hosts import HOSTS, Host, enabled
 from terminals.process import ancestors, comm, terminate
 from terminals.submit import Unsent
-from terminals.tmux import Tmux, TmuxPane
-from terminals.vscode import VSCode
-
-
-class Host(Protocol):
-    """One kind of terminal. ``target`` is whatever its own ``find`` returned."""
-
-    @property
-    def name(self) -> str: ...
-    def find(self, pid: int, family: set[int]) -> Any | None: ...
-    def describe(self, target: Any) -> str: ...
-    def send(self, target: Any, message: str, unsent: Unsent | None) -> tuple[bool, str]: ...
-    def interrupt(self, target: Any) -> str: ...
-
-
-HOSTS: tuple[Host, ...] = (TmuxPane(), Konsole(), VSCode())
-"""In order of reliability: tmux ``send-keys`` (precise, focus-independent, Wayland-safe),
-Konsole D-Bus ``sendText`` (no focus needed), then the VS Code extension."""
+from terminals.tmux import Tmux
 
 
 def locate(pid: int, hosts: tuple[Host, ...] | None = None) -> tuple[Host, Any] | None:
     """The terminal hosting ``pid`` and its handle there."""
     family = set(ancestors(pid))
-    for host in HOSTS if hosts is None else hosts:
+    for host in enabled() if hosts is None else hosts:
         target = host.find(pid, family)
         if target is not None:
             return host, target
@@ -58,11 +41,7 @@ def send(
     """
     found = locate(pid, hosts)
     if found is None:
-        names = sorted({comm(p) for p in ancestors(pid)})
-        return False, (
-            f"no injection route for pid {pid} (host: {names}). Run the session in tmux/Konsole, "
-            "or install the VS Code bridge extension."
-        )
+        return False, f"no injection route for pid {pid}: {no_route(pid, hosts)}"
     host, target = found
     if dry_run:
         return True, host.describe(target)
@@ -73,26 +52,48 @@ def interrupt(pid: int, hosts: tuple[Host, ...] | None = None) -> tuple[bool, st
     """Send ESC to the terminal running ``pid``."""
     found = locate(pid, hosts)
     if found is None:
-        return False, "stop no soportado para este terminal (usa tmux/Konsole/VS Code-bridge)"
+        return False, f"cannot interrupt pid {pid}: {no_route(pid, hosts)}"
     host, target = found
-    return True, host.interrupt(target)
+    try:
+        return True, host.interrupt(target)
+    except OSError as exc:
+        return False, f"could not interrupt pid {pid}: {exc}"
+
+
+def no_route(pid: int, hosts: tuple[Host, ...] | None = None) -> str:
+    """Why nothing hosts ``pid``, and what would."""
+    chain = sorted({name for p in ancestors(pid) if (name := comm(p))})
+    tried = [h.name for h in (enabled() if hosts is None else hosts)]
+    return (
+        f"its ancestors are {chain} and none of the enabled hosts {tried} has it. Run it in "
+        "tmux or Konsole, install the VS Code extension, or enable another host."
+    )
 
 
 def open_terminal(
     command: str, cwd: Path, *, name: str, terminal: str = "auto"
 ) -> tuple[bool, str]:
-    """Run ``command`` in a NEW visible terminal; ``auto`` prefers a VS Code tab."""
-    target = terminal
-    if target == "auto":
-        target = "vscode" if vscode.running() else "konsole"
+    """Run ``command`` in a NEW visible terminal.
+
+    ``auto`` follows the ``open_in`` setting; when that is ``auto`` too, a VS Code tab if VS
+    Code is running, else the first enabled host that can open a window.
+    """
+    openers = {h.name: h for h in enabled() if callable(getattr(h, "open", None))}
+    target = config.current().open_in if terminal == config.AUTO else terminal
+    if target == config.AUTO:
+        windows = [n for n in openers if n != "vscode"]
+        tab = "vscode" in openers and (not windows or vscode.running())
+        target = "vscode" if tab else next(iter(windows), "")
+    if target not in openers:
+        return False, (
+            f"cannot open a terminal in {target or 'any host'!r}; "
+            f"enabled hosts that can: {sorted(openers)}"
+        )
+    opener: Any = openers[target]
     try:
-        if target == "vscode":
-            vscode.open_tab(command, cwd, name)
-            return True, "VS Code (nueva pestaña)"
-        konsole.open_window(command, cwd)
+        return True, str(opener.open(command, cwd, name))
     except OSError as exc:
-        return False, f"No pude abrir terminal ({target}): {exc}"
-    return True, "Konsole"
+        return False, f"could not open a terminal ({target}): {exc}"
 
 
 __all__ = [
@@ -102,8 +103,10 @@ __all__ = [
     "Unsent",
     "ancestors",
     "comm",
+    "enabled",
     "interrupt",
     "locate",
+    "no_route",
     "open_terminal",
     "send",
     "terminate",

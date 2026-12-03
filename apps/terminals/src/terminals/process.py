@@ -36,17 +36,17 @@ def terminate(pid: int) -> tuple[bool, str]:
     try:
         os.kill(pid, signal.SIGTERM)
     except ProcessLookupError:
-        return True, f"pid {pid} ya no existía"
+        return True, f"pid {pid} no longer existed"
     except PermissionError:
-        return False, f"sin permiso para terminar pid {pid}"
+        return False, f"no permission to end pid {pid}"
     for _ in range(20):  # up to ~2s for a graceful exit
         time.sleep(0.1)
         try:
             os.kill(pid, 0)
         except ProcessLookupError:
-            return True, f"pid {pid} terminado (SIGTERM)"
+            return True, f"pid {pid} ended (SIGTERM)"
     try:
         os.kill(pid, signal.SIGKILL)
     except ProcessLookupError:
-        return True, f"pid {pid} terminado"
-    return True, f"pid {pid} forzado (SIGKILL)"
+        return True, f"pid {pid} ended"
+    return True, f"pid {pid} killed (SIGKILL)"

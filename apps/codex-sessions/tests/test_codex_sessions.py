@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from codex_sessions import engine
+from codex_sessions import drive, engine, state, transcripts
 from codex_sessions import sessions as codex
 
 
@@ -29,17 +29,17 @@ def test_live_codex_session_is_typed_into_not_resumed(monkeypatch: pytest.Monkey
         mtime=0.0,
     )
     sent: dict[str, object] = {}
-    monkeypatch.setattr(codex, "resolve_session", lambda sid, pool=None: (session, None))
-    monkeypatch.setattr(codex, "live_pid", lambda s: 4242)
+    monkeypatch.setattr(drive, "find_session", lambda sid: session)
+    monkeypatch.setattr(drive, "live_pid", lambda s: 4242)
     monkeypatch.setattr(
-        codex, "send_live", lambda pid, msg: sent.update(pid=pid, msg=msg) or (True, "konsole")
+        drive, "send_live", lambda pid, msg: sent.update(pid=pid, msg=msg) or (True, "konsole")
     )
     monkeypatch.setattr(
-        codex, "resume", lambda *a, **k: pytest.fail("a live Codex thread must not be resumed")
+        drive, "resume", lambda *a, **k: pytest.fail("a live Codex thread must not be resumed")
     )
-    monkeypatch.setattr(codex, "last_turn", lambda path: ("done", "T0", "la anterior"))
+    monkeypatch.setattr(drive, "last_turn", lambda path: ("done", "T0", "la anterior"))
     monkeypatch.setattr(
-        codex, "wait_for_turn", lambda s, before, timeout: f"nueva (después de {before})"
+        drive, "wait_for_answer", lambda s, before, timeout: f"nueva (después de {before})"
     )
     assert codex.dispatch("0a1b2c3d", "pon un modal")[1] == "nueva (después de T0)"
     assert sent == {"pid": 4242, "msg": "pon un modal"}
@@ -59,12 +59,12 @@ def test_live_codex_session_without_an_injection_route_says_so(
         last_response="",
         mtime=0.0,
     )
-    monkeypatch.setattr(codex, "resolve_session", lambda sid, pool=None: (session, None))
-    monkeypatch.setattr(codex, "live_pid", lambda s: 4242)
-    monkeypatch.setattr(codex, "last_turn", lambda path: ("", "", ""))
-    monkeypatch.setattr(codex, "send_live", lambda pid, msg: (False, "no route"))
-    monkeypatch.setattr(codex, "resume", lambda *a, **k: pytest.fail("must not resume"))
-    assert "No pude inyectar" in codex.dispatch("0a1b2c3d", "hola")[1]
+    monkeypatch.setattr(drive, "find_session", lambda sid: session)
+    monkeypatch.setattr(drive, "live_pid", lambda s: 4242)
+    monkeypatch.setattr(drive, "last_turn", lambda path: ("", "", ""))
+    monkeypatch.setattr(drive, "send_live", lambda pid, msg: (False, "no route"))
+    monkeypatch.setattr(drive, "resume", lambda *a, **k: pytest.fail("must not resume"))
+    assert "Could not type" in codex.dispatch("0a1b2c3d", "hola")[1]
 
 
 def test_bare_id_on_codex_returns_the_last_response_without_running(
@@ -81,13 +81,13 @@ def test_bare_id_on_codex_returns_the_last_response_without_running(
         last_response="la última de codex",
         mtime=0.0,
     )
-    monkeypatch.setattr(codex, "resolve_session", lambda sid, pool=None: (session, None))
-    monkeypatch.setattr(codex, "resume", lambda *a, **k: pytest.fail("a bare id must run nothing"))
+    monkeypatch.setattr(drive, "find_session", lambda sid: session)
+    monkeypatch.setattr(drive, "resume", lambda *a, **k: pytest.fail("a bare id must run nothing"))
     assert codex.dispatch("019ee964", "")[1] == "la última de codex"
 
 
 def test_an_unknown_id_is_not_found(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(codex, "load_sessions", list)
+    monkeypatch.setattr(transcripts, "load_sessions", list)
     assert codex.dispatch("0a1b2c3d", "hola")[0] == 2
     assert engine.ENGINE.resolve("0a1b2c3d") is None
 
@@ -192,7 +192,7 @@ class TestCodexTranscript:
 
 # --- the misdispatch incident, both halves ----------------------------------
 def test_an_ordinary_word_is_not_a_session_id() -> None:
-    # Any unique prefix used to resolve, so hex-shaped Spanish words dispatched
+    # Any unique prefix used to resolve, so hex-shaped words dispatched
     # the rest of a thread into whatever session they happened to hit.
     for word in ("de", "cafe", "bed", "dada", "Continuamos", "add", "face"):
         assert not codex.SID_TOKEN_RE.match(word.lower()), word
@@ -218,8 +218,8 @@ def _transcript(tmp_path: Path, *events: tuple[str, str, str]) -> Path:
 
 
 class TestCodexTurn:
-    """Rule: Codex's first progress note ("Voy a empezar por…") was posted to
-    Slack as the answer while it kept working (2026-12-02). Only
+    """Rule: Codex's first progress note ("Voy a empezar por…") was passed
+    on as the answer while it kept working (2026-12-02). Only
     `task_complete` ends a turn."""
 
     def test_a_started_turn_with_progress_notes_is_still_running(self, tmp_path: Path) -> None:
@@ -240,11 +240,11 @@ class TestCodexTurn:
     ) -> None:
         path = _transcript(tmp_path, ("T1", "task_complete", "vieja"))
         session = codex.CodexSession("0a1b2c3d-x", path, "/tmp", None, None, None, "", "", 0.0)
-        monkeypatch.setattr(codex.time, "sleep", lambda s: None)
+        monkeypatch.setattr(drive.time, "sleep", lambda s: None)
         clock = iter(range(0, 10_000, 100))
-        monkeypatch.setattr(codex.time, "time", lambda: next(clock))
+        monkeypatch.setattr(drive.time, "time", lambda: next(clock))
         out = codex.wait_for_turn(session, "T1", timeout=300)
-        assert "sigue trabajando" in out and "vieja" not in out
+        assert "still working" in out and "vieja" not in out
 
     def test_wait_returns_the_new_final_answer(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -253,7 +253,7 @@ class TestCodexTurn:
             tmp_path, ("T1", "task_complete", "vieja"), ("T5", "task_complete", "nueva")
         )
         session = codex.CodexSession("0a1b2c3d-x", path, "/tmp", None, None, None, "", "", 0.0)
-        monkeypatch.setattr(codex.time, "sleep", lambda s: None)
+        monkeypatch.setattr(drive.time, "sleep", lambda s: None)
         assert codex.wait_for_turn(session, "T1", timeout=60) == "nueva"
 
 
@@ -270,7 +270,7 @@ class TestMatchClients:
 
     @pytest.fixture(autouse=True)
     def _home(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-        monkeypatch.setattr(codex, "CODEX_HOME", tmp_path)
+        monkeypatch.setenv("CODEX_HOME", str(tmp_path))
 
     def test_one_session_one_client(self) -> None:
         found = codex.match_clients([_at("a", self.T + 3)], [(1, "/tmp", self.T)])
@@ -300,12 +300,12 @@ def test_a_transcript_is_parsed_again_only_when_it_changes(
     path = tmp_path / "a.jsonl"
     path.write_text("1")
     calls: list[Path] = []
-    monkeypatch.setattr(codex, "parse_session", lambda p: calls.append(p))
-    codex._parsed(path)
-    codex._parsed(path)
+    monkeypatch.setattr(transcripts, "parse_session", lambda p: calls.append(p))
+    transcripts._parsed(path)
+    transcripts._parsed(path)
     assert len(calls) == 1
     path.write_text("22")
-    codex._parsed(path)
+    transcripts._parsed(path)
     assert len(calls) == 2
 
 
@@ -317,12 +317,12 @@ def test_a_live_thread_is_not_archived_and_the_date_is_in_seconds(
     with sqlite3.connect(database) as db:
         db.execute("CREATE TABLE threads (id, archived, archived_at)")
         db.execute("INSERT INTO threads VALUES ('a', 0, 0)")
-    monkeypatch.setattr(codex, "CODEX_HOME", tmp_path)
-    monkeypatch.setattr(codex.time, "time", lambda: 1_700_000_000.5)
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path))
+    monkeypatch.setattr(state.time, "time", lambda: 1_700_000_000.5)
     monkeypatch.setattr(engine.ENGINE, "live_pid", lambda sid: 7)
-    assert "sigue activa" in engine.ENGINE.archive("a")
+    assert "still open" in engine.ENGINE.archive("a")
     monkeypatch.setattr(engine.ENGINE, "live_pid", lambda sid: None)
-    assert "archivada" in engine.ENGINE.archive("a")
+    assert "archived (" in engine.ENGINE.archive("a")
     with sqlite3.connect(database) as db:
         assert db.execute("SELECT archived, archived_at FROM threads").fetchone() == (
             1,

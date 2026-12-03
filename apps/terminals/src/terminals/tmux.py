@@ -9,25 +9,20 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
+from terminals import config
 from terminals.submit import Unsent, submit_settle
+
+PANE_FORMAT = "#{pane_pid} #{session_name}:#{window_index}.#{pane_index}"
 
 
 def find_pane(family: set[int]) -> str | None:
     if not shutil.which("tmux"):
         return None
-    panes = subprocess.run(
-        [
-            "tmux",
-            "list-panes",
-            "-a",
-            "-F",
-            "#{pane_pid} #{session_name}:#{window_index}.#{pane_index}",
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-    ).stdout
-    for line in panes.splitlines():
+    try:
+        listed = _exec(["tmux", "list-panes", "-a", "-F", PANE_FORMAT], None)
+    except subprocess.TimeoutExpired:
+        return None
+    for line in listed.stdout.splitlines():
         pane_pid, _, target = line.partition(" ")
         if pane_pid.isdigit() and int(pane_pid) in family:
             return target
@@ -38,6 +33,9 @@ def find_pane(family: set[int]) -> str | None:
 class TmuxPane:
     name: str = "tmux"
 
+    def available(self) -> bool:
+        return available()
+
     def find(self, pid: int, family: set[int]) -> str | None:
         return find_pane(family)
 
@@ -45,19 +43,27 @@ class TmuxPane:
         return f"tmux send-keys -t {target}"
 
     def send(self, target: str, message: str, unsent: Unsent | None) -> tuple[bool, str]:
-        subprocess.run(["tmux", "send-keys", "-t", target, "-l", "--", message], check=False)
-        time.sleep(submit_settle(message))
-        subprocess.run(["tmux", "send-keys", "-t", target, "Enter"], check=False)
+        for keys in (["-l", "--", message], ["Enter"]):
+            if keys == ["Enter"]:
+                time.sleep(submit_settle(message))
+            if problem := self._keys(target, *keys):
+                return False, f"tmux refused the keys for {target}: {problem}"
         return True, f"tmux:{target}"
 
     def interrupt(self, target: str) -> str:
-        subprocess.run(["tmux", "send-keys", "-t", target, "Escape"], check=False)
+        if problem := self._keys(target, "Escape"):
+            raise OSError(f"tmux refused the key for {target}: {problem}")
         return f"tmux:{target} (ESC)"
 
-
-PANE_WIDTH, PANE_HEIGHT = "200", "50"
-"""A detached pane is 80x24 by default; wide enough that the footer is never cut."""
-TMUX_TIMEOUT = 10
+    def _keys(self, target: str, *keys: str) -> str:
+        """Press keys in a pane; the reason when tmux did not."""
+        try:
+            done = _exec(["tmux", "send-keys", "-t", target, *keys], None)
+        except subprocess.TimeoutExpired as exc:
+            return f"no answer in {exc.timeout:g}s"
+        if done.returncode == 0:
+            return ""
+        return (done.stderr or "").strip() or f"exit {done.returncode}"
 
 
 def available() -> bool:
@@ -65,7 +71,7 @@ def available() -> bool:
 
 
 # Targets: `=name` is an exact session match (a bare name is a prefix match, so
-# "worker" would hit "worker-2"). Pane commands need `=name:` — measured: `capture-pane -t
+# "build" would hit "build-2"). Pane commands need `=name:` — measured: `capture-pane -t
 # =name` answers "can't find pane: =name", which read as "no footer" and hid a Shift+Tab.
 def _tmux(*args: str, env: Mapping[str, str] | None = None) -> subprocess.CompletedProcess[str]:
     return _exec(["tmux", *args], env)
@@ -76,9 +82,8 @@ def _run(argv: list[str], env: Mapping[str, str] | None = None) -> subprocess.Co
 
 
 def _exec(argv: list[str], env: Mapping[str, str] | None) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        argv, capture_output=True, text=True, timeout=TMUX_TIMEOUT, check=False, env=env
-    )
+    limit = config.current().tmux_timeout
+    return subprocess.run(argv, capture_output=True, text=True, timeout=limit, check=False, env=env)
 
 
 def parse_tmux_env(text: str) -> dict[str, str]:
@@ -177,7 +182,7 @@ class Tmux:
 
 
 def _under_systemd() -> bool:
-    """True when the bridge runs as a systemd unit (``INVOCATION_ID``) and can make a scope."""
+    """True when the caller runs as a systemd unit (``INVOCATION_ID``) and can make a scope."""
     return bool(os.environ.get("INVOCATION_ID")) and shutil.which("systemd-run") is not None
 
 
@@ -190,20 +195,24 @@ def launch_argv(
     environment: Mapping[str, str] | None = None,
     unset: Sequence[str] = (),
 ) -> list[str]:
-    """The command that starts the detached worker session.
+    """The command that starts the detached session.
 
-    Measured: the bridge's unit has ``KillMode=control-group``, so a tmux server it spawns
-    lives in its cgroup and every restart of the bridge killed the worker with it. Under
+    Measured: a unit with ``KillMode=control-group`` keeps a tmux server it spawns
+    in its cgroup, and every restart of the unit killed the session with it. Under
     systemd the launch goes through its own transient scope (``systemd-run --user
     --scope``), which outlives the unit. If a tmux server is already running elsewhere,
     ``new-session`` simply joins it and the scope holds only the short-lived client.
     """
-    tmux = ["tmux", "new-session", "-d", "-s", name, "-x", PANE_WIDTH, "-y", PANE_HEIGHT]
+    now = config.current()
+    # A detached pane is 80x24 unless told otherwise: the configured size is wide enough that
+    # a program's footer is never cut.
+    size = ["-x", str(now.pane_width), "-y", str(now.pane_height)]
+    tmux = ["tmux", "new-session", "-d", "-s", name, *size]
     # tmux servers keep the environment from when the server was first created;
     # inheriting the caller environment is therefore not enough for a restarted
-    # worker. Pass the given values on the session itself.
-    worker_env = dict(environment or {})
-    for key, value in worker_env.items():
+    # program. Pass the given values on the session itself.
+    given = dict(environment or {})
+    for key, value in given.items():
         tmux += ["-e", f"{key}={value}"]
     # ``env`` execs the command, so the pane's process is still the program itself.
     without = ["env", *[arg for name_ in unset for arg in ("-u", name_)]] if unset else []
@@ -211,7 +220,6 @@ def launch_argv(
     if not scoped:
         return tmux
     # A transient user scope inherits the user manager's environment, not the
-    # bridge process environment. Forward the given values explicitly or the
-    # worker loses the dynamically discovered Ollama context length.
-    forwarded = [f"--setenv={key}={value}" for key, value in worker_env.items()]
+    # calling process environment, so the given values are forwarded explicitly.
+    forwarded = [f"--setenv={key}={value}" for key, value in given.items()]
     return ["systemd-run", "--user", "--scope", "--quiet", "--collect", *forwarded, *tmux]

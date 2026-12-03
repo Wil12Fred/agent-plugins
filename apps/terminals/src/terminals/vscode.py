@@ -7,58 +7,75 @@ file and types into the tab whose process it matches by pid.
 from __future__ import annotations
 
 import json
-import os
+import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from terminals import config
 from terminals.process import comm
 from terminals.submit import Unsent
 
-# Where the extension reads. An unset or empty CLAUDE_HOME means ~/.claude; ``Path("")`` is
-# the working directory, and the inbox was once written there.
-INBOX = (
-    Path(os.environ["CLAUDE_HOME"]) if os.environ.get("CLAUDE_HOME") else Path.home() / ".claude"
-) / "vscode-inbox.jsonl"
+# The published extension reads only this key and matches nothing without it; ``pid`` says the
+# same thing neutrally. Sent together until no installed extension needs the old one.
+OLD_PID_KEY = "claude_pid"
+
+
+def __getattr__(name: str) -> Any:
+    if name == "INBOX":  # the old constant, now read from the settings on every access
+        return config.current().vscode_inbox
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def write(payload: dict[str, Any]) -> None:
-    INBOX.parent.mkdir(parents=True, exist_ok=True)
-    with INBOX.open("a", encoding="utf-8") as handle:
+    inbox = config.current().vscode_inbox
+    inbox.parent.mkdir(parents=True, exist_ok=True)
+    with inbox.open("a", encoding="utf-8") as handle:
         handle.write(json.dumps(payload) + "\n")
+
+
+def _for(pid: int, payload: dict[str, Any]) -> dict[str, Any]:
+    return {"pid": pid, OLD_PID_KEY: pid, **payload}
 
 
 @dataclass(frozen=True)
 class VSCode:
     name: str = "vscode"
 
+    def available(self) -> bool:
+        return running()
+
     def find(self, pid: int, family: set[int]) -> int | None:
         """The process itself: the extension matches the tab by that pid."""
-        return pid if "code" in {comm(p) for p in family} else None
+        names = set(config.current().vscode_names)
+        return pid if names & {comm(p) for p in family} else None
 
     def describe(self, target: int) -> str:
-        return f"vscode bridge -> {INBOX} (extension matches the tab by pid)"
+        return f"vscode inbox {config.current().vscode_inbox} (the extension matches the tab)"
 
     def send(self, target: int, message: str, unsent: Unsent | None) -> tuple[bool, str]:
-        write({"claude_pid": target, "text": message})
-        return True, "vscode:bridge (needs the claude-terminal-bridge extension + window reloaded)"
+        try:
+            write(_for(target, {"text": message}))
+        except OSError as exc:
+            return False, f"could not write the VS Code inbox: {exc}"
+        return True, "vscode: queued (needs the terminal-bridge extension and a reloaded window)"
 
     def interrupt(self, target: int) -> str:
-        write({"claude_pid": target, "interrupt": True})
-        return "vscode:bridge (ESC; needs the updated bridge extension + window reloaded)"
+        write(_for(target, {"interrupt": True}))
+        return "vscode: ESC queued (needs the terminal-bridge extension and a reloaded window)"
+
+    def open(self, command: str, cwd: Path, name: str) -> str:
+        open_tab(command, cwd, name)
+        return "VS Code (new tab)"
 
 
 def running() -> bool:
-    try:
-        return (
-            subprocess.run(
-                ["pgrep", "-f", "/usr/share/code/code"], capture_output=True, check=False
-            ).returncode
-            == 0
-        )
-    except OSError:
+    if not shutil.which("pgrep"):
         return False
+    pattern = config.current().vscode_process
+    found = subprocess.run(["pgrep", "-f", "--", pattern], capture_output=True, check=False)
+    return found.returncode == 0
 
 
 def open_tab(command: str, cwd: Path, name: str) -> None:
