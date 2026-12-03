@@ -34,7 +34,7 @@ Lines marked **[ours]** are engineering advice, not Meta's statement.
 ## Installing
 
 - Base code inside `<head>` on every page; its `init` and `noscript` carry the same ID.
-- The base code sends a `PageView` per **load**. In a single-page app `PageView` also goes out when
+- The base code sends a `PageView` per **load**. In a single-page app Meta's page implies `PageView` also goes out when
   history state changes; `disablePushState` stops it, which Meta does not recommend. [ours] See
   what route changes already send before adding a call.
 - [ours] `init` once per pixel. With several pixels on a page `track` fires on all; use `trackSingle`
