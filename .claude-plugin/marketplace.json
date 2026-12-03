@@ -22,6 +22,15 @@
       "author": {
         "name": "Wil12Fred"
       }
+    },
+    {
+      "name": "integrations",
+      "source": "./plugins/integrations",
+      "description": "Six skills about how third-party services behave (payments, e-invoicing, tracking, fitness partners), from public documentation only, each fact dated and cited.",
+      "version": "0.1.0",
+      "author": {
+        "name": "Wil12Fred"
+      }
     }
   ]
 }

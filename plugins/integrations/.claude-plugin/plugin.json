@@ -1,0 +1,12 @@
+{
+  "name": "integrations",
+  "displayName": "Third-party integrations",
+  "description": "How third-party services behave, from their public documentation only: Stripe Connect money flow, Transbank Oneclick Mall, Mercado Pago Bricks, Peruvian electronic receipts, Meta Pixel events and the TotalPass partner API. Every claim cites a public page and the day it was read. No project knowledge.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Wil12Fred",
+    "url": "https://github.com/Wil12Fred"
+  },
+  "license": "MIT",
+  "keywords": ["payments", "stripe", "transbank", "mercadopago", "sunat", "meta-pixel", "totalpass"]
+}
