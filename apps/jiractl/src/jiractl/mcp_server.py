@@ -16,6 +16,7 @@ import subprocess
 import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 SERVER_NAME = "jiractl"
@@ -204,7 +205,7 @@ def call(name: str, values: Mapping[str, Any], *, allow_writes: bool) -> tuple[s
         return _error("ValidationError", str(exc)), True
     try:
         done = subprocess.run(
-            [sys.executable, "-m", "jiractl", *argv],
+            [str(Path(sys.executable).with_name("jiractl")), *argv],
             capture_output=True,
             text=True,
             check=False,
