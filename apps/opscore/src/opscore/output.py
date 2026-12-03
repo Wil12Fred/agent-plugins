@@ -53,20 +53,18 @@ def click_command_path() -> str:
     Neither import is a dependency: `opscore` is usable in a library with no CLI
     at all, and there it returns "" and carries on.
     """
-    globals_module: Any = None
+    paths = []
     for name in ("click.globals", "typer._click.globals"):
         try:
-            globals_module = importlib.import_module(name)
-            break
+            globals_module: Any = importlib.import_module(name)
         except ImportError:
             continue
-    if globals_module is None:  # pragma: no cover - no CLI framework installed
-        return ""
-    paths = []
-    context = globals_module.get_current_context(silent=True)
-    while context is not None:
-        paths.append(" ".join(context.command_path.split()[1:]))
-        context = context.parent
+        # Both can be importable (another dependency brings `click`), and only one of them
+        # holds the running command: stopping at the first import returned "" again.
+        context = globals_module.get_current_context(silent=True)
+        while context is not None:
+            paths.append(" ".join(context.command_path.split()[1:]))
+            context = context.parent
     return max(paths, key=len, default="")
 
 
