@@ -3,15 +3,22 @@
 ``{"alerts": {message: {...}}, "workers": {name: record}, "pending": {name: [{...}]}}``, so a
 restart keeps all three. A worker's record is its runtime's own and opaque here; a plain
 string is the oldest form, the bare session id.
+
+Two processes write it: the service, and a command that restarts a worker. Every change is
+read-modify-write under an exclusive ``flock`` on a sidecar ``.lock`` file, as the ledger's are.
+Rewriting the file from memory, the service used to undo the record a restart had just stored,
+and the worker then looked like somebody else's session.
 """
 
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import threading
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -23,7 +30,7 @@ TRACK_SECONDS = 5 * 24 * 3600
 
 
 class AlertStore:
-    """The file, held in memory and rewritten whole on every change."""
+    """The file, and what was last read of it."""
 
     def __init__(
         self,
@@ -38,23 +45,46 @@ class AlertStore:
         self._clock = clock
         self._lock = threading.Lock()
         self._alerts: dict[str, dict[str, Any]] = {}
+        self._workers: dict[str, dict[str, Any]] = {}
+        self._pending: dict[str, list[dict[str, Any]]] = {}
         for seed in seeds:
-            self._alerts.update(_read(seed).get("alerts") or {})
+            self._alerts.update((_read(seed) or {}).get("alerts") or {})
+        self._refresh()
+
+    def _refresh(self) -> None:
+        """Take in what the file holds now; keep what is known when it cannot be read."""
         own = _read(self.path)
+        if own is None:
+            return
         self._alerts.update(own.get("alerts") or {})
-        self._workers: dict[str, dict[str, Any]] = {
+        self._workers = {
             name: (value if isinstance(value, dict) else {"sid": value})
             for name, value in (own.get("workers") or {}).items()
             if value
         }
-        self._pending: dict[str, list[dict[str, Any]]] = {
-            k: list(v) for k, v in (own.get("pending") or {}).items() if v
-        }
+        self._pending = {k: list(v) for k, v in (own.get("pending") or {}).items() if v}
+
+    @contextmanager
+    def _reading(self) -> Iterator[None]:
+        with self._lock:
+            self._refresh()
+            yield
+
+    @contextmanager
+    def _changing(self) -> Iterator[None]:
+        """Fresh from the file, changed by the caller, written back: one step for everybody."""
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        lock = self.path.with_name(self.path.name + ".lock")
+        with self._lock, open(lock, "a") as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX)
+            self._refresh()
+            yield
+            self._save()
 
     def _save(self) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_suffix(self.path.suffix + ".tmp")
         data = {"alerts": self._alerts, "workers": self._workers, "pending": self._pending}
+        # Not mkstemp: its mode would take the file away from whoever could read it before.
+        tmp = self.path.with_suffix(self.path.suffix + ".tmp")
         tmp.write_text(json.dumps(data), encoding="utf-8")
         os.replace(tmp, self.path)
 
@@ -69,12 +99,11 @@ class AlertStore:
         entry: dict[str, Any] = {"ticket": ticket, "follow": follow}
         if at:
             entry["at"] = at
-        with self._lock:
+        with self._changing():
             for old, alert in list(self._alerts.items()):
                 if self._expired(old, alert, _follow(alert)):
                     del self._alerts[old]
             self._alerts[message] = entry
-            self._save()
 
     def admit(
         self, message: Message, *, kind: str, ticket: str | None, permalink: str, follow: float
@@ -84,7 +113,7 @@ class AlertStore:
         An item this store already tracked, expired or not, own file or seed, predates the
         ledger and was dispatched then: it is migrated into the ledger as known.
         """
-        with self._lock:
+        with self._reading():
             known = message.id in self._alerts
         fresh = self.ledger.admit(
             channel=message.channel,
@@ -99,7 +128,7 @@ class AlertStore:
 
     def get(self, thread: str, follow: float | None = None) -> dict[str, Any] | None:
         """The tracked alert of ``thread``, or ``None`` (also when it has expired)."""
-        with self._lock:
+        with self._reading():
             alert = self._alerts.get(thread)
             if alert is None:
                 return None
@@ -109,47 +138,45 @@ class AlertStore:
     # --- worker records -------------------------------------------------------
     def worker_record(self, name: str) -> dict[str, Any]:
         """What its runtime recorded for worker ``name`` (empty when nothing)."""
-        with self._lock:
+        with self._reading():
             return dict(self._workers.get(name) or {})
 
     def remember_worker(self, name: str, record: Record) -> None:
-        with self._lock:
-            if record and self._workers.get(name) != dict(record):
-                self._workers[name] = dict(record)
-                self._save()
+        if not record or self.worker_record(name) == dict(record):
+            return
+        with self._changing():
+            self._workers[name] = dict(record)
 
     # --- the pending queue ----------------------------------------------------
     def enqueue(self, name: str, entry: dict[str, Any]) -> None:
         """Append a prompt for worker ``name``; it survives a restart."""
-        with self._lock:
+        with self._changing():
             self._pending.setdefault(name, []).append(entry)
-            self._save()
 
     def pending(self, name: str) -> list[dict[str, Any]]:
-        with self._lock:
+        with self._reading():
             return [dict(e) for e in self._pending.get(name, [])]
 
     def pending_names(self) -> list[str]:
-        with self._lock:
+        with self._reading():
             return sorted(n for n, queue in self._pending.items() if queue)
 
     def take(self, name: str, count: int) -> None:
         """Drop the first ``count`` queued prompts of ``name`` (they were handed over)."""
-        with self._lock:
+        with self._changing():
             rest = self._pending.get(name, [])[count:]
             if rest:
                 self._pending[name] = rest
             else:
                 self._pending.pop(name, None)
-            self._save()
 
 
-def _read(path: Path) -> dict[str, Any]:
+def _read(path: Path) -> dict[str, Any] | None:
     try:
         data = json.loads(path.expanduser().read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return {}
-    return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return None
+    return data if isinstance(data, dict) else None
 
 
 def _follow(alert: dict[str, Any]) -> float:

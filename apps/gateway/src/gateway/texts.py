@@ -7,6 +7,7 @@ are ``str.format`` templates; a replacement may use any of the names its default
 from __future__ import annotations
 
 from collections.abc import Mapping
+from logging import getLogger
 from string import Formatter
 from typing import Any
 
@@ -82,8 +83,13 @@ DEFAULTS: Mapping[str, str] = {
     "failed_worker": (
         ":warning: El agente `{worker}` no está disponible.\nMotivo: {why}\nAcción: {advice}"
     ),
+    "worker_waiting": (
+        ":hourglass_flowing_sand: El agente `{worker}` no puede recibir ahora. "
+        "En cola ({count}): {items}; se entregarán solos cuando se libere."
+        "\nMotivo: {why}\nAcción: {advice}"
+    ),
     "more": " (+{count} más)",
-    "advice": ("revisar el log del servicio; si no se recupera, `{command} workers restart`."),
+    "advice": ("revisar el log del servicio; si no se recupera, `{command} worker restart`."),
     # --- watchdog
     "started_ok": "🟢 Listener iniciado — {engine} operativo.",
     "started_bad": "🟠 Listener iniciado, pero {engine} no responde (revisa `/login`).",
@@ -101,12 +107,27 @@ def _names(template: str) -> set[str]:
 
 
 class Texts:
-    """The sentences in use: the defaults, with any replacement on top."""
+    """The sentences in use: the defaults, with any replacement on top.
 
-    def __init__(self, replaced: Mapping[str, Any] | None = None, where: str = "messages") -> None:
+    A replacement with a dot in its name (``"engine.code"``) is for a plugin's sentence.
+    """
+
+    def __init__(
+        self,
+        replaced: Mapping[str, Any] | None = None,
+        where: str = "messages",
+        language: str = "es",
+    ) -> None:
         self.warnings: list[str] = []
+        self.language = language
         self._all = dict(DEFAULTS)
+        self._plugins: dict[str, str] = {}
         for key, value in (replaced or {}).items():
+            if "." in key:
+                if not isinstance(value, str):
+                    raise ConfigError(f"{where}: {key}: expected text")
+                self._plugins[key] = value
+                continue
             if key not in DEFAULTS:
                 self.warnings.append(f"{where}: unknown message {key!r}")
                 continue
@@ -114,6 +135,30 @@ class Texts:
 
     def __call__(self, name: str, /, **values: Any) -> str:
         return self._all[name].format(**values)
+
+    def say(self, value: Any, plugin: Any = None, **more: Any) -> str:
+        """What ``plugin`` said, in the configured language.
+
+        A sentence carries its code and what it is made of (:class:`opscore.said.Said`); its
+        template comes from ``[messages]``, else from the plugin's own ``texts``. Anything else,
+        an agent's answer above all, is left exactly as it is.
+        """
+        code = getattr(value, "code", "")
+        if not code:
+            return str(value)
+        catalogue = (getattr(plugin, "texts", None) or {}).get(self.language, {})
+        template = self._plugins.get(code) or catalogue.get(code)
+        if template is None:
+            return str(value)
+        params = {k: self._param(v, plugin, more) for k, v in value.params.items()}
+        try:
+            return str(template.format(**{**more, **params}))
+        except (KeyError, IndexError, ValueError) as exc:
+            getLogger("gateway.texts").error("message %r: %s", code, exc)
+            return str(value)
+
+    def _param(self, value: Any, plugin: Any, more: Mapping[str, Any]) -> Any:
+        return self.say(value, plugin, **more) if isinstance(value, str) else value
 
 
 def _checked(key: str, value: Any, where: str) -> str:

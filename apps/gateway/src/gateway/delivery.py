@@ -119,6 +119,9 @@ class Delivery:
                 outcome.reason,
                 len(entries),
             )
+            if outcome.advice:
+                # Somebody has to do something before the queue can move.
+                self._tell(self.notices.worker_waiting, route, entries, outcome)
             return "queued"
         if not outcome.ok:
             self._fail(route, entries, outcome)
@@ -179,9 +182,18 @@ class Delivery:
             self.logger.error("item %s: cannot record the failed dispatch: %s", key, exc)
 
     def _notify(self, route: Route, entries: list[dict[str, Any]], outcome: Outcome) -> None:
+        self._tell(self.notices.worker_failed, route, entries, outcome)
+
+    def _tell(
+        self,
+        notice: Callable[..., None],
+        route: Route,
+        entries: list[dict[str, Any]],
+        outcome: Outcome,
+    ) -> None:
         channel = self._channel(str(entries[0].get("source") or "") if entries else route.via)
         if channel is not None:
-            self.notices.worker_failed(channel, route.session, entries, outcome)
+            notice(channel, route.session, entries, outcome, route.runtime)
 
     def _channel(self, key: str) -> Channel | None:
         """The channel plugin ``key``; the first one when an old entry names none."""

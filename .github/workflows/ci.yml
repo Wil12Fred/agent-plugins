@@ -55,5 +55,7 @@ jobs:
         run: make test
       - name: make validate
         run: make validate
+      - name: make layers
+        run: make layers
       - name: make namegate
         run: make namegate

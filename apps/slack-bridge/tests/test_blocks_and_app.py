@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
+import json
+from logging import getLogger
+from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import make_config
+from conftest import CONTROL, HUMAN, Bridge, FakeSlack
+from gateway.testing import FakeEngine
 
-from slackbridge import channel as channel_mod
+from slackbridge import purge
 from slackbridge.blocks import result_blocks, session_card, sessions_blocks
 from slackbridge.bolt_app import build_app
+from slackbridge.listeners import actions
 
 
 def _action_ids(blocks: list[dict[str, Any]]) -> list[str]:
@@ -46,7 +51,7 @@ class TestBlocks:
             "short": "abc12345",
             "status": "busy",
             "pid": 42,
-            "engine": "claude",
+            "engine": "agent",
             "title": "t",
             "project": "/p",
             "started": "01-01 10:00",
@@ -61,7 +66,7 @@ class TestBlocks:
             "short": "abc12345",
             "status": "idle",
             "pid": 42,
-            "engine": "claude",
+            "engine": "agent",
             "title": "t",
             "project": "/p",
             "started": "01-01 10:00",
@@ -74,7 +79,7 @@ class TestBlocks:
             "short": "abc12345",
             "status": "busy",
             "pid": 42,
-            "engine": "claude",
+            "engine": "agent",
             "title": "t",
             "project": "/p",
             "started": "01-01 10:00",
@@ -137,28 +142,6 @@ class TestBlocks:
         }
         assert self._heading(row) == "🟢 *Estado de V*"
 
-    def test_list_sessions_carries_the_name_claude_agents_reports(
-        self, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """Rule: the live row's name comes from `claude agents`, not from the title."""
-        from claude_sessions import sessions as claude
-
-        agent = {
-            "pid": 1156,
-            "kind": "interactive",
-            "status": "busy",
-            "name": "support-worker",
-            "sessionId": "61ffed4b-81db-43e4-882d-c4b7846cae80",
-            "cwd": "/nowhere",
-            "startedAt": 0,
-        }
-        monkeypatch.setattr(claude, "agents", lambda: [agent])
-        monkeypatch.setattr(claude, "history_titles", dict)
-        rows = claude.list_sessions(
-            project=__import__("pathlib").Path("/nowhere"), include_closed=False
-        )
-        assert [r["name"] for r in rows] == ["support-worker"]
-
     def test_refresh_button_carries_the_filter_so_a_refresh_reproduces_the_view(self) -> None:
         blocks = sessions_blocks([], {"all": True, "live": False, "query": "payments"})
         footer = next(b for b in blocks if b.get("block_id") == "sess_footer")
@@ -204,24 +187,24 @@ class TestChannelPurge:
             messages=[{"ts": "100.0", "reply_count": 2}, {"ts": "90.0"}],
             replies={"100.0": [{"ts": "100.0"}, {"ts": "101.0"}, {"ts": "102.0"}]},
         )
-        order = channel_mod.collect_timestamps(api, "C1")  # type: ignore[arg-type]
+        order = purge.collect_timestamps(api, "C1")  # type: ignore[arg-type]
         assert order == ["101.0", "102.0", "100.0", "90.0"]
 
     def test_purge_reports_what_it_deleted(self) -> None:
         api = FakeAPI(messages=[], replies={})
-        result = channel_mod.purge("C1", ["1", "2"], [api], pause=0)  # type: ignore[list-item]
+        result = purge.purge("C1", ["1", "2"], [api], pause=0)  # type: ignore[list-item]
         assert result == {"total": 2, "deleted": 2, "failed": []}
         assert api.deleted == ["1", "2"]
 
 
 class TestBoltApp:
     def test_app_builds_without_connecting_and_registers_every_handler(
-        self, monkeypatch: pytest.MonkeyPatch
+        self, bridge: Bridge, slack: FakeSlack
     ) -> None:
-        app, config = build_app(make_config())
-        assert config.channel_id == "C_TARGET"
+        app = build_app(bridge.channel, lambda message: None)
         # 3 slash commands + 10 button actions + the ⋯ menu + 2 modals + 2 events
         assert len(app._listeners) == 18
+        assert slack.calls == []
 
 
 def test_a_session_listed_twice_gets_one_card_and_unique_block_ids() -> None:
@@ -280,6 +263,39 @@ def test_live_sessions_are_sorted_by_latest_transcript_activity() -> None:
     )
 
 
+SID = "29d4e18e-17ea-4c7d-a7ab-ad2c0b98c6ed"
+
+
+@pytest.fixture
+def menu(tmp_path: Path, slack: FakeSlack, monkeypatch: pytest.MonkeyPatch) -> Any:
+    """Press one ⋯ option; what the engine was asked and what Slack was told."""
+    monkeypatch.setattr(actions, "_bg", lambda fn: fn())
+    engine = FakeEngine("agent", sid=SID, pid=7)
+    bridge = Bridge(tmp_path, slack, engines=[engine])
+    app = _FakeApp()
+    actions.register(app, bridge.surface)  # type: ignore[arg-type]
+
+    def press(value: str, user: str = HUMAN) -> tuple[FakeEngine, list[Any]]:
+        answers: list[Any] = []
+        app.handlers["sess_menu"](
+            ack=lambda: None,
+            body={
+                "user": {"id": user},
+                "trigger_id": "T1",
+                "channel": {"id": CONTROL},
+                "container": {"type": "message", "message_ts": "1.1", "channel_id": CONTROL},
+                "message": {"ts": "1.1"},
+                "actions": [{"action_id": "sess_menu", "selected_option": {"value": value}}],
+            },
+            client=bridge.channel.api.client,
+            respond=answers.append,
+            logger=getLogger("t"),
+        )
+        return engine, answers
+
+    return press
+
+
 class _FakeApp:
     """Captures ``@app.action`` handlers so the menu can be driven without Slack."""
 
@@ -293,93 +309,47 @@ class _FakeApp:
 
         return register
 
-    def view(self, _callback_id: str) -> Any:
-        return lambda fn: fn
 
-
-def _menu_body(value: str) -> dict[str, Any]:
-    return {
-        "user": {"id": "U_HUMAN"},
-        "trigger_id": "T1",
-        "channel": {"id": "C_TARGET"},
-        "container": {"type": "message", "message_ts": "1.1", "channel_id": "C_TARGET"},
-        "message": {"ts": "1.1"},
-        "actions": [{"action_id": "sess_menu", "selected_option": {"value": value}}],
-    }
-
-
-def _drive_menu(monkeypatch: pytest.MonkeyPatch, value: str) -> dict[str, Any]:
-    from conftest import HUMAN
-
-    from slackbridge.listeners import actions
-
-    seen: dict[str, Any] = {"dispatch": [], "stop": [], "respond": [], "modal": []}
-    monkeypatch.setattr(actions, "_bg", lambda fn: fn())
-    monkeypatch.setattr(
-        actions.sessions, "dispatch", lambda arg: seen["dispatch"].append(arg) or "ok"
-    )
-    monkeypatch.setattr(actions.sessions, "stop", lambda sid: seen["stop"].append(sid) or "ok")
-
-    class Client:
-        def chat_postMessage(self, **_k: Any) -> dict[str, str]:
-            return {"ts": "2.2"}
-
-        def chat_update(self, **_k: Any) -> None:
-            return None
-
-        def views_open(self, **k: Any) -> None:
-            seen["modal"].append(k["view"]["callback_id"])
-
-    app = _FakeApp()
-    actions.register(app, make_config())  # type: ignore[arg-type]
-    body = _menu_body(value)
-    body["user"]["id"] = HUMAN
-    app.handlers["sess_menu"](
-        ack=lambda: None,
-        body=body,
-        client=Client(),
-        respond=lambda payload: seen["respond"].append(payload),
-        logger=__import__("logging").getLogger("t"),
-    )
-    return seen
-
-
-SID = "29d4e18e-17ea-4c7d-a7ab-ad2c0b98c6ed"
-
-
-def test_menu_routes_last_and_stop_to_their_handlers(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_menu_routes_last_and_stop_to_their_handlers(menu: Any) -> None:
     """Rule: a ⋯ option does what its old button did, on the full session id."""
-    assert _drive_menu(monkeypatch, f"last|{SID}")["dispatch"] == [SID]
-    assert _drive_menu(monkeypatch, f"stop|{SID}")["stop"] == [SID]
+    assert menu(f"last|{SID}")[0].sent[-1][:2] == (SID, "")
+    assert menu(f"stop|{SID}")[0].acted == ["interrupt 7"]
 
 
-def test_menu_routes_clear_to_a_live_session(monkeypatch: pytest.MonkeyPatch) -> None:
-    from slackbridge.listeners import actions
-
-    seen: list[str] = []
-    monkeypatch.setattr(actions.sessions, "is_live", lambda _sid: True)
-    monkeypatch.setattr(actions.sessions, "dispatch", lambda arg: seen.append(arg) or "ok")
-    assert _drive_menu(monkeypatch, f"clear|{SID}")["dispatch"] == [f"{SID} /clear"]
+def test_menu_routes_clear_to_a_live_session(menu: Any) -> None:
+    assert menu(f"clear|{SID}")[0].sent[-1][:2] == (SID, "/clear")
 
 
-def test_menu_continue_opens_the_instruction_modal(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_clear_and_compact_are_not_sent_to_a_closed_session(menu: Any, slack: FakeSlack) -> None:
+    """Rule: a TUI command resumed with ``-p`` is plain text for the model."""
+    engine, _ = menu(f"last|{SID}")
+    engine.pid, before = None, len(engine.sent)
+    for word in ("clear", "compact"):
+        menu(f"{word}|{SID}")
+    assert len(engine.sent) == before
+    assert ["solo aplica a sesiones vivas" in p["text"] for p in slack.posts[-2:]] == [True, True]
+
+
+def test_menu_continue_opens_the_instruction_modal(menu: Any, slack: FakeSlack) -> None:
     """Rule: ▶️ Continuar from the menu opens the same modal as the button."""
-    assert _drive_menu(monkeypatch, f"continue|{SID}")["modal"] == ["continue_modal"]
+    menu(f"continue|{SID}")
+    [opened] = slack.of("views.open")
+    view = opened["view"] if isinstance(opened["view"], dict) else json.loads(opened["view"])
+    assert view["callback_id"] == "continue_modal"
 
 
-def test_menu_close_asks_for_confirmation_and_closes_nothing(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_menu_close_asks_for_confirmation_and_closes_nothing(menu: Any) -> None:
     """Rule: an overflow option has no confirm dialog, so Cerrar answers with the confirmed
     ✗ Cerrar button (ephemeral) and does not terminate anything by itself."""
-    from slackbridge.listeners import actions
-
-    closed: list[str] = []
-    monkeypatch.setattr(actions.sessions, "close", lambda sid: closed.append(sid) or "ok")
-    seen = _drive_menu(monkeypatch, f"close|{SID}")
-    assert closed == []
-    (payload,) = seen["respond"]
+    engine, [payload] = menu(f"close|{SID}")
+    assert engine.acted == []
     assert payload["response_type"] == "ephemeral"
     buttons = [e for b in payload["blocks"] if b["type"] == "actions" for e in b["elements"]]
     assert [b["action_id"] for b in buttons] == ["sess_close"]
     assert buttons[0]["value"] == SID and "confirm" in buttons[0]
+
+
+def test_a_stranger_presses_nothing(menu: Any) -> None:
+    for key in ("stop", "close"):
+        engine, answers = menu(f"{key}|{SID}", user="U0STRANGER")
+        assert engine.acted == [] and answers == []

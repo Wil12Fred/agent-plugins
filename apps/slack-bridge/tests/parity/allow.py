@@ -1,0 +1,343 @@
+# ruff: noqa: E501 - the expected sentences are quoted whole
+"""Every difference from the reference there may be, and why.
+
+Each rule says exactly what it accepts, and :mod:`test_parity` fails on a difference no rule
+accepts and on a rule nothing needs.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
+
+from runner import Difference
+
+
+@dataclass(frozen=True)
+class Rule:
+    name: str
+    reason: str
+    stream: str
+    scenario: str
+    """A pattern of the scenarios it is about."""
+    accepts: Callable[[list[Any], list[Any]], bool]
+
+    def covers(self, found: Difference) -> bool:
+        return (
+            found.stream == self.stream
+            and re.fullmatch(self.scenario, found.scenario) is not None
+            and self.accepts(found.old, found.new)
+        )
+
+
+def text(value: Any) -> str:
+    return json.dumps(value, ensure_ascii=False, sort_keys=True)
+
+
+def replaced(*pairs: tuple[str, str]) -> Callable[[list[Any], list[Any]], bool]:
+    """The same once each pattern of ``pairs`` is replaced in the old, and every one is there."""
+
+    def accepts(old: list[Any], new: list[Any]) -> bool:
+        before = text(old)
+        for pattern, with_ in pairs:
+            if not re.search(pattern, before):
+                return False
+            before = re.sub(pattern, lambda _, text=with_: text, before)
+        return before == text(new)
+
+    return accepts
+
+
+def only_new(*patterns: str) -> Callable[[list[Any], list[Any]], bool]:
+    """Nothing before; now exactly these, in order."""
+
+    def accepts(old: list[Any], new: list[Any]) -> bool:
+        return (
+            not old
+            and len(new) == len(patterns)
+            and all(re.search(p, text(n)) for p, n in zip(patterns, new, strict=True))
+        )
+
+    return accepts
+
+
+def only_old(*patterns: str) -> Callable[[list[Any], list[Any]], bool]:
+    return lambda old, new: only_new(*patterns)(new, old)
+
+
+def without(value: Any, key: str) -> Any:
+    if isinstance(value, dict):
+        return {k: without(v, key) for k, v in value.items() if k != key}
+    return [without(v, key) for v in value] if isinstance(value, list) else value
+
+
+def _health(value: list[Any]) -> list[Any]:
+    """``health`` without what a requirement is called and says."""
+    shown = json.loads(json.dumps(value))
+    for run in shown:
+        for row in run[2]["data"]["requirements"]:
+            for key in ("requirement", "purpose", "install", "binary"):
+                row.pop(key)
+    return shown
+
+
+def health_rows(old: list[Any], new: list[Any]) -> bool:
+    """The same answer, with one row per program of each engine instead of three fixed ones."""
+    before, after = _health(old), _health(new)
+    for one, two in zip(before, after, strict=True):
+        rows_old, rows_new = one[2]["data"].pop("requirements"), two[2]["data"].pop("requirements")
+        if not rows_old or {tuple(sorted(r)) for r in rows_new} != {tuple(sorted(rows_old[0]))}:
+            return False
+    return before == after
+
+
+def refusal(old: list[Any], new: list[Any]) -> bool:
+    """The same refusal and exit code; which programs it names is each engine's own list."""
+    for one, two in zip(old, new, strict=True):
+        if one[:2] != two[:2] or {one[2]["error"], two[2]["error"]} != {"ConfigError"}:
+            return False
+        if not all(
+            re.match(r"cannot start: .* not installed$", x[2]["message"]) for x in (one, two)
+        ):
+            return False
+    return True
+
+
+ROUTE = r'no injection route for pid 900101[^"]*'
+AMBIGUOUS = r"El id '\w+' corresponde a 2 sesiones de (Claude|Codex); escribe más de él: [0-9a-f-]+, [0-9a-f-]+"
+GATEWAYS_WORDS = (
+    "the gateway says it, so it names neither Slack nor its command; same error, same exit code"
+)
+NO_TERMINALS = "a channel does not know which kinds of terminal or worker there are"
+
+RULES: tuple[Rule, ...] = (
+    Rule(
+        "codex end of options",
+        "`--` before the prompt: one that is a subcommand's name or starts with a dash was read "
+        "as an instruction to the CLI (decided in codex-sessions)",
+        "programs",
+        r"top_.*|reply_codex.*|process_019ee964.*|cli_sessions_send",
+        lambda old, new: [[a for a in run if a != "--"] for run in new] == old,
+    ),
+    Rule(
+        "codex missing",
+        "the configured program's name instead of a fixed one (decided in codex-sessions)",
+        "slack",
+        "top_codex_missing_program",
+        replaced((r"codex CLI not found on PATH", "codex program 'codex' not found")),
+    ),
+    Rule(
+        "no injection route",
+        "English before and after; it now says which hosts were tried (decided in terminals)",
+        "slack",
+        "reply_no_injection_route",
+        lambda old, new: (
+            re.sub(ROUTE, "X", text(old)) == re.sub(ROUTE, "X", text(new))
+            and "none of the enabled hosts" in text(new)
+        ),
+    ),
+    Rule(
+        "unknown terminal",
+        "a terminal that does not exist is refused instead of replaced by Konsole (terminals)",
+        "answers",
+        "new_terminal_tmux",
+        replaced(
+            (
+                r"No pude abrir terminal \(nada\): .*?konsole'",
+                "No puedo abrir una terminal en 'nada'; hosts habilitados que pueden: "
+                "['konsole', 'vscode']",
+            )
+        ),
+    ),
+    Rule(
+        "ambiguous id, command",
+        "asked for: an id that fits several sessions is said to, not reported as unknown",
+        "answers",
+        r"process_(deadbeef|01abcdef).*",
+        lambda old, new: (
+            re.sub(AMBIGUOUS, "X", text(new))
+            == re.sub(r"No se encontró la sesión: '\w+'", "X", text(old))
+        ),
+    ),
+    Rule(
+        "ambiguous id, thread",
+        "asked for: the same in a thread, where silence read as a dead bridge",
+        "slack",
+        r"reply_ambiguous_(claude|codex)",
+        only_new(AMBIGUOUS),
+    ),
+    Rule(
+        "ambiguous id, command line",
+        "asked for: the same in `sessions last`",
+        "cli",
+        "cli_sessions_last",
+        lambda old, new: (
+            re.sub(AMBIGUOUS, "X", text(new))
+            == re.sub(r"session not found: 'deadbeef'", "X", text(old))
+        ),
+    ),
+    Rule(
+        "long thread",
+        "the reply that arrived comes with its event, so it is not read back from Slack when the "
+        "thread is longer than one page",
+        "slack",
+        "reply_long_thread",
+        only_old(r'"conversations.replies".*"inclusive": true'),
+    ),
+    Rule(
+        "note that cannot be posted",
+        "the failure is logged instead of ending the thread with a traceback; nothing is "
+        "dispatched either way",
+        "errors",
+        "reply_note_fails",
+        only_old("scripted_failure"),
+    ),
+    Rule(
+        "queued entries name their channel",
+        "a `source` key in each queued entry, so a notice goes back through the channel it came "
+        "from; the old code ignores it, so a rollback reads the queue",
+        "files",
+        r"deliver_relaunch_mid_turn|background_busy",
+        lambda old, new: without(new, "source") == old and without(new, "source") != new,
+    ),
+    Rule(
+        "agents view is not killed",
+        "a pane showing the agents view is refused before anything else (claude-sessions): the "
+        "old code relaunched it, killing the view the operator was looking at",
+        "programs",
+        "deliver_agents_view",
+        only_old('"kill-session"', '"new-session"'),
+    ),
+    Rule(
+        "agents view is announced",
+        "and the operator is told, as for any worker that cannot be used",
+        "slack",
+        "deliver_agents_view",
+        only_new("shows the agents view.*slackbridge worker restart"),
+    ),
+    Rule(
+        "agents view is recorded",
+        "and the ledger says so",
+        "files",
+        "deliver_agents_view",
+        lambda old, new: '"dispatch-error"' in text(new) and '"dispatch-error"' not in text(old),
+    ),
+    Rule(
+        "refused typing is announced",
+        "a failed `tmux send-keys` is a failure (terminals): it was reported as delivered",
+        "slack",
+        "deliver_typing_refused",
+        only_new("inject failed: tmux rechazó|inject failed: tmux refused"),
+    ),
+    Rule(
+        "refused typing is recorded",
+        "and the ledger says so",
+        "files",
+        "deliver_typing_refused",
+        lambda old, new: '"dispatch-error"' in text(new) and '"dispatch-error"' not in text(old),
+    ),
+    Rule(
+        "open dialog is announced",
+        "asked for: once per cooldown, saying the messages are queued. Nothing is typed into the "
+        "dialog (claude-sessions): the old code answered it with the prompt",
+        "slack",
+        "deliver_waiting_dialog",
+        only_new("has a dialog open.*responder el diálogo", "has a dialog open.*responder el"),
+    ),
+    Rule(
+        "a failed drain is announced",
+        "the old drainer had no Slack client, so a queue that failed there failed in silence",
+        "slack",
+        "deliver_drain_fails",
+        only_new(r":warning: No se pudo responder.*\(\+2 más\).*slackbridge worker restart"),
+    ),
+    Rule(
+        "advice names the configured command",
+        "asked for: the `command` setting, which SLACKBRIDGE_BIN is the old name of",
+        "slack",
+        "deliver_conflict_other_command",
+        replaced(("`slackbridge worker restart`", "`/opt/bin/slackbridge worker restart`")),
+    ),
+    Rule(
+        "help does not list terminals",
+        NO_TERMINALS,
+        "answers",
+        "sessions_help",
+        replaced((r"\(ESC; tmux/Konsole/VS Code\)", "(ESC)")),
+    ),
+    Rule(
+        "item key hint",
+        GATEWAYS_WORDS,
+        "cli",
+        "cli_items_get",
+        replaced(
+            ("CHANNEL:TS", "CHANNEL:MESSAGE"),
+            ("a Slack message permalink", "a link to the message"),
+        ),
+    ),
+    Rule(
+        "ledger hint",
+        GATEWAYS_WORDS,
+        "cli",
+        "cli_items_set",
+        replaced(("`slackbridge items list`", "`items list`")),
+    ),  # fmt: skip
+    Rule(
+        "routes hint",
+        GATEWAYS_WORDS,
+        "cli",
+        "cli_routes_bad_empty",
+        replaced(("`slackbridge routes example`", "`routes example`")),
+    ),  # fmt: skip
+    Rule(
+        "which workers restart",
+        NO_TERMINALS,
+        "cli",
+        r"cli_worker_restart.*",
+        lambda old, new: (
+            text(old)
+            .replace("is not a tmux worker", "is not a worker to restart")
+            .replace("tmux workers are", "workers are")
+            == text(new)
+        ),
+    ),
+    Rule(
+        "health rows",
+        "each engine lists the programs it needs; the bridge named Claude, Codex and tmux itself",
+        "cli",
+        r"cli_health.*",
+        health_rows,
+    ),
+    Rule(
+        "what is missing",
+        "the same: `serve` refuses with the same error and code, naming the engines' own lists",
+        "cli",
+        r"cli_serve_no_(programs|tmux)",
+        refusal,
+    ),
+    Rule(
+        "unit comment",
+        "a comment of the unit named Claude and Codex",
+        "cli",
+        "cli_service_unit",
+        replaced(
+            (
+                r"# The claude and codex CLIs must be reachable: claude is in ~/\.local/bin, codex"
+                r"\\n# under a versioned nvm node bin, and a minimal systemd environment has "
+                r"neither\.",
+                "# The agents' programs must be reachable: they may be in ~/.local/bin or under a "
+                r"versioned\n# directory, and a minimal systemd environment has neither.",
+            )
+        ),
+    ),
+    Rule(
+        "new commands",
+        "`config show` and `config example`, which every product has (ARCHITECTURE)",
+        "cli",
+        "cli_surface",
+        lambda old, new: not old and all(re.match(r'\["config', text(n)) for n in new),
+    ),
+)

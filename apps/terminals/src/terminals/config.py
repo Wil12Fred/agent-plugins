@@ -7,57 +7,35 @@ puts its options there, a test a fixed :class:`Settings`.
 
 from __future__ import annotations
 
-import math
 import os
 import re
-from collections.abc import Callable, Mapping
-from contextvars import ContextVar
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from importlib.metadata import EntryPoint, entry_points
 from pathlib import Path
 from typing import Any
 
 from opscore import config
-from opscore.config import Config, Product, Setting, Value
+from opscore.config import (
+    Config,
+    Product,
+    Provider,
+    Setting,
+    Value,
+    count,
+    period,
+    program,
+    seconds,
+    size,
+)
 from opscore.errors import ConfigError
+
+from terminals.legacy import DEFAULT_INBOX, OLD_INBOX_HOME
 
 GROUP = "terminals.hosts"
 """Entry point group a package uses to add a kind of terminal."""
 BUILTIN = ("tmux", "konsole", "vscode")
 AUTO = "auto"
-
-# Compatibility with the published VS Code extension, which reads this path (and the payload
-# key in ``vscode.py``). ``CLAUDE_HOME`` moved the file before it had a setting of its own.
-DEFAULT_INBOX = "~/.claude/vscode-inbox.jsonl"
-OLD_INBOX_HOME = "CLAUDE_HOME"
-
-
-def seconds(value: Any) -> float:
-    found = config.number(value)
-    if not math.isfinite(found) or found < 0:
-        raise ValueError("expected a number of seconds, 0 or more")
-    return found
-
-
-def timeout(value: Any) -> float:
-    found = seconds(value)
-    if not found:
-        raise ValueError("expected more than 0 seconds")
-    return found
-
-
-def count(value: Any) -> int:
-    found = config.integer(value)
-    if found < 0:
-        raise ValueError("expected 0 or more")
-    return found
-
-
-def size(value: Any) -> int:
-    found = config.integer(value)
-    if found < 1:
-        raise ValueError("expected 1 or more")
-    return found
 
 
 def pattern(value: Any) -> str:
@@ -68,13 +46,6 @@ def pattern(value: Any) -> str:
         re.compile(found)
     except re.error as exc:
         raise ValueError(f"not a pattern: {exc}") from exc
-    return found
-
-
-def program(value: Any) -> str:
-    found = config.text(value).strip()
-    if not found:
-        raise ValueError("expected a program name or path")
     return found
 
 
@@ -144,7 +115,7 @@ PRODUCT = Product(
         ),
         Setting(
             "tmux_timeout",
-            timeout,
+            period,
             10.0,
             "Seconds a tmux command may take.",
             "TERMINALS_TMUX_TIMEOUT",
@@ -222,17 +193,18 @@ def resolve(
         return found
     # An empty variable is unset: ``Path("")`` is the working directory, and the inbox was
     # once written there.
-    inbox = Value(Path(DEFAULT_INBOX).expanduser(), "default")
-    if home := env.get(OLD_INBOX_HOME, "").strip():
-        try:
-            base = config.path(home)
-        except ValueError as exc:
-            raise ConfigError(
-                f"{OLD_INBOX_HOME}: {exc}", detail="or set TERMINALS_VSCODE_INBOX"
-            ) from exc
-        inbox = Value(
-            base / Path(DEFAULT_INBOX).name, f"env {OLD_INBOX_HOME}", "use TERMINALS_VSCODE_INBOX"
-        )
+    home = env.get(OLD_INBOX_HOME, "").strip()
+    if not home:
+        return found
+    try:
+        base = config.path(home)
+    except ValueError as exc:
+        raise ConfigError(
+            f"{OLD_INBOX_HOME}: {exc}", detail="or set TERMINALS_VSCODE_INBOX"
+        ) from exc
+    inbox = Value(
+        base / Path(DEFAULT_INBOX).name, f"env {OLD_INBOX_HOME}", "use TERMINALS_VSCODE_INBOX"
+    )
     return replace(found, values={**found.values, "vscode_inbox": inbox})
 
 
@@ -246,14 +218,6 @@ def load(
     return settings(resolve(options=options, environ=environ))
 
 
-_provider: ContextVar[Callable[[], Settings]] = ContextVar("terminals_settings", default=load)
-
-
-def current() -> Settings:
-    """The settings in force now."""
-    return _provider.get()()
-
-
-def use(provider: Callable[[], Settings]) -> None:
-    """Take settings from ``provider`` in this context instead of reading them each time."""
-    _provider.set(provider)
+SOURCE = Provider("terminals_settings", load)
+current = SOURCE.current
+use = SOURCE.use

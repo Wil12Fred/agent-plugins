@@ -35,6 +35,7 @@ class Opener:
             self._try(channel.edit, message.channel, pending, started)
         if answer is None:
             answer = self.first_answer(sid) if sid else where
+        preview = answer
         if sid:
             answer = texts(
                 "new_answer",
@@ -43,7 +44,9 @@ class Opener:
                 mention=channel.mention(message.author),
                 answer=answer,
             )
-        if self._post(channel, where_to, answer, session=sid or "") is not None and pending:
+        # A notification shows the answer, not the line that says where the session is.
+        posted = self._post(channel, where_to, answer, session=sid or "", preview=preview)
+        if posted is not None and pending:
             self._try(channel.delete, message.channel, pending)
 
     def first_answer(self, sid: str) -> str:
@@ -63,10 +66,15 @@ class Opener:
         return answer or self.sessions.texts("new_no_answer")
 
     def _post(
-        self, channel: Channel, where: tuple[str, str], text: str, session: str = ""
+        self,
+        channel: Channel,
+        where: tuple[str, str],
+        text: str,
+        session: str = "",
+        preview: str = "",
     ) -> str | None:
         try:
-            return channel.post(where[0], text, thread=where[1], session=session)
+            return channel.post(where[0], text, thread=where[1], session=session, preview=preview)
         except Exception as exc:  # noqa: BLE001 - the session runs on; the log says the rest
             self.logger.error("new-session post failed: %s", exc)
             return None

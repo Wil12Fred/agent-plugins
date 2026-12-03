@@ -13,13 +13,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from opscore.said import Said
+
 from terminals import config
+from terminals.legacy import OLD_PID_KEY
 from terminals.process import comm
 from terminals.submit import Unsent
-
-# The published extension reads only this key and matches nothing without it; ``pid`` says the
-# same thing neutrally. Sent together until no installed extension needs the old one.
-OLD_PID_KEY = "claude_pid"
 
 
 def __getattr__(name: str) -> Any:
@@ -67,7 +66,7 @@ class VSCode:
 
     def open(self, command: str, cwd: Path, name: str) -> str:
         open_tab(command, cwd, name)
-        return "VS Code (new tab)"
+        return Said("VS Code (new tab)", "terminals.vscode_tab")
 
 
 def running() -> bool:

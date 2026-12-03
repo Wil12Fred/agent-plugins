@@ -1,0 +1,61 @@
+"""What this package says, in other languages: ``code`` of a :class:`opscore.said.Said` to a
+``str.format`` template. English is where each sentence is made.
+
+A template may also use ``{command}``: the program the reader restarts a worker with, which
+only the caller who shows the sentence knows.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+
+from terminals import messages as terminals_messages
+
+ES: Mapping[str, str] = {
+    **terminals_messages.ES,
+    # --- driving a session
+    "claude.login": (
+        "⚠️ La sesión necesita re-login (`/login`) — probablemente la PC se suspendió "
+        "y se cayó la autenticación. Re-loguea y reintenta."
+    ),
+    "claude.limit": (
+        "⚠️ Se alcanzó el límite de sesión de la cuenta. "
+        "No es un fallo del script; reintenta cuando se restablezca."
+    ),
+    "claude.limit_until": (
+        "⚠️ Se alcanzó el límite de sesión de la cuenta (se restablece {reset}). "
+        "No es un fallo del script; reintenta cuando se restablezca."
+    ),
+    "claude.no_conversation": (
+        "⚠️ No pude responder a esa sesión con `claude --resume`: o está **abierta/viva** "
+        "(no se puede resumir mientras corre — hay que inyectar en su terminal), o se "
+        "cerró/crasheó (p.ej. por suspensión). Reábrela, usa otra sesión, o `--fork`."
+    ),
+    "claude.no_new_answer": "(sin respuesta nueva — ¿la sesión recibió la instrucción?)",
+    "claude.not_installed": "claude CLI no está en el PATH",
+    "claude.timed_out": "claude excedió el tiempo ({limit}s)",
+    "claude.no_output": "(sin salida)",
+    "claude.not_found": "No se encontró la sesión: '{sid}'",
+    "claude.ambiguous": (
+        "El id '{sid}' corresponde a {count} sesiones de Claude; escribe más de él: {choices}"
+    ),
+    "claude.no_answer": "(no hay respuesta previa en esa sesión)",
+    "claude.not_typed": "No pude inyectar en la sesión viva: {info}",
+    "claude.not_created": "No pude crear la sesión: {why}",
+    # --- archiving
+    "claude.archive_live": "No se puede archivar `{short}` porque sigue activa.",
+    "claude.archive_no_transcript": "No se encontró el transcript de `{short}`.",
+    "claude.archive_already": "La sesión `{short}` ya está archivada en `{destination}`.",
+    "claude.archive_kept": "📦 Transcript comprimido, pero no pude retirar el original: {why}",
+    "claude.archive_failed": "No pude archivar `{short}`: {why}",
+    "claude.archived": "📦 Sesión `{short}` archivada y comprimida en `{destination}`.",
+    # --- what to do about a worker
+    "claude.advice_backend": (
+        "levantar Ollama/Qwen o cambiar este agente a `claude-code` antes de reintentar."
+    ),
+    "claude.advice_worker": (
+        "revisar `tmux attach -t {session}` y el log del servicio del bridge; "
+        "si no se recupera, `{command} worker restart`."
+    ),
+    "claude.advice_dialog": "responder el diálogo abierto en `tmux attach -t {session}`.",
+}

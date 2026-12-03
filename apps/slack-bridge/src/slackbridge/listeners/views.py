@@ -14,14 +14,15 @@ import threading
 from logging import Logger
 from typing import Any
 
-from claude_sessions.sessions import create_headless
+from opscore.errors import BridgeError
 from slack_bolt import Ack, App
 from slack_sdk import WebClient
 
-from slackbridge.access import is_allowed
 from slackbridge.blocks import NOTIFY_CAP, result_blocks
-from slackbridge.config import SlackConfig
+from slackbridge.surface import Surface
 from slackbridge.ui import stream_dispatch
+
+NO_ENGINE = "No hay ningún agente instalado."
 
 
 def _meta(view: dict[str, Any]) -> dict[str, Any]:
@@ -36,7 +37,17 @@ def _input(view: dict[str, Any], block: str) -> str:
     return str((values.get(block, {}).get("val", {}) or {}).get("value") or "").strip()
 
 
-def register(app: App, config: SlackConfig) -> None:
+def _headless(surface: Surface, prompt: str, model: str) -> tuple[str | None, str]:
+    engine = surface.engine
+    if engine is None:
+        return None, NO_ENGINE
+    try:
+        return surface.sessions.start_headless(engine, prompt, model=model)
+    except BridgeError as exc:
+        return None, exc.message
+
+
+def register(app: App, surface: Surface) -> None:
     """Register the ``continue_modal`` and ``new_modal`` submissions."""
 
     @app.view("continue_modal")
@@ -45,7 +56,7 @@ def register(app: App, config: SlackConfig) -> None:
     ) -> None:
         ack()
         user = str((body.get("user") or {}).get("id", ""))
-        if not is_allowed(config, user):
+        if not surface.allowed(user):
             return
         meta = _meta(view)
         sid, channel = str(meta.get("sid", "")), str(meta.get("channel", ""))
@@ -54,7 +65,7 @@ def register(app: App, config: SlackConfig) -> None:
             return
         threading.Thread(
             target=stream_dispatch,
-            args=(client, channel, sid, instruction, logger),
+            args=(client, surface, channel, sid, instruction, logger),
             kwargs={"mention": user, "thread_ts": meta.get("thread_ts")},
             daemon=True,
         ).start()
@@ -64,7 +75,7 @@ def register(app: App, config: SlackConfig) -> None:
         ack: Ack, body: dict[str, Any], view: dict[str, Any], client: WebClient, logger: Logger
     ) -> None:
         ack()
-        if not is_allowed(config, str((body.get("user") or {}).get("id", ""))):
+        if not surface.allowed(str((body.get("user") or {}).get("id", ""))):
             return
         meta = _meta(view)
         channel = str(meta.get("channel", ""))
@@ -86,7 +97,7 @@ def register(app: App, config: SlackConfig) -> None:
                 ).get("ts")
             except Exception as exc:
                 logger.error("postMessage failed: %s", exc)
-            sid, answer = create_headless(prompt, config.new_session_cwd, model)
+            sid, answer = _headless(surface, prompt, model)
             blocks = result_blocks(sid, answer) if sid else None
             try:
                 if ts:

@@ -1,31 +1,23 @@
-"""Bolt listener registration.
+"""Bolt listener registration: buttons, slash commands, modals and the home tab.
 
-``register(app, config)`` is pure wiring: it attaches handlers and starts nothing, so
-``slackbridge app`` can build the App object (and the tests can import it) without opening
-a socket or spawning a thread. Background workers belong to the entrypoint
-(:func:`slackbridge.bolt_app.serve`), not to registration.
-
-The sample handlers from the Bolt starter template (``sample_action``, ``sample_command``,
-``sample_message``, ``sample_shortcut``, ``sample_view``) are deliberately NOT ported: they
-were scaffolding, none of them is referenced by the manifest, and the ``sample_message``
-regex matched every message in the workspace.
+``register(app, surface)`` is pure wiring: it attaches handlers and starts nothing. Messages
+are not here: :func:`slackbridge.bolt_app.build_app` hands each one to the gateway.
 """
 
 from __future__ import annotations
 
 from slack_bolt import App
 
-from slackbridge.config import SlackConfig
-from slackbridge.listeners import actions, commands, events, messages, views
+from slackbridge.listeners import actions, commands, events, views
+from slackbridge.surface import Surface
 
 
-def register(app: App, config: SlackConfig) -> None:
+def register(app: App, surface: Surface) -> None:
     """Attach every session handler to ``app``."""
-    actions.register(app, config)
-    commands.register(app, config)
-    events.register(app, config)
-    messages.register(app, config)
-    views.register(app, config)
+    actions.register(app, surface)
+    commands.register(app, surface)
+    events.register(app, surface)
+    views.register(app, surface)
 
 
 __all__ = ["register"]

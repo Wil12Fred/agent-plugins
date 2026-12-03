@@ -9,6 +9,8 @@ import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
+from opscore.said import said
+
 from terminals import config
 from terminals.submit import Unsent, submit_settle
 
@@ -47,7 +49,12 @@ class TmuxPane:
             if keys == ["Enter"]:
                 time.sleep(submit_settle(message))
             if problem := self._keys(target, *keys):
-                return False, f"tmux refused the keys for {target}: {problem}"
+                return False, said(
+                    "tmux refused the keys for {target}: {why}",
+                    "terminals.tmux_refused",
+                    target=target,
+                    why=problem,
+                )
         return True, f"tmux:{target}"
 
     def interrupt(self, target: str) -> str:

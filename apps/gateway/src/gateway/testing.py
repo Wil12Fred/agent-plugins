@@ -181,6 +181,7 @@ class FakeChannel:
     unreadable: frozenset[str] = frozenset()
     inbox: list[Message] = field(default_factory=list)
     posts: list[dict[str, str]] = field(default_factory=list)
+    previews: list[str] = field(default_factory=list)
     edits: list[str] = field(default_factory=list)
     deleted: list[str] = field(default_factory=list)
     marked: list[tuple[str, str]] = field(default_factory=list)
@@ -191,10 +192,13 @@ class FakeChannel:
     """By attachment name: what fetching it gives."""
     broken: bool = False
 
-    def post(self, channel: str, text: str, *, thread: str = "", session: str = "") -> str:
+    def post(
+        self, channel: str, text: str, *, thread: str = "", session: str = "", preview: str = ""
+    ) -> str:
         if self.broken:
             raise OSError("service unreachable")
         self.posts.append({"channel": channel, "text": text, "thread": thread, "session": session})
+        self.previews.append(preview)
         return f"p{len(self.posts)}"
 
     def edit(self, channel: str, message: str, text: str, *, session: str = "") -> None:
@@ -232,8 +236,11 @@ class FakeChannel:
             raise OSError("not in channel")
         return list(self.past.get(channel, []))
 
-    def context(self, message: Message) -> Message:
+    def context(self, message: Message, *, owner_only: bool = False) -> Message:
         self.reads += 1
+        if owner_only:
+            owned = self.contexts.get(message.thread)
+            return replace(message, thread_owned=bool(owned and owned.thread_owned))
         found = self.contexts.get(message.thread)
         if found is None:
             return replace(message, thread_owned=bool(message.thread_owned))

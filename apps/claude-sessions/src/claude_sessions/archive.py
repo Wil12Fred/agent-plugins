@@ -8,6 +8,8 @@ import json
 import shutil
 from pathlib import Path
 
+from opscore.said import said
+
 from claude_sessions import legacy, live, paths, transcripts
 
 
@@ -34,20 +36,31 @@ def archive_session(sid: str) -> str:
     if matching_agent and not (
         matching_agent.get("kind") == "background" and matching_agent.get("state") == "done"
     ):
-        return f"No se puede archivar `{sid[:8]}` porque sigue activa."
+        return said(
+            "cannot archive `{short}`: it is still running", "claude.archive_live", short=sid[:8]
+        )
     if any(data.get("sessionId") == sid for data in live.session_files()):
         # A parked TUI is in no listing, and archiving it cut its worker's history.
-        return f"No se puede archivar `{sid[:8]}` porque sigue activa."
+        return said(
+            "cannot archive `{short}`: it is still running", "claude.archive_live", short=sid[:8]
+        )
     transcript = transcripts.find_session(sid)
     if not transcript:
-        return f"No se encontró el transcript de `{sid[:8]}`."
+        return said(
+            "no transcript of `{short}` was found", "claude.archive_no_transcript", short=sid[:8]
+        )
     archived = archived_sessions()
     archived.add(sid)
     destination = paths.ARCHIVE_ROOT / transcript.parent.name / f"{transcript.name}.gz"
     try:
         destination.parent.mkdir(parents=True, exist_ok=True)
         if destination.exists():
-            return f"La sesión `{sid[:8]}` ya está archivada en `{destination}`."
+            return said(
+                "session `{short}` is already archived in `{destination}`",
+                "claude.archive_already",
+                short=sid[:8],
+                destination=destination,
+            )
         with (
             transcript.open("rb") as source,
             gzip.open(destination, "wb", compresslevel=9) as target,
@@ -64,9 +77,20 @@ def archive_session(sid: str) -> str:
         try:
             transcript.unlink()
         except OSError as exc:
-            return f"📦 Transcript comprimido, pero no pude retirar el original: {exc}"
+            return said(
+                "📦 transcript compressed, but the original could not be removed: {why}",
+                "claude.archive_kept",
+                why=exc,
+            )
     except OSError as exc:
         with contextlib.suppress(OSError):
             destination.unlink(missing_ok=True)
-        return f"No pude archivar `{sid[:8]}`: {exc}"
-    return f"📦 Sesión `{sid[:8]}` archivada y comprimida en `{destination}`."
+        return said(
+            "could not archive `{short}`: {why}", "claude.archive_failed", short=sid[:8], why=exc
+        )
+    return said(
+        "📦 session `{short}` archived and compressed in `{destination}`",
+        "claude.archived",
+        short=sid[:8],
+        destination=destination,
+    )

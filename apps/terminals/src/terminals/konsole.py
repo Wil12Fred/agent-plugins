@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from opscore.errors import ConfigError
+from opscore.said import said
 
 from terminals import config
 from terminals.submit import Unsent, submit_settle
@@ -83,15 +84,21 @@ class Konsole:
             # Konsole refuses sendText unless "Enable the security sensitive parts of the
             # DBus API" is on (Settings → Configure Konsole → General). Unchecked, this
             # reported success and the caller waited minutes for an answer that never came.
-            return False, (
-                f"Konsole refused sendText on {service}{path}: "
-                f"{_reason(typed)}. Turn on Configure Konsole → "
-                'General → "Enable the security sensitive parts of the DBus API".'
+            return False, said(
+                "Konsole refused sendText on {where}: {why}. Turn on Configure Konsole → "
+                'General → "Enable the security sensitive parts of the DBus API".',
+                "terminals.konsole_refused",
+                where=f"{service}{path}",
+                why=_reason(typed),
             )
         time.sleep(submit_settle(message))
         subprocess.run([*send, "\r"], check=False)
         if unsent is not None and not self._submitted(target, message, unsent):
-            return False, f"the text stayed in the input box of {service}{path}, not submitted"
+            return False, said(
+                "the text stayed in the input box of {where}, not submitted",
+                "terminals.not_submitted",
+                where=f"{service}{path}",
+            )
         return True, f"konsole:{service}{path}"
 
     def _submitted(self, target: tuple[str, str, str], message: str, unsent: Unsent) -> bool:

@@ -1,160 +1,229 @@
-"""Shared fixtures: a fully-populated config that needs no environment and no network."""
+"""Every test runs over a fake Slack, fake engines and a fake worker, in its own home."""
 
 from __future__ import annotations
 
+import json
+import os
+from collections.abc import Iterator
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import pytest
+import slack_sdk.web.client
+from gateway.conversation import handle
+from gateway.core import Core
+from gateway.ports import Message
+from gateway.testing import FakeEngine, FakeWorker, make_core
+from opscore.output import Output, set_output
+from slack_sdk.errors import SlackApiError
+from slack_sdk.web.slack_response import SlackResponse
 
-from slackbridge import engines
+from slackbridge import config as config_mod
+from slackbridge.channel import SlackChannel
 from slackbridge.config import SlackConfig
+from slackbridge.surface import Surface
 
-HUMAN = "U0OPERATOR"
-BOT_USER = "U0BRIDGEBOT"
+HUMAN, STRANGER, BOT_USER = "U0OPERATOR", "U0STRANGER", "U0BRIDGEBOT"
+CONTROL, ALERTS, QA = "C0CONTROL", "C0ALERTS", "C0QUESTIONS"
+SID = "0a1b2c3d-0000-4000-8000-000000000001"
+PARENT_TS, TS, TS2 = "1796197110.755779", "1796199999.000001", "1796200000.000002"
+ENV = {
+    "SLACK_BOT_TOKEN": "xoxb-test-token",
+    "SLACK_APP_TOKEN": "xapp-test-token",
+    "SLACK_TOKEN": "xoxp-test-token",
+    "SLACK_CHANNEL_ID": CONTROL,
+    "SLACK_ALLOWED_USER_IDS": HUMAN,
+    "SLACK_PRIVATE_USER_ID": HUMAN,
+    "SLACK_BOT_USER_ID": BOT_USER,
+}
 
 
-def make_config(**overrides: object) -> SlackConfig:
-    """A :class:`SlackConfig` with fake tokens, so nothing reads ``.env`` or the keyring."""
-    base: dict[str, object] = {
-        "bot_token": "xoxb-test",
-        "app_token": "xapp-test",
-        "user_token": None,
-        "channel_id": "C_TARGET",
-        "allowed_user_ids": frozenset({HUMAN}),
-        "bot_user_id": BOT_USER,
-        "private_user_id": HUMAN,
-        "private_email": "operator@example.com",
-        "new_session_cwd": Path("/tmp"),
-        "new_session_terminal": "auto",
-        "watchdog_seconds": 600,
-    }
-    base.update(overrides)
-    return SlackConfig(**base)  # type: ignore[arg-type]
+@dataclass
+class FakeSlack:
+    """Every Web API call, and what reading finds."""
+
+    calls: list[tuple[str, str, dict[str, Any]]] = field(default_factory=list)
+    threads: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
+    pages: list[list[dict[str, Any]]] = field(default_factory=lambda: [[]])
+    failing: set[str] = field(default_factory=set)
+
+    def call(self, client: Any, method: str, **kw: Any) -> SlackResponse:
+        values: dict[str, Any] = {}
+        for part in ("params", "data", "json"):
+            values.update(kw.get(part) or {})
+        values = {k: v for k, v in values.items() if v is not None}
+        if isinstance(values.get("blocks"), str):
+            values["blocks"] = json.loads(values["blocks"])
+        self.calls.append((method, str(client.token)[:4], values))
+        if method in self.failing:
+            raise SlackApiError("scripted", {"ok": False, "error": "scripted_failure"})
+        data: dict[str, Any] = {"ok": True, "ts": f"9.{len(self.calls)}"}
+        if method == "conversations.replies":
+            data["messages"] = self.threads.get(values["ts"], [])[: int(values["limit"])]
+        elif method == "conversations.history":
+            page = int(values.get("cursor") or 0)
+            follow = str(page + 1) if page + 1 < len(self.pages) else ""
+            data |= {"messages": self.pages[page], "response_metadata": {"next_cursor": follow}}
+        elif method == "auth.test":
+            data |= {"user_id": HUMAN}
+        return SlackResponse(
+            client=client,
+            http_verb="POST",
+            api_url=method,
+            req_args={},
+            data=data,
+            headers={},
+            status_code=200,
+        )
+
+    def of(self, *methods: str) -> list[dict[str, Any]]:
+        return [values for method, _, values in self.calls if method in methods]
+
+    @property
+    def posts(self) -> list[dict[str, Any]]:
+        return self.of("chat.postMessage")
 
 
 @pytest.fixture(autouse=True)
-def _isolated_items_ledger(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Every test gets its own items ledger: the default path is the operator's real one."""
-    path = tmp_path / "state" / "items.json"
-    monkeypatch.setenv("SLACKBRIDGE_ITEMS_FILE", str(path))
-    return path
+def slack(monkeypatch: pytest.MonkeyPatch) -> FakeSlack:
+    """No test reaches Slack."""
+    fake = FakeSlack()
+    monkeypatch.setattr(
+        slack_sdk.web.client.WebClient,
+        "api_call",
+        lambda self, method, **kw: fake.call(self, method, **kw),
+    )
+    return fake
 
 
 @pytest.fixture(autouse=True)
-def _isolated_routes(
+def _own_home(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: pytest.FixtureRequest
-) -> Path:
-    """No test reads the operator's real ``routes.toml``, no launch grace leaks across, and
-    no unit test can start a real Claude session or touch the real tmux: a mutation that
-    sent a test down the other worker path once ran the real ``claude --bg``."""
-    from claude_sessions import sessions as claude
+) -> Iterator[None]:
+    """No test reads the operator's configuration, state, sessions or keyring."""
+    if request.node.get_closest_marker("integration"):
+        yield
+        return
+    for key in list(os.environ):
+        if key.startswith(
+            ("SLACK", "GATEWAY_", "NEW_SESSION", "CODEX_", "CLAUDE", "XDG_", "AGENT_", "TERMINALS_")
+        ):
+            monkeypatch.delenv(key)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("OPSCORE_ENV_FILE", str(tmp_path / "none.env"))
+    monkeypatch.setattr(config_mod, "from_keyring", lambda *_: None)
+    set_output(Output())
+    yield
+    set_output(Output())
 
-    from slackbridge import alerts
 
-    if request.node.get_closest_marker("integration") is None:
-        monkeypatch.setattr(claude, "CLAUDE_BIN", str(tmp_path / "no-claude-in-unit-tests"))
+def make_config(**changes: str | None) -> SlackConfig:
+    env = {k: v for k, v in {**ENV, **changes}.items() if v is not None}
+    return config_mod.load(environ=env)
 
-    monkeypatch.setattr(claude, "SESSION_FILES", tmp_path / "no-session-files")
-    monkeypatch.delenv("SLACKBRIDGE_ROUTES_FILE", raising=False)
-    # The operator's shell may select a worker model; with AGENT_MODEL set, 13 tests failed
-    # on a `--model` they never asked for.
-    for name in ("AGENT_BACKEND", "AGENT_MODEL", "AGENT_OLLAMA_BASE_URL", "OLLAMA_CONTEXT_LENGTH"):
-        monkeypatch.delenv(name, raising=False)
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg-config"))
-    alerts._launched.clear()
 
-    class _NoTmux:
-        def __getattr__(self, name: str) -> object:
-            raise OSError("tests never drive the real tmux: replace alerts.tmux_ops")
+@dataclass
+class Bridge:
+    """Slack in front of a gateway of fakes: an event in, calls and prompts out."""
 
-    monkeypatch.setattr(alerts, "tmux_ops", _NoTmux)
-    return tmp_path / "xdg-config" / "slackbridge" / "routes.toml"
+    tmp: Path
+    slack: FakeSlack
+    engines: list[FakeEngine] = field(default_factory=lambda: [FakeEngine("agent", sid=SID)])
+    worker: FakeWorker = field(default_factory=FakeWorker)
+    routes: str = ""
+    env: dict[str, str | None] = field(default_factory=dict)
+    channel: SlackChannel = field(init=False)
+    core: Core = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.restart()
+
+    def restart(self) -> Bridge:
+        env = {k: v for k, v in {**ENV, **self.env}.items() if v is not None}
+        options: dict[str, Any] = {
+            "state_file": str(self.tmp / "alerts.json"),
+            "ledger_file": str(self.tmp / "items.json"),
+            "command": "slackbridge",
+        }
+        if self.routes:
+            file = self.tmp / "routes.toml"
+            file.write_text(self.routes)
+            options["routes_file"] = str(file)
+        self.channel = SlackChannel(make_config(**self.env))
+        self.core = make_core(
+            engines=self.engines,
+            workers=[self.worker],
+            channels=[self.channel],
+            options=options,
+            environ=env,
+        )
+        return self
+
+    @property
+    def surface(self) -> Surface:
+        return Surface(self.core, self.channel.config)
+
+    def deliver(self, event: dict[str, Any]) -> None:
+        handle(self.channel.message(event), self.channel, self.core)
+
+    def message(self, event: dict[str, Any]) -> Message:
+        return self.channel.message(event)
+
+    @property
+    def sent(self) -> list[tuple[str, str]]:
+        return [(s, p) for e in self.engines for s, p, _ in e.sent if s != "new"]
+
+    @property
+    def opened(self) -> list[tuple[str, str]]:
+        return [(e.key, p) for e in self.engines for s, p, _ in e.sent if s == "new"]
+
+    @property
+    def prompts(self) -> list[str]:
+        return [p for _, p in self.worker.prompts]
 
 
 @pytest.fixture
-def config() -> SlackConfig:
-    return make_config()
+def bridge(tmp_path: Path, slack: FakeSlack) -> Bridge:
+    return Bridge(tmp_path, slack)
 
 
-@pytest.fixture(autouse=True)
-def _no_real_tmux(monkeypatch: pytest.MonkeyPatch) -> None:
-    """No unit test may start a real tmux session or claude process.
-
-    Measured: a launch path that bypassed the patched runner started a real `claude` in a
-    detached tmux session named after a test fixture. Tests that exercise the runners patch
-    them again on top of this.
-    """
-    from terminals import tmux
-
-    def refuse(*args: object, **_: object) -> object:
-        raise AssertionError(f"unit test reached real tmux/systemd-run: {args!r}")
-
-    monkeypatch.setattr(tmux, "_tmux", refuse)
-    monkeypatch.setattr(tmux, "_run", refuse)
-
-
-class FakeEngine:
-    """An engine that knows at most one session and records what it was asked."""
-
-    def __init__(
-        self,
-        key: str,
-        *,
-        sid: str = "",
-        pid: int | None = None,
-        rows: list[dict[str, Any]] | None = None,
-        wake_word: str = "",
-        answer: str | None = "hecho",
-    ) -> None:
-        self.key, self.order, self.wake_word = key, 10, wake_word
-        self.sid, self.pid, self._rows, self.answer = sid, pid, rows or [], answer
-        self.sent: list[tuple[str, str, str]] = []
-        self.acted: list[str] = []
-
-    def resolve(self, sid: str) -> str | None:
-        return self.sid if self.sid and self.sid.startswith(sid) else None
-
-    def find_token(self, text: str) -> str | None:
-        for token in text.split():
-            cleaned = token.strip("`*_<>()[]:.,…")
-            if len(cleaned) >= 8 and self.resolve(cleaned):
-                return cleaned
-        return None
-
-    def last_response(self, sid: str) -> str:
-        return "última"
-
-    def live_pid(self, sid: str) -> int | None:
-        return self.pid
-
-    def dispatch(
-        self, sid: str, instruction: str, *, wait: int, fork: bool = False, suffix: str = ""
-    ) -> str:
-        self.sent.append((sid, instruction, suffix))
-        return f"{self.key}: {instruction}"
-
-    def rows(self, **_: Any) -> list[dict[str, Any]]:
-        return self._rows
-
-    def interrupt(self, pid: int) -> tuple[bool, str]:
-        self.acted.append(f"interrupt {pid}")
-        return True, "ok"
-
-    def close(self, pid: int) -> tuple[bool, str]:
-        self.acted.append(f"close {pid}")
-        return True, "ok"
-
-    def archive(self, sid: str) -> str:
-        return "archivada"
-
-    def start(self, prompt: str, cwd: Path, **_: Any) -> tuple[str | None, str, str | None]:
-        self.sent.append(("new", prompt, ""))
-        return self.sid or None, "aquí", self.answer
-
-    def healthy(self) -> bool:
-        return True
+def route(project: Path, **keys: Any) -> str:
+    base: dict[str, Any] = {
+        "name": "support",
+        "channels": [ALERTS, QA],
+        "trigger": "TICKET CRITICO",
+        "channel_triggers": {QA: "*"},
+        "ignore_users": [HUMAN],
+        "session": "support-worker",
+        "cwd": str(project),
+        "instructions": "Haz X.",
+        **keys,
+    }
+    lines = ["[[route]]"]
+    for key, value in base.items():
+        if isinstance(value, dict):
+            inner = ", ".join(f"{k} = {json.dumps(v)}" for k, v in value.items())
+            lines.append(f"{key} = {{ {inner} }}")
+        elif value is not None:
+            lines.append(f"{key} = {json.dumps(value)}")
+    return "\n".join(lines) + "\n"
 
 
-def install(monkeypatch: pytest.MonkeyPatch, *found: FakeEngine) -> None:
-    monkeypatch.setattr(engines, "installed", lambda: found)
+@pytest.fixture
+def routed(tmp_path: Path, slack: FakeSlack) -> Bridge:
+    """The same, with a route on two team channels."""
+    return Bridge(tmp_path, slack, routes=route(tmp_path))
+
+
+def event(text: str = "", **more: Any) -> dict[str, Any]:
+    body = {"channel": CONTROL, "user": HUMAN, "text": text, "ts": TS, **more}
+    return {k: v for k, v in body.items() if v is not None}
+
+
+def reply(text: str = "", **more: Any) -> dict[str, Any]:
+    return event(text, **{"thread_ts": PARENT_TS, "parent_user_id": BOT_USER, **more})
+
+
+OURS = {"user": BOT_USER, "bot_id": "B0BRIDGE", "ts": PARENT_TS, "text": f"`{SID[:8]}` hola"}
+"""A thread's first message, posted by the bridge, naming its session."""

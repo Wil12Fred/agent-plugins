@@ -5,7 +5,7 @@ installable and useful without the others. Together they form one system, joined
 entry points. Nothing imports a sibling it could discover.
 
 ```
- channels      slack-channel (CLI slackbridge)
+ channels      slack-bridge (CLI slackbridge)
                     │ gateway.channels
  gateway       routes · queue · ledger · dispatch            (CLI gateway)
                     │ gateway.engines      │ gateway.workers
@@ -22,10 +22,17 @@ entry points. Nothing imports a sibling it could discover.
 | `terminals` | `opscore` | an agent, a channel |
 | `claude-sessions`, `codex-sessions` | `opscore`, `terminals` | each other, a channel, the gateway |
 | `gateway` | `opscore` | any engine, worker, channel or terminal |
-| `slack-channel` | `opscore`, `gateway` | any engine, worker or terminal |
+| `slack-bridge` (configuration product `slack-channel`) | `opscore`, `gateway` | any engine, worker or terminal |
 
 "Name" covers imports, environment variables, config paths, row values and messages. An
-engine plugin satisfies the gateway's port **structurally**: it imports nothing from it.
+engine plugin satisfies the gateway's port **structurally**: it imports nothing from it. The
+exceptions are the `legacy.py` modules, which read names from before the split, and
+`apps/tests/test_layers.py` lists each with its reason.
+
+**Sentences.** A package speaks English. One a person may read carries a code and its
+parameters (`opscore.said`), its translations sit in the package's `messages` module, and a
+plugin offers them as `texts = {language: {code: template}}`. The gateway renders them in its
+`language`, and `[messages]` replaces any. Nothing matches on the English.
 
 ## Ports (declared in `gateway.ports`, as `typing.Protocol` + frozen dataclasses)
 
@@ -37,7 +44,9 @@ Plugin objects are found by entry point. One that fails to load is logged and sk
 `find_token`, `last_response`, `live_pid`, `dispatch(sid, instruction, *, wait, fork,
 suffix)`, `rows(...)`, `interrupt(pid)`, `close(pid)`, `archive(sid)`, `start(prompt, cwd, *,
 model, terminal, suffix)`, `healthy()`, `requirements() -> list[dict]` (program, level,
-satisfied, purpose, install).
+satisfied, purpose, install). Optional, read when present: `lookup_error(sid)`, `models`,
+`headless` (with `start(terminal="headless")`), `remote_status(names)`, `status_label(row)`,
+`texts`.
 
 ### `gateway.workers` — a named session kept alive to receive work
 
@@ -91,16 +100,20 @@ class Message:
 
 class Channel(Protocol):
     key: str
-    def post(self, channel: str, text: str, *, thread: str = "", session: str = "") -> str: ...
+    def post(self, channel, text, *, thread="", session="", preview="") -> str: ...
     def edit(self, channel: str, message: str, text: str, *, session: str = "") -> None: ...
     def delete(self, channel: str, message: str) -> None: ...
     def mark_working(self, channel: str, thread: str) -> None: ...
     def link(self, channel: str, message: str, thread: str = "") -> str: ...
     def mention(self, user: str) -> str: ...
     def history(self, channel: str, since: float) -> list[Message]: ...
+    def context(self, message, *, owner_only=False) -> Message: ...  # its thread, read
     def fetch(self, message: Message) -> Message: ...        # with attachments on disk
     def serve(self, handler: Callable[[Message], None]) -> None: ...
 ```
+
+Optional: a worker runtime's `forward_hint`, `restartable(spec)`, `session_of(spec, record)`,
+`texts`; a channel's `bind(core)`, called once when a core is built.
 
 `gateway.conversation.handle(message, channel, core)` is the whole policy — guards, routes,
 threads, new sessions — and is tested with a fake channel and fake engines only. A channel
@@ -130,4 +143,6 @@ commands behind `opscore.guard` (dry run, `--confirm-prod-write`), exit codes fr
 2. `gateway` starts with no engine, worker or channel installed and says so.
 3. A fake channel receives a message and gets the answer, with no `slack_sdk` importable.
 4. `apps/tests/test_layers.py` enforces the table above over source text, with a control.
-5. `make check` green; `namegate` clean.
+5. `apps/slack-bridge/tests/parity` runs the code from before the split and this one over the
+   same corpus; every difference is listed with its reason.
+6. `make check` green; `namegate` clean.

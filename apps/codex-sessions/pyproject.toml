@@ -17,10 +17,6 @@ codex-sessions = "codex_sessions.cli:main"
 [project.entry-points."gateway.engines"]
 codex = "codex_sessions.engine:ENGINE"
 
-# The gateway's previous group: still read by installs that predate `gateway.engines`.
-[project.entry-points."slackbridge.engines"]
-codex = "codex_sessions.engine:ENGINE"
-
 [dependency-groups]
 dev = ["pytest>=8", "ruff>=0.9", "mypy>=1.14"]
 

@@ -22,10 +22,12 @@ plugins/workstation/       a Claude Code plugin
 
 apps/                      services and CLIs, sharing `opscore`
 ├── opscore/               errors, output, secrets, env, guard, http, sql guard
+├── ARCHITECTURE.md        the session stack: products joined by entry points
 ├── terminals/             type into the tmux, Konsole or VS Code terminal hosting a process
-├── claude-sessions/       find, drive and supervise Claude Code sessions (engine plugin)
+├── claude-sessions/       find, drive and supervise Claude Code sessions (engine and worker plugin)
 ├── codex-sessions/        find and drive Codex sessions (engine plugin)
-├── slack-bridge/          the gateway: drive every installed engine from a Slack thread
+├── gateway/               channels, engines and workers joined by routes, a queue and a ledger
+├── slack-bridge/          Slack as a channel of the gateway, and the `slackbridge` command
 ├── cloudprobe/            GKE + Cloudflare forensics, and a deploy watcher
 └── gpull/                 read-only Gmail attachments and Drive/Sheets exports
 ```
@@ -33,9 +35,14 @@ apps/                      services and CLIs, sharing `opscore`
 | Package | Tests |
 |---|---|
 | `plugins/agent-toolkit` | 274 |
-| `apps/slack-bridge` | 321 unit + 10 e2e |
+| `apps/slack-bridge` | 209 unit + 24 integration (parity with the code before the split, standalone, e2e) |
+| `apps/gateway` | 358 + 3 integration |
+| `apps/claude-sessions` | 233 + 5 integration |
+| `apps/codex-sessions` | 68 + 2 integration |
+| `apps/terminals` | 45 + 3 integration |
+| `apps/tests` (`make layers`) | 37 |
 | `apps/cloudprobe` | 77 |
-| `apps/opscore` | 49 |
+| `apps/opscore` | 94 |
 | `apps/gpull` | 10 |
 | `apps/jiractl` | 22 + 4 integration |
 
@@ -299,10 +306,11 @@ is not in the upload response.
 [`apps/slack-bridge`](apps/slack-bridge) is a service rather than a plugin: a
 Socket Mode listener that lets you drive Claude Code and Codex sessions from a
 private Slack channel. Reply in a thread, the agent answers in that thread, and
-the session survives — so you can pick one up from your phone.
+the session survives — so you can pick one up from your phone. It is one channel
+of the [`gateway`](apps/gateway); the engines are plugins of their own.
 
 ```bash
-uvx --from apps/slack-bridge slackbridge health
+uvx --from 'apps/slack-bridge[agents]' slackbridge health
 ```
 
 Everything is environment-driven; the tokens, the channel, the allowlist and the

@@ -11,7 +11,6 @@ import ast
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
 import pytest
 
@@ -41,12 +40,12 @@ class Layer:
     imports: frozenset[str]
     never: tuple[tuple[str, str], ...]
     """What it must not name, and the pattern that finds it."""
-    exempt: frozenset[str] = frozenset()
-    """Files that exist to hold old names; each must still need it."""
-    pending: str = ""
-    """Why this row's names do not hold yet; reported without failing the gate."""
-    imports_too: bool = False
-    """The imports do not hold yet either. Where they do, they are enforced already."""
+    exempt: tuple[tuple[str, str], ...] = ()
+    """Files that may name it, and why. Each must still need it."""
+
+    @property
+    def exempt_files(self) -> set[str]:
+        return {name for name, _ in self.exempt}
 
     @property
     def module(self) -> str:
@@ -57,17 +56,13 @@ def layer(
     package: str,
     imports: str,
     never: dict[str, str],
-    exempt: str = "",
-    pending: str = "",
-    imports_too: bool = False,
+    exempt: dict[str, str] | None = None,
 ) -> Layer:
     return Layer(
         package,
         frozenset(imports.split()),
         tuple(never.items()),
-        frozenset(exempt.split()),
-        pending,
-        imports_too,
+        tuple((exempt or {}).items()),
     )
 
 
@@ -77,32 +72,35 @@ LAYERS = (
         "terminals",
         "opscore",
         {"an agent": AGENT, "a channel": CHANNEL},
-        pending="its VS Code host still reads an agent's directory; converted on its own branch",
+        exempt={
+            "legacy.py": "the published VS Code extension reads this inbox and matches this key"
+        },
     ),
     layer(
         "claude-sessions",
         "opscore terminals",
         {"another agent": "codex|openai", "a channel": CHANNEL, "the gateway": GATEWAY},
-        pending="not converted to a product yet",
+        exempt={
+            "legacy.py": "reads the variables and the file from when a channel's bridge owned them"
+        },
     ),
     layer(
         "codex-sessions",
         "opscore terminals",
         {"another agent": "claude|anthropic", "a channel": CHANNEL, "the gateway": GATEWAY},
-        pending="not converted to a product yet",
     ),
     layer(
         "gateway",
         "opscore",
         {"an engine or worker": AGENT, "a channel": CHANNEL, "a terminal": TERMINAL},
-        exempt="legacy.py",
+        exempt={
+            "legacy.py": "reads the variables and the directory from when it was a channel's bridge"
+        },
     ),
     layer(
         "slack-bridge",
         "opscore gateway",
         {"an engine or worker": AGENT, "a terminal": TERMINAL},
-        pending="not a channel plugin over the gateway yet",
-        imports_too=True,
     ),
 )
 
@@ -138,16 +136,7 @@ def files(row: Layer) -> list[Path]:
     return found
 
 
-def rows(*, imports: bool) -> list[Any]:
-    out = []
-    for row in LAYERS:
-        mark = pytest.mark.xfail(reason=row.pending, strict=False)
-        pending = row.imports_too if imports else bool(row.pending)
-        out.append(pytest.param(row, id=row.package, marks=[mark] if pending else []))
-    return out
-
-
-@pytest.mark.parametrize("row", rows(imports=True))
+@pytest.mark.parametrize("row", LAYERS, ids=lambda r: r.package)
 def test_a_package_imports_only_what_its_layer_may(row: Layer) -> None:
     found = {
         str(path.relative_to(APPS)): bad
@@ -157,12 +146,12 @@ def test_a_package_imports_only_what_its_layer_may(row: Layer) -> None:
     assert found == {}
 
 
-@pytest.mark.parametrize("row", rows(imports=False))
+@pytest.mark.parametrize("row", LAYERS, ids=lambda r: r.package)
 def test_a_package_never_names_what_it_must_discover(row: Layer) -> None:
     found = {
         str(path.relative_to(APPS)): bad
         for path in files(row)
-        if path.name not in row.exempt
+        if path.name not in row.exempt_files
         and (bad := name_findings(row, path.read_text(encoding="utf-8")))
     }
     assert found == {}
@@ -201,7 +190,8 @@ def test_the_naming_rule_can_fail(row: Layer) -> None:
 @pytest.mark.parametrize("row", [r for r in LAYERS if r.exempt], ids=lambda r: r.package)
 def test_an_exemption_is_still_needed(row: Layer) -> None:
     """Rule: an exempt file that names nothing hides the next name somebody puts in it."""
-    for name in row.exempt:
+    for name, reason in row.exempt:
+        assert len(reason) > 20, f"{name}: an exemption says why"
         [path] = [p for p in files(row) if p.name == name]
         assert name_findings(row, path.read_text(encoding="utf-8")), name
 
@@ -212,3 +202,15 @@ def test_every_package_of_the_stack_has_a_row() -> None:
     listed = {r.package for r in LAYERS}
     assert stack <= listed
     assert {p.name for p in APPS.iterdir() if p.name.startswith("slack")} <= listed
+
+
+def test_no_row_is_waiting() -> None:
+    """Rule: a layer that does not hold is a red gate, not a note nobody reads."""
+    source = Path(__file__).read_text(encoding="utf-8")
+    assert "mark." + "xfail" not in source and "mark." + "skip" not in source
+
+
+def test_the_previous_entry_point_group_is_gone() -> None:
+    """Rule: engines register for the gateway alone; nothing reads the bridge's own group now."""
+    for project in sorted(APPS.glob("*/pyproject.toml")):
+        assert "slackbridge.engines" not in project.read_text(encoding="utf-8"), project

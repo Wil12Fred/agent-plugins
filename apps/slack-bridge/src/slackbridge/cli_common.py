@@ -1,0 +1,104 @@
+"""What every command group shares: options, and the gateway as this command runs it."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Annotated, Any
+
+import typer
+from gateway import cli_common as gateway_common
+from gateway import core as gateway_core
+from gateway import settings as settings_mod
+from gateway.core import Core
+from gateway.sessions import Sessions
+from gateway.settings import Settings
+from opscore.errors import ConfigError
+from opscore.guard import Consequence, WriteIntent, check_write
+from opscore.output import Output, get_output, set_output
+
+from slackbridge.channel import SlackChannel
+
+DryRunOption = Annotated[
+    bool, typer.Option("--dry-run", help="Rehearse: show what would run, change nothing.")
+]
+ConfirmOption = Annotated[
+    bool, typer.Option("--confirm-prod-write", help="Actually perform the action.")
+]
+ChannelOption = Annotated[
+    str | None, typer.Option("--channel", help="Slack channel id (default: SLACK_CHANNEL_ID).")
+]
+JsonOption = Annotated[
+    bool, typer.Option("--json", help="Emit exactly one JSON envelope on stdout.")
+]
+SidArgument = Annotated[str, typer.Argument(help="Full session id or a unique prefix.")]
+
+KEY = SlackChannel.key
+OPTIONS: Mapping[str, Any] = {"channels": (KEY,)}
+"""This command serves Slack alone, whatever other channel plugins are installed."""
+DEFAULTS: Mapping[str, Any] = {"command": "slackbridge"}
+"""The program a worker is told to run to record an item, unless configured."""
+
+
+def json_after(json_mode: bool) -> None:
+    """Honour ``--json`` given after the subcommand, as well as before it."""
+    if json_mode:
+        set_output(Output(json_mode=True, quiet=get_output().quiet))
+
+
+def settings() -> Settings:
+    return settings_mod.load(OPTIONS, defaults=DEFAULTS)
+
+
+def build() -> Core:
+    """The whole gateway, with the routes validated."""
+    return gateway_core.build(OPTIONS, defaults=DEFAULTS, seams=gateway_common.current())
+
+
+def sessions() -> Sessions:
+    """Sessions alone: a routes file that does not validate must not stop a listing."""
+    return gateway_core.sessions_only(settings(), gateway_common.current())
+
+
+def channel_of(core: Core) -> SlackChannel:
+    """The Slack plugin as the gateway loaded it."""
+    for each in core.registry.channels():
+        if isinstance(each, SlackChannel):
+            return each
+    problems = "; ".join(f"{f.name}: {f.problem}" for f in core.registry.all() if f.problem)
+    raise ConfigError("the slack channel plugin is not in use", detail=problems or "reinstall it")
+
+
+def require_channel(found: Settings, override: str | None = None) -> str:
+    """The target channel id, preferring an explicit override."""
+    channel = (override or found.control_channel(KEY)).strip()
+    if not channel:
+        raise ConfigError("no Slack channel: pass --channel or set SLACK_CHANNEL_ID in .env")
+    return channel
+
+
+def mention(found: Settings) -> str:
+    """``<@USERID> `` prefix so the human is notified even inside a thread."""
+    user = found["mention_user"]
+    return f"<@{user}> " if user else ""
+
+
+def permitted(
+    consequence: Consequence,
+    action: str,
+    target: str,
+    rehearsal: Mapping[str, Any],
+    *,
+    dry_run: bool,
+    confirm: bool,
+    say: bool = False,
+) -> bool:
+    """The write guard. A ``--dry-run`` that prints nothing is indistinguishable from a crash to
+    a ``--json`` caller: the envelope is the contract, rehearsal included."""
+    intent = WriteIntent(action=action, target=target, consequence=consequence)
+    if check_write(intent, dry_run=dry_run, confirmed=confirm):
+        return True
+    data = dict(rehearsal)
+    if say:
+        data["would"] = intent.describe()
+    get_output().result(data)
+    return False

@@ -114,22 +114,20 @@ def session_menu(sid: str, *, live: bool, busy: bool) -> dict[str, Any]:
 
 
 def session_card(row: dict[str, Any]) -> list[dict[str, Any]]:
-    """One session's section, with its actions in a ⋯ menu on the right."""
+    """One session's section, with its actions in a ⋯ menu on the right.
+
+    ``badge`` and ``label`` are what the engine calls itself and the row's state
+    (:func:`slackbridge.surface.Surface.rows` fills them in).
+    """
     sid, short = row.get("sid", ""), row.get("short", "?")
-    internal_status = row.get("status")
-    if row.get("engine") == "codex":
-        display_status = (
-            "working" if internal_status == "busy" else "live" if row.get("pid") else "inactive"
-        )
-    else:
-        display_status = str(internal_status or "")
+    display_status = str(row.get("label", row.get("status")) or "")
     emoji = "🟠" if display_status in {"working", "busy"} else "🟢"
-    badge = "🟣 Codex" if row.get("engine") == "codex" else "🔵 Claude"
+    badge = row.get("badge") or str(row.get("engine") or "?")
     project = (row.get("project") or "").rstrip("/").split("/")[-1] or "—"
     title = (row.get("title") or "(untitled)")[:140]
     name = (row.get("name") or "").strip()[:60]
     # The name says WHICH session (``support`` vs ``support-worker``); the title, what it
-    # is doing. Show both, but not twice when Claude's auto name is the title itself.
+    # is doing. Show both, but not twice when an engine's automatic name is the title itself.
     heading = f"*{name}*  ·  {title}" if name and name != title else f"*{title}*"
     live = bool(row.get("pid"))
     busy = row.get("status") == "busy"

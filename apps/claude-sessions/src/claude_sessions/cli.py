@@ -17,7 +17,6 @@ import typer
 from opscore.errors import ConfigError, GuardError, NotFoundError, ValidationError
 from opscore.guard import Consequence, WriteIntent, check_write
 from opscore.output import Output, get_output, set_output
-from rich.markup import escape
 
 from claude_sessions import config, remotecontrol
 from claude_sessions import sessions as claude
@@ -86,8 +85,7 @@ def _resolve(sid: str) -> str:
 
 
 def _finish(data: dict[str, Any], *, ok: bool, text: str) -> None:
-    # Escaped: an answer containing `[x]` would otherwise lose it to Rich's markup.
-    get_output().result(data, human=escape(text), ok=ok, message=None if ok else text)
+    get_output().result(data, human=text, ok=ok, message=None if ok else text)
     if not ok:
         # The runner calls the app with standalone_mode=False, where typer.Exit(1) only
         # becomes a return value nobody reads (measured: exit 0). SystemExit gets through.
@@ -125,7 +123,7 @@ def last(sid: SidArgument) -> None:
     text = claude.last_response(full)
     if not text:
         raise NotFoundError(f"session {full[:8]} has no assistant response yet")
-    get_output().result({"sid": full, "response": text}, human=escape(text))
+    get_output().result({"sid": full, "response": text}, human=text)
 
 
 @app.command("send")

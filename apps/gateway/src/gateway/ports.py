@@ -25,7 +25,21 @@ service's API under somebody's name; everything else (edits, joins, bots)."""
 
 
 class Engine(Protocol):
-    """An agent you can talk to."""
+    """An agent you can talk to.
+
+    Optional, read when present:
+
+    * ``lookup_error(sid) -> str``: why ``sid`` names no session when it is not simply unknown
+      (it fits several); ``""`` otherwise;
+    * ``models: tuple[str, ...]``: model names offered where one can be chosen;
+    * ``headless: bool``: ``start(terminal="headless")`` answers once and opens nothing;
+    * ``remote_status(names) -> {"sessions": rows, "ok": bool}``: which named sessions
+      (``None``: every live one) are reachable from elsewhere;
+    * ``status_label(row) -> str``: what a listing says of a row, when not its ``status``.
+
+    Any plugin may have ``texts: {language: {code: template}}``: the translations of the coded
+    sentences (:class:`opscore.said.Said`) it answers with.
+    """
 
     key: str
     label: str
@@ -90,8 +104,13 @@ class Outcome:
 class WorkerRuntime(Protocol):
     """A named session kept alive to receive work.
 
-    Optional attribute, read when present: ``forward_hint: str``, the tool a worker uses to
-    pass a message to one of its own sub-agents; the prompt names it.
+    Optional, read when present:
+
+    * ``forward_hint: str``: the tool a worker uses to pass a message to one of its own
+      sub-agents; the prompt names it;
+    * ``restartable(spec) -> bool``: whether :meth:`restart` applies to it (absent: it does);
+    * ``session_of(spec, record) -> str | None``: the session the record holds for it;
+    * ``texts``, as for :class:`Engine`.
     """
 
     key: str
@@ -166,13 +185,23 @@ class Message:
 
 
 class Channel(Protocol):
-    """A conversation service."""
+    """A conversation service.
+
+    Optional: ``bind(core)``, called once when a :class:`gateway.core.Core` is built, for a
+    channel with a surface of its own (buttons, commands) that calls ``core.sessions``.
+    """
 
     key: str
     label: str
     """How people call it, for messages and prompts."""
 
-    def post(self, channel: str, text: str, *, thread: str = "", session: str = "") -> str: ...
+    def post(
+        self, channel: str, text: str, *, thread: str = "", session: str = "", preview: str = ""
+    ) -> str:
+        """The new message's id. ``preview`` is what a notification of it should show, when
+        that is not the beginning of ``text``."""
+        ...
+
     def edit(self, channel: str, message: str, text: str, *, session: str = "") -> None: ...
     def delete(self, channel: str, message: str) -> None: ...
     def mark_working(self, channel: str, thread: str) -> None: ...
@@ -190,8 +219,9 @@ class Channel(Protocol):
 
     def mention(self, user: str) -> str: ...
     def history(self, channel: str, since: float) -> list[Message]: ...
-    def context(self, message: Message) -> Message:
-        """The message with ``thread_owned``, ``thread_hint`` and ``parent`` filled in."""
+    def context(self, message: Message, *, owner_only: bool = False) -> Message:
+        """The message with ``thread_owned``, ``thread_hint`` and ``parent`` filled in;
+        ``owner_only`` asks for the first alone, which is cheaper to find out."""
         ...
 
     def fetch(self, message: Message) -> Message:

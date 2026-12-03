@@ -12,6 +12,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from opscore.errors import ValidationError
+
 from gateway.ports import Engine
 from gateway.settings import Settings
 from gateway.texts import Texts
@@ -70,6 +72,24 @@ class Sessions:
         default = self.default_engine()
         return (default, prompt.strip()) if default else None
 
+    def lookup_error(self, sid: str) -> str:
+        """Why ``sid`` names no session, when an engine can tell; ``""`` when it is unknown."""
+        for engine in self.engines():
+            explain = getattr(engine, "lookup_error", None)
+            why = explain(sid) if explain else ""
+            if why:
+                return self.texts.say(why, engine)
+        return ""
+
+    def status_label(self, row: dict[str, Any]) -> str:
+        """What a listing says of a row."""
+        engine = self.engine(str(row.get("engine")))
+        label = getattr(engine, "status_label", None)
+        return str(label(row) if label else row.get("status") or "")
+
+    def engine(self, key: str) -> Engine | None:
+        return next((e for e in self.engines() if e.key == key), None)
+
     # --- reading ----------------------------------------------------------------
     def list_all(
         self,
@@ -122,7 +142,7 @@ class Sessions:
 
     # --- acting -----------------------------------------------------------------
     def _not_found(self, sid: str) -> str:
-        return self.texts("not_found", sid=sid)
+        return self.lookup_error(sid) or self.texts("not_found", sid=sid)
 
     def stop(self, sid: str) -> str:
         """Interrupt the current generation. Only a live session can be interrupted."""
@@ -141,7 +161,8 @@ class Sessions:
         if not pid:
             return self.texts(dead, short=full[:8])
         ok, info = getattr(engine, method)(pid)
-        return self.texts(done, short=full[:8], info=info) if ok else str(info)
+        told = self.texts.say(info, engine)
+        return self.texts(done, short=full[:8], info=told) if ok else told
 
     def archive(self, sid: str) -> str:
         """Archive an inactive session without deleting its transcript."""
@@ -152,7 +173,7 @@ class Sessions:
         worker = self.worker_of(full)
         if worker:
             return self.texts("archive_worker", short=full[:8], worker=worker)
-        return engine.archive(full)
+        return self.texts.say(engine.archive(full), engine)
 
     def dispatch(
         self, text: str, *, wait: int | None = None, fork: bool = False, audience: str = ""
@@ -175,13 +196,14 @@ class Sessions:
         if not found:
             return self._not_found(sid)
         engine, full = found
-        return engine.dispatch(
+        answer = engine.dispatch(
             full,
             instruction,
             wait=self.settings["wait"] if wait is None else wait,
             fork=fork,
             suffix=self.suffix(audience),
         )
+        return self.texts.say(answer, engine)
 
     def start(
         self,
@@ -194,13 +216,24 @@ class Sessions:
         audience: str = "",
     ) -> tuple[str | None, str, str | None]:
         """Open a new session; ``(id, where, answer)``, ``answer`` ``None`` if it comes later."""
-        return engine.start(
+        sid, where, answer = engine.start(
             prompt,
             cwd or self.settings.new_session_cwd,
             model=model or self.settings["new_session_model"],
             terminal=terminal or self.settings["new_session_terminal"],
             suffix=self.suffix(audience),
         )
+        told = None if answer is None else self.texts.say(answer, engine)
+        return sid, self.texts.say(where, engine), told
+
+    def start_headless(
+        self, engine: Engine, prompt: str, *, model: str = "", cwd: Path | None = None
+    ) -> tuple[str | None, str]:
+        """One answer with no terminal; ``(id, answer)``. Only an engine that offers it can."""
+        if not getattr(engine, "headless", False):
+            raise ValidationError(f"engine {engine.key!r} cannot answer without a terminal")
+        sid, where, answer = self.start(engine, prompt, model=model, terminal="headless", cwd=cwd)
+        return sid, answer or where
 
     def suffix(self, audience: str = "") -> str:
         return self.settings.reply_directive(audience or self.audience())

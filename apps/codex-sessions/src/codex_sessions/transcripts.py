@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from opscore.errors import BridgeError, NotFoundError, ValidationError
+from opscore.said import Said
 
 from codex_sessions import config
 
@@ -208,6 +209,10 @@ def last_turn(path: Path) -> tuple[str, str, str]:
 class AmbiguousSessionError(ValidationError):
     """An id prefix that fits several sessions. Picking one could type into the wrong one."""
 
+    sid = ""
+    count = 0
+    choices = ""
+
 
 def find_session(sid_or_prefix: str, sessions: list[CodexSession] | None = None) -> CodexSession:
     """The session with this id or unique prefix.
@@ -228,12 +233,15 @@ def find_session(sid_or_prefix: str, sessions: list[CodexSession] | None = None)
     if len({s.sid for s in prefixed}) == 1:
         return prefixed[0]
     if prefixed:
-        shown = max(8, len(lookup) + 4)
-        choices = ", ".join(s.sid[:shown] for s in prefixed[:6])
-        raise AmbiguousSessionError(
+        ids = sorted({s.sid for s in prefixed})
+        shown = len(os.path.commonprefix(ids)) + 4  # enough of each to tell them apart
+        choices = ", ".join(i[:shown] for i in ids[:6])
+        error = AmbiguousSessionError(
             f"ambiguous session prefix '{sid_or_prefix}': it fits {len(prefixed)} sessions",
             detail=f"give more of the id: {choices}",
         )
+        error.sid, error.count, error.choices = sid_or_prefix, len(prefixed), choices
+        raise error
     raise NotFoundError(f"session not found: '{sid_or_prefix}'")
 
 
@@ -248,7 +256,10 @@ def resolve_session(
 
 
 def describe(exc: BridgeError) -> str:
-    return f"{exc.message} ({exc.detail})" if exc.detail else exc.message
+    text = f"{exc.message} ({exc.detail})" if exc.detail else exc.message
+    if isinstance(exc, AmbiguousSessionError):
+        return Said(text, "codex.ambiguous", sid=exc.sid, count=exc.count, choices=exc.choices)
+    return text
 
 
 SID_TOKEN_RE = re.compile(r"^[0-9a-f]{8}[0-9a-f-]*$")

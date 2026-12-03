@@ -151,6 +151,7 @@ def test_the_plugins_are_found_by_entry_point() -> None:
     assert loaded("gateway.engines")["claude"] is ENGINE
     assert loaded("gateway.workers")["claude"] is RUNTIME
     assert ENGINE.label == "🔵 Claude"
+    assert loaded("slackbridge.engines") == {}  # the previous group went with its reader
 
 
 def test_the_engine_states_its_requirements() -> None:

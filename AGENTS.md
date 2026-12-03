@@ -60,9 +60,12 @@ apps/            services and CLIs, sharing `opscore` through a uv workspace
 ├── gpull/       Gmail attachments, Drive/Sheets exports
 ├── jiractl/     JIRA Cloud, markdown → ADF
 ├── terminals/   tmux, Konsole, VS Code behind one interface; knows no agent
-├── claude-sessions/  Claude Code sessions + engine plugin; knows no Slack
-├── codex-sessions/   Codex sessions + engine plugin; knows no Slack
-└── slack-bridge/  the gateway; finds engines by entry point
+├── claude-sessions/  Claude Code sessions, engine and worker plugin; knows no channel
+├── codex-sessions/   Codex sessions, engine plugin; knows no channel
+├── gateway/     routes, queue, ledger, dispatch; finds every plugin by entry point
+├── slack-bridge/  Slack as a channel plugin of the gateway, and the `slackbridge` command
+├── ARCHITECTURE.md  the products, the ports that join them, what each may import
+└── tests/       what reads the whole stack as text (`make layers`): no package of its own
 
 plugins/         Claude Code plugins, installed by copying their directory
 ├── agent-toolkit/  8 skills, 3 subagents, the `agentctl` CLI + MCP server
@@ -82,8 +85,8 @@ apps share `opscore` because they are installed as packages.
 ## The gates
 
 ```bash
-make check          # lint + typecheck + tests + plugin manifests + namegate
-make integration    # the suites that touch this machine and the network
+make check          # lint + typecheck + tests + plugin manifests + layers + namegate
+make integration    # the suites that touch this machine: venvs, real programs, parity
 make fmt            # ruff format + fix
 ```
 
@@ -114,8 +117,9 @@ purpose once and watch it go red.
 1. `apps/<name>/` with its own `pyproject.toml`, `src/`, `tests/`, `README.md`.
 2. Depend on `opscore` (`{ workspace = true }`) rather than re-vendoring
    errors, output or secrets. Three copies of an error taxonomy drift.
-3. Add it to `APPS` in the `Makefile` — a package no gate runs is a package
-   nobody has checked.
+3. Add it to `APPS` in the `Makefile` (and to `INTEGRATION` when it has such tests) — a
+   package no gate runs is a package nobody has checked. A package of the session stack also
+   gets a row in `apps/tests/test_layers.py`.
 4. `--json` is a **root** option, before the subcommand. A flag that exists on
    some commands and not others is one a caller cannot loop over.
 5. Entry point: load the `.env`, then catch `BridgeError` and render it as a
