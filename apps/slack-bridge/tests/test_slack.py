@@ -13,8 +13,9 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from conftest import FakeEngine, install
 
-from slackbridge.ui import wants_codex
+from slackbridge import engines
 
 
 # --- Slack could no longer start a Codex session ----------------------------
@@ -31,11 +32,16 @@ from slackbridge.ui import wants_codex
         ("codexify algo", None),
     ],
 )
-def test_only_a_codex_prefixed_message_routes_to_codex(text: str, expected: str | None) -> None:
+def test_only_a_codex_prefixed_message_routes_to_codex(
+    monkeypatch: pytest.MonkeyPatch, text: str, expected: str | None
+) -> None:
     # The port kept `codex.create_session` but wired nothing to it, so every
     # top-level Slack message opened a *Claude* session and there was no way to
     # start a Codex one at all.
-    assert wants_codex(text) == expected
+    install(monkeypatch, FakeEngine("claude"), FakeEngine("codex", wake_word="codex"))
+    chosen = engines.for_prompt(text)
+    assert chosen is not None
+    assert (chosen[1] if chosen[0].key == "codex" else None) == expected
 
 
 # --- the routing branch itself, not just the predicate ----------------------
@@ -44,18 +50,16 @@ def test_a_top_level_message_routes_to_the_right_engine(
 ) -> None:
     """The three-way branch, exercised as `callback` actually runs it.
 
-    Only `wants_codex` was tested. Nothing covered the wiring, and this module
+    Only the predicate was tested. Nothing covered the wiring, and this module
     runs under a live systemd unit on the user's real control channel — a
     reordered guard or a mis-wired thread would pass every other test.
     """
     from slackbridge.listeners import messages
 
     opened: list[tuple[str, str]] = []
+    install(monkeypatch, FakeEngine("claude"), FakeEngine("codex", wake_word="codex"))
     monkeypatch.setattr(
-        messages, "open_new_codex_session", lambda *a, **k: opened.append(("codex", a[3]))
-    )
-    monkeypatch.setattr(
-        messages, "open_new_session", lambda *a, **k: opened.append(("claude", a[3]))
+        messages, "open_new_session", lambda *a, **k: opened.append((k["engine"].key, a[3]))
     )
     # Run the dispatch inline so the assertions do not race a daemon thread.
     monkeypatch.setattr(

@@ -518,7 +518,7 @@ def test_a_channel_a_route_owns_never_opens_a_session(
             self.run()
 
     monkeypatch.setattr(alerts.threading, "Thread", Inline)
-    for name in ("open_new_session", "open_new_codex_session", "_dispatch_thread", "_mark_working"):
+    for name in ("open_new_session", "_dispatch_thread", "_mark_working"):
         monkeypatch.setattr(messages, name, lambda *a, _n=name, **k: opened.append(_n))
     monkeypatch.setattr(messages.threading, "Thread", Inline)
 

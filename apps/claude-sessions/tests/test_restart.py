@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from slackbridge import restart
-from slackbridge.routes import AlertRoute
+from claude_sessions import restart
+from claude_sessions.spec import WorkerSpec
 
 SID = "11111111-2222-3333-4444-555555555555"
 NAME = "support-worker"
@@ -98,17 +99,24 @@ class World:
         )
 
 
-def route(tmp_path: Path) -> AlertRoute:
-    return AlertRoute(
-        name="r",
-        channels=frozenset({"C1"}),
-        trigger="*",
-        session=NAME,
-        cwd=tmp_path,
-        instructions="x",
-        permission_mode="dontAsk",
-        setting_sources=("project",),
-    )
+@dataclass(frozen=True)
+class Spec:
+    """The least a worker needs to be supervised: no gateway involved."""
+
+    cwd: Path
+    session: str = NAME
+    permission_mode: str = "dontAsk"
+    settings: Path | None = None
+
+    def launch_options(self) -> dict[str, str]:
+        return {"--permission-mode": self.permission_mode}
+
+    def launch_flags(self) -> list[str]:
+        return ["--name", self.session]
+
+
+def route(tmp_path: Path) -> WorkerSpec:
+    return Spec(cwd=tmp_path)
 
 
 def test_a_busy_worker_is_not_restarted(tmp_path: Path) -> None:

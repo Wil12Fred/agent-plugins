@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from slackbridge import remotecontrol
+from claude_sessions import remotecontrol
 
 
 def _write(base: Path, pid: int, **fields: object) -> None:

@@ -33,7 +33,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from slackbridge import claude, codex
+from slackbridge import engines
 from slackbridge.access import human_texts, is_human_instruction, is_instruction
 from slackbridge.api import SlackAPI
 from slackbridge.config import SlackConfig
@@ -174,12 +174,12 @@ def resolve_instruction(batch: ThreadBatch) -> Instruction | None:
         return None
 
     hint = f"{batch.parent_text}\n{batch.bridge_text}"
-    sid = claude.first_session_token(hint) or codex.first_session_token(hint)
+    sid = engines.find_token(hint)
     if sid:
         return Instruction(sid=sid, text="\n".join(batch.texts).strip())
 
     for index, text in enumerate(batch.texts):
-        token = claude.first_session_token(text) or codex.first_session_token(text)
+        token = engines.find_token(text)
         if not token:
             continue
         rest = text.replace(token, "", 1).strip()

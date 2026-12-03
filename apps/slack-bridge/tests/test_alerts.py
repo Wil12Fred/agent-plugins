@@ -16,9 +16,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from claude_sessions import sessions as claude
+from claude_sessions import worker
 from conftest import BOT_USER, HUMAN, make_config
 
-from slackbridge import alerts, claude, worker
+from slackbridge import alerts
 from slackbridge.config import ConfigError, SlackConfig, load
 from slackbridge.listeners import messages
 from slackbridge.routes import AlertRoute
@@ -215,7 +217,6 @@ def routed(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> list[alerts.Alert
         raise AssertionError("an alerts-channel message must never open a session")
 
     monkeypatch.setattr(messages, "open_new_session", forbidden)
-    monkeypatch.setattr(messages, "open_new_codex_session", forbidden)
     monkeypatch.setattr(messages, "_dispatch_thread", forbidden)
     monkeypatch.setattr(messages, "_mark_working", forbidden)
     return calls

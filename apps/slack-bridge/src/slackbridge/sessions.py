@@ -1,29 +1,20 @@
 """One dispatch policy shared by the CLI, the slash commands and the message listener.
 
-This replaces ``listeners/_session_bridge.py``, which shelled out to
-``claude-sessions.sh --json`` / ``codex-sessions.sh --json`` and re-parsed their stdout.
-The launchers existed only to load ``.env`` and pick a Python; both are now the CLI's job,
-so the Bolt listeners call :mod:`slackbridge.claude` and :mod:`slackbridge.codex` directly
-— no subprocess, no JSON-scraping of another script's log lines.
-
-Dispatch policy (unchanged, it is what makes a Slack reply work):
-
-* ``<sid> <instruction>`` goes to Claude first — live session gets an injected keystroke,
-  closed session gets ``claude --resume``;
-* if the id is not a Claude session, Codex claims it (``codex exec resume``);
+* ``<sid> <instruction>`` goes to the engine that knows the id (:mod:`slackbridge.engines`);
 * a **bare id** returns that session's last response and runs nothing;
 * ``<sid> stop|close|compact|clear`` are control words, not instructions.
 """
 
 from __future__ import annotations
 
-import json
-import shutil
-import subprocess
 from pathlib import Path
 from typing import Any
 
-from slackbridge import claude, codex
+from slackbridge import engines
+
+DEFAULT_WAIT = 180
+"""Seconds to wait for a live session's new answer after injecting an instruction."""
+REPLY_DIRECTIVE = "\n\n(Responde de forma concisa en español para enviar por Slack.)"
 
 STOP_WORDS = frozenset({"stop", "cancel", "detener", "parar", "cancelar"})
 CLOSE_WORDS = frozenset({"close", "cerrar", "kill", "terminar", "quit", "exit"})
@@ -51,23 +42,21 @@ def list_all(
     limit: int = 10,
     query: str = "",
 ) -> list[dict[str, Any]]:
-    """Merged Claude + Codex session rows, each tagged with ``engine``.
+    """Merged session rows of every engine, each tagged with ``engine``.
 
     ``live_only`` keeps just the sessions confirmed open in a terminal. ``active_only`` is
     the cross-engine view used by Slack: Claude rows need a PID and Codex rows need its
     recent-activity heuristic. The unrestricted view includes closed transcripts.
     """
     rows: list[dict[str, Any]] = []
-    if engine in ("all", "claude"):
-        rows += claude.list_sessions(
-            project=project,
-            all_projects=all_projects,
-            limit=limit,
-            include_closed=not (live_only or active_only),
-        )
-    if engine in ("all", "codex"):
-        codex_rows = codex.list_sessions(project=project, all_projects=all_projects, limit=limit)
-        rows += codex_rows
+    for plugin in engines.installed():
+        if engine in ("all", plugin.key):
+            rows += plugin.rows(
+                project=project,
+                all_projects=all_projects,
+                limit=limit,
+                include_closed=not (live_only or active_only),
+            )
     if live_only:
         rows = [r for r in rows if r.get("pid")]
     elif active_only:
@@ -82,36 +71,39 @@ def list_all(
 
 def is_live(sid: str) -> bool:
     """True when the session has a live process (open in a terminal)."""
-    full = claude.resolve_sid(sid)
-    return bool(full and claude.live_pid(full))
+    found = engines.owner(sid)
+    return bool(found and found[0].live_pid(found[1]))
 
 
 def last_response(sid: str) -> str:
     """The session's current last answer, read-only and safe to poll. ``""`` when unknown."""
-    return claude.last_response(sid) or ""
+    found = engines.owner(sid)
+    return found[0].last_response(found[1]) if found else ""
 
 
 def stop(sid: str) -> str:
     """Interrupt the current generation (ESC). Only a live session can be interrupted."""
-    full = claude.resolve_sid(sid)
-    if not full:
+    found = engines.owner(sid)
+    if not found:
         return f"No se encontró la sesión: '{sid}'"
-    pid = claude.live_pid(full)
+    engine, full = found
+    pid = engine.live_pid(full)
     if not pid:
         return f"La sesión {full[:8]} no está viva (no hay proceso que interrumpir)."
-    ok, info = claude.interrupt_live(pid)
+    ok, info = engine.interrupt(pid)
     return f"⏹️ Interrupción enviada a {full[:8]} ({info})" if ok else info
 
 
 def close(sid: str) -> str:
     """Terminate the session's process (SIGTERM then SIGKILL)."""
-    full = claude.resolve_sid(sid)
-    if not full:
+    found = engines.owner(sid)
+    if not found:
         return f"No se encontró la sesión: '{sid}'"
-    pid = claude.live_pid(full)
+    engine, full = found
+    pid = engine.live_pid(full)
     if not pid:
         return f"La sesión {full[:8]} no está viva (no hay proceso que cerrar)."
-    ok, info = claude.close_live(pid)
+    ok, info = engine.close(pid)
     return f"🗙 Sesión {full[:8]} cerrada ({info})" if ok else info
 
 
@@ -126,24 +118,19 @@ def _worker_of(sid: str) -> str | None:
 
 
 def archive(sid: str) -> str:
-    """Archive an inactive Codex or Claude session without deleting its transcript."""
-    codex_session, _ = codex.resolve_session(sid)
-    if codex_session:
-        return codex.archive_session(codex_session.sid)
-    claude_sid = claude.resolve_sid(sid)
-    if claude_sid:
-        owner = _worker_of(claude_sid)
-        if owner:
-            return f"No se puede archivar `{claude_sid[:8]}`: es la sesión del worker `{owner}`."
-        return claude.archive_session(claude_sid)
-    return f"No se encontró la sesión: '{sid}'"
+    """Archive an inactive session without deleting its transcript."""
+    found = engines.owner(sid)
+    if not found:
+        return f"No se encontró la sesión: '{sid}'"
+    engine, full = found
+    worker = _worker_of(full)
+    if worker:
+        return f"No se puede archivar `{full[:8]}`: es la sesión del worker `{worker}`."
+    return engine.archive(full)
 
 
-def dispatch(text: str, *, wait_timeout: int = claude.DEFAULT_WAIT, fork: bool = False) -> str:
-    """Route ``"<sid> [instruction]"`` and return the answer as text.
-
-    Claude is tried first; exit code 2 ("not a Claude session") hands the id to Codex.
-    """
+def dispatch(text: str, *, wait_timeout: int = DEFAULT_WAIT, fork: bool = False) -> str:
+    """Route ``"<sid> [instruction]"`` to its engine and return the answer as text."""
     parts = text.split(None, 1)
     if not parts:
         return "Uso: `<sessionId> <instrucción>`"
@@ -161,53 +148,20 @@ def dispatch(text: str, *, wait_timeout: int = claude.DEFAULT_WAIT, fork: bool =
         if word in CLEAR_WORDS:
             instruction = CLEAR_CMD  # inject the real TUI command
 
-    code, out = claude.dispatch(sid, instruction, wait_timeout=wait_timeout, fork=fork)
-    if code != 2:
-        return out
-
-    session, error = codex.resolve_session(sid)
-    if not session:
-        return error or out
-    if not instruction:
-        return session.last_response or "(no hay respuesta previa en esa sesión)"
-    pid = codex.live_pid(session)
-    if pid:
-        # Open in a terminal: that client holds the thread, so `codex exec resume` would
-        # fail with "thread-store conflict". Type into it, exactly as a live Claude session.
-        _, before, _ = codex.last_turn(session.path)
-        ok, info = claude.send_live(pid, instruction)
-        if not ok:
-            return f"No pude inyectar en la sesión Codex viva: {info}"
-        return codex.wait_for_turn(session, before, timeout=wait_timeout)
-    _, codex_out = codex.resume(session, instruction)
-    return codex_out
+    found = engines.owner(sid)
+    if not found:
+        return f"No se encontró la sesión: '{sid}'"
+    engine, full = found
+    return engine.dispatch(full, instruction, wait=wait_timeout, fork=fork, suffix=REPLY_DIRECTIVE)
 
 
 def health() -> dict[str, Any]:
-    """Liveness probe of both backends. No auth call, no token cost.
+    """Liveness probe of every engine: ``<key>_ok``, plus ``live`` open sessions.
 
-    ``claude_ok``/``codex_ok`` mean the CLI is installed and answered; ``live`` is the
-    number of sessions currently open in a terminal. The watchdog alerts on
-    ``claude_ok`` flipping false, which is what a post-suspend logout looks like.
+    The watchdog alerts on ``claude_ok`` flipping false, which is what a post-suspend
+    logout looks like.
     """
     return {
-        "claude_ok": _cli_ok(["claude", "agents", "--json", "--all"]),
-        "codex_ok": bool(shutil.which("codex")),
+        **{f"{engine.key}_ok": engine.healthy() for engine in engines.installed()},
         "live": len(list_all(all_projects=True, live_only=True, engine="claude", limit=100)),
     }
-
-
-def _cli_ok(command: list[str]) -> bool:
-    if not shutil.which(command[0]):
-        return False
-    try:
-        result = subprocess.run(command, capture_output=True, text=True, timeout=30, check=False)
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-    if result.returncode != 0:
-        return False
-    try:
-        json.loads(result.stdout)
-    except json.JSONDecodeError:
-        return False
-    return True

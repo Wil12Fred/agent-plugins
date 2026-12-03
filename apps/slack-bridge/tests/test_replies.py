@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import pytest
+from conftest import FakeEngine, install
 
-from slackbridge import claude, codex
 from slackbridge.replies import ThreadBatch, resolve_instruction
 
 KNOWN = "019ee964-1111-2222-3333-444455556666"
@@ -12,17 +12,8 @@ KNOWN = "019ee964-1111-2222-3333-444455556666"
 
 @pytest.fixture(autouse=True)
 def known_session(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Make exactly one session id resolvable, without touching ~/.claude."""
-
-    def fake_first_token(text: str) -> str | None:
-        for token in (text or "").split():
-            cleaned = token.strip("`*_<>()[]:.,…")
-            if cleaned and KNOWN.startswith(cleaned) and len(cleaned) >= 8:
-                return cleaned
-        return None
-
-    monkeypatch.setattr(claude, "first_session_token", fake_first_token)
-    monkeypatch.setattr(codex, "first_session_token", lambda text, sessions=None: None)
+    """Make exactly one session id resolvable."""
+    install(monkeypatch, FakeEngine("claude"), FakeEngine("codex", sid=KNOWN))
 
 
 def batch(parent: str = "", texts: list[str] | None = None, bridge: str = "") -> ThreadBatch:

@@ -1,0 +1,21 @@
+"""What a supervised worker is, as its supervisor sees it."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Protocol
+
+
+class WorkerSpec(Protocol):
+    """Declared by whoever wants a worker (a gateway route satisfies it structurally)."""
+
+    @property
+    def session(self) -> str: ...
+    @property
+    def cwd(self) -> Path: ...
+    @property
+    def permission_mode(self) -> str: ...
+    @property
+    def settings(self) -> Path | None: ...
+    def launch_options(self) -> dict[str, str]: ...
+    def launch_flags(self) -> list[str]: ...

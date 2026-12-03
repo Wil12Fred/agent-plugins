@@ -39,15 +39,16 @@ from __future__ import annotations
 import json
 import os
 import re
-import shutil
-import subprocess
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from slackbridge import backend, claude, worker
-from slackbridge.routes import AlertRoute
+from terminals import Tmux
+
+from claude_sessions import backend, worker
+from claude_sessions import sessions as claude
+from claude_sessions.spec import WorkerSpec
 
 FOOTER_MODES = (
     ("don't ask on", "dontAsk"),
@@ -60,82 +61,6 @@ FOOTER_MODES = (
 """Footer text of each permission mode, as the TUI prints it."""
 TRANSCRIPT_ALIASES = {"default": "manual"}
 """The transcript's name for a mode, where it differs from ``--permission-mode``'s."""
-PANE_WIDTH, PANE_HEIGHT = "200", "50"
-"""A detached pane is 80x24 by default; wide enough that the footer is never cut."""
-TMUX_TIMEOUT = 10
-
-
-def available() -> bool:
-    return shutil.which("tmux") is not None
-
-
-# Targets: `=name` is an exact session match (a bare name is a prefix match, so
-# "worker" would hit "worker-2"). Pane commands need `=name:` — measured: `capture-pane -t
-# =name` answers "can't find pane: =name", which read as "no footer" and hid a Shift+Tab.
-def _tmux(*args: str) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(
-        ["tmux", *args], capture_output=True, text=True, timeout=TMUX_TIMEOUT, check=False
-    )
-
-
-def _run(argv: list[str]) -> subprocess.CompletedProcess[str]:
-    return subprocess.run(argv, capture_output=True, text=True, timeout=TMUX_TIMEOUT, check=False)
-
-
-@dataclass
-class Tmux:
-    """The four tmux operations the worker needs; replaced by a fake in tests."""
-
-    def exists(self, name: str) -> bool:
-        return _tmux("has-session", "-t", f"={name}").returncode == 0
-
-    def pane_pid(self, name: str) -> int | None:
-        out = _tmux("list-panes", "-t", f"={name}:", "-F", "#{pane_pid}").stdout.split()
-        return int(out[0]) if out and out[0].isdigit() else None
-
-    def capture(self, name: str) -> str:
-        return _tmux("capture-pane", "-p", "-t", f"={name}:").stdout
-
-    def kill(self, name: str) -> bool:
-        return _tmux("kill-session", "-t", f"={name}").returncode == 0
-
-    def launch(self, name: str, cwd: str, argv: list[str]) -> tuple[bool, str]:
-        full = launch_argv(name, cwd, argv, scoped=_under_systemd())
-        # Both paths go through a module-level runner the tests replace, so no unit test can
-        # ever start a real tmux or claude.
-        result = _tmux(*full[1:]) if full[0] == "tmux" else _run(full)
-        return result.returncode == 0, (result.stderr or result.stdout).strip()
-
-
-def _under_systemd() -> bool:
-    """True when the bridge runs as a systemd unit (``INVOCATION_ID``) and can make a scope."""
-    return bool(os.environ.get("INVOCATION_ID")) and shutil.which("systemd-run") is not None
-
-
-def launch_argv(name: str, cwd: str, argv: list[str], *, scoped: bool) -> list[str]:
-    """The command that starts the detached worker session.
-
-    Measured: the bridge's unit has ``KillMode=control-group``, so a tmux server it spawns
-    lives in its cgroup and every restart of the bridge killed the worker with it. Under
-    systemd the launch goes through its own transient scope (``systemd-run --user
-    --scope``), which outlives the unit. If a tmux server is already running elsewhere,
-    ``new-session`` simply joins it and the scope holds only the short-lived client.
-    """
-    tmux = ["tmux", "new-session", "-d", "-s", name, "-x", PANE_WIDTH, "-y", PANE_HEIGHT]
-    # tmux servers keep the environment from when the server was first created;
-    # inheriting the caller environment is therefore not enough for a restarted
-    # worker. Pass the backend values on the session itself.
-    worker_env = backend.worker_environment()
-    for key, value in worker_env.items():
-        tmux += ["-e", f"{key}={value}"]
-    tmux += ["-c", cwd, *argv]
-    if not scoped:
-        return tmux
-    # A transient user scope inherits the user manager's environment, not the
-    # bridge process environment. Forward the backend values explicitly or the
-    # worker loses the dynamically discovered Ollama context length.
-    forwarded = [f"--setenv={key}={value}" for key, value in worker_env.items()]
-    return ["systemd-run", "--user", "--scope", "--quiet", "--collect", *forwarded, *tmux]
 
 
 def footer_mode(pane: str) -> str | None:
@@ -259,7 +184,7 @@ def _argv(pid: int) -> list[str]:
         return []
 
 
-def launched_for(route: AlertRoute, pid: int) -> bool:
+def launched_for(route: WorkerSpec, pid: int) -> bool:
     """True when ``pid`` was started with this route's ``--name`` (and ``--settings``)."""
     argv = _argv(pid)
     wanted = [("--name", route.session)]
@@ -268,11 +193,12 @@ def launched_for(route: AlertRoute, pid: int) -> bool:
     return all(pair in zip(argv, argv[1:], strict=False) for pair in wanted)
 
 
-def parked_job(route: AlertRoute, pid: int) -> str | None:
+def parked_job(route: WorkerSpec, pid: int) -> str | None:
     """The background job our own pane is parked on, if it is.
 
     Opening the agents view (the ``←`` key) moves the conversation to a job and leaves its TUI
-    parked in the pane, with ``parkedJobId`` in its state file (measured, 2.1.335). Only a pane launched for this route counts.
+    parked in the pane, with ``parkedJobId`` in its state file (measured, 2.1.335).
+    Only a pane launched for this route counts.
     """
     data = claude.session_file(pid) or {}
     job = str(data.get("parkedJobId") or "")
@@ -282,7 +208,7 @@ def parked_job(route: AlertRoute, pid: int) -> str | None:
 
 
 def plan(
-    route: AlertRoute,
+    route: WorkerSpec,
     agents: list[dict[str, Any]],
     *,
     recorded: str | None,
@@ -418,7 +344,7 @@ def plan(
 
 
 def command(
-    route: AlertRoute,
+    route: WorkerSpec,
     *,
     resume: str | None,
     prompt: str | None,

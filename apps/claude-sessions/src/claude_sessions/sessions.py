@@ -24,12 +24,13 @@ import os
 import re
 import shlex
 import shutil
-import signal
 import subprocess
 import time
 import uuid
 from pathlib import Path
 from typing import Any
+
+import terminals
 
 CLAUDE_BIN = os.environ.get("CLAUDE_BIN", "claude")
 """The Claude Code entry point. Overridable: not everyone has it on `PATH`."""
@@ -41,7 +42,6 @@ CLAUDE_HOME = (
     Path(os.environ["CLAUDE_HOME"]) if os.environ.get("CLAUDE_HOME") else Path.home() / ".claude"
 )
 PROJECTS = CLAUDE_HOME / "projects"
-VSCODE_INBOX = CLAUDE_HOME / "vscode-inbox.jsonl"
 ARCHIVED_SESSIONS = Path(
     os.environ.get(
         "SLACKBRIDGE_ARCHIVED_SESSIONS",
@@ -56,8 +56,6 @@ AGENTS_TIMEOUT = 30
 RESUME_TIMEOUT = int(os.environ.get("SLACK_RESUME_TIMEOUT", "900"))
 DEFAULT_WAIT = 180
 """Seconds to wait for a live session's new answer after injecting an instruction."""
-
-SLACK_REPLY_DIRECTIVE = "\n\n(Responde de forma concisa en español para enviar por Slack.)"
 
 
 # --- transcripts -----------------------------------------------------------
@@ -363,243 +361,19 @@ def is_busy(full_sid: str) -> bool:
     return any(a.get("sessionId") == full_sid and a.get("status") == "busy" for a in agents())
 
 
-def _ancestors(pid: int) -> list[int]:
-    """``pid`` and its ancestors, walked through ``/proc/<pid>/stat``."""
-    chain, current = [pid], pid
-    for _ in range(25):
-        try:
-            with open(f"/proc/{current}/stat") as handle:
-                ppid = int(handle.read().rsplit(")", 1)[1].split()[1])
-        except (OSError, IndexError, ValueError):
-            break
-        if ppid <= 1:
-            break
-        chain.append(ppid)
-        current = ppid
-    return chain
-
-
-def _comm(pid: int) -> str:
-    try:
-        with open(f"/proc/{pid}/comm") as handle:
-            return handle.read().strip()
-    except OSError:
-        return ""
-
-
-def _tmux_target(family: set[int]) -> str | None:
-    if not shutil.which("tmux"):
-        return None
-    panes = subprocess.run(
-        [
-            "tmux",
-            "list-panes",
-            "-a",
-            "-F",
-            "#{pane_pid} #{session_name}:#{window_index}.#{pane_index}",
-        ],
-        capture_output=True,
-        text=True,
-        check=False,
-    ).stdout
-    for line in panes.splitlines():
-        pane_pid, _, target = line.partition(" ")
-        if pane_pid.isdigit() and int(pane_pid) in family:
-            return target
-    return None
-
-
-def _konsole_session(family: set[int]) -> tuple[str, str, str] | None:
-    """``(qdbus binary, service, session path)`` of the Konsole tab running the session."""
-    qbin = shutil.which("qdbus6") or shutil.which("qdbus")
-    if not qbin:
-        return None
-    services = [
-        s
-        for s in subprocess.run([qbin], capture_output=True, text=True, check=False).stdout.split()
-        if "org.kde.konsole" in s
-    ]
-    for service in services:
-        listing = subprocess.run(
-            [qbin, service], capture_output=True, text=True, check=False
-        ).stdout
-        for path in (line for line in listing.splitlines() if line.startswith("/Sessions/")):
-            pids = []
-            for method in ("foregroundProcessId", "processId"):
-                value = subprocess.run(
-                    [qbin, service, path, f"org.kde.konsole.Session.{method}"],
-                    capture_output=True,
-                    text=True,
-                    check=False,
-                ).stdout.strip()
-                if value.isdigit():
-                    pids.append(int(value))
-            if any(pid in family for pid in pids):
-                return qbin, service, path
-    return None
-
-
-def _vscode_write(payload: dict[str, Any]) -> None:
-    VSCODE_INBOX.parent.mkdir(parents=True, exist_ok=True)
-    with VSCODE_INBOX.open("a", encoding="utf-8") as handle:
-        handle.write(json.dumps(payload) + "\n")
-
-
-SUBMIT_SETTLE_BASE = 0.8
-"""Seconds to wait between typing a prompt and pressing Enter."""
-SUBMIT_SETTLE_MAX = 3.0
-
-
-def submit_settle(message: str) -> float:
-    """How long to let the TUI absorb typed text before Enter is sent.
-
-    Text typed in one burst is detected by Codex as a paste: it collapses into
-    ``[Pasted Content N chars]`` while the burst is processed, and an Enter that arrives
-    inside that window is swallowed — the prompt sat unsent while the bridge waited out
-    its whole timeout (2026-12-02). Longer text needs a little longer.
-    """
-    return min(SUBMIT_SETTLE_MAX, SUBMIT_SETTLE_BASE + len(message) / 1000)
-
-
-SUBMIT_RETRIES = 4
-SUBMIT_RECHECK = 1.5
-"""Seconds between checks that the prompt left the composer."""
-
-CODEX_COMPOSER = "›"
-"""Codex draws its input line (and past prompts) with this marker; the last one is live."""
-
-
-def _konsole_unsent(qbin: str, service: str, path: str, message: str) -> bool:
-    """True while ``message`` still sits, unsent, in a Codex composer in that Konsole tab.
-
-    Only Codex is recognised (its ``›`` prompt marker); for anything else this returns
-    False, i.e. no retry — the behaviour before the check existed.
-    """
-    screen = subprocess.run(
-        [qbin, service, path, "org.kde.konsole.Session.getAllDisplayedText", "false"],
-        capture_output=True,
-        text=True,
-        check=False,
-    ).stdout
-    lines = [
-        line.strip() for line in screen.splitlines() if line.lstrip().startswith(CODEX_COMPOSER)
-    ]
-    if not lines:
-        return False
-    composer = lines[-1][len(CODEX_COMPOSER) :].strip()
-    return "[Pasted Content" in composer or (bool(message) and composer.startswith(message[:30]))
-
-
 def send_live(pid: int, message: str, *, dry_run: bool = False) -> tuple[bool, str]:
-    """Type ``message`` + Enter into the terminal running ``pid``.
-
-    Routes by host terminal, in order of reliability: tmux ``send-keys`` (precise,
-    focus-independent, Wayland-safe), Konsole D-Bus ``sendText`` (no focus needed), then
-    the VS Code bridge extension, which is the only way to reach an integrated terminal
-    tab because the OS exposes no handle for it.
-
-    The message is collapsed to a single line first: an embedded newline inserts a line in
-    the TUI instead of submitting the prompt.
-    """
-    family = set(_ancestors(pid))
-    message = " ".join(message.split())
-
-    target = _tmux_target(family)
-    if target:
-        if dry_run:
-            return True, f"tmux send-keys -t {target}"
-        subprocess.run(["tmux", "send-keys", "-t", target, "-l", "--", message], check=False)
-        time.sleep(submit_settle(message))
-        subprocess.run(["tmux", "send-keys", "-t", target, "Enter"], check=False)
-        return True, f"tmux:{target}"
-
-    konsole = _konsole_session(family)
-    if konsole:
-        qbin, service, path = konsole
-        if dry_run:
-            return True, f"konsole sendText {service}{path}"
-        send = [qbin, service, path, "org.kde.konsole.Session.sendText"]
-        typed = subprocess.run([*send, message], capture_output=True, text=True, check=False)
-        if typed.returncode != 0:
-            # Konsole refuses sendText unless "Enable the security sensitive parts of the
-            # DBus API" is on (Settings → Configure Konsole → General). Unchecked, this
-            # reported success and the caller waited minutes for an answer that never came.
-            reason = (typed.stderr or typed.stdout).strip().splitlines()
-            return False, (
-                f"Konsole rechazó sendText en {service}{path}: "
-                f"{reason[-1] if reason else typed.returncode}. Activa en Konsole → Configurar "
-                "→ General → «Enable the security sensitive parts of the DBus API»."
-            )
-        time.sleep(submit_settle(message))
-        subprocess.run([*send, "\r"], check=False)
-        for _ in range(SUBMIT_RETRIES):
-            # Codex can still be absorbing the paste (an image path in it is loaded as an
-            # attachment) and drop that Enter: the prompt then sat in the composer as
-            # "[Pasted Content N chars][Image #1]" (2026-12-02). Look, and
-            # press Enter again while our text is still waiting there.
-            time.sleep(SUBMIT_RECHECK)
-            if not _konsole_unsent(qbin, service, path, message):
-                break
-            subprocess.run([*send, "\r"], check=False)
-        else:
-            if _konsole_unsent(qbin, service, path, message):
-                return False, (
-                    f"el texto quedó en el cuadro de entrada de {service}{path} sin enviarse"
-                )
-        return True, f"konsole:{service}{path}"
-
-    if "code" in {_comm(p) for p in family}:
-        if dry_run:
-            return True, f"vscode bridge -> {VSCODE_INBOX} (extension matches the tab by pid)"
-        _vscode_write({"claude_pid": pid, "text": message})
-        return True, "vscode:bridge (needs the claude-terminal-bridge extension + window reloaded)"
-
-    hosts = sorted({_comm(p) for p in family})
-    return False, (
-        f"no injection route for pid {pid} (host: {hosts}). Run the session in tmux/Konsole, "
-        "or install the VS Code bridge extension."
-    )
+    """Type ``message`` + Enter into the terminal running the session ``pid``."""
+    return terminals.send(pid, message, dry_run=dry_run)
 
 
 def interrupt_live(pid: int) -> tuple[bool, str]:
-    """Send ESC to stop the current generation (tmux / Konsole / VS Code bridge)."""
-    family = set(_ancestors(pid))
-    target = _tmux_target(family)
-    if target:
-        subprocess.run(["tmux", "send-keys", "-t", target, "Escape"], check=False)
-        return True, f"tmux:{target} (ESC)"
-    konsole = _konsole_session(family)
-    if konsole:
-        qbin, service, path = konsole
-        subprocess.run(
-            [qbin, service, path, "org.kde.konsole.Session.sendText", "\x1b"], check=False
-        )
-        return True, f"konsole:{service}{path} (ESC)"
-    if "code" in {_comm(p) for p in family}:
-        _vscode_write({"claude_pid": pid, "interrupt": True})
-        return True, "vscode:bridge (ESC; needs the updated bridge extension + window reloaded)"
-    return False, "stop no soportado para este terminal (usa tmux/Konsole/VS Code-bridge)"
+    """Send ESC to stop the current generation."""
+    return terminals.interrupt(pid)
 
 
 def close_live(pid: int) -> tuple[bool, str]:
-    """Terminate a live session's process (SIGTERM, then SIGKILL). The tab stays open."""
-    try:
-        os.kill(pid, signal.SIGTERM)
-    except ProcessLookupError:
-        return True, f"pid {pid} ya no existía"
-    except PermissionError:
-        return False, f"sin permiso para terminar pid {pid}"
-    for _ in range(20):  # up to ~2s for a graceful exit
-        time.sleep(0.1)
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
-            return True, f"pid {pid} terminado (SIGTERM)"
-    try:
-        os.kill(pid, signal.SIGKILL)
-    except ProcessLookupError:
-        return True, f"pid {pid} terminado"
-    return True, f"pid {pid} forzado (SIGKILL)"
+    """Terminate a live session's process. The tab stays open."""
+    return terminals.terminate(pid)
 
 
 # --- failure classification ------------------------------------------------
@@ -656,7 +430,7 @@ def resume(
     instruction: str,
     *,
     fork: bool = False,
-    slack_ready: bool = True,
+    suffix: str = "",
     timeout: int = RESUME_TIMEOUT,
 ) -> tuple[int, str]:
     """Run ``claude --resume <sid> -p <instruction>`` from the session's own project.
@@ -665,7 +439,7 @@ def resume(
     that is still open in a terminal without injecting into it.
     """
     transcript = find_session(full_sid)
-    prompt = instruction + (SLACK_REPLY_DIRECTIVE if slack_ready else "")
+    prompt = instruction + suffix
     command = [
         CLAUDE_BIN,
         "--resume",
@@ -699,6 +473,7 @@ def dispatch(
     *,
     wait_timeout: int = DEFAULT_WAIT,
     fork: bool = False,
+    suffix: str = "",
 ) -> tuple[int, str]:
     """Route an instruction to a Claude session and return ``(exit_code, text)``.
 
@@ -725,19 +500,7 @@ def dispatch(
             return 3, f"No pude inyectar en la sesión viva: {info}"
         answer = wait_for_new_response(full_sid, previous, timeout=wait_timeout)
         return 0, classify_issue(answer) or answer
-    return resume(full_sid, instruction, fork=fork)
-
-
-def _vscode_running() -> bool:
-    try:
-        return (
-            subprocess.run(
-                ["pgrep", "-f", "/usr/share/code/code"], capture_output=True, check=False
-            ).returncode
-            == 0
-        )
-    except OSError:
-        return False
+    return resume(full_sid, instruction, fork=fork, suffix=suffix)
 
 
 def open_terminal_session(
@@ -761,30 +524,8 @@ def open_terminal_session(
         command += f" --model {shlex.quote(model)}"
     command += f" {shlex.quote(prompt)}"
 
-    target = terminal
-    if target == "auto":
-        target = "vscode" if _vscode_running() else "konsole"
-    try:
-        if target == "vscode":
-            _vscode_write(
-                {
-                    "new_terminal": True,
-                    "name": f"claude {sid[:8]}",
-                    "cwd": str(cwd),
-                    "text": command,
-                }
-            )
-            return sid, "VS Code (nueva pestaña)"
-        subprocess.Popen(
-            ["konsole", "--workdir", str(cwd), "-e", "bash", "-lc", f"{command}; exec bash"],
-            start_new_session=True,
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-    except OSError as exc:
-        return None, f"No pude abrir terminal ({target}): {exc}"
-    return sid, "Konsole"
+    ok, where = terminals.open_terminal(command, cwd, name=f"claude {sid[:8]}", terminal=terminal)
+    return (sid if ok else None), where
 
 
 def create_headless(prompt: str, cwd: Path, model: str = "") -> tuple[str | None, str]:

@@ -141,7 +141,7 @@ class TestBlocks:
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Rule: the live row's name comes from `claude agents`, not from the title."""
-        from slackbridge import claude
+        from claude_sessions import sessions as claude
 
         agent = {
             "pid": 1156,

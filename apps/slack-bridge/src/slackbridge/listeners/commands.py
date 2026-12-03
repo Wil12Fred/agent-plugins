@@ -18,13 +18,13 @@ import threading
 from logging import Logger
 from typing import Any
 
+from claude_sessions.sessions import open_terminal_session
 from slack_bolt import Ack, App, Respond
 from slack_sdk import WebClient
 
 from slackbridge import sessions, watchdog
 from slackbridge.access import is_allowed
 from slackbridge.blocks import NOTIFY_CAP, result_blocks, sessions_blocks
-from slackbridge.claude import open_terminal_session
 from slackbridge.config import SlackConfig
 
 HELP = (

@@ -14,7 +14,7 @@ wrong — and what this module does about it:
 * ``tmux set-option remain-on-exit`` on the *session* does not keep the pane: it is a
   window/pane option. -> nothing here relies on the pane surviving.
 * a worker started by typing into a shell inside the tmux session has a shell as its pane
-  process, and :func:`slackbridge.tmuxworker.plan` then calls it a **conflict** (not ours)
+  process, and :func:`claude_sessions.tmuxworker.plan` then calls it a **conflict** (not ours)
   and stops delivering to it. -> the relaunch goes through :meth:`Tmux.launch`, which makes
   claude the pane's own process; a stale tmux session whose pane runs no Claude is killed
   first, and only when it is the route's own name.
@@ -33,8 +33,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from slackbridge import tmuxworker
-from slackbridge.routes import AlertRoute
+from terminals import Tmux
+
+from claude_sessions import tmuxworker
+from claude_sessions.spec import WorkerSpec
 
 BUSY_MARKERS = ("esc to interrupt",)
 SUBAGENT_RUNNING = "◯ "
@@ -44,11 +46,11 @@ SUBAGENT_RUNNING = "◯ "
 class Ops:
     """Everything with a side effect, replaced in tests."""
 
-    tmux: tmuxworker.Tmux
+    tmux: Tmux
     agents: Callable[[], list[dict[str, Any]]]
     stop: Callable[[str], bool]
     send: Callable[[str, str], None]
-    command: Callable[[AlertRoute, str], list[str]]
+    command: Callable[[WorkerSpec, str], list[str]]
     sleep: Callable[[float], None] = time.sleep
     clock: Callable[[], float] = time.monotonic
     parent: Callable[[int], int | None] = lambda pid: _ppid(pid)
@@ -105,7 +107,7 @@ def _wait(ops: Ops, until: Callable[[], bool], timeout: float, step: float = 2.0
 
 
 def restart(
-    route: AlertRoute, sid: str, ops: Ops, *, wait_idle: float = 0.0, settle: float = 30.0
+    route: WorkerSpec, sid: str, ops: Ops, *, wait_idle: float = 0.0, settle: float = 30.0
 ) -> Result:
     """Restart the worker of ``route`` running session ``sid``; ``wait_idle`` = seconds to wait."""
     res = Result(ok=False)

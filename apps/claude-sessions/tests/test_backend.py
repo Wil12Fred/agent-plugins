@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 from opscore.errors import ConfigError
 
-from slackbridge import backend
+from claude_sessions import backend
 
 
 def test_claude_code_is_the_safe_default() -> None:

@@ -54,7 +54,10 @@ apps/            services and CLIs, sharing `opscore` through a uv workspace
 ├── cloudprobe/  GKE + Cloudflare forensics
 ├── gpull/       Gmail attachments, Drive/Sheets exports
 ├── jiractl/     JIRA Cloud, markdown → ADF
-└── slack-bridge/  drive agent sessions from a Slack thread
+├── terminals/   tmux, Konsole, VS Code behind one interface; knows no agent
+├── claude-sessions/  Claude Code sessions + engine plugin; knows no Slack
+├── codex-sessions/   Codex sessions + engine plugin; knows no Slack
+└── slack-bridge/  the gateway; finds engines by entry point
 
 plugins/         Claude Code plugins, installed by copying their directory
 ├── agent-toolkit/  7 skills, 2 subagents, the `agentctl` CLI + MCP server

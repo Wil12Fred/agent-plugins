@@ -32,6 +32,8 @@ from pathlib import Path
 from typing import Annotated
 
 import typer
+from claude_sessions import sessions as claude
+from claude_sessions import worker
 from opscore.env import project_root
 from opscore.errors import ConfigError, NotFoundError, ValidationError
 from opscore.guard import Consequence, WriteIntent, check_write
@@ -39,7 +41,7 @@ from opscore.output import get_output
 from opscore.secrets import redact
 
 from slackbridge import channel as channel_mod
-from slackbridge import claude, codex, config, items, requirements, sessions, worker
+from slackbridge import config, engines, items, requirements, sessions
 from slackbridge import routes as routes_mod
 from slackbridge.api import SlackAPI
 from slackbridge.blocks import result_blocks
@@ -139,7 +141,7 @@ SESSION_COLUMNS = ["engine", "short", "status", "started", "title", "project"]
 # --- sessions --------------------------------------------------------------
 @sessions_app.command("list")
 def list_sessions(
-    engine: Annotated[str, typer.Option("--engine", help="claude | codex | all.")] = "all",
+    engine: Annotated[str, typer.Option("--engine", help="An installed engine, or all.")] = "all",
     live: Annotated[
         bool, typer.Option("--live", help="Only sessions open in a terminal (Claude only).")
     ] = False,
@@ -160,8 +162,9 @@ def list_sessions(
     Codex rows never carry a pid: Codex publishes no process-to-session mapping, so
     ``--live`` excludes it by construction.
     """
-    if engine not in ("all", "claude", "codex"):
-        raise ValidationError(f"unknown engine {engine!r}; expected claude, codex or all")
+    known = ["all", *(e.key for e in engines.installed())]
+    if engine not in known:
+        raise ValidationError(f"unknown engine {engine!r}; expected one of {', '.join(known)}")
     rows = sessions.list_all(
         project=project,
         all_projects=all_projects,
@@ -178,21 +181,14 @@ def last(
     sid: Annotated[str, typer.Argument(help="Full session id or a unique prefix.")],
 ) -> None:
     """Print a session's last assistant response. Reads a transcript; runs nothing."""
-    full = claude.resolve_sid(sid)
-    if full:
-        text = claude.last_response(full)
-        if text:
-            get_output().result({"engine": "claude", "sid": full, "response": text}, human=text)
-            return
-        raise NotFoundError(f"session {full[:8]} has no assistant response yet")
-
-    session, error = codex.resolve_session(sid)
-    if not session:
-        raise NotFoundError(error or f"session not found: {sid!r}")
-    text = session.last_response or ""
+    found = engines.owner(sid)
+    if not found:
+        raise NotFoundError(f"session not found: {sid!r}")
+    engine, full = found
+    text = engine.last_response(full)
     if not text:
-        raise NotFoundError(f"session {session.sid[:8]} has no assistant response yet")
-    get_output().result({"engine": "codex", "sid": session.sid, "response": text}, human=text)
+        raise NotFoundError(f"session {full[:8]} has no assistant response yet")
+    get_output().result({"engine": engine.key, "sid": full, "response": text}, human=text)
 
 
 @sessions_app.command("send")
@@ -204,7 +200,7 @@ def send(
     ] = False,
     wait: Annotated[
         int, typer.Option("--wait", help="Seconds to wait for a live session's new answer.")
-    ] = claude.DEFAULT_WAIT,
+    ] = sessions.DEFAULT_WAIT,
     dry_run: DryRunOption = False,
     confirm: ConfirmOption = False,
 ) -> None:
@@ -425,7 +421,7 @@ def process_replies(
         )
         return
 
-    if not claude.resolve_sid(instruction.sid) and not codex.resolve_session(instruction.sid)[0]:
+    if not engines.owner(instruction.sid):
         message = f"No se encontró la sesión: '{instruction.sid}'"
         api.post(batch.channel, message, thread_ts=batch.thread_ts)
         raise NotFoundError(message)
@@ -609,7 +605,9 @@ def routes_check(
         get_output().warn(warning)
     rows = [route.summary() for route in found]
     if workers:
-        from slackbridge import alerts, tmuxworker
+        from claude_sessions import tmuxworker
+
+        from slackbridge import alerts
 
         agents = claude.agents()
         state = alerts.AlertStore(config.load().alerts_state_path)  # reads, never writes
@@ -650,7 +648,7 @@ def remote_control_check(
     Exits 1 when any session that can have it is missing or not connected, so it can gate
     a script. Reads ``$CLAUDE_HOME/sessions/*.json``; changes nothing.
     """
-    from slackbridge import remotecontrol
+    from claude_sessions import remotecontrol
 
     _item_json(json_mode)
     live = remotecontrol.live_sessions()
@@ -885,7 +883,9 @@ def worker_restart(
     """
     import subprocess
 
-    from slackbridge import alerts, restart, tmuxworker
+    from claude_sessions import restart, tmuxworker
+
+    from slackbridge import alerts
 
     _item_json(json_mode)
     cfg = config.load()

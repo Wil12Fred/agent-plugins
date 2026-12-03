@@ -19,7 +19,10 @@ plugins/workstation/       a Claude Code plugin
 
 apps/                      services and CLIs, sharing `opscore`
 ├── opscore/               errors, output, secrets, env, guard, http, sql guard
-├── slack-bridge/          drive Claude Code and Codex sessions from a Slack thread
+├── terminals/             type into the tmux, Konsole or VS Code terminal hosting a process
+├── claude-sessions/       find, drive and supervise Claude Code sessions (engine plugin)
+├── codex-sessions/        find and drive Codex sessions (engine plugin)
+├── slack-bridge/          the gateway: drive every installed engine from a Slack thread
 ├── cloudprobe/            GKE + Cloudflare forensics, and a deploy watcher
 └── gpull/                 read-only Gmail attachments and Drive/Sheets exports
 ```

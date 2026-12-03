@@ -35,9 +35,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from claude_sessions import backend
 from opscore.errors import ConfigError
-
-from slackbridge import backend
 
 ROUTES_FILE_ENV = "SLACKBRIDGE_ROUTES_FILE"
 ENV_ROUTE_NAME = "env"

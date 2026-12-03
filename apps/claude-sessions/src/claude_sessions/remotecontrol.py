@@ -19,7 +19,7 @@ from collections.abc import Callable, Iterable
 from pathlib import Path
 from typing import Any
 
-from slackbridge import claude
+from claude_sessions import sessions as claude
 
 SESSIONS = claude.CLAUDE_HOME / "sessions"
 URL = "https://claude.ai/code/{}"

@@ -49,7 +49,6 @@ def dispatched(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     monkeypatch.setattr(messages, "_mark_working", lambda *a, **k: None)
     monkeypatch.setattr(messages, "_dispatch_thread", lambda *a, **k: seen.append(a[3]))
     monkeypatch.setattr(messages, "open_new_session", lambda *a, **k: seen.append("NEW"))
-    monkeypatch.setattr(messages, "open_new_codex_session", lambda *a, **k: seen.append("NEW"))
     monkeypatch.setattr(messages, "_seen", lambda _ts: False)
     return seen
 

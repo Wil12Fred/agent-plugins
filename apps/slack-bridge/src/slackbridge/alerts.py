@@ -56,7 +56,11 @@ from logging import Logger
 from pathlib import Path
 from typing import Any
 
-from slackbridge import claude, items, tmuxworker, worker
+from claude_sessions import backend, tmuxworker, worker
+from claude_sessions import sessions as claude
+from terminals import Tmux
+
+from slackbridge import items
 from slackbridge.config import SlackConfig
 from slackbridge.routes import ANY, AlertRoute
 
@@ -707,9 +711,9 @@ def _recent(name: str) -> bool:
     return time.monotonic() - _launched.get(name, -1e9) < LAUNCH_GRACE
 
 
-def tmux_ops() -> tmuxworker.Tmux:
+def tmux_ops() -> Tmux:
     """The tmux operations in use (a seam: tests replace it)."""
-    return tmuxworker.Tmux()
+    return Tmux(backend.worker_environment)
 
 
 def _tmux_plan(route: AlertRoute, store: AlertStore) -> tmuxworker.Plan:

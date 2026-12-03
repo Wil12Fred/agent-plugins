@@ -2,7 +2,7 @@
 
 * **thread reply** -> dispatch to the session that thread is about
   (:mod:`slackbridge.replies` resolves which one), then post the answer in the thread;
-* **top-level message** -> open a NEW live Claude session with that message as the prompt
+* **top-level message** -> open a NEW session (Claude, or the engine its first word names)
   and answer in its thread, so the conversation can continue from there.
 
 Before any guard, a message from a channel an **alert route** claims (``routes.toml``, or
@@ -38,13 +38,13 @@ from typing import Any
 from slack_bolt import App
 from slack_sdk import WebClient
 
-from slackbridge import alerts, sessions
+from slackbridge import alerts, engines, sessions
 from slackbridge.access import is_allowed, is_bridge_post, is_user_token_instruction
 from slackbridge.api import SlackAPI
 from slackbridge.blocks import NOTIFY_CAP, result_blocks
 from slackbridge.config import SlackConfig
 from slackbridge.replies import attach_files, read_thread, resolve_instruction
-from slackbridge.ui import open_new_codex_session, open_new_session, wants_codex
+from slackbridge.ui import open_new_session
 
 DEDUP_MAX = 2000
 WORKING_TAG = "🛠 Trabajando · "
@@ -201,22 +201,20 @@ def callback(event: dict[str, Any], client: WebClient, logger: Logger, config: S
     prompt = (event.get("text") or "").strip()
     if not prompt:
         return
-    codex_prompt = wants_codex(prompt)
-    if codex_prompt is not None:
-        logger.info("top-level message in %s ts=%s -> new Codex session", channel, ts)
-        threading.Thread(
-            target=open_new_codex_session,
-            args=(client, channel, ts, codex_prompt, user, logger),
-            kwargs={"cwd": str(config.new_session_cwd)},
-            daemon=True,
-        ).start()
+    chosen = engines.for_prompt(prompt)
+    if chosen is None:
+        logger.error("no agent engine is installed: message %s not handled", ts)
         return
-
-    logger.info("top-level message in %s ts=%s -> new Claude session", channel, ts)
+    engine, body = chosen
+    logger.info("top-level message in %s ts=%s -> new %s session", channel, ts, engine.key)
     threading.Thread(
         target=open_new_session,
-        args=(client, channel, ts, prompt, user, logger),
-        kwargs={"cwd": str(config.new_session_cwd), "terminal": config.new_session_terminal},
+        args=(client, channel, ts, body, user, logger),
+        kwargs={
+            "engine": engine,
+            "cwd": str(config.new_session_cwd),
+            "terminal": config.new_session_terminal,
+        },
         daemon=True,
     ).start()
 

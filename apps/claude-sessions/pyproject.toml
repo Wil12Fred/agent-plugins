@@ -1,0 +1,44 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "claude-sessions"
+version = "0.1.0"
+description = "Find, drive and supervise Claude Code sessions, with an engine plugin for a conversation gateway."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+dependencies = [
+    "opscore",
+    "terminals",
+]
+
+[project.entry-points."slackbridge.engines"]
+claude = "claude_sessions.engine:ENGINE"
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.9", "mypy>=1.14"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/claude_sessions"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.mypy]
+strict = true
+python_version = "3.11"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-m 'not integration'"
+markers = ["integration: exercises the real machine; run with -m integration"]
+
+[tool.uv.sources]
+opscore = { workspace = true }
+terminals = { workspace = true }

@@ -21,11 +21,12 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from claude_sessions import sessions as claude
 from conftest import BOT_USER, HUMAN, make_config
 from opscore.cli import run
 from opscore.errors import ConfigError, NotFoundError, ValidationError
 
-from slackbridge import alerts, claude, cli, items
+from slackbridge import alerts, cli, items
 from slackbridge.config import SlackConfig
 from slackbridge.listeners import messages
 

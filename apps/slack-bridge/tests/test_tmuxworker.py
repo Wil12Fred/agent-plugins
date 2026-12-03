@@ -17,10 +17,13 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from claude_sessions import backend, tmuxworker
+from claude_sessions import sessions as claude
 from conftest import make_config
 from opscore.errors import ConfigError
+from terminals import tmux
 
-from slackbridge import alerts, claude, items, routes, tmuxworker
+from slackbridge import alerts, items, routes
 from slackbridge.config import load
 from slackbridge.routes import AlertRoute
 
@@ -444,10 +447,10 @@ def test_tmux_targets_are_exact_and_pane_commands_name_a_pane(
         calls.append(args)
         return type("R", (), {"returncode": 0, "stdout": "123\n", "stderr": ""})()
 
-    monkeypatch.setattr(tmuxworker, "_tmux", fake)
-    monkeypatch.setattr(tmuxworker, "_run", fake)
+    monkeypatch.setattr(tmux, "_tmux", fake)
+    monkeypatch.setattr(tmux, "_run", fake)
     monkeypatch.delenv("INVOCATION_ID", raising=False)
-    ops = tmuxworker.Tmux()
+    ops = tmux.Tmux()
     ops.exists("w")
     ops.pane_pid("w")
     ops.capture("w")
@@ -523,15 +526,6 @@ def test_worker_launch_carries_the_explicit_instructions_file(tmp_path: Path) ->
     assert argv[argv.index("--append-system-prompt-file") + 1] == str(prompt)
 
 
-def test_under_systemd_the_worker_is_launched_in_its_own_scope() -> None:
-    """Rule: a restart of the bridge's unit (KillMode=control-group) must not kill the worker,
-    so the tmux launch leaves the unit's cgroup through a transient scope."""
-    scoped = tmuxworker.launch_argv("w", "/srv", ["claude"], scoped=True)
-    assert scoped[:3] == ["systemd-run", "--user", "--scope"]
-    assert scoped[scoped.index("tmux") :][:4] == ["tmux", "new-session", "-d", "-s"]
-    assert tmuxworker.launch_argv("w", "/srv", ["claude"], scoped=False)[0] == "tmux"
-
-
 def test_systemd_scope_forwards_backend_context_environment(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -542,7 +536,9 @@ def test_systemd_scope_forwards_backend_context_environment(
     monkeypatch.setenv("CLAUDE_CODE_MAX_CONTEXT_TOKENS", "65536")
     monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:11434")
 
-    command = tmuxworker.launch_argv("w", "/srv", ["claude"], scoped=True)
+    command = tmux.launch_argv(
+        "w", "/srv", ["claude"], scoped=True, environment=backend.worker_environment()
+    )
 
     assert "--setenv=CLAUDE_CODE_MAX_CONTEXT_TOKENS=65536" in command
     assert "--setenv=ANTHROPIC_BASE_URL=http://127.0.0.1:11434" in command
@@ -705,14 +701,14 @@ def test_a_recorded_worker_session_is_never_archived(
     env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Rule: the next launch resumes it, running or not. Control: another session archives."""
-    from slackbridge import codex, config, sessions
+    from conftest import FakeEngine, install
+
+    from slackbridge import config, sessions
 
     env["store"].remember_worker("support-worker", SID, tmux="support-worker")
     monkeypatch.setattr(config, "load", lambda: env["config"])
     monkeypatch.setattr(alerts, "store_for", lambda _c: env["store"])
-    monkeypatch.setattr(codex, "resolve_session", lambda sid: (None, "no"))
-    monkeypatch.setattr(claude, "resolve_sid", lambda sid: sid)
-    monkeypatch.setattr(claude, "archive_session", lambda sid: "archivada")
+    install(monkeypatch, FakeEngine("claude", sid=SID), FakeEngine("claude", sid=JOB_SID))
     assert "worker `support-worker`" in sessions.archive(SID)
     assert sessions.archive(JOB_SID) == "archivada"
 

@@ -9,6 +9,24 @@ uvx --from apps/slack-bridge slackbridge health
 uvx --from apps/slack-bridge slackbridge serve --confirm-prod-write
 ```
 
+## Layers
+
+```
+terminals         tmux · Konsole · VS Code behind one interface     knows no agent
+claude-sessions   sessions, worker supervision, engine plugin       know no conversation
+codex-sessions    sessions, engine plugin                           service
+slack-bridge      the gateway: Slack in front, engines behind
+```
+
+An **engine** is any installed package with an entry point in `slackbridge.engines` whose
+object has the methods of `slackbridge.engines.Engine`. The gateway never imports Codex; it
+imports `claude-sessions` directly only for what is Claude's alone — the supervised worker,
+Remote Control and the headless `claude -p`. `tests/test_engines.py` fails when a layer
+points outward.
+
+Slack itself is not behind a port: it is the only conversation service there is, and a
+port with one implementation would be a guess about the second.
+
 | Command | |
 |---|---|
 | `slackbridge serve` | the long-running Socket Mode listener |

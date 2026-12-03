@@ -31,6 +31,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import terminals
+
 CODEX_BIN = os.environ.get("CODEX_BIN", "codex")
 """The Codex entry point. Overridable: it installs under a versioned nvm bin."""
 
@@ -41,7 +43,6 @@ UUID_RE = re.compile(r"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]
 FOLLOW_UP_RE = re.compile(r"needs_follow_up=(true|false)")
 
 RESUME_TIMEOUT = 900
-SLACK_REPLY_DIRECTIVE = "\n\n(Responde de forma concisa en español para enviar por Slack.)"
 
 _TECHNICAL_PREFIXES = (
     "<environment_context>",
@@ -380,10 +381,10 @@ def resume(
     *,
     timeout: int = RESUME_TIMEOUT,
     dry_run: bool = False,
-    slack_ready: bool = True,
+    suffix: str = "",
 ) -> tuple[int, str]:
     """Run ``codex exec resume --all <sid> <prompt>`` from the session's own directory."""
-    prompt = instruction.strip() + (SLACK_REPLY_DIRECTIVE if slack_ready else "")
+    prompt = instruction.strip() + suffix
     command = [CODEX_BIN, "exec", "resume", "--all", session.sid, prompt]
     cwd = Path(session.cwd).expanduser() if session.cwd else Path.cwd()
     if not cwd.is_dir():
@@ -498,16 +499,59 @@ def wait_for_turn(
     )
 
 
+COMPOSER = "›"
+"""Codex draws its input line (and past prompts) with this marker; the last one is live."""
+
+
+def unsent(screen: str, message: str) -> bool:
+    """True while ``message`` still sits, unsent, in the Codex composer on ``screen``."""
+    lines = [line.strip() for line in screen.splitlines() if line.lstrip().startswith(COMPOSER)]
+    if not lines:
+        return False
+    composer = lines[-1][len(COMPOSER) :].strip()
+    return "[Pasted Content" in composer or (bool(message) and composer.startswith(message[:30]))
+
+
+def send_live(pid: int, message: str, *, dry_run: bool = False) -> tuple[bool, str]:
+    """Type ``message`` into the terminal running ``pid`` and check Codex took it."""
+    return terminals.send(pid, message, unsent=unsent, dry_run=dry_run)
+
+
+def dispatch(
+    sid: str, instruction: str, *, wait_timeout: int = RESUME_TIMEOUT, suffix: str = ""
+) -> tuple[int, str]:
+    """Route an instruction to a Codex session: ``(exit_code, text)``, 2 = not found.
+
+    * open in a terminal -> typed into it: that client holds the thread, so ``codex exec
+      resume`` would fail with "thread-store conflict";
+    * otherwise -> ``codex exec resume``;
+    * bare id -> the last response, running nothing.
+    """
+    session, error = resolve_session(sid)
+    if not session:
+        return 2, error or f"session not found: {sid!r}"
+    if not instruction:
+        return 0, session.last_response or "(no hay respuesta previa en esa sesión)"
+    pid = live_pid(session)
+    if pid:
+        _, before, _ = last_turn(session.path)
+        ok, info = send_live(pid, instruction)
+        if not ok:
+            return 3, f"No pude inyectar en la sesión Codex viva: {info}"
+        return 0, wait_for_turn(session, before, timeout=wait_timeout)
+    return resume(session, instruction, suffix=suffix)
+
+
 def create_session(
     prompt: str,
     cwd: Path,
     *,
     timeout: int = RESUME_TIMEOUT,
     dry_run: bool = False,
-    slack_ready: bool = True,
+    suffix: str = "",
 ) -> tuple[int, str | None, str]:
     """Start a new Codex session; returns ``(exit_code, thread_id, answer)``."""
-    final_prompt = prompt.strip() + (SLACK_REPLY_DIRECTIVE if slack_ready else "")
+    final_prompt = prompt.strip() + suffix
     command = [CODEX_BIN, "exec", "--json", final_prompt]
     if dry_run:
         return 0, None, f'DRY-RUN: {" ".join(command[:-1])} "{final_prompt}" (cwd={cwd})'
@@ -537,7 +581,7 @@ def list_sessions(
     limit: int = 10,
     active_window: int = 10,
 ) -> list[dict[str, Any]]:
-    """Codex sessions as uniform rows (same shape as :func:`slackbridge.claude.list_sessions`).
+    """Codex sessions as uniform rows (same shape as the Claude rows).
 
     ``pid`` is populated when a local Codex client can be matched by project and start time.
     Otherwise it remains ``None`` and the row is classified from transcript recency.

@@ -14,12 +14,12 @@ import threading
 from logging import Logger
 from typing import Any
 
+from claude_sessions.sessions import create_headless
 from slack_bolt import Ack, App
 from slack_sdk import WebClient
 
 from slackbridge.access import is_allowed
 from slackbridge.blocks import NOTIFY_CAP, result_blocks
-from slackbridge.claude import create_headless
 from slackbridge.config import SlackConfig
 from slackbridge.ui import stream_dispatch
 

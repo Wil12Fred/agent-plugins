@@ -47,8 +47,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from slackbridge import claude
-from slackbridge.routes import AlertRoute
+from claude_sessions import sessions as claude
+from claude_sessions.spec import WorkerSpec
 
 MODE_RE = re.compile(rb'"permissionMode"\s*:\s*"([^"]+)"')
 TAIL_CHUNK = 256 * 1024
@@ -91,7 +91,7 @@ class Plan:
     namesakes: tuple[int, ...] = ()
     """Pids of interactive sessions with the same name: never used, only reported."""
 
-    def command(self, route: AlertRoute, prompt: str) -> list[str]:
+    def command(self, route: WorkerSpec, prompt: str) -> list[str]:
         """The ``claude --bg`` command that carries out this plan."""
         if self.action == "wake" and self.resume:
             return [claude.CLAUDE_BIN, "--bg", "--resume", self.resume, prompt]
@@ -183,7 +183,7 @@ def find(name: str, agents: list[dict[str, Any]]) -> tuple[Worker | None, tuple[
 
 
 def plan(
-    route: AlertRoute,
+    route: WorkerSpec,
     agents: list[dict[str, Any]],
     *,
     remembered: str | None = None,

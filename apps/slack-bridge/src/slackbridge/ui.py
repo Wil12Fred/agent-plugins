@@ -21,8 +21,9 @@ from threading import Event, Lock, Thread
 
 from slack_sdk import WebClient
 
-from slackbridge import claude, codex, sessions
+from slackbridge import sessions
 from slackbridge.blocks import NOTIFY_CAP, pending_blocks, result_blocks
+from slackbridge.engines import Engine
 
 POLL_SECONDS = 3
 STREAM_CAP = 2800
@@ -118,47 +119,29 @@ def open_new_session(
     user: str,
     logger: Logger,
     *,
+    engine: Engine,
     cwd: str,
     model: str = "",
     terminal: str = "auto",
 ) -> None:
-    """Open a fresh LIVE terminal session and post its first answer in the thread.
+    """Start a session with ``engine`` and post its first answer in the thread.
 
-    A terminal-backed session (rather than headless ``claude -p``) is opened on purpose:
-    it shows up under ``sessions list --live`` and can be injected into later.
+    An engine that answers at once hands the answer back; one that opens a live terminal
+    does not, and its transcript is polled until the answer stops growing.
     """
-    sid, where = claude.open_terminal_session(prompt, Path(cwd), model=model, terminal=terminal)
-    head = f"🆕 `{sid[:8]}` en {where}" if sid else where
-    ts: str | None = None
-    try:
-        ts = client.chat_postMessage(
-            channel=channel, thread_ts=parent_ts, text=f"{head} · ⏳ procesando…"
-        ).get("ts")
-    except Exception as exc:
-        logger.error("new-session post failed: %s", exc)
-    if not sid:
-        return
-
-    answer, stable, deadline = "", 0, time.time() + NEW_SESSION_WAIT
-    while time.time() < deadline:
-        time.sleep(POLL_SECONDS)
-        current = sessions.last_response(sid)
-        if current and current != answer:
-            answer, stable = current, 0
-        elif current and current == answer:
-            stable += 1
-            if stable >= STABLE_POLLS:
-                break
-
-    final = answer or ("(sesión abierta; aún sin respuesta — usa 💬 Última o mira la terminal)")
+    ts = _post_pending(client, channel, parent_ts, f"🆕 {engine.key} · ⏳ procesando…", logger)
+    sid, where, answer = engine.start(
+        prompt, Path(cwd), model=model, terminal=terminal, suffix=sessions.REPLY_DIRECTIVE
+    )
+    if answer is None:
+        answer = _first_answer(sid) if sid else where
+    head = f"🆕 *Sesión nueva* `{sid[:8]}` en {where}" if sid else ""
     try:
         client.chat_postMessage(
             channel=channel,
             thread_ts=parent_ts,
-            text=final[:NOTIFY_CAP],
-            blocks=result_blocks(
-                sid, f"🆕 *Sesión nueva* `{sid[:8]}` en {where}\n<@{user}> {final}"
-            ),
+            text=answer[:NOTIFY_CAP],
+            blocks=result_blocks(sid, f"{head}\n<@{user}> {answer}") if sid else None,
         )
     except Exception as exc:
         logger.error("new-session final post failed: %s", exc)
@@ -170,70 +153,27 @@ def open_new_session(
             logger.error("pending delete failed: %s", exc)
 
 
-CODEX_PREFIX = "codex"
-"""A top-level message opening with this word starts a **Codex** session.
-
-The pre-CLI bridge had this in `codex_sessions.py --process-channel`; the port
-kept `codex.create_session` but wired nothing to it, so every top-level message
-opened a Claude session and there was no way to start a Codex one from Slack.
-"""
-
-
-def wants_codex(prompt: str) -> str | None:
-    """The prompt with the routing word stripped, or ``None`` if it is not for Codex.
-
-    Matches `Codex <text>` — a bare "codex" with nothing after it is a question
-    about Codex, not an instruction for it.
-    """
-    head, _, rest = prompt.strip().partition(" ")
-    if head.lower().rstrip(":,") != CODEX_PREFIX:
+def _post_pending(
+    client: WebClient, channel: str, thread_ts: str, text: str, logger: Logger
+) -> str | None:
+    try:
+        response = client.chat_postMessage(channel=channel, thread_ts=thread_ts, text=text)
+    except Exception as exc:
+        logger.error("new-session post failed: %s", exc)
         return None
-    body = rest.strip()
-    return body or None
+    return str(response.get("ts") or "") or None
 
 
-def open_new_codex_session(
-    client: WebClient,
-    channel: str,
-    parent_ts: str,
-    prompt: str,
-    user: str,
-    logger: Logger,
-    *,
-    cwd: str,
-) -> None:
-    """Start a Codex session and post its answer in the thread.
-
-    Codex answers once and exits — there is no live terminal to inject into, so
-    unlike the Claude path there is nothing to poll: `create_session` returns
-    the answer and the thread id to resume with.
-    """
-    ts: str | None = None
-    try:
-        ts = client.chat_postMessage(
-            channel=channel, thread_ts=parent_ts, text="🤖 Codex · ⏳ procesando…"
-        ).get("ts")
-    except Exception as exc:
-        logger.error("codex pending post failed: %s", exc)
-
-    code, thread_id, answer = codex.create_session(prompt, Path(cwd))
-    sid = thread_id or ""
-    head = f"🤖 `{sid[:8]}` Codex" if sid else "🤖 Codex"
-    if code != 0 and not answer:
-        answer = f"[error] codex exited {code}"
-
-    try:
-        client.chat_postMessage(
-            channel=channel,
-            thread_ts=parent_ts,
-            text=answer[:NOTIFY_CAP],
-            blocks=result_blocks(sid, f"{head}\n<@{user}> {answer}") if sid else None,
-        )
-    except Exception as exc:
-        logger.error("codex final post failed: %s", exc)
-        return
-    if ts:
-        try:
-            client.chat_delete(channel=channel, ts=ts)
-        except Exception as exc:
-            logger.error("codex pending delete failed: %s", exc)
+def _first_answer(sid: str) -> str:
+    """Poll a new session's transcript until its answer is stable or the wait runs out."""
+    answer, stable, deadline = "", 0, time.time() + NEW_SESSION_WAIT
+    while time.time() < deadline:
+        time.sleep(POLL_SECONDS)
+        current = sessions.last_response(sid)
+        if current and current != answer:
+            answer, stable = current, 0
+        elif current:
+            stable += 1
+            if stable >= STABLE_POLLS:
+                break
+    return answer or "(sesión abierta; aún sin respuesta — usa 💬 Última o mira la terminal)"
