@@ -309,7 +309,10 @@ name = "codex-sessions"
 version = "0.1.0"
 source = { editable = "apps/codex-sessions" }
 dependencies = [
+    { name = "opscore" },
+    { name = "rich" },
     { name = "terminals" },
+    { name = "typer" },
 ]
 
 [package.dev-dependencies]
@@ -320,7 +323,12 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "terminals", editable = "apps/terminals" }]
+requires-dist = [
+    { name = "opscore", editable = "apps/opscore" },
+    { name = "rich", specifier = ">=13.9" },
+    { name = "terminals", editable = "apps/terminals" },
+    { name = "typer", specifier = ">=0.15" },
+]
 
 [package.metadata.requires-dev]
 dev = [
@@ -1483,6 +1491,11 @@ wheels = [
 name = "terminals"
 version = "0.1.0"
 source = { editable = "apps/terminals" }
+dependencies = [
+    { name = "opscore" },
+    { name = "rich" },
+    { name = "typer" },
+]
 
 [package.dev-dependencies]
 dev = [
@@ -1492,6 +1505,11 @@ dev = [
 ]
 
 [package.metadata]
+requires-dist = [
+    { name = "opscore", editable = "apps/opscore" },
+    { name = "rich", specifier = ">=13.9" },
+    { name = "typer", specifier = ">=0.15" },
+]
 
 [package.metadata.requires-dev]
 dev = [

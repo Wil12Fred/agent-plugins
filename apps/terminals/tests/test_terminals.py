@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
 from collections.abc import Callable
 from pathlib import Path
@@ -63,16 +64,21 @@ def test_tmux_is_preferred_then_konsole_then_vscode() -> None:
     assert [h.name for h in terminals.HOSTS] == ["tmux", "konsole", "vscode"]
 
 
-def test_vscode_is_told_the_session_pid_itself(
+def test_vscode_is_told_the_process_pid_itself_under_both_keys(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    """Rule: the extension matches a tab by that pid, not by an ancestor's."""
+    """Rule: the extension matches a tab by that pid, not by an ancestor's; the published one
+    reads only the old key."""
     monkeypatch.setattr(vscode, "comm", lambda pid: "code" if pid == 900 else "zsh")
     assert vscode.VSCode().find(50, {50, 900}) == 50
     assert vscode.VSCode().find(50, {50, 60}) is None
-    monkeypatch.setattr(vscode, "INBOX", tmp_path / "inbox.jsonl")
+    inbox = tmp_path / "inbox.jsonl"
+    monkeypatch.setenv("TERMINALS_VSCODE_INBOX", str(inbox))
     vscode.VSCode().send(50, "hola", None)
-    assert '"claude_pid": 50' in (tmp_path / "inbox.jsonl").read_text()
+    vscode.VSCode().interrupt(50)
+    text, key = map(json.loads, inbox.read_text().splitlines())
+    assert text == {"pid": 50, "claude_pid": 50, "text": "hola"}
+    assert key == {"pid": 50, "claude_pid": 50, "interrupt": True}
 
 
 def fake_konsole(
@@ -117,7 +123,7 @@ def test_enter_waits_for_the_typed_text_to_settle(monkeypatch: pytest.MonkeyPatc
     events, send = fake_konsole(monkeypatch, [])
     assert send("x" * 1000, stuck_if_pasted)[0]
     assert events == ["text", "sleep:1.8", "enter", "sleep:1.5", "look"]
-    assert submit.submit_settle("x" * 100_000) == submit.SUBMIT_SETTLE_MAX
+    assert submit.submit_settle("x" * 100_000) == 3.0
 
 
 def test_a_swallowed_enter_is_pressed_again(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -131,7 +137,7 @@ def test_a_prompt_that_never_leaves_the_composer_is_reported(
 ) -> None:
     _, send = fake_konsole(monkeypatch, ["[Pasted Content]"] * 10)
     ok, info = send("x", stuck_if_pasted)
-    assert not ok and "sin enviarse" in info
+    assert not ok and "not submitted" in info
 
 
 def test_without_a_check_enter_is_pressed_once(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -142,7 +148,7 @@ def test_without_a_check_enter_is_pressed_once(monkeypatch: pytest.MonkeyPatch) 
 
 def test_a_scoped_launch_leaves_the_callers_cgroup_with_its_environment() -> None:
     """Rule: a restart of a systemd unit must not kill the session it launched."""
-    scoped = tmux.launch_argv("w", "/srv", ["claude"], scoped=True, environment={"A": "1"})
+    scoped = tmux.launch_argv("w", "/srv", ["prog"], scoped=True, environment={"A": "1"})
     assert scoped[:3] == ["systemd-run", "--user", "--scope"] and "--setenv=A=1" in scoped
     assert scoped[scoped.index("tmux") :][:4] == ["tmux", "new-session", "-d", "-s"]
-    assert tmux.launch_argv("w", "/srv", ["claude"], scoped=False)[0] == "tmux"
+    assert tmux.launch_argv("w", "/srv", ["prog"], scoped=False)[0] == "tmux"

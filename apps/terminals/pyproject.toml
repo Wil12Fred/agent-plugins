@@ -9,8 +9,10 @@ description = "Type into, interrupt or open the terminal that hosts a process: t
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
-dependencies = [
-]
+dependencies = ["opscore", "typer>=0.15", "rich>=13.9"]
+
+[project.scripts]
+terminals = "terminals.cli:main"
 
 [dependency-groups]
 dev = ["pytest>=8", "ruff>=0.9", "mypy>=1.14"]
@@ -33,3 +35,6 @@ python_version = "3.11"
 testpaths = ["tests"]
 addopts = "-m 'not integration'"
 markers = ["integration: exercises the real machine; run with -m integration"]
+
+[tool.uv.sources]
+opscore = { workspace = true }

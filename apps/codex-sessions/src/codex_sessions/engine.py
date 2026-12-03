@@ -1,4 +1,4 @@
-"""The Codex engine, as a conversation gateway plugs it in (``slackbridge.engines``)."""
+"""The Codex engine, as a conversation gateway plugs it in (``gateway.engines``)."""
 
 from __future__ import annotations
 
@@ -7,14 +7,19 @@ from pathlib import Path
 from typing import Any
 
 import terminals
+from opscore.errors import BridgeError
+from terminals import hosts
 
-from codex_sessions import sessions
+from codex_sessions import config, sessions
+from codex_sessions.listing import ENGINE_KEY
+from codex_sessions.transcripts import describe
 
 
 class CodexEngine:
     """Codex behind the gateway's engine port (satisfied structurally)."""
 
-    key = "codex"
+    key = ENGINE_KEY
+    label = "🟣 Codex"
     order = 20
     wake_word = "codex"
     """A new conversation opening with this word is for this engine."""
@@ -51,9 +56,15 @@ class CodexEngine:
         return terminals.terminate(pid)
 
     def archive(self, sid: str) -> str:
-        if self.live_pid(sid):
-            return f"No se puede archivar `{sid[:8]}` porque sigue activa."
-        return sessions.archive_session(sid)
+        try:
+            full = sessions.find_session(sid).sid
+        except sessions.AmbiguousSessionError as exc:
+            return describe(exc)
+        except BridgeError:
+            full = sid  # the index can know a thread whose transcript is gone
+        if self.live_pid(full):
+            return f"Cannot archive `{full[:8]}`: it is still open."
+        return sessions.archive_session(full)
 
     def start(
         self, prompt: str, cwd: Path, *, model: str = "", terminal: str = "auto", suffix: str = ""
@@ -63,7 +74,27 @@ class CodexEngine:
         return thread, "Codex", answer or f"[error] codex exited {code}"
 
     def healthy(self) -> bool:
-        return bool(shutil.which(sessions.CODEX_BIN))
+        return bool(shutil.which(config.current().binary))
+
+    def requirements(self) -> list[dict[str, Any]]:
+        """What has to be installed, whether it is, and what is lost without it."""
+        binary = config.current().binary
+        return [
+            {
+                "program": binary,
+                "level": "required",
+                "satisfied": self.healthy(),
+                "purpose": "there is no Codex to resume or start sessions with",
+                "install": "npm install -g @openai/codex, or point CODEX_BIN at an existing one",
+            },
+            {
+                "program": "a terminal host",
+                "level": "degraded",
+                "satisfied": any(h["enabled"] and h["available"] for h in hosts.known()),
+                "purpose": "a session open in a terminal cannot be typed into or interrupted",
+                "install": "run sessions in tmux or Konsole; see `terminals hosts`",
+            },
+        ]
 
 
 ENGINE = CodexEngine()

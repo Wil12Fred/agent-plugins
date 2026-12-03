@@ -1,0 +1,105 @@
+"""Which running Codex client has which session open.
+
+Codex publishes no process <-> session mapping, so they are paired by directory and by when
+each started.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import os
+from datetime import datetime
+from pathlib import Path
+
+from codex_sessions import config
+from codex_sessions.transcripts import CodexSession, load_sessions
+
+NAMES = frozenset({"codex", "codex-linux-sandbox"})
+
+
+def _codex_processes() -> list[tuple[int, str, float]]:
+    """Return interactive Codex processes as ``(pid, cwd, start_epoch)`` tuples."""
+    if not Path("/proc").is_dir():
+        return []
+    try:
+        ticks = os.sysconf("SC_CLK_TCK")
+        with Path("/proc/stat").open(encoding="utf-8") as handle:
+            boot = next(float(line.split()[1]) for line in handle if line.startswith("btime "))
+    except (OSError, StopIteration, ValueError):
+        return []
+
+    names = NAMES | {Path(config.current().binary).name}
+    found: list[tuple[int, str, float]] = []
+    for entry in Path("/proc").iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            pid = int(entry.name)
+            raw_args = (entry / "cmdline").read_bytes().split(b"\0")
+            args = [arg.decode(errors="replace") for arg in raw_args if arg]
+            if not args or Path(args[0]).name not in names:
+                continue
+            if any(arg in {"app-server", "app-server-daemon", "exec"} for arg in args[1:]):
+                continue
+            stat = (entry / "stat").read_text(encoding="utf-8")
+            start_ticks = int(stat.rsplit(")", 1)[1].split()[19])
+            cwd = str((entry / "cwd").resolve())
+        except (OSError, ValueError, IndexError):
+            continue
+        found.append((pid, cwd, boot + start_ticks / ticks))
+    return found
+
+
+CLOCK_SLACK = 5.0
+"""A marker may predate its client by this much: the clocks are not the same one."""
+
+Process = tuple[int, str, float]
+
+
+def _markers(s: CodexSession) -> list[float]:
+    """When a client of this thread is known to have started it or resumed it."""
+    epochs: list[float] = []
+    if s.started_at:
+        with contextlib.suppress(TypeError, ValueError):
+            epochs.append(datetime.fromisoformat(s.started_at.replace("Z", "+00:00")).timestamp())
+    # ``codex resume --last`` starts a new client long after the thread's original
+    # session_meta timestamp. Codex writes a shell snapshot for the resumed thread,
+    # whose mtime is the reliable client-start marker in that case.
+    for snapshot in config.current().home.glob(f"shell_snapshots/{s.sid}.*.sh"):
+        with contextlib.suppress(OSError):
+            epochs.append(snapshot.stat().st_mtime)
+    return epochs
+
+
+def match_clients(sessions: list[CodexSession], processes: list[Process]) -> dict[str, int]:
+    """``{session id: pid}`` for the pairs that can only be each other.
+
+    The pid is typed into and killed, so a guess is worse than nothing: a client that could
+    be two sessions, or a session that could be two clients, is left out. A marker never
+    predates its client, which rules out a closed session and the next client opened.
+    """
+    window = config.current().start_window
+    by_session: dict[str, set[int]] = {}
+    by_pid: dict[int, set[str]] = {}
+    for s in sessions:
+        if not s.cwd:
+            continue
+        cwd, marks = str(Path(s.cwd).resolve()), _markers(s)
+        for pid, where, started in processes:
+            if where == cwd and any(-CLOCK_SLACK <= m - started <= window for m in marks):
+                by_session.setdefault(s.sid, set()).add(pid)
+                by_pid.setdefault(pid, set()).add(s.sid)
+    return {
+        sid: next(iter(pids))
+        for sid, pids in by_session.items()
+        if len(pids) == 1 and by_pid[next(iter(pids))] == {sid}
+    }
+
+
+def live_pid(session: CodexSession) -> int | None:
+    """PID of the interactive Codex client that has this thread open, if any.
+
+    A thread open in a terminal is locked by that client: ``codex exec resume`` on it
+    fails with ``thread-store conflict``. The caller must type into the terminal instead.
+    """
+    return match_clients(load_sessions(), _codex_processes()).get(session.sid)

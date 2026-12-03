@@ -9,10 +9,15 @@ description = "Find and drive Codex sessions, with an engine plugin for a conver
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
-dependencies = [
-    "terminals",
-]
+dependencies = ["opscore", "terminals", "typer>=0.15", "rich>=13.9"]
 
+[project.scripts]
+codex-sessions = "codex_sessions.cli:main"
+
+[project.entry-points."gateway.engines"]
+codex = "codex_sessions.engine:ENGINE"
+
+# The gateway's previous group: still read by installs that predate `gateway.engines`.
 [project.entry-points."slackbridge.engines"]
 codex = "codex_sessions.engine:ENGINE"
 
@@ -39,4 +44,5 @@ addopts = "-m 'not integration'"
 markers = ["integration: exercises the real machine; run with -m integration"]
 
 [tool.uv.sources]
+opscore = { workspace = true }
 terminals = { workspace = true }

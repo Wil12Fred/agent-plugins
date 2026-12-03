@@ -8,12 +8,26 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
-from terminals.submit import SUBMIT_RECHECK, SUBMIT_RETRIES, Unsent, submit_settle
+from opscore.errors import ConfigError
+
+from terminals import config
+from terminals.submit import Unsent, submit_settle
+
+
+def qdbus() -> str | None:
+    """The qdbus program. A configured one that does not exist is refused, not replaced."""
+    wanted = config.current().qdbus
+    if not wanted:
+        return shutil.which("qdbus6") or shutil.which("qdbus")
+    found = shutil.which(wanted)
+    if not found:
+        raise ConfigError(f"qdbus program {wanted!r} not found", detail="fix TERMINALS_QDBUS")
+    return found
 
 
 def find_tab(family: set[int]) -> tuple[str, str, str] | None:
     """``(qdbus binary, service, session path)`` of the Konsole tab running the session."""
-    qbin = shutil.which("qdbus6") or shutil.which("qdbus")
+    qbin = qdbus()
     if not qbin:
         return None
     services = [
@@ -41,9 +55,17 @@ def find_tab(family: set[int]) -> tuple[str, str, str] | None:
     return None
 
 
+def _reason(failed: subprocess.CompletedProcess[str]) -> str:
+    lines = (failed.stderr or failed.stdout).strip().splitlines()
+    return lines[-1] if lines else f"exit {failed.returncode}"
+
+
 @dataclass(frozen=True)
 class Konsole:
     name: str = "konsole"
+
+    def available(self) -> bool:
+        return qdbus() is not None
 
     def find(self, pid: int, family: set[int]) -> tuple[str, str, str] | None:
         return find_tab(family)
@@ -61,16 +83,15 @@ class Konsole:
             # Konsole refuses sendText unless "Enable the security sensitive parts of the
             # DBus API" is on (Settings → Configure Konsole → General). Unchecked, this
             # reported success and the caller waited minutes for an answer that never came.
-            reason = (typed.stderr or typed.stdout).strip().splitlines()
             return False, (
-                f"Konsole rechazó sendText en {service}{path}: "
-                f"{reason[-1] if reason else typed.returncode}. Activa en Konsole → Configurar "
-                "→ General → «Enable the security sensitive parts of the DBus API»."
+                f"Konsole refused sendText on {service}{path}: "
+                f"{_reason(typed)}. Turn on Configure Konsole → "
+                'General → "Enable the security sensitive parts of the DBus API".'
             )
         time.sleep(submit_settle(message))
         subprocess.run([*send, "\r"], check=False)
         if unsent is not None and not self._submitted(target, message, unsent):
-            return False, f"el texto quedó en el cuadro de entrada de {service}{path} sin enviarse"
+            return False, f"the text stayed in the input box of {service}{path}, not submitted"
         return True, f"konsole:{service}{path}"
 
     def _submitted(self, target: tuple[str, str, str], message: str, unsent: Unsent) -> bool:
@@ -81,8 +102,9 @@ class Konsole:
         "[Pasted Content N chars][Image #1]" (2026-12-02).
         """
         qbin, service, path = target
-        for _ in range(SUBMIT_RETRIES):
-            time.sleep(SUBMIT_RECHECK)
+        now = config.current()
+        for _ in range(now.retries):
+            time.sleep(now.recheck)
             if not unsent(self._screen(target), message):
                 return True
             subprocess.run(
@@ -101,16 +123,26 @@ class Konsole:
 
     def interrupt(self, target: tuple[str, str, str]) -> str:
         qbin, service, path = target
-        subprocess.run(
-            [qbin, service, path, "org.kde.konsole.Session.sendText", "\x1b"], check=False
+        pressed = subprocess.run(
+            [qbin, service, path, "org.kde.konsole.Session.sendText", "\x1b"],
+            capture_output=True,
+            text=True,
+            check=False,
         )
+        if pressed.returncode != 0:
+            raise OSError(f"Konsole refused the key: {_reason(pressed)}")
         return f"konsole:{service}{path} (ESC)"
+
+    def open(self, command: str, cwd: Path, name: str) -> str:
+        open_window(command, cwd)
+        return "Konsole"
 
 
 def open_window(command: str, cwd: Path) -> None:
     """A new Konsole window running ``command``, left at a shell when it ends."""
+    shell = ["bash", "-lc", f"{command}; exec bash"]
     subprocess.Popen(
-        ["konsole", "--workdir", str(cwd), "-e", "bash", "-lc", f"{command}; exec bash"],
+        [config.current().konsole, "--workdir", str(cwd), "-e", *shell],
         start_new_session=True,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,
