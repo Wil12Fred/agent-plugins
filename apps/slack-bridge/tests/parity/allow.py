@@ -74,6 +74,39 @@ def without(value: Any, key: str) -> Any:
     return [without(v, key) for v in value] if isinstance(value, list) else value
 
 
+ALERTS, LEDGER = "home/state/alerts.json", "home/state/items.json"
+
+
+def still_queued(old: list[Any], new: list[Any]) -> bool:
+    """Everything the same, except that the one alert waits instead of having been handed over."""
+    [one], [two] = json.loads(json.dumps([old, new]))
+    waiting = two[ALERTS]["pending"].pop("support-worker", [])
+    return (
+        one == two
+        and [e["key"] for e in waiting] == list(two[LEDGER]["items"])
+        and all(
+            e["source"] == "slack" and e["prompt"].startswith("[alerta Slack]") for e in waiting
+        )
+    )
+
+
+def recorded_as_failed(why: str) -> Callable[[list[Any], list[Any]], bool]:
+    """Everything the same, except one last history record, the status and the note saying so."""
+
+    def accepts(old: list[Any], new: list[Any]) -> bool:
+        [one], [two] = json.loads(json.dumps([old, new]))
+        for entry in two[LEDGER]["items"].values():
+            last = entry["history"].pop()
+            if (last["status"], last["by"]) != ("dispatch-error", "bridge"):
+                return False
+            if entry["status"] != "dispatch-error" or entry["note"] != why:
+                return False
+            entry["status"], entry["note"] = "dispatched", ""
+        return without(one, "updated_at") == without(two, "updated_at")
+
+    return accepts
+
+
 def _health(value: list[Any]) -> list[Any]:
     """``health`` without what a requirement is called and says."""
     shown = json.loads(json.dumps(value))
@@ -205,47 +238,59 @@ RULES: tuple[Rule, ...] = (
     ),
     Rule(
         "agents view is not killed",
-        "a pane showing the agents view is refused before anything else (claude-sessions): the "
-        "old code relaunched it, killing the view the operator was looking at",
+        "a pane showing the agents view is left alone (claude-sessions): the old code relaunched "
+        "the worker, killing the view the operator was looking at",
         "programs",
         "deliver_agents_view",
         only_old('"kill-session"', '"new-session"'),
     ),
     Rule(
-        "agents view is announced",
-        "and the operator is told, as for any worker that cannot be used",
+        "agents view is announced once",
+        "and the operator is told what waits, once",
         "slack",
-        "deliver_agents_view",
-        only_new("shows the agents view.*slackbridge worker restart"),
+        r"deliver_agents_view(_then_closed)?",
+        only_new(r"En cola \(1\).*shows the agents view.*abrir el worker en `tmux attach"),
     ),
     Rule(
-        "agents view is recorded",
-        "and the ledger says so",
+        "agents view keeps the queue",
+        "and the alert waits in the queue, its item untouched in the ledger",
         "files",
         "deliver_agents_view",
-        lambda old, new: '"dispatch-error"' in text(new) and '"dispatch-error"' not in text(old),
+        still_queued,
+    ),
+    Rule(
+        "agents view, then closed",
+        "and it is delivered when the view is closed: both alerts as one prompt, with nothing "
+        "killed, where the old code relaunched the worker with the first",
+        "programs",
+        "deliver_agents_view_then_closed",
+        lambda old, new: (
+            any('"kill-session"' in text(o) for o in old)
+            and [n[1] for n in new] == ["send-keys"]
+            and "2 mensajes pendientes" in text(new)
+        ),
     ),
     Rule(
         "refused typing is announced",
         "a failed `tmux send-keys` is a failure (terminals): it was reported as delivered",
         "slack",
         "deliver_typing_refused",
-        only_new("inject failed: tmux rechazó|inject failed: tmux refused"),
+        only_new("inject failed: tmux refused"),
     ),
     Rule(
         "refused typing is recorded",
         "and the ledger says so",
         "files",
         "deliver_typing_refused",
-        lambda old, new: '"dispatch-error"' in text(new) and '"dispatch-error"' not in text(old),
+        recorded_as_failed("inject failed: tmux refused the keys for support-worker:0.0: exit 1"),
     ),
     Rule(
         "open dialog is announced",
-        "asked for: once per cooldown, saying the messages are queued. Nothing is typed into the "
+        "asked for: once per episode, saying the messages are queued. Nothing is typed into the "
         "dialog (claude-sessions): the old code answered it with the prompt",
         "slack",
         "deliver_waiting_dialog",
-        only_new("has a dialog open.*responder el diálogo", "has a dialog open.*responder el"),
+        only_new("has a dialog open.*responder el diálogo"),
     ),
     Rule(
         "a failed drain is announced",
@@ -306,14 +351,16 @@ RULES: tuple[Rule, ...] = (
     ),
     Rule(
         "health rows",
-        "each engine lists the programs it needs; the bridge named Claude, Codex and tmux itself",
+        "each engine lists the programs it needs; the bridge named Claude, Codex and tmux itself. "
+        "Their names, purposes and install lines are not compared",
         "cli",
         r"cli_health.*",
         health_rows,
     ),
     Rule(
         "what is missing",
-        "the same: `serve` refuses with the same error and code, naming the engines' own lists",
+        "the same: `serve` refuses with the same error and code, naming the engines' own lists. "
+        "Which programs it names, and how, is not compared",
         "cli",
         r"cli_serve_no_(programs|tmux)",
         refusal,

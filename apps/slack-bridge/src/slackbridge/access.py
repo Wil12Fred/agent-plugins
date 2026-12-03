@@ -23,6 +23,8 @@ from gateway import access
 from gateway.ports import PERSON, SELF, SYSTEM, TOOL, Message
 from gateway.settings import Settings
 
+SLACK = "slack"
+"""The key of this channel plugin."""
 PERSON_SUBTYPES = frozenset({"file_share", "thread_broadcast"})
 """Subtypes that are still a person writing."""
 
@@ -39,4 +41,4 @@ def is_allowed(settings: Settings, bot_user_id: str, user: str | None) -> bool:
     """True when ``user`` may drive sessions: the gateway's own rule, for a button or a command."""
     if not user or user == bot_user_id:
         return False
-    return access.is_trusted(Message("", "", "", user, ""), settings.allowed)
+    return access.is_trusted(Message("", "", "", user, ""), settings.allowed(SLACK))

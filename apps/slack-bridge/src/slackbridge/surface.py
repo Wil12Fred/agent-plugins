@@ -19,7 +19,7 @@ class Surface:
 
     core: Core
     config: SlackConfig
-    key: str = "slack"
+    key: str = access.SLACK
     label: str = "Slack"
 
     @property

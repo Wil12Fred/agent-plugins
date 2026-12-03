@@ -81,7 +81,9 @@ def routes_check(
     json_after(json_mode)
     settings = cli_common.settings()
     if file is not None:
-        loaded = routes_mod.load_file(file.expanduser(), _runtimes(settings), settings.environ)
+        loaded = routes_mod.load_file(
+            file.expanduser(), _runtimes(settings), settings.environ, settings["default_worker"]
+        )
     else:
         loaded = _loaded(settings)
     for warning in loaded.warnings:

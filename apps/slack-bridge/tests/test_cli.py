@@ -393,3 +393,68 @@ def test_the_template_is_the_defaults_once_uncommented() -> None:
     data = tomllib.loads("\n".join(lines))
     for setting in config.product({}).settings:
         setting.parse(data[setting.key])
+
+
+# --- an environment that was not synced ------------------------------------------------------
+def test_serve_refuses_with_no_engine_even_when_a_worker_is_there(
+    invoke: Invoke, world: Callable[..., None], tmp_path: Path
+) -> None:
+    """Rule: an update without its ``uv sync`` leaves entry points of the other side; serving
+    with none would look healthy and answer nothing. Control: with one it goes on."""
+    world([], [Restartable()], route(tmp_path))
+    code, out = invoke("serve", "--dry-run")
+    assert code == 2 and "gateway.engines" in out["message"]
+    assert "uv sync --all-packages" in out["detail"]
+    world([Remote("agent", sid=SID)], [Restartable()], route(tmp_path))
+    assert invoke("serve", "--dry-run")[0] == 0
+
+
+@pytest.mark.parametrize("missing", ["gateway", "gateway.core", "opscore.said"])
+def test_a_package_that_is_not_there_yet_is_a_message(
+    missing: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Rule: not a traceback in a service's log. Control: a fault in somebody else's package is
+    one, because syncing would not fix it."""
+    import builtins
+    import sys
+
+    from slackbridge import cli as entry
+
+    real = builtins.__import__
+
+    def absent(name: str, *args: Any, **kw: Any) -> Any:
+        if name == "slackbridge.cli_app":
+            raise ModuleNotFoundError(f"No module named {missing!r}", name=missing)
+        return real(name, *args, **kw)
+
+    monkeypatch.setattr(builtins, "__import__", absent)
+    monkeypatch.setattr(sys, "argv", ["slackbridge", "--json", "health"])
+    with pytest.raises(SystemExit) as stopped:
+        entry.main()
+    shown = capsys.readouterr()
+    assert stopped.value.code == 2 and "uv sync --all-packages" in shown.err
+    assert json.loads(shown.out)["error"] == "ConfigError"
+    missing = "somebody_else"
+    with pytest.raises(ModuleNotFoundError):
+        entry.main()
+
+
+def test_mcp_needs_no_worker_plugin(
+    world: Callable[..., None], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule: it only needs to know where the routes point."""
+    from slackbridge import mcp_server
+
+    served: list[Any] = []
+    monkeypatch.setattr(mcp_server, "serve", served.append)
+    world([], [], route(tmp_path))
+    with pytest.raises(SystemExit) as stopped:
+        run(cli.app, ["mcp"])
+    assert stopped.value.code == 0 and served[0].watched(ALERTS) and not served[0].watched(CONTROL)
+
+
+def test_no_token_is_in_a_repr() -> None:
+    from conftest import make_config
+
+    shown = repr(make_config())
+    assert all(ENV[k] not in shown for k in ("SLACK_BOT_TOKEN", "SLACK_APP_TOKEN", "SLACK_TOKEN"))

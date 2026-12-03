@@ -78,7 +78,7 @@ def require_channel(found: Settings, override: str | None = None) -> str:
 
 def mention(found: Settings) -> str:
     """``<@USERID> `` prefix so the human is notified even inside a thread."""
-    user = found["mention_user"]
+    user = found.mention_user(KEY)
     return f"<@{user}> " if user else ""
 
 

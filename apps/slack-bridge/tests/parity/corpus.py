@@ -623,8 +623,21 @@ add(
 )
 add("deliver_conflict_no_claude", alert(), **R, store=RECORD,
     state={**STATE, "tmux": {**STATE["tmux"], "support-worker": {"pid": 900201, "screen": "$"}}})  # fmt: skip
-add("deliver_agents_view", alert(), **R, store=RECORD,
-    state=with_worker("describe a task for a new session"))  # fmt: skip
+RULE = "─" * 40
+PHRASE = "describe a task for a new session"
+VIEW = (
+    "  Your session moved to the background · enter opens it\n  Working\n  · other\n"
+    f"{RULE}\n❯ {PHRASE}\n{RULE}\n  ⏵⏵ auto mode · enter to return · space to reply"
+)
+CHAT = f"● alguien escribió: {PHRASE}\n{RULE}\n❯ {PHRASE}\n{RULE}\n  ⏵⏵ auto mode on (shift+tab to cycle)"
+add("deliver_agents_view", alert(), {"drain": None}, **R, store=RECORD, state=with_worker(VIEW))
+add("deliver_agents_view_then_closed", alert(), alert("TICKET CRITICO dos", ts=TOP2),
+    {"change": {"state": with_worker(CHAT)}}, {"drain": None},
+    **R, store=RECORD, state=with_worker(VIEW))  # fmt: skip
+add("deliver_phrase_on_screen", alert(), **R, store=RECORD, state=with_worker(CHAT))
+add("deliver_phrase_on_screen_wrong_mode", alert(), **R, store=RECORD,
+    state=with_worker(CHAT.replace("auto mode on", "plan mode on")),
+    files={claude_file(WORKER): claude_transcript()})  # fmt: skip
 PARKED = {
     "pid": 900201, "procStart": "1", "name": "support-worker", "cwd": "<W>/project",
     "parkedJobId": "03043ee0",

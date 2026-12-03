@@ -35,14 +35,14 @@ apps/                      services and CLIs, sharing `opscore`
 | Package | Tests |
 |---|---|
 | `plugins/agent-toolkit` | 274 |
-| `apps/slack-bridge` | 209 unit + 24 integration (parity with the code before the split, standalone, e2e) |
-| `apps/gateway` | 358 + 3 integration |
-| `apps/claude-sessions` | 233 + 5 integration |
+| `apps/slack-bridge` | 216 unit + 25 integration (parity with the code before the split, standalone, e2e) |
+| `apps/gateway` | 385 + 3 integration |
+| `apps/claude-sessions` | 254 + 5 integration |
 | `apps/codex-sessions` | 68 + 2 integration |
 | `apps/terminals` | 45 + 3 integration |
 | `apps/tests` (`make layers`) | 37 |
 | `apps/cloudprobe` | 77 |
-| `apps/opscore` | 94 |
+| `apps/opscore` | 96 |
 | `apps/gpull` | 10 |
 | `apps/jiractl` | 22 + 4 integration |
 

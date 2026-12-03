@@ -6,6 +6,7 @@ from typing import Any
 
 import pytest
 from conftest import ALERTS, CONTROL, HUMAN, Bridge
+from gateway import routes
 
 from slackbridge import mcp_server
 from slackbridge.mcp_server import Access, _editable_reply, _thread_parent
@@ -20,7 +21,7 @@ class FakeThread:
 
 
 def access(bridge: Bridge) -> Access:
-    return Access(bridge.channel.config, bridge.core.routes)
+    return Access(bridge.channel.config, routes.watched(bridge.core.settings, "slack"))
 
 
 def test_the_tools_and_their_schemas_are_a_contract() -> None:

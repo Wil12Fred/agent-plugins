@@ -11,8 +11,8 @@ from urllib.parse import parse_qs, urlsplit
 
 from gateway.ports import Message
 
+from slackbridge import access, files, inbound
 from slackbridge import config as config_mod
-from slackbridge import files, inbound
 from slackbridge.api import SlackAPI
 from slackbridge.blocks import NOTIFY_CAP, result_blocks
 from slackbridge.config import SlackConfig
@@ -29,7 +29,7 @@ PERMALINK = re.compile(r"/archives/([A-Z0-9]+)/p(\d{7,})")
 class SlackChannel:
     """Slack. Holds no policy: the gateway decides what each message becomes."""
 
-    key = "slack"
+    key = access.SLACK
     label = "Slack"
 
     def __init__(self, settings: SlackConfig | None = None) -> None:

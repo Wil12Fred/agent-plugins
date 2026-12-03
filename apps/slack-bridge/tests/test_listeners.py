@@ -153,3 +153,47 @@ def test_a_running_instruction_is_streamed_and_its_answer_is_a_new_message(
     assert pending["text"] == f"⏳ `{SID[:8]}` ▶️ haz"
     assert final["text"] == f"<@{HUMAN}> agent: haz" and final["thread_ts"] == TS
     assert len(bridge.slack.of("chat.delete")) == 1
+
+
+def test_a_slow_progress_update_never_overwrites_the_answer(
+    bridge: Bridge, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule, with real threads: the poller writes only while the answer has not been posted; a
+    read that finishes late must not. Control: while it runs, progress is shown."""
+    import itertools
+    import time
+
+    engine, grown = bridge.engines[0], itertools.count()
+    bridge.env = {"SLACK_STREAM_SECONDS": "0.005"}
+    bridge.restart()
+
+    def last(sid: str) -> str:
+        time.sleep(0.03)
+        return f"va {next(grown)}"
+
+    def dispatch(sid: str, instruction: str, **_: Any) -> str:
+        time.sleep(0.13)
+        return "listo"
+
+    real = bridge.slack.call
+
+    def slow(client: Any, method: str, **kw: Any) -> Any:
+        if method == "chat.update":
+            time.sleep(0.01)
+        return real(client, method, **kw)
+
+    from slackbridge import ui
+
+    monkeypatch.setattr(ui, "JOIN_SECONDS", 0)  # a read that takes longer than the wait for it
+    monkeypatch.setattr(engine, "last_response", last)
+    monkeypatch.setattr(engine, "dispatch", dispatch)
+    monkeypatch.setattr(bridge.slack, "call", slow)
+    for _ in range(5):
+        bridge.slack.calls.clear()
+        client = bridge.channel.api.client
+        stream_dispatch(client, bridge.surface, CONTROL, SID, "haz", LOG, thread_ts=TS)
+        time.sleep(0.05)
+        methods = [m for m, _, _ in bridge.slack.calls]
+        final = max(i for i, m in enumerate(methods) if m == "chat.postMessage")
+        assert "chat.update" in methods[:final], "progress was shown"
+        assert methods[final:] == ["chat.postMessage", "chat.delete"]

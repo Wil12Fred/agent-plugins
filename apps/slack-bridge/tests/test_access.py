@@ -101,7 +101,7 @@ def user_token_post(**more: Any) -> dict[str, Any]:
 
 def is_instruction(bridge: Bridge, raw: dict[str, Any], *, owned: bool) -> bool:
     found = bridge.core.sessions.find_token
-    allowed_users = bridge.core.settings.allowed
+    allowed_users = bridge.core.settings.allowed("slack")
     return gateway_access.is_instruction(bridge.message(raw), allowed_users, found, owned=owned)
 
 
@@ -138,7 +138,10 @@ def test_only_a_bridge_thread_admits_it_into_the_instruction(bridge: Bridge) -> 
 def test_keeps_order_drops_duplicates_and_bots(bridge: Bridge) -> None:
     raw = [event("uno"), event("dos", bot_id="B1"), event("uno"), event("tres"), event(" ")]
     texts = gateway_access.instruction_texts(
-        [bridge.message(r) for r in raw], bridge.core.settings.allowed, lambda _: None, owned=False
+        [bridge.message(r) for r in raw],
+        bridge.core.settings.allowed("slack"),
+        lambda _: None,
+        owned=False,
     )
     assert texts == ["uno", "tres"]
 

@@ -236,6 +236,31 @@ The unit is **printed rather than shipped** so you read it before installing it,
 and because it resolves paths on *this* machine. A unit copied from someone
 else's starts and then cannot find either agent binary.
 
+## Updating the service, and going back
+
+From the checkout the unit runs from. Stop first: the state file has one service.
+
+```bash
+systemctl --user stop slackbridge.service
+git merge --ff-only <new>                    # going back: git switch --detach <old>
+uv sync --all-packages                       # never skip it: packages and entry points change
+.venv/bin/slackbridge check                  # tokens, routes, handlers; connects to nothing
+.venv/bin/slackbridge routes check --workers # every worker `inject` or `launch`, no warning new
+systemctl --user start slackbridge.service
+journalctl --user -u slackbridge.service -n 30
+```
+
+Going back is the same in reverse, the `uv sync --all-packages` included: code from before the
+split finds its engines under another entry-point group. No file needs editing either way. Old
+code reads the state file as it is (it ignores the `source` of a queued entry) and leaves the
+`.lock` beside it alone.
+
+When the sync was forgotten after updating, every command says `run uv sync --all-packages`
+instead of failing on an import, and `serve` refuses when it finds no engine. After going back,
+the old code cannot say so: it starts, and answers "no agent engine is installed" in its log.
+Installed as a tool instead of from a checkout: `uv tool install --reinstall
+'apps/slack-bridge[agents]'` in place of the sync.
+
 ## Development
 
 ```bash

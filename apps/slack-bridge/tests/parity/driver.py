@@ -14,10 +14,12 @@ import io
 import json
 import logging
 import os
+import subprocess
 import sys
 import threading
 import time
 import traceback
+import types
 import urllib.request
 import uuid
 from collections.abc import Callable
@@ -165,6 +167,8 @@ def patch(trace: Trace, slack: Slack, clock: Clock, scenario: dict[str, Any]) ->
         trace.add("answers", "respond", body)
 
     WebhookClient.send_dict = respond  # type: ignore[method-assign]
+    # Waiting for a real child is real time: spun with the fake clock, a slow machine moved it.
+    subprocess.time = types.SimpleNamespace(sleep=time.sleep, monotonic=time.monotonic)  # type: ignore[attr-defined]
     time.time, time.monotonic, time.sleep = clock.time, clock.monotonic, clock.sleep  # type: ignore[assignment]
     strftime, localtime = time.strftime, time.localtime
     time.strftime = lambda fmt, t=None: strftime(fmt, t or localtime(clock.now))  # type: ignore[assignment, misc]
@@ -283,9 +287,12 @@ class New:
         dog.run(600, time.sleep)
 
     def mcp(self, name: str, arguments: dict[str, Any]) -> Any:
+        from gateway import routes
+
         from slackbridge import mcp_server
 
-        allowed = mcp_server.Access(self.channel.config, self.core.routes)
+        watched = routes.watched(self.core.settings, self.channel.key)
+        allowed = mcp_server.Access(self.channel.config, watched)
         return mcp_server._call(name, arguments, allowed)
 
     def mcp_tools(self) -> Any:

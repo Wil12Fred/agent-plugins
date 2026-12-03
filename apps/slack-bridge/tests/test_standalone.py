@@ -174,3 +174,22 @@ def test_together_serve_refuses_naming_every_missing_program(
     assert done.returncode == 2
     for part in ("claude, codex, tmux not installed", "REQUIRED: tmux", "install:"):
         assert part in done.stderr
+
+
+def test_new_code_in_an_environment_that_was_not_synced_says_so(tmp_path: Path) -> None:
+    """Rule: the update procedure's forgotten step, for real: this package and not the one it
+    needs. Control: `test_alone_…` is the same environment with it."""
+    uv = shutil.which("uv")
+    if not uv:
+        pytest.skip("uv is not installed")
+    target = tmp_path / "v"
+    python = str(target / "bin/python")
+    subprocess.run(
+        [uv, "venv", "-q", "--python", sys.executable, str(target)], check=True, env=REAL
+    )
+    pip = [uv, "pip", "install", "-q", "--python", python]
+    subprocess.run([*pip, str(APPS / "opscore"), "typer"], check=True, env=REAL)
+    subprocess.run([*pip, "--no-deps", str(APPS / "slack-bridge")], check=True, env=REAL)
+    code, out = run(target / "bin", tmp_path, "slackbridge", "serve")
+    assert code == 2 and out["message"] == "gateway is not installed in this environment"
+    assert "uv sync --all-packages" in out["detail"]

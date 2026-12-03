@@ -7,8 +7,6 @@ import json
 from dataclasses import dataclass
 from typing import Any
 
-from gateway.routes import Routes
-
 from slackbridge.api import SlackAPI
 from slackbridge.config import SlackConfig
 
@@ -62,11 +60,11 @@ class Access:
     """Whose token the tools act with, and where they may."""
 
     config: SlackConfig
-    routes: Routes
-    key: str = "slack"
+    channels: frozenset[str]
+    """The channels of ours some route watches (:func:`gateway.routes.watched`)."""
 
     def watched(self, channel: str) -> bool:
-        return bool(channel) and self.routes.find(channel, self.key) is not None
+        return channel in self.channels
 
 
 def _message(message: dict[str, Any]) -> dict[str, Any]:

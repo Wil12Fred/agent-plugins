@@ -55,7 +55,7 @@ class Reader:
 
     @property
     def allowed(self) -> frozenset[str]:
-        return self.sessions.settings.allowed
+        return self.sessions.settings.allowed(self.slack.key)
 
     def read(self, api: SlackAPI, channel: str, thread_ts: str | None, limit: int) -> Batch:
         """That thread; without one, the newest with instructions in it, falling back to the
