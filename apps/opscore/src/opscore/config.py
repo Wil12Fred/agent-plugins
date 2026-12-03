@@ -17,6 +17,7 @@ import tomllib
 from collections.abc import Callable, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from logging import getLogger
 from pathlib import Path
 from typing import Any, Generic, TypeVar
 
@@ -139,7 +140,8 @@ class Setting:
 
 @dataclass(frozen=True)
 class Value:
-    value: Any
+    value: Any = field(repr=False)
+    """Not in the repr: some are secrets, and a logged or asserted object prints them."""
     source: str
     deprecated: str = ""
 
@@ -208,9 +210,14 @@ class Product:
         if target is None:
             return {}, None
         try:
-            return tomllib.loads(target.read_text(encoding="utf-8")), target
+            data = tomllib.loads(target.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
-            raise ConfigError(f"config file {target}: {exc}", detail="fix the file") from exc
+            return _last_good(target, exc), target
+        if target in _unreadable:
+            _unreadable.discard(target)
+            getLogger(__name__).warning("config file %s: readable again", target)
+        _good[target] = data
+        return data, target
 
     def load(
         self,
@@ -244,6 +251,23 @@ class Product:
             lines += [f"# {s.help}" + (f" [{s.env}]" if s.env else "")]
             lines += [f"# {s.key} = {_toml(s.default)}", ""]
         return "\n".join(lines)
+
+
+_good: dict[Path, dict[str, Any]] = {}
+_unreadable: set[Path] = set()
+
+
+def _last_good(target: Path, exc: Exception) -> dict[str, Any]:
+    """What ``target`` held when it last parsed, warning once; refused when it never did.
+
+    A long-running process reads its file on every use: half a save must not take it down.
+    """
+    if target not in _good:
+        raise ConfigError(f"config file {target}: {exc}", detail="fix the file") from exc
+    if target not in _unreadable:
+        _unreadable.add(target)
+        getLogger(__name__).warning("config file %s: %s; keeping what it last held", target, exc)
+    return _good[target]
 
 
 def _resolve(

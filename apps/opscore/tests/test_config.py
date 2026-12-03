@@ -168,3 +168,30 @@ def test_a_provider_answers_when_asked_and_can_be_replaced() -> None:
 
     assert contextvars.copy_context().run(inside) == 99
     assert provider.current() == 3
+
+
+def test_half_a_save_does_not_take_a_running_process_down(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Rule: while the file does not parse, what it last held stays, and it is said once.
+    Control: a file that never parsed is refused."""
+    variables = env(tmp_path, "wait = 7")
+    file = tmp_path / "tool/config.toml"
+    assert TOOL.load(environ=variables)["wait"] == 7
+    file.write_text("wait = [")
+    assert [TOOL.load(environ=variables)["wait"] for _ in range(3)] == [7, 7, 7]
+    assert len([r for r in caplog.records if "keeping what it last held" in r.message]) == 1
+    file.write_text("wait = 9")
+    assert TOOL.load(environ=variables)["wait"] == 9
+    file.write_text("wait = [")
+    TOOL.load(environ=variables)
+    assert len([r for r in caplog.records if "keeping what it last held" in r.message]) == 2
+    (tmp_path / "new").mkdir()
+    with pytest.raises(ConfigError, match="fix the file|config file"):
+        TOOL.load(environ=env(tmp_path / "new", "wait = ["))
+
+
+def test_no_value_is_in_a_repr() -> None:
+    """Rule: an object in a log line or a failed assertion prints its fields, tokens included."""
+    found = TOOL.load(environ={"TOOL_TOKEN": "s3cret-value"})
+    assert "s3cret-value" not in repr(found) and found["token"] == "s3cret-value"
