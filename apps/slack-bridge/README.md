@@ -1,40 +1,43 @@
 # slack-bridge
 
-Drive Claude Code and Codex sessions from a private Slack channel. You reply in a
-thread; the agent answers in that thread. Sessions survive, so you can pick one
-up from your phone and keep going.
+Drive agent sessions from a private Slack channel. You reply in a thread; the agent answers in
+that thread. Sessions survive, so you can pick one up from your phone and keep going.
+
+This package is Slack alone: a **channel plugin** of [`gateway`](../gateway) (entry point
+`gateway.channels`: `slack`) and the `slackbridge` command. It imports `opscore` and `gateway`
+and names no agent: Claude Code and Codex are engine plugins of their own.
 
 ```bash
-uvx --from apps/slack-bridge slackbridge health
-uvx --from apps/slack-bridge slackbridge serve --confirm-prod-write
+uv tool install 'apps/slack-bridge[agents]'     # with Claude Code and Codex
+slackbridge health
+slackbridge serve --confirm-prod-write
 ```
 
-## Layers
+Without the extra it installs and checks itself, and `serve` says what is missing.
 
-```
-terminals         tmux · Konsole · VS Code behind one interface     knows no agent
-claude-sessions   sessions, worker supervision, engine plugin       know no conversation
-codex-sessions    sessions, engine plugin                           service
-slack-bridge      the gateway: Slack in front, engines behind
-```
+## What is whose
 
-An **engine** is any installed package with an entry point in `slackbridge.engines` whose
-object has the methods of `slackbridge.engines.Engine`. The gateway never imports Codex; it
-imports `claude-sessions` directly only for what is Claude's alone — the supervised worker,
-Remote Control and the headless `claude -p`. `tests/test_engines.py` fails when a layer
-points outward.
+| | |
+|---|---|
+| tokens, the app, buttons, commands, modals, home, files, MCP tools | here |
+| who may drive what, threads, routes, queue, ledger, notices, watchdog | `gateway` |
+| sessions, workers, Remote Control, what each needs from the machine | `claude-sessions`, `codex-sessions` |
+| typing into a terminal | `terminals` |
 
-Slack itself is not behind a port: it is the only conversation service there is, and a
-port with one implementation would be a guess about the second.
+`tests/parity` runs the code from before this split and the current code over one corpus of
+Slack events, buttons, commands, deliveries, start-ups and command lines, and compares every
+Slack call, every program run and every file. `allow.py` lists each difference with its reason.
 
 | Command | |
 |---|---|
 | `slackbridge serve` | the long-running Socket Mode listener |
-| `slackbridge health` | is the Claude CLI answering, is Codex installed, how many sessions are live, and is every required program present |
+| `slackbridge health` | does every installed engine answer, how many sessions are live, and is every program they need present |
 | `slackbridge check` | build the Bolt app offline and report the resolved configuration, without a network call |
 | `slackbridge sessions …` | list, dispatch to, stop and close sessions from the terminal |
 | `slackbridge routes check` / `routes example` | validate the alert routes as `serve` would (`--workers`: what the next hand-over would do); print a commented `routes.toml` |
 | `slackbridge items list` / `items set` | the ledger of alerts and questions handed to a worker, and what became of each |
+| `slackbridge worker restart` / `worker doctor`, `remote-control check` | asked of the installed worker runtime and engine |
+| `slackbridge config show` / `config example` | every value in use and where it came from; a template |
 | `slackbridge service-unit` | print a `systemd --user` unit with **this machine's** real paths |
 
 ## Configuration
@@ -44,9 +47,12 @@ Every command takes a global `--json` (before the subcommand:
 gets structured output and a meaningful exit code from the same binary a person
 reads.
 
-Everything comes from the environment, or from a `.env` the CLI loads at
-startup. Real environment variables always win, so
-`SLACK_CHANNEL_ID=… slackbridge serve` overrides the file without editing it.
+Option, then environment (or a `.env` the CLI loads at startup), then a file, then the default.
+Slack's own values are in `$XDG_CONFIG_HOME/slack-channel/config.toml` (or
+`SLACK_CHANNEL_CONFIG`) and keep their `SLACK_*` names. What belongs to the gateway
+(`SLACK_CHANNEL_ID`, `SLACK_ALLOWED_USER_IDS`, `SLACK_PRIVATE_USER_ID`, `NEW_SESSION_*`,
+`SLACK_WATCHDOG_SECONDS`, `SLACK_ALERTS_*`, `SLACKBRIDGE_*`) is still read under those names;
+`config show` says what replaces each.
 
 ### Required
 
@@ -72,7 +78,7 @@ startup. Real environment variables always win, so
 | `SLACK_RESUME_TIMEOUT` | `900` | how long a resumed turn may take |
 | `CLAUDE_BIN` / `CODEX_BIN` | `claude` / `codex` | override when they are not on `PATH` — Codex in particular installs under a *versioned* nvm bin |
 | `CLAUDE_HOME` / `CODEX_HOME` | `~/.claude` / `~/.codex` | where session state is read from |
-| `SLACKBRIDGE_ENV_FILE` | project root `.env` | read configuration from somewhere else |
+| `OPSCORE_ENV_FILE` | project root `.env` | read configuration from somewhere else |
 
 Required scopes for the bot token: `users:read.email`, `im:write`, `chat:write`,
 `im:history`. `slackbridge check` verifies them without posting anything.
@@ -88,8 +94,9 @@ shares the worker's name. It keeps the worker in the route's permission mode, be
 worker someone Shift+Tab'd into `manual` stops on prompts nobody sees.
 
 Routes live in `$XDG_CONFIG_HOME/slackbridge/routes.toml` (or `SLACKBRIDGE_ROUTES_FILE`).
-[`routes.example.toml`](routes.example.toml) is the commented template, identical to
-`slackbridge routes example`. Per route:
+[`routes.example.toml`](routes.example.toml) is the commented template for a Claude worker;
+`slackbridge routes example` prints the gateway's, with the keys of the installed runtimes. Per
+route:
 
 | key | | |
 |---|---|---|
@@ -112,7 +119,7 @@ opens a new session any more. Put the control channel in a route with `trigger =
 `serve` refuses to start on anything that would route silently wrong: an unknown mode, a
 missing settings file, a channel two routes claim, a trigger for a channel the route does
 not watch, two routes giving one worker different launch options. An unknown key is a
-warning. Without the file, the legacy `SLACK_ALERTS_*` variables (see `config.py`) still
+warning. Without the file, the legacy `SLACK_ALERTS_*` variables still
 make one equivalent route named `env`, in `auto` mode; with it, they are ignored and a
 warning names them.
 
@@ -149,7 +156,7 @@ them to every later session, whoever launches it. So every launch:
 - runs the worker under `env -u` for each session variable (the measured list always, plus
   any other `CLAUDE_*` present). The rule is deny-by-default: user-level settings that share
   the prefix, such as `CLAUDE_CONFIG_DIR`, pass only because they are on the `KEEP_VARS`
-  allowlist in `tmuxworker.py`. If a new setting is being stripped, add it there;
+  allowlist in `claude_sessions.cleanenv`. If a new setting is being stripped, add it there;
 - runs tmux itself with a clean environment, so a server it starts is clean;
 - removes them from tmux's global environment (`tmux set-environment -gu`). A failure is
   reported as a restart step and does not block the launch.
@@ -197,9 +204,10 @@ error cannot start: tmux not installed
 
 | | | |
 |---|---|---|
-| `claude` **or** `codex` | required | there is nothing to drive without one. `CLAUDE_BIN`/`CODEX_BIN` override the lookup |
-| `tmux` | required | typing a reply into a session that is already running |
+| one engine's programs (`claude` and `tmux`, or `codex`) | required | there is nothing to drive without one |
 | `qdbus` (`qdbus6`) | optional | finding sessions in a KDE terminal window. Without it only tmux sessions are discoverable — it starts and says so |
+
+Each engine lists its own (`gateway engines`).
 
 The required/optional split is the point. Before this check existed the bridge
 connected to Slack, reported itself healthy, and failed on the *first dispatch* —
@@ -234,7 +242,7 @@ else's starts and then cannot find either agent binary.
 cd apps/slack-bridge
 uv sync
 uv run pytest                    # unit tests, offline
-uv run pytest -m integration     # 10 e2e against this machine
+uv run pytest -m integration     # e2e, clean environments, and parity (about two minutes)
 uv run ruff check src tests
 uv run mypy src                  # strict
 ```
@@ -244,19 +252,3 @@ binary the way systemd would, read the real agent state, and drive a genuinely
 stripped `PATH` to prove the refusal. A missing token or binary **skips with a
 reason** rather than failing — a red that only means "not configured here"
 teaches people to ignore red.
-
-They exist because the bridge shipped with 55 unit tests and not one that
-touched a real binary: every green run proved the parsing and said nothing about
-whether the thing could start. The first run found that `--json` did not exist at
-all.
-
-## Provenance
-
-Extracted from a private repository where it ran as a sub-command of a larger
-CLI. The port was mechanical, because the configuration was already
-environment-driven: no hardcoded channel ids, user ids or paths anywhere in
-~3,000 lines. What changed is that five shared helpers were vendored into
-`core/` and trimmed to what a bridge needs — the write guard lost its
-database-specific consequences and gained a `SESSION` one, which is what this
-actually touches — and the values that *were* hardcoded (the keyring account,
-the agent binaries, the resume timeout) became the variables above.

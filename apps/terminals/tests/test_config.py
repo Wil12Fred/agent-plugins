@@ -238,14 +238,10 @@ def test_the_example_is_valid_once_uncommented() -> None:
 
 
 def test_no_source_names_an_agent_outside_the_compatibility_constants() -> None:
-    """Rule: this package knows terminals only. Control: the constants are found."""
-    source = Path(config.__file__).parent
-    named = [
-        line.strip()
-        for f in source.rglob("*.py")
-        for line in f.read_text().splitlines()
-        if any(word in line.lower() for word in ("claude", "codex", "slack"))
-    ]
-    allowed = ("# key in", "# Compat", "DEFAULT_INBOX", "OLD_INBOX_HOME", "OLD_PID_KEY")
-    assert len(named) >= 3
-    assert not [line for line in named if not line.startswith(allowed)]
+    """Rule: this package knows terminals only. Control: the old names are found in `legacy`."""
+    named = {
+        f.name
+        for f in Path(config.__file__).parent.rglob("*.py")
+        if any(word in f.read_text().lower() for word in ("claude", "codex", "slack"))
+    }
+    assert named == {"legacy.py"}

@@ -6,6 +6,9 @@ UV ?= uv
 # plugin is installed by copying its directory and has to carry its own.
 APPS    := apps/opscore apps/cloudprobe apps/gpull apps/jiractl \
            apps/terminals apps/claude-sessions apps/codex-sessions apps/gateway apps/slack-bridge
+# Every package with tests marked `integration`.
+INTEGRATION := apps/jiractl apps/terminals apps/claude-sessions apps/codex-sessions \
+               apps/gateway apps/slack-bridge
 PLUGINS := plugins/agent-toolkit
 ALL     := $(APPS) $(PLUGINS)
 
@@ -24,7 +27,7 @@ test: ## Run every offline suite. Integration is opt-in; see `make integration`
 		echo "$$out" | tail -1; done
 
 integration: ## Run the suites that touch this machine and the network
-	@set -e; for p in apps/gateway apps/terminals apps/claude-sessions apps/codex-sessions apps/slack-bridge apps/jiractl; do \
+	@set -e; for p in $(INTEGRATION); do \
 	  printf "%-26s " "$$p"; \
 	  out=$$(cd $$p && $(UV) run pytest -m integration -q) || { echo; echo "$$out"; exit 1; }; \
 	  echo "$$out" | tail -1; done

@@ -40,6 +40,13 @@ reply goes to its thread's session and a top-level message opens one. The differ
 channels are data on `Message` (`kind`, `trusted`, `thread_owned`, `plain`, `email`), never a
 channel's name.
 
+What a plugin says is rendered in `language` (its own `texts`, by the code each sentence
+carries), and `[messages]` replaces any of them: `"engine.code" = "..."`. An agent's answer is
+never touched.
+
+A worker that waits for a person (a dialog left open) is announced in the control channel once
+per cooldown, saying what is queued; the drainer delivers it when it clears.
+
 ## Configuration
 
 Option, then environment, then `$XDG_CONFIG_HOME/gateway/config.toml` (or `GATEWAY_CONFIG`),

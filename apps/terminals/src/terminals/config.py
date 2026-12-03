@@ -30,15 +30,12 @@ from opscore.config import (
 )
 from opscore.errors import ConfigError
 
+from terminals.legacy import DEFAULT_INBOX, OLD_INBOX_HOME
+
 GROUP = "terminals.hosts"
 """Entry point group a package uses to add a kind of terminal."""
 BUILTIN = ("tmux", "konsole", "vscode")
 AUTO = "auto"
-
-# Compatibility with the published VS Code extension, which reads this path (and the payload
-# key in ``vscode.py``). ``CLAUDE_HOME`` moved the file before it had a setting of its own.
-DEFAULT_INBOX = "~/.claude/vscode-inbox.jsonl"
-OLD_INBOX_HOME = "CLAUDE_HOME"
 
 
 def pattern(value: Any) -> str:

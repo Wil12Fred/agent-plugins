@@ -22,9 +22,11 @@ def codes(source: str) -> dict[str, set[str]]:
     """``{code: param names}`` of every ``said(...)`` / ``Said(...)`` in ``source``."""
     found: dict[str, set[str]] = {}
     for node in ast.walk(ast.parse(source)):
-        if isinstance(node, ast.Call) and getattr(node.func, "id", "") in ("said", "Said"):
-            if len(node.args) > 1 and isinstance(node.args[1], ast.Constant):
-                found[str(node.args[1].value)] = {str(k.arg) for k in node.keywords}
+        named = isinstance(node, ast.Call) and getattr(node.func, "id", "") in ("said", "Said")
+        if not named or not isinstance(node, ast.Call) or len(node.args) < 2:
+            continue
+        if isinstance(node.args[1], ast.Constant):
+            found[str(node.args[1].value)] = {str(k.arg) for k in node.keywords}
     return found
 
 
