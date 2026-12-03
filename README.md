@@ -1,6 +1,6 @@
 # agent-plugins
 
-Tooling for coding agents: a **CLI**, an **MCP server**, eight **skills**, three
+Tooling for coding agents: a **CLI**, an **MCP server**, **skills**, three
 **subagents**, and a **Slack bridge** that lets you drive Claude Code and Codex
 sessions from a phone. Everything here is project-agnostic — no company, no
 product, no host names, no ticket numbers.
@@ -8,6 +8,7 @@ product, no host names, no ticket numbers.
 ```
 tools/vscode-terminal-bridge/   a VS Code extension: type into one *specific* terminal
 tools/namegate.py               the name-leak and secret-shape gate, stdlib only
+tools/skillcheck.py             every skill routes, links and, for integrations, cites
 
 plugins/agent-toolkit/     a Claude Code plugin
 ├── src/agentctl/          the CLI and the MCP server
@@ -19,6 +20,9 @@ plugins/agent-toolkit/     a Claude Code plugin
 
 plugins/workstation/       a Claude Code plugin
 └── skills/                5 skills — Arch machines' own operations (KDE and XFCE)
+
+plugins/integrations/      a Claude Code plugin
+└── skills/                6 skills — how third-party services behave, from public docs, dated
 
 apps/                      services and CLIs, sharing `opscore`
 ├── opscore/               errors, output, secrets, env, guard, http, sql guard
@@ -325,6 +329,18 @@ Codex CLI, Gemini CLI and Cursor.
 | `measuring-technical-debt` | the ratchet, and how a debt signal ends up unable to observe what it names |
 | `design-patterns` | before writing or restructuring code: the project's design profile or a default one, and a catalog of when each pattern is needed and when it is over-engineering |
 | `closing-a-review-loop` | why only a Stop hook cannot be skipped, and six ways a convergence gate fails closed while its header says it fails open |
+
+## Third-party integrations
+
+[`plugins/integrations`](plugins/integrations) holds six skills about services a
+project uses and does not control: Stripe Connect, Transbank Oneclick Mall,
+Mercado Pago Bricks, Peruvian electronic receipts, Meta Pixel and TotalPass. Only
+public documentation, rewritten, each reference dated and cited; `make validate`
+refuses one that is not.
+
+```bash
+claude plugin install integrations@agent-plugins
+```
 
 ## This workstation
 

@@ -66,11 +66,13 @@ apps/            services and CLIs, sharing `opscore` through a uv workspace
 
 plugins/         Claude Code plugins, installed by copying their directory
 ├── agent-toolkit/  8 skills, 3 subagents, the `agentctl` CLI + MCP server
-└── workstation/    5 skills about Arch machines (KDE and XFCE)
+├── workstation/    5 skills about Arch machines (KDE and XFCE)
+└── integrations/   6 skills about third-party services, from public docs only
 
 tools/           things that are not packages
 ├── vscode-terminal-bridge/  a VS Code extension
-└── namegate.py  the name-leak gate: stdlib only, its denylist is SHA-256 digests
+├── namegate.py  the name-leak gate: stdlib only, its denylist is SHA-256 digests
+└── skillcheck.py  every skill routes and links; an integration skill cites dated sources
 
 .github/         CI (`ci` job), CODEOWNERS, the pull-request template
 ```
