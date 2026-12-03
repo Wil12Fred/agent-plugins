@@ -4,7 +4,7 @@ An alert is never typed into an interactive terminal session: the operator may h
 that session's permission mode (Shift+Tab), and a session that stops on a permission prompt
 nobody is watching is an alert nobody answers. Each route instead owns a **background**
 session (``claude --bg``) named after its ``session`` key, and before every hand-over the
-bridge checks that the worker is in the route's mode.
+supervisor checks that the worker is in the route's mode.
 
 How ``claude --bg`` behaves, measured with Claude Code 2.1.332 (2026-11-25), and what this
 module does about each fact:
@@ -193,13 +193,13 @@ def plan(
 ) -> Plan:
     """Decide how a prompt reaches ``route``'s worker. Pure apart from the two readers.
 
-    ``remembered`` is the last worker session id the bridge saw, used when ``claude agents``
+    ``remembered`` is the last worker session id the supervisor saw, used when ``claude agents``
     no longer lists one (a copy keeps the conversation). ``just_launched`` covers the
-    seconds after the bridge itself started a turn, before ``claude agents`` reports it busy.
+    seconds after the supervisor itself started a turn, before ``claude agents`` reports it busy.
     """
     worker, namesakes = find(route.session, agents)
     if just_launched and (worker is None or (worker.alive and worker.state != "done")):
-        # The bridge started a turn seconds ago and `claude agents` may not show it yet:
+        # The supervisor started a turn seconds ago and `claude agents` may not show it yet:
         # a second launch now would start a second worker, a stop would kill the turn.
         return Plan("busy", "a turn was launched moments ago", worker, namesakes=namesakes)
     if worker is None:

@@ -21,8 +21,13 @@ from typing import Any
 
 from claude_sessions import sessions as claude
 
-SESSIONS = claude.CLAUDE_HOME / "sessions"
 URL = "https://claude.ai/code/{}"
+
+
+def __getattr__(name: str) -> Any:
+    if name == "SESSIONS":  # resolved on use, like every configured place
+        return claude.SESSION_FILES
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def _alive(pid: int) -> bool:
@@ -39,15 +44,15 @@ def live_sessions(
     directory: Path | None = None, alive: Callable[[int], bool] = _alive
 ) -> list[dict[str, Any]]:
     """Every session state file whose process is still running; unreadable files skipped."""
-    base = directory if directory is not None else SESSIONS
+    base = directory if directory is not None else claude.SESSION_FILES
     found: list[dict[str, Any]] = []
     for path in sorted(base.glob("*.json")) if base.is_dir() else []:
         try:
             data = json.loads(path.read_text())
         except (OSError, ValueError):
             continue
-        pid = data.get("pid")
-        if isinstance(data, dict) and isinstance(pid, int) and alive(pid):
+        pid = data.get("pid") if isinstance(data, dict) else None
+        if isinstance(pid, int) and alive(pid):
             found.append(data)
     return found
 

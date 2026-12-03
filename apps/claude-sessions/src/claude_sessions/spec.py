@@ -7,7 +7,8 @@ from typing import Protocol
 
 
 class WorkerSpec(Protocol):
-    """Declared by whoever wants a worker (a gateway route satisfies it structurally)."""
+    """Declared by whoever wants a worker: :class:`~claude_sessions.workerspec.ClaudeWorker`,
+    or anything of the same shape."""
 
     @property
     def session(self) -> str: ...

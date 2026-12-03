@@ -1,4 +1,4 @@
-"""The Claude engine, as a conversation gateway plugs it in (``slackbridge.engines``)."""
+"""The Claude engine, as a conversation gateway plugs it in (an entry point)."""
 
 from __future__ import annotations
 
@@ -8,13 +8,15 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
-from claude_sessions import sessions
+from claude_sessions import requirements, sessions
 
 
 class ClaudeEngine:
     """Claude Code behind the gateway's engine port (satisfied structurally)."""
 
     key = "claude"
+    label = "🔵 Claude"
+    """The text of its badge."""
     order = 10
     wake_word = ""
     """It is the default engine: no word selects it."""
@@ -58,6 +60,9 @@ class ClaudeEngine:
         """A live terminal session; its answer arrives later, in the transcript."""
         sid, where = sessions.open_terminal_session(prompt, cwd, model=model, terminal=terminal)
         return sid, where, None
+
+    def requirements(self) -> list[dict[str, Any]]:
+        return requirements.check()
 
     def healthy(self) -> bool:
         """The CLI is installed and answers. No auth call, no token cost."""

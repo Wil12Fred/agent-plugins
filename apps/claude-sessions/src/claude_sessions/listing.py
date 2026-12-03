@@ -1,0 +1,149 @@
+"""Claude sessions as uniform rows, live and closed."""
+
+from __future__ import annotations
+
+import time
+from pathlib import Path
+from typing import Any
+
+from claude_sessions import archive, live, paths, transcripts
+
+
+def shorten(text: str, limit: int = 100) -> str:
+    """Collapse whitespace and truncate — a title is one line in a table or a card."""
+    clean = " ".join((text or "").split())
+    return clean[: limit - 3] + "..." if len(clean) > limit else clean
+
+
+def _row(
+    sid: str,
+    *,
+    status: str,
+    started: str,
+    title: str,
+    project: str,
+    pid: int | None,
+    name: str = "",
+    updated_at: float = 0.0,
+) -> dict[str, Any]:
+    return {
+        "engine": "claude",
+        "sid": sid,
+        "short": sid[:8],
+        # The session's own name (`claude --name`, `/rename`, or Claude's auto name), from
+        # `claude agents`: what other sessions address it by, e.g. ``support-worker``.
+        "name": shorten(name) if name else "",
+        "status": status,
+        "started": started,
+        "title": shorten(title),
+        "project": project,
+        "pid": pid,
+        "updated_at": updated_at,
+    }
+
+
+def _transcript_mtime(sid: str, cwd: str) -> float:
+    """Last-write time of a Claude transcript, used for session recency ordering."""
+    path = (
+        paths.PROJECTS / (transcripts.encode_project(Path(cwd)) + f"/{sid}.jsonl") if cwd else None
+    )
+    try:
+        return path.stat().st_mtime if path else 0.0
+    except OSError:
+        return 0.0
+
+
+def _title_for(sid: str, cwd: str, titles: dict[str, str]) -> str:
+    transcript = (
+        paths.PROJECTS / (transcripts.encode_project(Path(cwd)) + f"/{sid}.jsonl") if cwd else None
+    )
+    if transcript and transcript.is_file():
+        title = transcripts.ai_title(transcript) or transcripts.first_prompt(transcript)
+        if title:
+            return title
+    return titles.get(sid) or "(untitled)"
+
+
+def list_sessions(
+    *,
+    project: Path | None = None,
+    all_projects: bool = False,
+    limit: int = 10,
+    include_closed: bool = True,
+) -> list[dict[str, Any]]:
+    """Claude sessions as uniform rows.
+
+    Live rows come from ``claude agents`` (authoritative status + pid); closed sessions
+    are read from the transcripts and reported with ``pid=None``, so a caller can tell
+    "open in a terminal, injectable" from "saved, resumable only".
+    """
+    titles = transcripts.history_titles()
+    archived = archive.archived_sessions()
+    rows: list[dict[str, Any]] = []
+    want = str((project or Path.cwd()).resolve())
+
+    for agent in sorted(live.agents(), key=lambda a: a.get("startedAt", 0), reverse=True):
+        if agent.get("kind") != "interactive":
+            continue
+        cwd = agent.get("cwd", "")
+        if not all_projects and cwd != want:
+            continue
+        started_ms = agent.get("startedAt", 0) / 1000
+        sid = agent.get("sessionId", "?")
+        if sid in archived and not agent.get("pid"):
+            continue
+        rows.append(
+            _row(
+                sid,
+                status=agent.get("status", "?"),
+                started=(
+                    time.strftime("%m-%d %H:%M", time.localtime(started_ms)) if started_ms else "?"
+                ),
+                title=_title_for(sid, cwd, titles),
+                project=cwd,
+                pid=agent.get("pid"),
+                name=str(agent.get("name") or ""),
+                updated_at=_transcript_mtime(sid, cwd),
+            )
+        )
+
+    if not include_closed:
+        return rows
+
+    live_ids = {row["sid"] for row in rows}
+    directories = (
+        (
+            [p for p in paths.PROJECTS.iterdir() if p.is_dir()]
+            if all_projects
+            else [paths.PROJECTS / transcripts.encode_project(Path(want))]
+        )
+        if paths.PROJECTS.is_dir()
+        else []
+    )
+    files = [f for d in directories if d.is_dir() for f in d.glob("*.jsonl")]
+    files.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+    added = 0
+    for path in files:
+        if added >= limit:
+            break
+        sid = path.stem
+        if sid in archived:
+            continue
+        if sid in live_ids:
+            continue
+        rows.append(
+            _row(
+                sid,
+                status="idle",
+                started=time.strftime("%m-%d %H:%M", time.localtime(path.stat().st_mtime)),
+                title=titles.get(sid)
+                or transcripts.ai_title(path)
+                or transcripts.first_prompt(path)
+                or "(untitled)",
+                project="",
+                pid=None,
+                updated_at=path.stat().st_mtime,
+            )
+        )
+        added += 1
+    return rows
