@@ -176,11 +176,15 @@ class Plan:
     resume: str | None = None
     """Recorded session id to ``--resume``; ``None`` = a fresh ``--session-id``."""
     namesakes: tuple[int, ...] = ()
+    dead: bool = False
+    """Nothing runs the worker's conversation: relaunch it at once, not at the next alert."""
     session: str | None = None
     """The live session id when it differs from the recorded one (a ``continued-in``
     successor that was adopted); the caller records it."""
 
 
+AGENTS_VIEW = "describe a task for a new session"
+"""The agents view's input: text typed there starts a NEW session instead of reaching ours."""
 CHAIN_LIMIT = 8
 """Most ``continued-in`` hops followed from the recorded session."""
 
@@ -247,6 +251,36 @@ def _same_dir(agent: dict[str, Any], cwd: Any) -> bool:
         return False
 
 
+def _argv(pid: int) -> list[str]:
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as handle:
+            return [part.decode(errors="replace") for part in handle.read().split(b"\0") if part]
+    except OSError:
+        return []
+
+
+def launched_for(route: AlertRoute, pid: int) -> bool:
+    """True when ``pid`` was started with this route's ``--name`` (and ``--settings``)."""
+    argv = _argv(pid)
+    wanted = [("--name", route.session)]
+    if route.settings:
+        wanted.append(("--settings", str(route.settings)))
+    return all(pair in zip(argv, argv[1:], strict=False) for pair in wanted)
+
+
+def parked_job(route: AlertRoute, pid: int) -> str | None:
+    """The background job our own pane is parked on, if it is.
+
+    Opening the agents view (the ``←`` key) moves the conversation to a job and leaves its TUI
+    parked in the pane, with ``parkedJobId`` in its state file (measured, 2.1.335). Only a pane launched for this route counts.
+    """
+    data = claude.session_file(pid) or {}
+    job = str(data.get("parkedJobId") or "")
+    if not job or not _named(data, route.session) or not _same_dir(data, route.cwd):
+        return None
+    return job if launched_for(route, pid) else None
+
+
 def plan(
     route: AlertRoute,
     agents: list[dict[str, Any]],
@@ -296,6 +330,33 @@ def plan(
             sid = str(agent.get("sessionId") or "")
             adopted = sid or None
             recorded = sid or recorded
+    if agent is None and pid:
+        job = parked_job(route, pid)
+        if job:
+            live = [
+                a
+                for a in agents
+                if a.get("id") == job and _named(a, name) and _same_dir(a, route.cwd)
+            ]
+            if not live and not just_launched:
+                return Plan(
+                    "relaunch",
+                    f"the pane is parked on job {job}, which is not running",
+                    pid,
+                    resume=recorded,
+                    dead=True,
+                )
+            if live and AGENTS_VIEW in ops.capture(name):
+                return Plan(
+                    "conflict",
+                    f"tmux session {name!r} shows the agents view: open the worker there (Enter)",
+                    pid,
+                )
+            if live:
+                agent = live[0]
+                sid = str(agent.get("sessionId") or "")
+                adopted = sid if sid != recorded else None
+                recorded = sid or recorded
     agent_pid = (agent or {}).get("pid")
     namesakes = tuple(
         int(a["pid"])
@@ -313,11 +374,13 @@ def plan(
             f"{recorded or '(none recorded)'}: not ours, left alone",
             pid,
         )
-    live = footer_mode(ops.capture(name))
-    if live is None:
+    live_mode = footer_mode(ops.capture(name))
+    if live_mode is None:
         cwd = str(agent.get("cwd") or route.cwd)
         w = worker.Worker(id=sid[:8], session_id=sid, cwd=cwd, alive=True, busy=False, state="")
-        live = normalise((transcript_mode or (lambda x: worker.last_mode(worker.transcript(x))))(w))
+        live_mode = normalise(
+            (transcript_mode or (lambda x: worker.last_mode(worker.transcript(x))))(w)
+        )
     busy = agent.get("status") == "busy"
     expected_model = route.launch_options().get("--model")
     actual_model = process_model(pid) if pid else None
@@ -332,20 +395,23 @@ def plan(
             namesakes=namesakes,
             session=adopted,
         )
-    if live != route.permission_mode:
+    if live_mode != route.permission_mode:
         if busy:
             return Plan(
-                "busy", f"mode {live} != {route.permission_mode}, mid-turn", pid, session=adopted
+                "busy",
+                f"mode {live_mode} != {route.permission_mode}, mid-turn",
+                pid,
+                session=adopted,
             )
         return Plan(
             "relaunch",
-            f"mode {live or 'unknown'} != {route.permission_mode}",
+            f"mode {live_mode or 'unknown'} != {route.permission_mode}",
             pid,
             resume=recorded,
             namesakes=namesakes,
             session=adopted,
         )
-    reason = f"live in mode {live}" + (", busy" if busy else "")
+    reason = f"live in mode {live_mode}" + (", busy" if busy else "")
     if adopted:
         reason += f", continued in session {adopted}"
     return Plan("inject", reason, pid, namesakes=namesakes, session=adopted)

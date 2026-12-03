@@ -229,8 +229,58 @@ def first_session_token(text: str) -> str | None:
 
 
 # --- live sessions ---------------------------------------------------------
+SESSION_FILES = CLAUDE_HOME / "sessions"
+"""One ``<pid>.json`` per running session. Not a documented interface: read defensively."""
+
+
+def _proc_start(pid: int) -> str | None:
+    """The kernel start time of ``pid`` (``/proc`` field 22): tells a reused pid apart."""
+    try:
+        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[19]
+    except (OSError, IndexError):
+        return None
+
+
+def session_files() -> list[dict[str, Any]]:
+    """The state files whose own process is still running."""
+    found: list[dict[str, Any]] = []
+    for path in sorted(SESSION_FILES.glob("*.json")) if SESSION_FILES.is_dir() else []:
+        try:
+            data = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        if not isinstance(data, dict) or not isinstance(data.get("pid"), int):
+            continue
+        start = _proc_start(data["pid"])
+        if start is not None and start == str(data.get("procStart")):
+            found.append(data)
+    return found
+
+
+def session_file(pid: int) -> dict[str, Any] | None:
+    """The state file of the running session ``pid``."""
+    return next((d for d in session_files() if d["pid"] == pid), None)
+
+
 def agents() -> list[dict[str, Any]]:
-    """Live sessions from ``claude agents --json --all``; ``[]`` if the CLI is unavailable."""
+    """Live sessions, including background ones the CLI's listing omits.
+
+    Measured 2026-12-02 (Claude Code 2.1.334): ``claude agents`` lists a background session
+    only while its ``jobs/<id>`` folder exists. With that folder moved away the process kept
+    working and answering, unlisted, and the bridge reported its worker as gone.
+    """
+    listed = _listed_agents()
+    pids = {a.get("pid") for a in listed}
+    for data in session_files():
+        job = data.get("jobId")
+        if job and data.get("kind") == "bg" and data["pid"] not in pids:
+            kept = {k: data.get(k) for k in ("pid", "name", "sessionId", "status", "cwd")}
+            listed.append({**kept, "id": job, "kind": "background"})
+    return listed
+
+
+def _listed_agents() -> list[dict[str, Any]]:
+    """``claude agents --json --all``; ``[]`` if the CLI is unavailable."""
     try:
         result = subprocess.run(
             [CLAUDE_BIN, "agents", "--json", "--all"],
@@ -270,6 +320,9 @@ def archive_session(sid: str) -> str:
     if matching_agent and not (
         matching_agent.get("kind") == "background" and matching_agent.get("state") == "done"
     ):
+        return f"No se puede archivar `{sid[:8]}` porque sigue activa."
+    if any(data.get("sessionId") == sid for data in session_files()):
+        # A parked TUI is in no listing, and archiving it cut its worker's history.
         return f"No se puede archivar `{sid[:8]}` porque sigue activa."
     transcript = find_session(sid)
     if not transcript:

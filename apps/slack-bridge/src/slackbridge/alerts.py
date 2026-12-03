@@ -816,17 +816,25 @@ def _deliver_tmux_unguarded(
     return decision.action
 
 
-def ensure_workers(config: SlackConfig, store: AlertStore, logger: Logger) -> dict[str, str]:
+def ensure_workers(
+    config: SlackConfig, store: AlertStore, logger: Logger, client: Any | None = None
+) -> dict[str, str]:
     """On start: launch every tmux worker that is not running (resuming its recorded
-    session). A running one in the wrong mode is left to the first hand-over to relaunch."""
+    session). A running one in the wrong mode is left to the first hand-over to relaunch.
+    One that cannot be used is announced now: it used to be a log line only, and the first
+    notice came eight hours later, with the alert nobody received."""
     out: dict[str, str] = {}
     for route in {r.session: r for r in config.routes() if r.terminal == "tmux"}.values():
         with _dispatch_lock:
             decision = _tmux_plan(route, store)
             outcome, info = decision.action, decision.reason
-            if decision.action == "launch":
+            if decision.action == "launch" or decision.dead:
+                if decision.dead:
+                    tmux_ops().kill(route.session)
                 ok, detail = _launch_tmux(route, store, decision.resume, None)
                 outcome, info = ("launch" if ok else "error"), f"{info} ({detail})"
+            if outcome in ("conflict", "error"):
+                _notify_worker_failure(client, config, route, [], info, logger)
         logger.info("worker %r (tmux) on start: %s — %s", route.session, outcome, info)
         out[route.session] = outcome
     return out
@@ -872,9 +880,9 @@ def _notify_worker_failure(
     keys = ", ".join(message_label(entry) for entry in entries[:5])
     if len(entries) > 5:
         keys += f" (+{len(entries) - 5} más)"
+    what = f"No se pudo responder el mensaje/thread {keys} porque el" if keys else "El"
     text = (
-        ":warning: No se pudo responder el mensaje/thread "
-        f"{keys} porque el agente `{route.session}` no está disponible.\n"
+        f":warning: {what} agente `{route.session}` no está disponible.\n"
         f"Motivo: {why}\n"
         f"Acción: {_failure_action(route, why)}"
     )
@@ -956,7 +964,7 @@ def backfill(
     """
     store = store or store_for(config)
     if run is None:
-        ensure_workers(config, store, logger)
+        ensure_workers(config, store, logger, client)
     clock = now or time.time()
     routed: list[AlertEvent] = []
     for route in config.routes():

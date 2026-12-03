@@ -51,6 +51,7 @@ def _isolated_routes(
     if request.node.get_closest_marker("integration") is None:
         monkeypatch.setattr(claude, "CLAUDE_BIN", str(tmp_path / "no-claude-in-unit-tests"))
 
+    monkeypatch.setattr(claude, "SESSION_FILES", tmp_path / "no-session-files")
     monkeypatch.delenv("SLACKBRIDGE_ROUTES_FILE", raising=False)
     # The operator's shell may select a worker model; with AGENT_MODEL set, 13 tests failed
     # on a `--model` they never asked for.

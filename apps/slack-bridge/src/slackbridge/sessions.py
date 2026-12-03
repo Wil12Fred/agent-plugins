@@ -115,6 +115,16 @@ def close(sid: str) -> str:
     return f"🗙 Sesión {full[:8]} cerrada ({info})" if ok else info
 
 
+def _worker_of(sid: str) -> str | None:
+    """The route worker whose recorded session is ``sid``: its next launch resumes it."""
+    from slackbridge import alerts, config
+
+    cfg = config.load()
+    store = alerts.store_for(cfg)
+    names = {route.session for route in cfg.routes()}
+    return next((n for n in sorted(names) if store.worker_session(n) == sid), None)
+
+
 def archive(sid: str) -> str:
     """Archive an inactive Codex or Claude session without deleting its transcript."""
     codex_session, _ = codex.resolve_session(sid)
@@ -122,6 +132,9 @@ def archive(sid: str) -> str:
         return codex.archive_session(codex_session.sid)
     claude_sid = claude.resolve_sid(sid)
     if claude_sid:
+        owner = _worker_of(claude_sid)
+        if owner:
+            return f"No se puede archivar `{claude_sid[:8]}`: es la sesión del worker `{owner}`."
         return claude.archive_session(claude_sid)
     return f"No se encontró la sesión: '{sid}'"
 

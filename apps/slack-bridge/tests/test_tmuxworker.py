@@ -227,8 +227,8 @@ def test_a_tmux_session_that_is_not_the_recorded_worker_is_left_alone(
     assert entry is not None and entry["status"] == items.DISPATCH_ERROR
 
 
-NEXT = "4ade107b-b0ac-4222-9cc6-4014cd64e0b9"
-NEXT_SID = "65d9eda2-c699-4d70-8fd7-fd9d16bd2b9a"
+NEXT = "aaaaaaaa-0000-4000-8000-000000000001"
+NEXT_SID = "bbbbbbbb-0000-4000-8000-000000000002"
 DAEMON_PID = 2308110
 
 
@@ -562,3 +562,167 @@ def test_remote_control_adds_the_flag_named_after_the_worker(tmp_path: Path) -> 
 def test_remote_control_must_be_a_boolean(tmp_path: Path) -> None:
     with pytest.raises(ConfigError, match="remote_control"):
         routes.parse(_toml(tmp_path, remote_control="yes"), "f")
+
+
+# --- a worker parked on a background job (the `←` key) ------------------------------------
+JOB = "cccccccc"
+JOB_SID = "dddddddd-0000-4000-8000-000000000003"
+
+
+class Control:
+    """The control channel: what the bridge told the operator."""
+
+    def __init__(self) -> None:
+        self.posts: list[str] = []
+
+    def chat_postMessage(self, *, channel: str, text: str) -> None:
+        self.posts.append(text)
+
+
+def parked(env: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Measured 2026-12-02: the pane's own state file names the job its conversation moved to;
+    no listing shows the pane and no transcript links the recorded id to the live one."""
+    ours(env, "dontAsk")
+    env["agents"] = []
+    record = {"pid": PID, "name": "support-worker", "cwd": str(tmp_path), "parkedJobId": JOB}
+    monkeypatch.setattr(claude, "session_file", lambda pid: record if pid == PID else None)
+    monkeypatch.setattr(
+        tmuxworker, "_argv", lambda pid: ["claude", "--name", "support-worker", "--resume", SID]
+    )
+
+
+def job(tmp_path: Path, **change: Any) -> dict[str, Any]:
+    return {
+        "pid": DAEMON_PID,
+        "id": JOB,
+        "kind": "background",
+        "name": "support-worker (5)",
+        "sessionId": JOB_SID,
+        "status": "idle",
+        "cwd": str(tmp_path),
+        **change,
+    }
+
+
+def test_a_parked_worker_is_followed_to_its_live_job(
+    env: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Rule: the job our pane is parked on is our worker, whatever its session id is now."""
+    parked(env, monkeypatch, tmp_path)
+    env["agents"] = [job(tmp_path)]
+    assert dispatch(env) == "inject"
+    assert [pid for pid, _ in env["injected"]] == [PID] and env["tmux"].killed == []
+    assert env["store"].worker_session("support-worker") == JOB_SID
+
+
+def test_a_parked_worker_whose_job_is_gone_is_relaunched_on_start(
+    env: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Rule: an empty pane with no job behind it is no worker; waiting loses the alerts."""
+    parked(env, monkeypatch, tmp_path)
+    out = alerts.ensure_workers(env["config"], env["store"], LOG)
+    assert out == {"support-worker": "launch"} and env["tmux"].killed == ["support-worker"]
+    assert flag(env["tmux"].launched[0][2], "--resume") == SID
+
+
+@pytest.mark.parametrize("case", ["argv", "name", "dir", "not parked"])
+def test_a_pane_that_is_not_provably_ours_is_left_alone_and_announced(
+    env: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path, case: str
+) -> None:
+    """Control: a stranger's pane is never killed; the operator is told on start, once —
+    it used to be a log line only, and the first notice came with a lost alert."""
+    parked(env, monkeypatch, tmp_path)
+    record = dict(claude.session_file(PID) or {})
+    if case == "argv":
+        monkeypatch.setattr(tmuxworker, "_argv", lambda pid: ["claude"])
+    record.update({"name": {"name": "other"}, "dir": {"cwd": "/else"}}.get(case, {}))
+    if case == "not parked":
+        record.pop("parkedJobId")
+    monkeypatch.setattr(claude, "session_file", lambda pid: record)
+    alerts._failure_notices.clear()
+    control = Control()
+    for _ in range(2):
+        out = alerts.ensure_workers(env["config"], env["store"], LOG, control)
+        assert out == {"support-worker": "conflict"}
+    assert env["tmux"].killed == [] and env["tmux"].launched == []
+    assert len(control.posts) == 1 and "El agente `support-worker`" in control.posts[0]
+
+
+def test_a_healthy_worker_is_not_announced(env: dict[str, Any]) -> None:
+    ours(env, "dontAsk")
+    control = Control()
+    alerts.ensure_workers(env["config"], env["store"], LOG, control)
+    assert control.posts == []
+
+
+def session_state(folder: Path, **change: Any) -> None:
+    folder.mkdir(exist_ok=True)
+    data = {
+        "pid": os.getpid(),
+        "procStart": claude._proc_start(os.getpid()),
+        "kind": "bg",
+        "jobId": JOB,
+        "name": "support-worker",
+        "sessionId": JOB_SID,
+        **change,
+    }
+    (folder / "x.json").write_text(json.dumps(data))
+
+
+@pytest.mark.parametrize(
+    ("change", "seen"),
+    [({}, True), ({"procStart": "1"}, False), ({"jobId": None}, False), ({"kind": "x"}, False)],
+)
+def test_a_running_job_the_listing_omits_is_added(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, change: dict[str, Any], seen: bool
+) -> None:
+    """Rule: `claude agents` drops a job whose folder moved though its process lives; a reused
+    pid or a session that is not a job is not added."""
+    monkeypatch.setattr(claude, "SESSION_FILES", tmp_path / "s")
+    monkeypatch.setattr(claude, "_listed_agents", list)
+    session_state(tmp_path / "s", **change)
+    assert [a["id"] for a in claude.agents()] == ([JOB] if seen else [])
+
+
+def test_a_listed_job_is_not_duplicated(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(claude, "SESSION_FILES", tmp_path / "s")
+    monkeypatch.setattr(claude, "_listed_agents", lambda: [{"pid": os.getpid()}])
+    session_state(tmp_path / "s")
+    assert len(claude.agents()) == 1
+
+
+def test_a_running_session_is_never_archived(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    monkeypatch.setattr(claude, "SESSION_FILES", tmp_path / "s")
+    monkeypatch.setattr(claude, "_listed_agents", list)
+    monkeypatch.setattr(claude, "find_session", lambda sid: pytest.fail("must not get this far"))
+    session_state(tmp_path / "s", kind="interactive", jobId=None, parkedJobId=JOB)
+    assert "sigue activa" in claude.archive_session(JOB_SID)
+
+
+def test_a_recorded_worker_session_is_never_archived(
+    env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule: the next launch resumes it, running or not. Control: another session archives."""
+    from slackbridge import codex, config, sessions
+
+    env["store"].remember_worker("support-worker", SID, tmux="support-worker")
+    monkeypatch.setattr(config, "load", lambda: env["config"])
+    monkeypatch.setattr(alerts, "store_for", lambda _c: env["store"])
+    monkeypatch.setattr(codex, "resolve_session", lambda sid: (None, "no"))
+    monkeypatch.setattr(claude, "resolve_sid", lambda sid: sid)
+    monkeypatch.setattr(claude, "archive_session", lambda sid: "archivada")
+    assert "worker `support-worker`" in sessions.archive(SID)
+    assert sessions.archive(JOB_SID) == "archivada"
+
+
+def test_nothing_is_typed_into_the_agents_view(
+    env: dict[str, Any], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Rule: the agents view turns typed text into a new session, so it is refused."""
+    parked(env, monkeypatch, tmp_path)
+    env["agents"] = [job(tmp_path)]
+    env["tmux"].sessions["support-worker"]["footer"] = "❯ " + tmuxworker.AGENTS_VIEW
+    assert dispatch(env) == "error"
+    assert env["injected"] == [] and env["tmux"].killed == []
