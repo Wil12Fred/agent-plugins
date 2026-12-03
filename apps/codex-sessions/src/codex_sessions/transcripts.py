@@ -177,21 +177,61 @@ TURN_TAIL_BYTES = 4_000_000
 """How much of a transcript's end is read to find its last turn (they reach 50+ MB)."""
 
 
+def _tail(path: Path) -> list[str]:
+    try:
+        with path.open("rb") as handle:
+            handle.seek(0, os.SEEK_END)
+            handle.seek(max(0, handle.tell() - TURN_TAIL_BYTES))
+            return handle.read().decode("utf-8", errors="replace").splitlines()
+    except OSError:
+        return []
+
+
+def progress(path: Path) -> tuple[str, str]:
+    """``(timestamp, text)`` of the last thing Codex said in a turn still running.
+
+    Between its start and its final answer Codex says what it is doing (``phase:
+    commentary``). ``("", "")`` when no turn is running, or it has said nothing yet.
+    """
+    for line in reversed(_tail(path)):
+        if not any(mark in line for mark in _TURN_MARKS):
+            continue
+        try:
+            record = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        payload = record.get("payload")
+        if not isinstance(payload, dict):
+            continue
+        kind = payload.get("type")
+        if kind in ("task_started", "task_complete", "turn_aborted"):
+            return "", ""
+        text = ""
+        if kind == "agent_message":
+            text = str(payload.get("message") or "").strip()
+        elif kind == "message" and payload.get("role") == "assistant":
+            text = _content_text(payload.get("content"))
+        if text:
+            return str(record.get("timestamp") or ""), text
+    return "", ""
+
+
+_TURN_MARKS = (
+    '"task_started"',
+    '"task_complete"',
+    '"turn_aborted"',
+    '"agent_message"',
+    '"assistant"',
+)
+
+
 def last_turn(path: Path) -> tuple[str, str, str]:
     """``(state, timestamp, final answer)`` of the newest turn in a transcript.
 
     ``state`` is ``"done"`` (its last turn event is ``task_complete``), ``"running"``
     (``task_started`` with no completion yet) or ``""`` when no turn event is found.
     """
-    try:
-        with path.open("rb") as handle:
-            handle.seek(0, os.SEEK_END)
-            size = handle.tell()
-            handle.seek(max(0, size - TURN_TAIL_BYTES))
-            tail = handle.read().decode("utf-8", errors="replace")
-    except OSError:
-        return "", "", ""
-    for line in reversed(tail.splitlines()):
+    for line in reversed(_tail(path)):
         if '"task_complete"' not in line and '"task_started"' not in line:
             continue
         try:

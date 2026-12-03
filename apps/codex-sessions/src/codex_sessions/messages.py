@@ -16,6 +16,11 @@ ES: Mapping[str, str] = {
         "⏳ Codex sigue trabajando (más de {minutes} min). Responde solo "
         "`{short}` en este thread para ver su última respuesta cuando termine."
     ),
+    "codex.still_working_progress": (
+        "⏳ Codex sigue trabajando (más de {minutes} min). Último avance ({when}):\n{note}\n\n"
+        "Responde solo `{short}` en este thread para ver cómo va."
+    ),
+    "codex.progress": "⏳ Codex sigue trabajando. Último avance ({when}):\n{note}",
     "codex.no_answer": "(no hay respuesta previa en esa sesión)",
     "codex.not_typed": "No pude inyectar en la sesión Codex viva: {info}",
     "codex.archived": "📦 Sesión `{short}` archivada (el transcript no se borró).",

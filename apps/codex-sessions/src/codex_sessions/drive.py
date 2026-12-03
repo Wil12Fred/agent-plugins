@@ -14,6 +14,7 @@ import os
 import shutil
 import subprocess
 import time
+from datetime import datetime
 from pathlib import Path
 
 import terminals
@@ -22,7 +23,7 @@ from opscore.said import Said, said
 
 from codex_sessions import config
 from codex_sessions.processes import live_pid
-from codex_sessions.transcripts import CodexSession, describe, find_session, last_turn
+from codex_sessions.transcripts import CodexSession, describe, find_session, last_turn, progress
 
 NOT_FOUND, FAILED, REFUSED, UNFINISHED = 2, 3, 7, 8
 """Exit codes. ``UNFINISHED``: no answer in time, which does not mean it did not happen."""
@@ -153,7 +154,41 @@ def wait_for_turn(
     return still_working(session, limit) if answer is None else answer
 
 
+def _clock(stamp: str) -> str:
+    """``stamp`` as a local time of day; today is understood."""
+    try:
+        when = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+    except ValueError:
+        return "?"
+    return when.astimezone().strftime("%H:%M")
+
+
+def latest(session: CodexSession) -> str:
+    """The session's last message: while a turn runs, what it last said, marked as such."""
+    stamp, text = progress(session.path)
+    if text:
+        return said(
+            "⏳ Codex is still working. Last progress ({when}):\n{note}",
+            "codex.progress",
+            when=_clock(stamp),
+            note=text,
+        )
+    return session.last_response or Said("(that session has no answer yet)", "codex.no_answer")
+
+
 def still_working(session: CodexSession, waited: float) -> str:
+    stamp, text = progress(session.path)
+    if text:
+        return said(
+            "⏳ Codex is still working after {waited:g}s. Last progress ({when}):\n{note}\n\n"
+            "Ask for the last answer of `{short}` when it finishes.",
+            "codex.still_working_progress",
+            waited=waited,
+            minutes=int(waited // 60),
+            when=_clock(stamp),
+            note=text,
+            short=session.sid[:8],
+        )
     return said(
         "⏳ Codex is still working after {waited:g}s. Ask for the last answer of "
         "`{short}` when it finishes.",
@@ -197,9 +232,7 @@ def dispatch(
     except BridgeError as exc:
         return (NOT_FOUND if isinstance(exc, NotFoundError) else REFUSED), describe(exc)
     if not instruction:
-        return 0, session.last_response or Said(
-            "(that session has no answer yet)", "codex.no_answer"
-        )
+        return 0, latest(session)
     pid = live_pid(session)
     if not pid:
         return resume(session, instruction, suffix=suffix)
