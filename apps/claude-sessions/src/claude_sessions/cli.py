@@ -212,7 +212,7 @@ def new(
     ] = "",
     model: Annotated[str, typer.Option("--model", help="Default: the configured model.")] = "",
     terminal: Annotated[
-        str, typer.Option("--terminal", help="auto | vscode | konsole. Default: configured.")
+        str, typer.Option("--terminal", help="auto | tmux | vscode | konsole. Default: configured.")
     ] = "",
     permission_mode: Annotated[
         str, typer.Option("--permission-mode", help="Default: the configured mode.")

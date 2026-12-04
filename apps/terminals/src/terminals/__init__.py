@@ -90,7 +90,9 @@ def open_terminal(
     openers = {h.name: h for h in enabled() if callable(getattr(h, "open", None))}
     target = config.current().open_in if terminal == config.AUTO else terminal
     if target == config.AUTO:
-        windows = [n for n in openers if n != "vscode"]
+        # tmux is a detached host, not a visible window; use it only when the caller asks
+        # for ``terminal="tmux"`` explicitly.
+        windows = [n for n in openers if n not in {"tmux", "vscode"}]
         tab = "vscode" in openers and (not windows or vscode.running())
         target = "vscode" if tab else next(iter(windows), "")
     if target not in openers:

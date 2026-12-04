@@ -185,6 +185,30 @@ def test_new_passes_an_explicit_session_name(call: Any, monkeypatch: pytest.Monk
     assert "--name qwen-support-worker" in opened[0]
 
 
+def test_new_accepts_tmux_as_the_terminal(call: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Rule: ``new --terminal tmux`` reaches the named tmux opener."""
+    import terminals
+
+    opened: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        terminals,
+        "open_terminal",
+        lambda command, cwd, **kwargs: (opened.append((command, kwargs["terminal"])), (True, "ok"))[
+            1
+        ],
+    )
+    code, _ = call(
+        "new",
+        "hola",
+        "--name",
+        "qwen-support-worker",
+        "--terminal",
+        "tmux",
+        "--confirm-prod-write",
+    )
+    assert code == OK and opened[0][1] == "tmux"
+
+
 def test_health_answers_without_claude(call: Any, session: Path) -> None:
     code, answer = call("health")
     assert code == OK and answer["data"]["claude_ok"] is False
