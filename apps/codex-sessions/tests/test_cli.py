@@ -19,8 +19,8 @@ from codex_sessions import cli, config, drive, listing, processes
 def home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     found = tmp_path / "codex"
     monkeypatch.setenv("CODEX_HOME", str(found))
-    monkeypatch.setattr(processes, "_codex_processes", list)
-    monkeypatch.setattr(listing, "_codex_processes", list)
+    monkeypatch.setattr(processes, "codex_processes", list)
+    monkeypatch.setattr(listing, "codex_processes", list)
     transcript(found, ONE, answer="see [bold] and [1]")
     return found
 

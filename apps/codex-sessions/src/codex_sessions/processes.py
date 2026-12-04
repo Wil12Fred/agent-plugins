@@ -18,7 +18,7 @@ from codex_sessions.transcripts import CodexSession, load_sessions
 NAMES = frozenset({"codex", "codex-linux-sandbox"})
 
 
-def _codex_processes() -> list[tuple[int, str, float]]:
+def codex_processes() -> list[tuple[int, str, float]]:
     """Return interactive Codex processes as ``(pid, cwd, start_epoch)`` tuples."""
     if not Path("/proc").is_dir():
         return []
@@ -121,4 +121,4 @@ def live_pid(session: CodexSession) -> int | None:
     A thread open in a terminal is locked by that client: ``codex exec resume`` on it
     fails with ``thread-store conflict``. The caller must type into the terminal instead.
     """
-    return match_clients(load_sessions(), _codex_processes()).get(session.sid)
+    return match_clients(load_sessions(), codex_processes()).get(session.sid)
