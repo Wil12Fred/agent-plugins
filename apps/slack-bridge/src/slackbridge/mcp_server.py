@@ -3,8 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
+import os
 import re
+import shlex
+import signal
+import subprocess
 from dataclasses import dataclass
 from typing import Any
 
@@ -12,6 +17,9 @@ from slackbridge.api import SlackAPI
 from slackbridge.config import SlackConfig
 
 _TS = re.compile(r"\d{10}(\.\d{1,6})?")
+KINDS = ("answer", "ask", "escalate")
+MAX_REPLY_CHARS = 3500
+CHECK_SECONDS = 120
 
 TOOLS: tuple[dict[str, Any], ...] = (
     {
@@ -50,27 +58,46 @@ TOOLS: tuple[dict[str, Any], ...] = (
     {
         "name": "slack_reply",
         "description": (
-            "Post a reply in a thread of a watched Slack channel as the configured user."
+            "Post a reply in a thread of a watched Slack channel as the configured user. "
+            "kind=answer (the default) states facts and must pass the configured grounding "
+            "check (SLACK_REPLY_CHECK) with its sources; ask (requesting missing data) and "
+            "escalate (a ticket or hand-off) are not checked. sources are checked, never posted."
         ),
         "schema": {
             "type": "object",
             "properties": {
                 "channel": {"type": "string"},
                 "thread_ts": {"type": "string"},
-                "text": {"type": "string"},
+                "text": {"type": "string", "maxLength": MAX_REPLY_CHARS},
+                "kind": {"type": "string", "enum": list(KINDS), "default": "answer"},
+                "sources": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Internal references the check verifies; not posted.",
+                },
             },
             "required": ["channel", "thread_ts", "text"],
         },
     },
     {
         "name": "slack_edit",
-        "description": "Edit a message authored by the configured user in a watched Slack channel.",
+        "description": (
+            "Edit a thread reply authored by the configured user in a watched Slack channel. "
+            "The new text is checked like slack_reply: kind=answer (the default) must pass "
+            "SLACK_REPLY_CHECK with its sources."
+        ),
         "schema": {
             "type": "object",
             "properties": {
                 "channel": {"type": "string"},
                 "message_ts": {"type": "string"},
-                "text": {"type": "string"},
+                "text": {"type": "string", "maxLength": MAX_REPLY_CHARS},
+                "kind": {"type": "string", "enum": list(KINDS), "default": "answer"},
+                "sources": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Internal references the check verifies; not posted.",
+                },
             },
             "required": ["channel", "message_ts", "text"],
         },
@@ -106,6 +133,89 @@ def _top_level(message: dict[str, Any]) -> bool:
     if message.get("thread_ts") not in (None, message.get("ts")):
         return False
     return message.get("subtype") in (None, "file_share", "bot_message")
+
+
+def _grounded(command: str | None, text: str, sources: list[str]) -> None:
+    """Refuse an answer the configured check does not call grounded (or cannot judge)."""
+    command = (command or "").strip() or None  # a blank value is unset, not a command
+    if command is None:
+        from opscore.errors import ConfigError
+
+        raise ConfigError(
+            "an answer needs a grounding check: set SLACK_REPLY_CHECK (or exactly `off`); "
+            "post it as kind=ask or kind=escalate if it states no fact"
+        )
+    if command == "off":
+        return
+    # One source per line, so a source with spaces stays whole.
+    body = text if not sources else text + "\n\nsources:\n" + "\n".join(sources)
+    returncode, stdout, stderr = _run_check([*shlex.split(command), "--kind", "answer"], body)
+    try:
+        verdict = json.loads(stdout.strip().splitlines()[-1])
+        if not isinstance(verdict, dict):
+            raise ValueError(f"its last line is {type(verdict).__name__}, not a JSON object")
+    except (ValueError, IndexError) as exc:
+        said = stderr.strip().splitlines()[-1:] or [str(exc)]
+        raise ValueError(
+            f"the grounding check gave no verdict (exit {returncode}), not posted: {said[0]}"
+        ) from exc
+    data = verdict["data"] if isinstance(verdict.get("data"), dict) else verdict
+    grounded = verdict.get("grounded") is True or data.get("grounded") is True
+    if returncode != 0 or not grounded:
+        reason = data.get("reason") or verdict.get("message") or "not grounded"
+        raise ValueError(
+            f"ungrounded answer, not posted: {reason}. Cite a verified source, or post it "
+            "as kind=ask / kind=escalate if it states no fact"
+        )
+
+
+def _run_check(argv: list[str], body: str) -> tuple[int, str, str]:
+    """Run the checker in its own process group, killed whole when it overruns."""
+    try:
+        proc = subprocess.Popen(
+            argv,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        )
+    except OSError as exc:
+        raise ValueError(f"the grounding check did not run, not posted: {exc}") from exc
+    try:
+        out, err = proc.communicate(body, timeout=CHECK_SECONDS)
+    except subprocess.TimeoutExpired as exc:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(proc.pid, signal.SIGKILL)
+        # A descendant that left the group may still hold the pipes: do not wait on them.
+        for pipe in (proc.stdin, proc.stdout, proc.stderr):
+            if pipe:
+                with contextlib.suppress(OSError):
+                    pipe.close()
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            proc.wait(timeout=5)
+        raise ValueError(
+            f"the grounding check did not finish in {CHECK_SECONDS}s, not posted"
+        ) from exc
+    return proc.returncode, out, err
+
+
+def _content(arguments: dict[str, Any]) -> tuple[str, str, list[str]]:
+    """The kind, text and sources of a reply or an edit, validated before any Slack call."""
+    kind = arguments.get("kind") or "answer"
+    if kind not in KINDS:
+        raise ValueError(f"kind must be one of {', '.join(KINDS)}, not {kind!r}")
+    text = arguments.get("text")
+    if not isinstance(text, str) or not text.strip():
+        raise ValueError("empty reply")
+    if len(text) > MAX_REPLY_CHARS:
+        raise ValueError(f"reply is {len(text)} chars; at most {MAX_REPLY_CHARS}")
+    sources = arguments.get("sources") or []
+    if not isinstance(sources, list) or not all(isinstance(x, str) for x in sources):
+        raise ValueError("sources must be a list of strings")
+    if any("\n" in x or "\r" in x for x in sources):
+        raise ValueError("a source is one line; pass several as separate items")
+    return str(kind), text, [x for x in sources if x.strip()]
 
 
 def _thread_parent(api: SlackAPI, channel: str, ts: str) -> dict[str, Any]:
@@ -164,17 +274,24 @@ def _call(name: str, arguments: dict[str, Any], allowed: Access) -> dict[str, An
             "has_more": more,
         }
     if name == "slack_reply":
+        kind, text, sources = _content(arguments)
         api = SlackAPI.user(allowed.config)
         thread_ts = str(arguments["thread_ts"])
         _thread_parent(api, channel, thread_ts)
-        ts = api.post(channel, str(arguments["text"]), thread_ts=thread_ts)
-        return {"channel": channel, "thread_ts": thread_ts, "ts": ts}
+        if kind == "answer":
+            _grounded(allowed.config["reply_check"], text, sources)
+        ts = api.post(channel, text, thread_ts=thread_ts)
+        return {"channel": channel, "thread_ts": thread_ts, "kind": kind, "ts": ts}
     if name == "slack_edit":
+        # An edit is a new text: the same gate, or an `ask` could be edited into a claim.
+        kind, text, sources = _content(arguments)
         api = SlackAPI.user(allowed.config)
         message_ts = str(arguments["message_ts"])
         _editable_reply(api, channel, message_ts, api.auth_user_id())
-        ts = api.edit(channel, message_ts, str(arguments["text"]))
-        return {"channel": channel, "ts": ts}
+        if kind == "answer":
+            _grounded(allowed.config["reply_check"], text, sources)
+        ts = api.edit(channel, message_ts, text)
+        return {"channel": channel, "kind": kind, "ts": ts}
     raise ValueError(f"unknown MCP tool: {name}")
 
 

@@ -127,6 +127,16 @@ def product(env: Mapping[str, str] | None = None) -> Product:
                 "The largest file that is fetched.",
                 "SLACK_ATTACHMENT_BYTES",
             ),
+            Setting(
+                "reply_check",
+                stripped,
+                None,
+                "Command that must approve a slack_reply of kind answer: it gets the text "
+                "(and its sources) on stdin and `--kind answer`, and passes when it exits 0 "
+                "with a last JSON line whose `grounded` (or `data.grounded`) is true. "
+                "`off` posts answers unchecked; unset refuses them.",
+                "SLACK_REPLY_CHECK",
+            ),
             Setting("thread_limit", size, 50, "Messages read from a thread.", "SLACK_THREAD_LIMIT"),
             Setting(
                 "stream_seconds",
