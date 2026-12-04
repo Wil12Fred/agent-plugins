@@ -573,6 +573,28 @@ def config_example() -> None:
     typer.echo(text, nl=False)  # verbatim: Rich would read [[worker]] as markup
 
 
+@app.command("scratch-clean")
+def scratch_clean(
+    path: Annotated[str, typer.Argument(help="One file or folder inside your scratchpad.")],
+    dry_run: DryRunOption = False,
+    confirm: ConfirmOption = False,
+) -> None:
+    """Delete from the calling session's own scratchpad; passing the scratchpad empties it."""
+    from claude_sessions import scratch
+
+    chosen = scratch.plan(path, scratch.scratchpad())
+    intent = WriteIntent(
+        consequence=Consequence.WORKSTATION,
+        action=f"delete {len(chosen.targets)} path(s)",
+        target=path,
+    )
+    if not check_write(intent, dry_run=dry_run, confirmed=confirm):
+        get_output().result(chosen.as_dict() | {"deleted": False})
+        return
+    scratch.apply(chosen)
+    get_output().result(chosen.as_dict() | {"deleted": True})
+
+
 def main() -> None:
     """Console-script entry point."""
     from opscore.cli import run
