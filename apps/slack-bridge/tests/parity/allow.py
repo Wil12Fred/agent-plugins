@@ -74,6 +74,26 @@ def without(value: Any, key: str) -> Any:
     return [without(v, key) for v in value] if isinstance(value, list) else value
 
 
+def tools_grew(old: list[Any], new: list[Any]) -> bool:
+    """The same tools, each keeping its old properties, plus the ones named here."""
+    if not (old and new and old[0][0] == new[0][0] == "mcp tools"):
+        return False
+    before = {t["name"]: t for t in old[0][1]}
+    after = {t["name"]: t for t in new[0][1]}
+    if set(after) - set(before) != {"slack_read_channel"} or set(before) - set(after):
+        return False
+    return all(
+        set(t["schema"]["properties"]) <= set(after[n]["schema"]["properties"])
+        and t["schema"]["required"] == after[n]["schema"]["required"]
+        for n, t in before.items()
+    )
+
+
+def answer_adds_kind(old: list[Any], new: list[Any]) -> bool:
+    """The same answer, with the reply's `kind` reported."""
+    return bool(new) and without(new, "kind") == old and "kind" in text(new)
+
+
 ALERTS, LEDGER = "home/state/alerts.json", "home/state/items.json"
 
 
@@ -454,5 +474,20 @@ RULES: tuple[Rule, ...] = (
         "cli",
         "cli_surface",
         lambda old, new: not old and all(re.match(r'\["config', text(n)) for n in new),
+    ),
+    Rule(
+        "mcp tools grew",
+        "slack_read_channel is new (agent-plugins #5); slack_reply and slack_edit take kind and "
+        "sources for the grounding check (#6). Old properties and requirements are unchanged",
+        "answers",
+        "mcp_tools",
+        tools_grew,
+    ),
+    Rule(
+        "reply and edit report their kind",
+        "the grounding check depends on it, so the result says which one was applied (#6)",
+        "answers",
+        "mcp_(reply|edit)",
+        answer_adds_kind,
     ),
 )

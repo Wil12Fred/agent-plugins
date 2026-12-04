@@ -851,13 +851,13 @@ add("home_empty", {"event": {"type": "app_home_opened", "tab": "home", "user": H
 # === mcp ======================================================================================
 add("mcp_tools", {"mcp_tools": None}, **R)
 add("mcp_read", {"mcp": ["slack_read_thread", {"channel": ALERTS, "thread_ts": PARENT, "limit": 5}]}, **R, slack=LISTING)  # fmt: skip
-add("mcp_reply", {"mcp": ["slack_reply", {"channel": ALERTS, "thread_ts": PARENT, "text": "hola"}]}, **R, slack=LISTING)  # fmt: skip
-add("mcp_reply_not_parent", {"mcp": ["slack_reply", {"channel": ALERTS, "thread_ts": "9.9", "text": "x"}]}, **R)  # fmt: skip
+add("mcp_reply", {"mcp": ["slack_reply", {"channel": ALERTS, "thread_ts": PARENT, "text": "hola", "kind": "ask"}]}, **R, slack=LISTING)  # fmt: skip
+add("mcp_reply_not_parent", {"mcp": ["slack_reply", {"channel": ALERTS, "thread_ts": "9.9", "text": "x", "kind": "ask"}]}, **R)  # fmt: skip
 EDITABLE = {"threads": {REPLY: [message("a", HUMAN, PARENT), message("b", HUMAN, REPLY, thread_ts=PARENT)]}}  # fmt: skip
-add("mcp_edit", {"mcp": ["slack_edit", {"channel": ALERTS, "message_ts": REPLY, "text": "x"}]}, **R, slack=EDITABLE)  # fmt: skip
-add("mcp_edit_parent", {"mcp": ["slack_edit", {"channel": ALERTS, "message_ts": PARENT, "text": "x"}]}, **R, slack=LISTING)  # fmt: skip
+add("mcp_edit", {"mcp": ["slack_edit", {"channel": ALERTS, "message_ts": REPLY, "text": "x", "kind": "ask"}]}, **R, slack=EDITABLE)  # fmt: skip
+add("mcp_edit_parent", {"mcp": ["slack_edit", {"channel": ALERTS, "message_ts": PARENT, "text": "x", "kind": "ask"}]}, **R, slack=LISTING)  # fmt: skip
 for channel in (CONTROL, "D0PRIVATE", ""):
-    add(f"mcp_unwatched_{channel or 'empty'}", {"mcp": ["slack_reply", {"channel": channel, "thread_ts": PARENT, "text": "x"}]}, **R, slack=LISTING)  # fmt: skip
+    add(f"mcp_unwatched_{channel or 'empty'}", {"mcp": ["slack_reply", {"channel": channel, "thread_ts": PARENT, "text": "x", "kind": "ask"}]}, **R, slack=LISTING)  # fmt: skip
 add("mcp_unknown", {"mcp": ["slack_other", {"channel": ALERTS}]}, **R)
 
 # === the command ==============================================================================

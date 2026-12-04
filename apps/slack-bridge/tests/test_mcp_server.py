@@ -30,7 +30,7 @@ def test_the_tools_and_their_schemas_are_a_contract() -> None:
         "slack_read_thread": ["channel", "limit", "thread_ts"],
         "slack_read_channel": ["channel", "limit", "oldest"],
         "slack_reply": ["channel", "kind", "sources", "text", "thread_ts"],
-        "slack_edit": ["channel", "message_ts", "text"],
+        "slack_edit": ["channel", "kind", "message_ts", "sources", "text"],
     }
 
 
@@ -209,22 +209,95 @@ def test_an_answer_without_a_configured_check_is_refused(routed: Bridge) -> None
 
     with pytest.raises(ConfigError, match="SLACK_REPLY_CHECK"):
         _reply(routed, None)
-    assert routed.slack.calls == []
+    assert _posts(routed) == []
 
 
-def test_an_ungrounded_answer_is_refused_before_slack(routed: Bridge, tmp_path: Any) -> None:
-    """Rule: the check's verdict decides, and a refusal costs no Slack call."""
-    check = _checker(tmp_path, {"ok": True, "data": {"grounded": False, "reason": "no source"}})
-    with pytest.raises(ValueError, match="no source"):
+@pytest.mark.parametrize("grounded", [False, "false", "no", 1, ["x"]])
+def test_an_ungrounded_answer_is_not_posted(routed: Bridge, tmp_path: Any, grounded: Any) -> None:
+    """Rule: only `grounded: true` passes — "false" is a truthy string, not a yes."""
+    check = _checker(tmp_path, {"ok": True, "data": {"grounded": grounded, "reason": "no source"}})
+    with pytest.raises(ValueError, match="ungrounded"):
         _reply(routed, check)
-    assert routed.slack.calls == []
+    assert _posts(routed) == []
 
 
 def test_a_check_that_fails_to_run_refuses(routed: Bridge, tmp_path: Any) -> None:
     """Rule: a check that cannot judge is a refusal, not a pass."""
     with pytest.raises(ValueError, match="did not run"):
         _reply(routed, str(tmp_path / "missing-check"))
-    assert routed.slack.calls == []
+    assert _posts(routed) == []
+
+
+@pytest.mark.parametrize("last_line", [True, None, ["x"]])
+def test_a_verdict_that_is_not_an_object_refuses(
+    routed: Bridge, tmp_path: Any, last_line: Any
+) -> None:
+    """Rule: a misconfigured checker is a refusal that says so, not an AttributeError."""
+    with pytest.raises(ValueError, match="did not run"):
+        _reply(routed, _checker(tmp_path, last_line))
+    assert _posts(routed) == []
+
+
+@pytest.mark.parametrize("blank", ["", "   "])
+def test_a_blank_check_is_unset(blank: str) -> None:
+    """Rule: `reply_check = ""` in a file is unset, not a command named `--kind`."""
+    from opscore.errors import ConfigError
+
+    with pytest.raises(ConfigError, match="SLACK_REPLY_CHECK"):
+        mcp_server._grounded(blank, "texto", [])
+
+
+def test_the_thread_is_checked_before_the_slow_check(routed: Bridge, tmp_path: Any) -> None:
+    """Rule: a reply to a ts that is not a parent fails fast, without running the check."""
+    check = _checker(tmp_path, {"data": {"grounded": True}})
+    routed.slack.threads = {}
+    allowed = Access(make_config(SLACK_REPLY_CHECK=check), access(routed).channels)
+    with pytest.raises(ValueError, match="top-level thread parent"):
+        mcp_server._call(
+            "slack_reply", {"channel": ALERTS, "thread_ts": "9.9", "text": "x"}, allowed
+        )
+    assert not (tmp_path / "seen.txt").exists()
+
+
+def test_sources_with_spaces_reach_the_check_whole(routed: Bridge, tmp_path: Any) -> None:
+    check = _checker(tmp_path, {"data": {"grounded": True}})
+    _reply(routed, check, sources=["docs/Guía de pagos.md", "specs/X-1/README.md"])
+    seen = (tmp_path / "seen.txt").read_text()
+    assert "\ndocs/Guía de pagos.md\nspecs/X-1/README.md" in seen
+
+
+def test_the_text_is_posted_as_written(routed: Bridge) -> None:
+    """Rule: blank-checking does not strip what is posted (indentation is content)."""
+    _reply(routed, "off", text="    línea indentada\n")
+    assert [p["text"] for p in _posts(routed)] == ["    línea indentada\n"]
+
+
+EDITABLE_REPLY = {"ts": "1.2", "thread_ts": "1.1", "user": HUMAN, "text": "un momento"}
+
+
+def _edit(routed: Bridge, check: str | None, **more: Any) -> dict[str, Any]:
+    routed.slack.threads = {"1.2": [EDITABLE_REPLY]}
+    allowed = Access(make_config(SLACK_REPLY_CHECK=check), access(routed).channels)
+    args = {"channel": ALERTS, "message_ts": "1.2", "text": "El cobro se procesó"} | more
+    return mcp_server._call("slack_edit", args, allowed)
+
+
+def _edits(routed: Bridge) -> list[dict[str, Any]]:
+    return [sent for method, _, sent in routed.slack.calls if method == "chat.update"]
+
+
+def test_an_edit_into_an_ungrounded_answer_is_refused(routed: Bridge, tmp_path: Any) -> None:
+    """Rule: post `ask`, then edit into a claim — the edit is checked like a reply."""
+    check = _checker(tmp_path, {"data": {"grounded": False}})
+    with pytest.raises(ValueError, match="ungrounded"):
+        _edit(routed, check)
+    assert _edits(routed) == []
+
+
+def test_an_edit_that_asks_is_not_checked(routed: Bridge) -> None:
+    """Control: an edit that states no fact goes through without a check."""
+    _edit(routed, None, kind="ask", text="¿me pasas el id de la sede?")
+    assert len(_edits(routed)) == 1
 
 
 def test_a_grounded_answer_is_posted_and_its_sources_are_not(routed: Bridge, tmp_path: Any) -> None:
@@ -256,6 +329,8 @@ def test_off_posts_answers_unchecked(routed: Bridge) -> None:
         ({"kind": "rumor"}, "kind must be"),
         ({"text": "  "}, "empty"),
         ({"text": "x" * 3501}, "3501"),
+        ({"sources": "specs/X-1/README.md"}, "list of strings"),
+        ({"kind": ["answer"]}, "kind must be"),
     ],
 )
 def test_a_malformed_reply_is_refused_before_slack(
