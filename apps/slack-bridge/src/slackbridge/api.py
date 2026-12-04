@@ -52,9 +52,22 @@ class SlackAPI:
         return self._client
 
     # --- reads -------------------------------------------------------------
-    def history(self, channel: str, *, limit: int = _HISTORY_PAGE) -> list[dict[str, Any]]:
-        """Top-level messages of ``channel``, newest first (one page)."""
-        return self._messages("conversations_history", channel=channel, limit=limit)
+    def history(
+        self, channel: str, *, limit: int = _HISTORY_PAGE, oldest: str = ""
+    ) -> list[dict[str, Any]]:
+        """Top-level messages of ``channel``, newest first (one page), after ``oldest`` if set."""
+        return self.history_page(channel, limit=limit, oldest=oldest)[0]
+
+    def history_page(
+        self, channel: str, *, limit: int = _HISTORY_PAGE, oldest: str = ""
+    ) -> tuple[list[dict[str, Any]], bool]:
+        """One page of :meth:`history`, and whether Slack has more after it."""
+        since = {"oldest": oldest} if oldest else {}
+        resp = self._call("conversations_history", channel=channel, limit=limit, **since)
+        more = bool(
+            resp.get("has_more") or (resp.get("response_metadata") or {}).get("next_cursor")
+        )
+        return list(resp.get("messages", [])), more
 
     def iter_history(self, channel: str, **since: str) -> Iterator[dict[str, Any]]:
         """Every top-level message of ``channel`` (``oldest=`` a time), page by page."""
