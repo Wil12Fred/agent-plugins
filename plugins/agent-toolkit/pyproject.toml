@@ -21,6 +21,9 @@ clipboard = ["klembord>=0.3", "setuptools<81"]
 [project.scripts]
 agentctl = "agentctl.cli:main"
 
+
+[project.entry-points."agent_plugins.mcp"]
+agent = "agentctl.mcp_server:hosted"
 [dependency-groups]
 dev = ["pytest>=8", "ruff>=0.9", "mypy>=1.14"]
 

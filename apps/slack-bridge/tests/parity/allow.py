@@ -214,7 +214,7 @@ RULES: tuple[Rule, ...] = (
             (
                 r"No pude abrir terminal \(nada\): .*?konsole'",
                 "No puedo abrir una terminal en 'nada'; hosts habilitados que pueden: "
-                "['konsole', 'vscode']",
+                "['konsole', 'tmux', 'vscode']",
             )
         ),
     ),

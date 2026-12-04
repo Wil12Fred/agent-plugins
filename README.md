@@ -32,6 +32,7 @@ apps/                      services and CLIs, sharing `opscore`
 ├── codex-sessions/        find and drive Codex sessions (engine plugin)
 ├── gateway/               channels, engines and workers joined by routes, a queue and a ledger
 ├── slack-bridge/          Slack as a channel of the gateway, and the `slackbridge` command
+├── mcp-hub/                one local HTTP service for every installed MCP server, each at /<name>/mcp
 ├── cloudprobe/            GKE + Cloudflare forensics, and a deploy watcher
 ├── gpull/                 read-only Gmail attachments and Drive/Sheets exports
 ├── transbank-sandbox/     Transbank integration environment: Oneclick Mall, Webpay Plus, test cards
@@ -46,6 +47,7 @@ apps/                      services and CLIs, sharing `opscore`
 | `apps/codex-sessions` | 96 + 2 integration |
 | `apps/terminals` | 45 + 3 integration |
 | `apps/tests` (`make layers`) | 37 |
+| `apps/mcp-hub` | 11 |
 | `apps/cloudprobe` | 77 |
 | `apps/opscore` | 163 |
 | `apps/gpull` | 10 |

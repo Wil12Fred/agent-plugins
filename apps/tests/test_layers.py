@@ -25,6 +25,9 @@ OURS = {
     "slackbridge",
     "slack_channel",
     "transbank_sandbox",
+    "mcphub",
+    "jiractl",
+    "agentctl",
 }
 
 AGENT = r"claude|codex|anthropic|openai|ollama"
@@ -55,7 +58,9 @@ class Layer:
 
     @property
     def module(self) -> str:
-        return "slackbridge" if self.package == "slack-bridge" else self.package.replace("-", "_")
+        return {"slack-bridge": "slackbridge", "mcp-hub": "mcphub"}.get(
+            self.package
+        ) or self.package.replace("-", "_")
 
 
 def layer(
@@ -74,6 +79,16 @@ def layer(
 
 LAYERS = (
     layer("opscore", "", {}),
+    layer(
+        "mcp-hub",
+        "opscore",
+        {
+            "a product": r"jiractl|slackbridge|agentctl|\bjira\b",
+            "an agent": AGENT,
+            "a channel": CHANNEL,
+            "the gateway": GATEWAY,
+        },
+    ),
     layer(
         "terminals",
         "opscore",
@@ -201,6 +216,7 @@ NAMING: dict[str, dict[str, str]] = {
     "a terminal": {"": "tmux attach"},
     "the gateway": {"": "the gateway's port"},
     "another vendor": {"": "Mercado Pago"},
+    "a product": {"": "jiractl"},
 }
 
 
@@ -209,11 +225,15 @@ def test_the_naming_rule_can_fail(row: Layer) -> None:
     """Control: one sample per forbidden thing is caught in a string, and neutral text is not."""
     for what, _ in row.never:
         word = NAMING[what].get(row.package) or NAMING[what][""]
-        assert [f for f in name_findings(row, f'X = "{word}"') if f"names {what}:" in f], what
+        assert [
+            f for f in name_findings(row, f'X = "{word}"') if f"names {what}:" in f
+        ], what
     assert name_findings(row, 'X = "an engine answers in a thread"') == []
 
 
-@pytest.mark.parametrize("row", [r for r in LAYERS if r.exempt], ids=lambda r: r.package)
+@pytest.mark.parametrize(
+    "row", [r for r in LAYERS if r.exempt], ids=lambda r: r.package
+)
 def test_an_exemption_is_still_needed(row: Layer) -> None:
     """Rule: an exempt file that names nothing hides the next name somebody puts in it."""
     for name, reason in row.exempt:
@@ -230,6 +250,7 @@ def test_every_package_of_the_stack_has_a_row() -> None:
         "claude-sessions",
         "codex-sessions",
         "gateway",
+        "mcp-hub",
         *VENDORS,
     }
     listed = {r.package for r in LAYERS}

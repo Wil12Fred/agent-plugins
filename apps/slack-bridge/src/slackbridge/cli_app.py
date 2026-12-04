@@ -29,7 +29,6 @@ import typer
 from gateway import cli_common as gateway_common
 from gateway import cli_items, service
 from gateway import core as gateway_core
-from gateway import routes as routes_mod
 from gateway.ports import Engine, Message
 from opscore.env import project_root
 from opscore.errors import ConfigError
@@ -283,8 +282,7 @@ def mcp() -> None:
     from slackbridge import mcp_server
 
     # Only where the routes point: a worker's tools must not need a worker runtime to start.
-    watched = routes_mod.watched(cli_common.settings(), cli_common.KEY)
-    mcp_server.serve(mcp_server.Access(config.load(), watched))
+    mcp_server.serve(mcp_server.access())
 
 
 # --- configuration --------------------------------------------------------------------

@@ -158,3 +158,13 @@ def test_the_server_answers_over_stdio() -> None:
 def test_the_command_tree_is_not_empty() -> None:
     """Control: an empty command tree would make the two measured rules above vacuous."""
     assert {tool.command for tool in TOOLS} <= set(_commands())
+
+
+def test_a_hosted_server_offers_reads_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Rule: shared by every session, it never writes; the command line does."""
+    from jiractl import mcp_server as hosting
+
+    asked: list[bool] = []
+    monkeypatch.setattr(hosting, "build_server", lambda *, allow_writes: asked.append(allow_writes))
+    hosting.hosted()
+    assert asked == [False]

@@ -1,6 +1,6 @@
 {
   "agentctl": {
-    "command": "uvx",
-    "args": ["--from", "${CLAUDE_PLUGIN_ROOT}", "agentctl", "mcp"]
+    "type": "http",
+    "url": "${AGENTCTL_MCP_URL:-http://127.0.0.1:8766/agent/mcp}"
   }
 }

@@ -130,14 +130,10 @@ def _call(name: str, arguments: dict[str, Any], allowed: Access) -> dict[str, An
     raise ValueError(f"unknown MCP tool: {name}")
 
 
-def serve(allowed: Access) -> None:
-    """Serve Slack tools over MCP stdio until the client disconnects."""
-    try:
-        import mcp.types as types
-        from mcp.server import Server
-        from mcp.server.stdio import stdio_server
-    except ImportError as exc:  # pragma: no cover - dependency is declared
-        raise SystemExit(f"the MCP SDK is not installed: {exc}") from exc
+def build_server(allowed: Access) -> Any:
+    """The MCP server, for any transport: stdio (:func:`serve`) or a host's HTTP."""
+    import mcp.types as types
+    from mcp.server import Server
 
     server: Any = Server("slackbridge")
 
@@ -162,6 +158,28 @@ def serve(allowed: Access) -> None:
 
     server.add_request_handler("tools/list", types.PaginatedRequestParams, handle_list_tools)
     server.add_request_handler("tools/call", types.CallToolRequestParams, handle_call_tool)
+    return server
+
+
+def access() -> Access:
+    """The bridge's own token, and the channels its routes watch: what ``slackbridge mcp`` uses."""
+    from gateway import routes as routes_mod
+
+    from slackbridge import cli_common, config
+
+    return Access(config.load(), routes_mod.watched(cli_common.settings(), cli_common.KEY))
+
+
+def hosted() -> Any:
+    """What an MCP host serves: the same tools, configuration and limits as ``slackbridge mcp``."""
+    return build_server(access())
+
+
+def serve(allowed: Access) -> None:
+    """Serve Slack tools over MCP stdio until the client disconnects."""
+    from mcp.server.stdio import stdio_server
+
+    server = build_server(allowed)
 
     async def run() -> None:
         async with stdio_server() as (read_stream, write_stream):

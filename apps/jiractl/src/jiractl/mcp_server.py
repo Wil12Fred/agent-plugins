@@ -223,11 +223,10 @@ def _error(kind: str, message: str) -> str:
     return json.dumps({"ok": False, "error": kind, "message": message})
 
 
-def serve(*, allow_writes: bool = False) -> None:
-    """Run the server on stdio until the client disconnects."""
+def build_server(*, allow_writes: bool = False) -> Any:
+    """The MCP server, for any transport: stdio (:func:`serve`) or a host's HTTP."""
     import mcp.types as types
     from mcp.server import Server
-    from mcp.server.stdio import stdio_server
 
     server: Any = Server(SERVER_NAME)
 
@@ -254,6 +253,19 @@ def serve(*, allow_writes: bool = False) -> None:
 
     server.add_request_handler("tools/list", types.PaginatedRequestParams, handle_list_tools)
     server.add_request_handler("tools/call", types.CallToolRequestParams, handle_call_tool)
+    return server
+
+
+def hosted() -> Any:
+    """What an MCP host serves: the read-only tools. Writes stay with the command line."""
+    return build_server(allow_writes=False)
+
+
+def serve(*, allow_writes: bool = False) -> None:
+    """Run the server on stdio until the client disconnects."""
+    from mcp.server.stdio import stdio_server
+
+    server = build_server(allow_writes=allow_writes)
 
     async def _run() -> None:
         async with stdio_server() as (read_stream, write_stream):

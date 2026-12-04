@@ -47,27 +47,19 @@ with its own format. The skills are the portable half; the subagents are not.
 
 ## The MCP server
 
-Installing the plugin also gives you `agentctl`, a read-only MCP server with two
-tools. They exist because they were prose inside the auditor's prompt first: a
-model asked "does this repository do spec-driven development?" answers
-confidently either way, while a filesystem check answers with a path or with
-nothing.
-
-| Tool | Answers |
-|---|---|
-| `repo_detect` | which practices this repository has adopted, each with the paths that prove it |
-| `repo_strays` | which executables sit outside the code directory, and which are declared exceptions rather than nobody's decision |
-
-**Every tool is read-only because every command is.** There is no
-`--allow-writes` to grant and no write path to guard — a stronger property than
-a guarded write, and a cheaper one to verify.
-
-Standalone, without the plugin:
+`agentctl` is a read-only MCP server. The plugin connects to it **through `mcp-hub`**, the
+monorepo's one local HTTP service for every MCP server (`apps/mcp-hub`): every session shares
+one process and the code installed in one place, instead of each starting its own copy from
+the plugin's cache.
 
 ```bash
-uvx --from plugins/agent-toolkit agentctl detect .
-uvx --from plugins/agent-toolkit agentctl strays .   # exits 7 when anything is undeclared
+mcp-hub serve                     # then the plugin finds it at 127.0.0.1:8766/agent/mcp
+AGENTCTL_MCP_URL=http://…/agent/mcp   # elsewhere
 ```
+
+A shared server has no working directory of its own, so every call names its `root`. Without
+`mcp-hub` the tools are not there, but every skill and the `agentctl` command still work, and
+`agentctl mcp --root .` serves them over stdio for a client configured by hand.
 
 ## The agent registry
 

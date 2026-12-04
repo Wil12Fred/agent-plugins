@@ -26,6 +26,9 @@ agents = ["claude-sessions", "codex-sessions"]
 [project.scripts]
 slackbridge = "slackbridge.cli:main"
 
+
+[project.entry-points."agent_plugins.mcp"]
+slack = "slackbridge.mcp_server:hosted"
 [project.entry-points."gateway.channels"]
 slack = "slackbridge.channel:CHANNEL"
 

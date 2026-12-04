@@ -131,12 +131,12 @@ TOOLS: tuple[dict[str, Any], ...] = (
 )
 
 
-def _root(arguments: dict[str, Any], default: Path) -> Path:
+def _root(arguments: dict[str, Any], default: Path | None) -> Path | None:
     raw = arguments.get("root")
     return Path(raw).expanduser() if isinstance(raw, str) and raw else default
 
 
-def _call(name: str, arguments: dict[str, Any], default_root: Path) -> tuple[str, bool]:
+def _call(name: str, arguments: dict[str, Any], default_root: Path | None) -> tuple[str, bool]:
     """Run one tool. Returns `(payload, is_error)`.
 
     A missing directory is an error the caller can act on; anything else is a
@@ -144,6 +144,10 @@ def _call(name: str, arguments: dict[str, Any], default_root: Path) -> tuple[str
     those two is how an unmeasured repository reads as a clean one.
     """
     root = _root(arguments, default_root)
+    if root is None:
+        # Served to many sessions, the server has no directory of its own to default to.
+        message = "pass `root`: the repository to look at"
+        return json.dumps({"ok": False, "error": "RootRequired", "message": message}), True
     if not root.is_dir():
         return json.dumps({"ok": False, "error": "NotADirectory", "message": str(root)}), True
 
@@ -189,15 +193,11 @@ def _call(name: str, arguments: dict[str, Any], default_root: Path) -> tuple[str
     return json.dumps({"ok": False, "error": "UnknownTool", "message": name}), True
 
 
-def serve(*, default_root: Path) -> None:
-    """Run the server on stdio until the client disconnects."""
-    try:
-        import mcp.types as types
-        from mcp.server import Server
-        from mcp.server.stdio import stdio_server
-    except ImportError as exc:  # pragma: no cover - dependency is declared
-        print(f"the MCP SDK is not installed: {exc}", file=sys.stderr)
-        raise SystemExit(2) from exc
+def build_server(*, default_root: Path | None) -> Any:
+    """The MCP server, for any transport. ``default_root`` is the repository a call without
+    ``root`` looks at; ``None`` asks every call for one."""
+    import mcp.types as types
+    from mcp.server import Server
 
     server: Any = Server(SERVER_NAME)
 
@@ -225,6 +225,23 @@ def serve(*, default_root: Path) -> None:
 
     server.add_request_handler("tools/list", types.PaginatedRequestParams, handle_list_tools)
     server.add_request_handler("tools/call", types.CallToolRequestParams, handle_call_tool)
+    return server
+
+
+def hosted() -> Any:
+    """What an MCP host serves to many sessions: every call names its repository."""
+    return build_server(default_root=None)
+
+
+def serve(*, default_root: Path) -> None:
+    """Run the server on stdio until the client disconnects."""
+    try:
+        from mcp.server.stdio import stdio_server
+    except ImportError as exc:  # pragma: no cover - dependency is declared
+        print(f"the MCP SDK is not installed: {exc}", file=sys.stderr)
+        raise SystemExit(2) from exc
+
+    server = build_server(default_root=default_root)
 
     async def _run() -> None:
         async with stdio_server() as (read_stream, write_stream):

@@ -85,3 +85,13 @@ def test_a_watched_channel_is_served_as_the_operator(routed: Bridge) -> None:
 def test_an_unknown_tool_is_an_error(routed: Bridge) -> None:
     with pytest.raises(ValueError, match="unknown MCP tool"):
         mcp_server._call("slack_other", {"channel": ALERTS}, access(routed))
+
+
+def test_a_hosted_server_has_the_commands_configuration(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Rule: shared or alone, the same token and the same channels."""
+    from slackbridge import mcp_server as hosting
+
+    marker = object()
+    monkeypatch.setattr(hosting, "access", lambda: marker)
+    monkeypatch.setattr(hosting, "build_server", lambda allowed: allowed)
+    assert hosting.hosted() is marker

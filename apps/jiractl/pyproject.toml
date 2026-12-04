@@ -14,6 +14,9 @@ dependencies = ["opscore", "typer>=0.15", "rich>=13.9", "httpx>=0.27", "mcp>=2.0
 [project.scripts]
 jiractl = "jiractl.cli:main"
 
+
+[project.entry-points."agent_plugins.mcp"]
+jira = "jiractl.mcp_server:hosted"
 [dependency-groups]
 dev = ["pytest>=8", "ruff>=0.9", "mypy>=1.14"]
 
