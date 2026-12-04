@@ -115,6 +115,7 @@ WRITES = [
     ["sessions", "archive", "0a1b2c3d"],
     ["sessions", "new", "hola"],
     ["workers", "restart"],
+    ["workers", "start"],
     ["serve"],
 ]
 
@@ -263,6 +264,28 @@ def test_workers_status_restart_and_doctor(stack: World, invoke: Invoke) -> None
     assert invoke("--json", "workers", "doctor")[1]["data"]["ok"]
     stack.worker.doctor = lambda specs: {"ok": False}  # type: ignore[method-assign]
     assert invoke("--json", "workers", "doctor")[0] == 1
+
+
+def test_workers_start_brings_up_what_is_not_running_from_the_routes(
+    stack: World, invoke: Invoke
+) -> None:
+    """Rule: the session manager starts workers from its own configuration, through each one's
+    runtime, and records what was started. A worker that cannot be started fails the command;
+    one already running is left alone (control)."""
+    ok = "--confirm-prod-write"
+    stack.worker.ensured = Outcome("launch", "not running", record={"sid": "s1"}, launched=True)
+    code, env = invoke("--json", "workers", "start", ok)
+    assert code == 0 and env["data"]["workers"][0]["action"] == "launch"
+    assert json.loads((stack.tmp / "alerts.json").read_text())["workers"] == {
+        "support-worker": {"sid": "s1"}
+    }
+    assert stack.worker.calls == [("ensure", False)]
+    stack.worker.ensured = Outcome("idle", "already running")
+    assert invoke("--json", "workers", "start", "--session", "support-worker", ok)[0] == 0
+    stack.worker.ensured = Outcome("conflict", "a namesake runs", advice="close it")
+    code, env = invoke("--json", "workers", "start", ok)
+    assert code == 1 and env["data"]["workers"][0]["advice"] == "close it"
+    assert invoke("--json", "workers", "start", "--session", "nobody", ok)[0] == 7
 
 
 # --- the service and the configuration ---------------------------------------------------

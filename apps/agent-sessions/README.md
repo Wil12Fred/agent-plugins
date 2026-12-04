@@ -1,8 +1,11 @@
 # agent-sessions
 
 Conversation channels, agent engines and worker sessions behind one policy. It names none of
-them: each is a plugin found by entry point, and the session manager starts, and says what is missing,
-with none installed.
+them: each is a plugin found by entry point, and the session manager starts, and says what is
+missing, with none installed.
+
+It is the one place workers are declared (each route's worker keys) and started: an engine
+package only supplies the runtime that knows how to launch and supervise its own sessions.
 
 ```bash
 agent-sessions plugins                       # what is installed, and why one is not in use
@@ -11,6 +14,8 @@ agent-sessions serve --confirm-prod-write    # the service
 agent-sessions sessions list --live
 agent-sessions items set C0123ABC:1700000000.000100 --status done
 agent-sessions routes check --workers
+agent-sessions workers start --confirm-prod-write   # start every worker that is not running
+agent-sessions workers status                # what the next hand-over would do to each
 agent-sessions config show                   # every value and where it came from
 ```
 

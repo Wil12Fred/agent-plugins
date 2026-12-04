@@ -21,7 +21,9 @@ from agent_sessions.routesexample import example
 from agent_sessions.settings import Settings
 
 routes_app = cli_common.group("routes", "Alert routes: validate them, print a template.")
-workers_app = cli_common.group("workers", "Routes' workers: their state, restart, diagnosis.")
+workers_app = cli_common.group(
+    "workers", "Routes' workers: start them, their state, restart, diagnosis."
+)
 
 
 def _workers(settings: Settings) -> dict[str, WorkerRuntime]:
@@ -107,6 +109,58 @@ def status(json_mode: JsonOption = False) -> None:
         for name, route in sorted(routes.workers().items())
     ]
     get_output().table(rows, title="workers")
+
+
+@workers_app.command("start")
+def start(
+    session: Annotated[
+        str | None, typer.Option("--session", help="Worker name. Default: every worker.")
+    ] = None,
+    dry_run: DryRunOption = False,
+    confirm: ConfirmOption = False,
+    json_mode: JsonOption = False,
+) -> None:
+    """Start each worker that is not running, from its route's configuration.
+
+    A running one is left as it is (``idle``); one that cannot be used is reported, and exits 1.
+    The worker's own runtime does the starting: this reads the configuration and records what
+    was started, exactly as ``serve`` does when it comes up.
+    """
+    json_after(json_mode)
+    settings, routes = _loaded()
+    known = routes.workers()
+    if session is not None and session not in known:
+        raise ValidationError(f"{session!r} is not a worker; known: {sorted(known)}")
+    chosen = [session] if session is not None else sorted(known)
+    if not chosen:
+        raise ValidationError("no route names a worker", detail="`agent-sessions routes check`")
+    if not permitted(
+        Consequence.LOCAL_PROCESS,
+        "start the workers that are not running",
+        ", ".join(chosen),
+        {"workers": chosen},
+        dry_run=dry_run,
+        confirm=confirm,
+    ):
+        return
+    store = _store(settings, routes)
+    rows = []
+    for name in chosen:
+        route = known[name]
+        try:
+            outcome = route.runtime.ensure(route.spec, store.worker_record(name), recent=False)
+        except Exception as exc:  # noqa: BLE001 - one worker that fails is a row, not the end
+            outcome = Outcome("error", f"worker failed: {exc}")
+        if outcome.record is not None:
+            store.remember_worker(name, outcome.record)
+        row = {"worker": name, "ok": outcome.ok, "action": outcome.action}
+        rows.append({**row, "reason": outcome.reason, "advice": outcome.advice})
+    ok = all(r["ok"] for r in rows)
+    get_output().result(
+        {"workers": rows}, ok=ok, message=None if ok else "a worker could not be started"
+    )
+    if not ok:
+        raise SystemExit(1)
 
 
 @workers_app.command("restart")

@@ -19,7 +19,6 @@ resumed with `claude --resume` from its own directory. Ids are full or a unique 
 | `send` `stop` `close` `archive` `new` | writes: refuse without `--confirm-prod-write`, rehearse with `--dry-run` |
 | `health` | does Claude Code answer; which programs are missing |
 | `remote-control check` | are named sessions reachable from claude.ai; exits 1 if not |
-| `worker status\|ensure\|send\|restart\|doctor` | supervise named workers (below) |
 | `config show\|example` | every value and its source; a template |
 | `scratch-clean <path>` | delete inside the calling session's own scratchpad only (for a session denied `rm`); a write. Only the `<project>/<session id>/scratchpad` layout can be attributed; a scratchpad under `s/<number>/` is refused |
 
@@ -28,36 +27,27 @@ configuration, 4 not found, 5 refused by the write guard, 7 bad input.
 
 ## Workers
 
-A worker is a named session kept ready to receive prompts, in one permission mode. Declare
-it in `~/.config/claude-sessions/config.toml`:
-
-```toml
-[[worker]]
-session = "my-worker"          # also its tmux session name
-cwd = "/path/to/project"
-permission_mode = "dontAsk"
-setting_sources = "project"
-```
-
-```bash
-claude-sessions worker status                                  # what the next delivery would do
-claude-sessions worker ensure --confirm-prod-write             # start it if it is not running
-claude-sessions worker send "do X" --wait 60 --confirm-prod-write
-tmux attach -t my-worker                                       # watch it (Ctrl-b d to leave)
-```
-
-What it guarantees, each measured the hard way and documented where it is enforced:
+A worker is a named session kept alive to receive work. This tool does not declare or start
+workers: the session manager ([`agent-sessions`](../agent-sessions)) reads them from its own
+configuration and starts, supervises and restarts them through this package's
+`agent_sessions.workers` plugin (`runtime`). What a Claude worker guarantees is documented
+where it is enforced (`runtime`, `tmuxworker`, `restart`, `cleanenv`):
 
 * only the recorded session, in the tmux session of that name, is ever typed into or killed;
   a namesake is a **conflict** and left alone; the worker is the *process* that was launched, so
-  `/clear` in its pane is followed, and `worker restart --fresh` starts an empty conversation;
+  `/clear` in its pane is followed, and a fresh restart starts an empty conversation;
 * before every delivery the live mode is read from the pane; a worker someone moved with
   Shift+Tab is relaunched in its mode, resuming the same conversation (never mid-turn);
 * with a permission prompt or menu open, nothing is typed: the delivery is **busy**;
-* it does not inherit the Claude session that launched it (`worker doctor` checks).
+* it does not inherit the Claude session that launched it (the runtime's `doctor` checks).
 
-There is no queue here: a prompt that could not be delivered is reported (exit 1) and is the
-caller's again. `claude-sessions config example` lists every worker key.
+A single session with the same arguments is still started here, with `new`:
+
+```bash
+claude-sessions new --name my-worker --cwd /path/to/project --terminal tmux \
+  --permission-mode dontAsk --settings /path/to/settings.json \
+  --mcp-config /path/to/mcp.json --setting-sources project --confirm-prod-write
+```
 
 ## Configuration
 
@@ -75,8 +65,7 @@ file `CLAUDE_SESSIONS_CONFIG` names) → default. Each key's variable is
 | `permission_mode` `model` `terminal` | `auto`, Claude's own, `auto` | terminal: `NEW_SESSION_TERMINAL` |
 | `backend` `worker_model` | `claude-code`, none | `AGENT_BACKEND`, `AGENT_MODEL` |
 | `ollama_url` `ollama_token` `ollama_context` | local Ollama | `AGENT_OLLAMA_BASE_URL`, `AGENT_OLLAMA_AUTH_TOKEN`, `OLLAMA_CONTEXT_LENGTH` |
-| `launch_timeout` `launch_grace` `discovery_wait` | 60, 20, 5 s | |
-| `workers_state` | `$XDG_STATE_HOME/claude-sessions/workers.json` | |
+| `launch_timeout` `discovery_wait` | 60, 5 s | |
 
 ## Library and plugins
 
@@ -91,4 +80,4 @@ file `CLAUDE_SESSIONS_CONFIG` names) → default. Each key's variable is
 | `remotecontrol` | is a named session reachable from claude.ai |
 
 Depends on `opscore` and `terminals` only. `pytest -m integration` installs it alone in a
-clean venv and supervises a worker with a fake `claude`.
+clean venv and starts a session with a fake `claude`, checking every argument reaches it.

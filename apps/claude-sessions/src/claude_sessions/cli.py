@@ -2,40 +2,32 @@
 
 Sessions are addressed by full id or a unique prefix. Anything that types into, stops or
 starts a session is a write: it refuses without ``--confirm-prod-write`` and ``--dry-run``
-rehearses it. Workers come from the ``[[worker]]`` tables of this tool's own config file.
+rehearses it. Workers (named sessions kept alive to receive work) are not declared here: the
+session manager reads them from its own configuration and starts them through this package's
+plugin; ``new`` takes every argument a session is started with.
 """
 
 from __future__ import annotations
 
-import time
-from collections.abc import Iterable
-from dataclasses import asdict
 from pathlib import Path
 from typing import Annotated, Any
 
 import typer
-from opscore.errors import ConfigError, GuardError, NotFoundError, ValidationError
+from opscore.errors import NotFoundError, ValidationError
 from opscore.guard import Consequence, WriteIntent, check_write
 from opscore.output import Output, get_output, set_output
 
 from claude_sessions import config, remotecontrol
 from claude_sessions import sessions as claude
 from claude_sessions.engine import ENGINE
-from claude_sessions.runtime import RUNTIME, Outcome
-from claude_sessions.workerspec import ClaudeWorker
-from claude_sessions.workerstate import WorkerState, locked
 
 app = typer.Typer(name="claude-sessions", help=__doc__, no_args_is_help=True)
-worker_app = typer.Typer(
-    name="worker", help="Named sessions kept alive to receive work.", no_args_is_help=True
-)
 remote_app = typer.Typer(
     name="remote-control",
     help="Which sessions are reachable from claude.ai/mobile.",
     no_args_is_help=True,
 )
 config_app = typer.Typer(name="config", help="This tool's configuration.", no_args_is_help=True)
-app.add_typer(worker_app)
 app.add_typer(remote_app)
 app.add_typer(config_app)
 
@@ -46,14 +38,7 @@ DryRunOption = Annotated[
 ConfirmOption = Annotated[
     bool, typer.Option("--confirm-prod-write", help="Actually perform the action.")
 ]
-NameOption = Annotated[
-    str | None, typer.Option("--name", help="Worker session name. Default: every worker.")
-]
-OneNameOption = Annotated[
-    str | None, typer.Option("--name", help="Worker session name. Default: the only worker.")
-]
 COLUMNS = ["short", "name", "status", "started", "title", "project"]
-BUSY_POLL = 2.0
 
 
 @app.callback()
@@ -187,12 +172,6 @@ def archive(
 ) -> None:
     """Compress a closed session's transcript and take it out of the listing."""
     full = _resolve(sid)
-    for name, record in WorkerState(config.get("workers_state")).records().items():
-        if RUNTIME.owns(record, full):
-            raise GuardError(
-                f"session {full[:8]} is the session of worker {name!r}",
-                detail="its next launch resumes it",
-            )
     if not _allowed(
         "archive", f"session {full}", Consequence.WORKSTATION, dry_run=dry_run, confirm=confirm
     ):
@@ -343,7 +322,7 @@ def health() -> None:
 def remote_control_check(
     session: Annotated[
         list[str] | None,
-        typer.Option("--session", help="Session name (repeatable). Default: every worker."),
+        typer.Option("--session", help="Session name (repeatable)."),
     ] = None,
     every: Annotated[
         bool,
@@ -359,183 +338,12 @@ def remote_control_check(
     if every:
         rows = remotecontrol.status_all(live)
     else:
-        names = list(dict.fromkeys(session or [w.session for w in _workers()]))
+        if not session:
+            raise ValidationError("name the sessions with --session, or pass --all")
+        names = list(dict.fromkeys(session))
         rows = remotecontrol.status(names, live)
     ok = remotecontrol.all_ok(rows)
     _finish({"sessions": rows, "ok": ok}, ok=ok, text="\n".join(str(r) for r in rows))
-
-
-# --- workers ----------------------------------------------------------------
-def _workers() -> list[ClaudeWorker]:
-    """The workers of the config file; refuses none, a duplicate, or an invalid one."""
-    data, target = config.product().read()
-    raw = data.get("worker", [])
-    if not isinstance(raw, list) or not all(isinstance(r, dict) for r in raw):
-        raise ConfigError(f"config file {target}: each [[worker]] must be a table")
-    if not raw:
-        raise ConfigError(
-            "no [[worker]] is configured" + (f" in {target}" if target else ""),
-            detail="`claude-sessions config example` prints one; it goes in "
-            "$XDG_CONFIG_HOME/claude-sessions/config.toml or the file CLAUDE_SESSIONS_CONFIG names",
-        )
-    found: list[ClaudeWorker] = []
-    for index, table in enumerate(raw):
-        name = table.get("session")
-        label = repr(name.strip()) if isinstance(name, str) and name.strip() else f"#{index + 1}"
-        where = f"config file {target}: worker {label}"
-        spec, warnings = RUNTIME.parse(table, where)
-        for warning in warnings:
-            get_output().warn(warning)
-        if any(w.session == spec.session for w in found):
-            raise ConfigError(f"{where}: key 'session' is duplicated")
-        found.append(spec)
-    return found
-
-
-def _select(name: str | None) -> list[ClaudeWorker]:
-    specs = _workers()
-    chosen = [s for s in specs if name is None or s.session == name]
-    if not chosen:
-        known = ", ".join(s.session for s in specs)
-        raise NotFoundError(f"no worker {name!r}; configured: {known}")
-    return chosen
-
-
-def _one(name: str | None) -> ClaudeWorker:
-    chosen = _select(name)
-    if len(chosen) != 1:
-        raise ValidationError(f"pass --name: {', '.join(s.session for s in chosen)}")
-    return chosen[0]
-
-
-def _row(spec: ClaudeWorker, outcome: Outcome) -> dict[str, Any]:
-    shown = {k: v for k, v in asdict(outcome).items() if v not in ("", None, (), False)}
-    return {"session": spec.session, "ok": outcome.ok, **shown}
-
-
-def _human(rows: Iterable[dict[str, Any]]) -> str:
-    return "\n".join(
-        f"{r['session']}: {r['action']} — {r.get('reason', '')} {r.get('advice', '')}".rstrip()
-        for r in rows
-    )
-
-
-@worker_app.command("status")
-def worker_status(name: NameOption = None) -> None:
-    """What the next delivery to each worker would do. Changes nothing; exits 1 on a problem."""
-    specs = _select(name)
-    state = WorkerState(config.get("workers_state"))
-    rows = []
-    for spec in specs:
-        record = state.record(spec.session)
-        row = _row(spec, RUNTIME.inspect(spec, record))
-        rows.append({**row, "recorded": record, "spec": RUNTIME.summary(spec)})
-    ok = all(r["ok"] for r in rows)
-    _finish({"workers": rows}, ok=ok, text=_human(rows))
-
-
-@worker_app.command("ensure")
-def worker_ensure(
-    name: NameOption = None, dry_run: DryRunOption = False, confirm: ConfirmOption = False
-) -> None:
-    """Start every tmux worker that is not running, resuming its recorded session."""
-    specs = _select(name)
-    target = ", ".join(s.session for s in specs)
-    if not _allowed(
-        "start missing workers", target, Consequence.LOCAL_PROCESS, dry_run=dry_run, confirm=confirm
-    ):
-        return
-    rows = []
-    with locked(config.get("workers_state")) as state:
-        for spec in specs:
-            record, recent = state.record(spec.session), state.recent(spec.session)
-            outcome = RUNTIME.ensure(spec, record, recent=recent)
-            state.store(spec.session, outcome)
-            rows.append(_row(spec, outcome))
-    _finish({"workers": rows}, ok=all(r["ok"] for r in rows), text=_human(rows))
-
-
-@worker_app.command("send")
-def worker_send(
-    prompt: Annotated[list[str], typer.Argument(help="The prompt to hand over.")],
-    name: OneNameOption = None,
-    wait: Annotated[
-        float, typer.Option("--wait", help="Seconds to keep offering it while it is busy.")
-    ] = 0.0,
-    dry_run: DryRunOption = False,
-    confirm: ConfirmOption = False,
-) -> None:
-    """Hand a prompt to a worker, starting or relaunching it if needed.
-
-    Exits 1 when it was not delivered. There is no queue here: a busy worker's prompt is
-    offered again until ``--wait`` runs out, and then it is the caller's again.
-    """
-    text = " ".join(prompt).strip()
-    if not text:
-        raise ValidationError("empty prompt")
-    spec = _one(name)
-    if not _allowed(
-        f"hand over a prompt ({text[:60]!r})",
-        f"worker {spec.session}",
-        Consequence.SESSION,
-        dry_run=dry_run,
-        confirm=confirm,
-    ):
-        return
-    deadline = time.monotonic() + wait
-    while True:
-        with locked(config.get("workers_state")) as state:
-            record, recent = state.record(spec.session), state.recent(spec.session)
-            outcome = RUNTIME.deliver(spec, record, text, recent=recent)
-            state.store(spec.session, outcome)
-        if outcome.action != "busy" or time.monotonic() >= deadline:
-            break
-        time.sleep(BUSY_POLL)
-    for warning in outcome.warnings:
-        get_output().warn(warning)
-    row = {**_row(spec, outcome), "delivered": outcome.delivered}
-    _finish(row, ok=outcome.delivered, text=_human([row]))
-
-
-@worker_app.command("restart")
-def worker_restart(
-    name: OneNameOption = None,
-    wait: Annotated[float, typer.Option("--wait", help="Seconds to wait for it to be idle.")] = 0.0,
-    fresh: Annotated[
-        bool, typer.Option("--fresh", help="Start an empty conversation instead of resuming.")
-    ] = False,
-    dry_run: DryRunOption = False,
-    confirm: ConfirmOption = False,
-) -> None:
-    """Restart a tmux worker on its recorded session (new permissions need a restart).
-
-    Refuses while it is mid-turn or a subagent runs, unless ``--wait`` lets it finish.
-    """
-    spec = _one(name)
-    if not _allowed(
-        "restart",
-        f"worker {spec.session}",
-        Consequence.LOCAL_PROCESS,
-        dry_run=dry_run,
-        confirm=confirm,
-    ):
-        return
-    with locked(config.get("workers_state")) as state:
-        outcome = RUNTIME.restart(spec, state.record(spec.session), wait=wait, fresh=fresh)
-        state.store(spec.session, outcome)
-    row = _row(spec, outcome)
-    _finish(row, ok=outcome.ok, text=_human([row]))
-
-
-@worker_app.command("doctor")
-def worker_doctor(name: NameOption = None) -> None:
-    """Is a tmux worker linked to another Claude session? Read-only; exits 1 when tainted."""
-    report = RUNTIME.doctor(_select(name))
-    get_output().result(
-        report, ok=bool(report["ok"]), message=None if report["ok"] else "a worker is tainted"
-    )
-    if not report["ok"]:
-        raise SystemExit(1)
 
 
 # --- configuration ----------------------------------------------------------
@@ -570,7 +378,7 @@ def config_example() -> None:
     if get_output().json_mode:
         get_output().result({"example": text})
         return
-    typer.echo(text, nl=False)  # verbatim: Rich would read [[worker]] as markup
+    typer.echo(text, nl=False)  # verbatim: Rich would read a [[table]] as markup
 
 
 @app.command("scratch-clean")

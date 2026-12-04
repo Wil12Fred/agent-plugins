@@ -72,14 +72,9 @@ def product() -> Product:
             _setting("ollama_context", text, "", "Context length when Ollama does not say."),
             _setting("launch_timeout", _whole, 60, "Seconds for `claude --bg` to return."),
             _setting(
-                "launch_grace", opsconfig.seconds, 20.0, "Seconds a launched worker counts as busy."
-            ),
-            _setting(
                 "discovery_wait", opsconfig.seconds, 5.0, "Seconds to wait for a launch's real id."
             ),
-            _setting("workers_state", path, state / "workers.json", "Recorded worker sessions."),
         ),
-        tables=frozenset({"worker"}),
     )
 
 
@@ -102,26 +97,7 @@ def get(key: str, environ: Mapping[str, str] | None = None) -> Any:
     return (current() if environ is None else load(environ))[key]
 
 
-WORKER_EXAMPLE = """\
-# A worker: a named Claude session this tool starts and keeps. Only `session` and `cwd` are
-# required. Check with `claude-sessions worker status`; start with `worker ensure`.
-#
-# [[worker]]
-# session = "my-worker"                 # also its tmux session name
-# cwd = "/path/to/project"              # absolute
-# terminal = "tmux"                     # detached tmux session; or "background" (claude --bg)
-# permission_mode = "auto"              # acceptEdits, auto, bypassPermissions, manual,
-#                                       # dontAsk, plan
-# permission_prompts = "none"           # host | none; default "none" under dontAsk
-# settings = "/path/to/settings.json"
-# instructions_file = "/path/to/instructions.md"
-# mcp_config = "/path/to/mcp.json"      # only these servers are loaded
-# setting_sources = "project"           # user, project, local (list or "a,b"). Allow-lists
-#                                       # MERGE across sources: leave "user" out to restrict.
-# remote_control = false
-# bare = false                          # skip CLAUDE.md/AGENTS.md auto-discovery
-"""
 
 
 def example() -> str:
-    return product().example() + "\n" + WORKER_EXAMPLE
+    return product().example()
