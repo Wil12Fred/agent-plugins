@@ -118,9 +118,9 @@ def test_a_realistic_comment_produces_every_block_type() -> None:
 
 
 def test_mentions_and_media_cards_have_the_shape_jira_expects() -> None:
-    mention = adf.mention("712020:abc", "@Kenia Vargas")
+    mention = adf.mention("000000:abc", "@Ada Example")
     assert mention["type"] == "mention"
-    assert mention["attrs"]["id"] == "712020:abc"
+    assert mention["attrs"]["id"] == "000000:abc"
 
     card = adf.media_card("11111111-2222-3333-4444-555555555555")
     assert card["type"] == "mediaGroup"
@@ -173,8 +173,8 @@ def test_a_hard_break_inside_a_paragraph_becomes_a_line_break() -> None:
 
 
 def test_a_mention_keeps_its_display_name() -> None:
-    document = adf.document(adf.paragraph(adf.mention("abc-123", "@Kenia")))
-    assert adf.to_markdown(document) == "@Kenia"
+    document = adf.document(adf.paragraph(adf.mention("abc-123", "@Ada")))
+    assert adf.to_markdown(document) == "@Ada"
 
 
 def test_an_attached_image_is_dropped_rather_than_faked() -> None:

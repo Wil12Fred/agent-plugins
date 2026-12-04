@@ -48,7 +48,7 @@ def resolve(client: JiraClient, query: str) -> Person:
     if alias:
         return Person(account_id=alias.account_id, display_name=alias.name)
 
-    # Account ids look like `712020:09716950-...` or a 24-char hex string.
+    # Account ids look like `557058:a1b2c3d4-...` or a 24-char hex string.
     if ACCOUNT_ID_HINT in normalized or (len(normalized) == 24 and normalized.isalnum()):
         return Person(account_id=normalized, display_name=normalized)
 
