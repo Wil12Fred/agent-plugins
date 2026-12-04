@@ -169,6 +169,31 @@ def worker_environment(environ: MutableMapping[str, str] | None = None) -> dict[
     return {key: values[key] for key in WORKER_ENVIRONMENT if key in values}
 
 
+def context_environment(
+    model: str, environ: MutableMapping[str, str] | None = None
+) -> dict[str, str]:
+    """Discover Ollama's effective context for a direct Qwen launch.
+
+    ``claude-sessions new --model qwen...`` does not select the managed worker backend,
+    so it must still discover the context from Ollama when the caller supplied the local
+    Anthropic-compatible endpoint directly.
+    """
+    values = os.environ if environ is None else environ
+    if not model.lower().startswith("qwen"):
+        return {}
+    base_url = str(
+        values.get("ANTHROPIC_BASE_URL") or config.get("ollama_url", values)
+    ).strip()
+    context_length = _running_context_length(model, base_url)
+    if context_length is None and _preload_model(model, base_url):
+        context_length = _running_context_length(model, base_url)
+    if context_length is None:
+        context_length = str(values.get(OLLAMA_CONTEXT_LENGTH_ENV, "")).strip()
+    if context_length and context_length.isdigit() and int(context_length) > 0:
+        return {CLAUDE_MAX_CONTEXT_ENV: context_length}
+    return {}
+
+
 def available(selected: AgentBackend, environ: dict[str, str] | None = None) -> bool:
     """Return whether the selected local backend exposes the requested model."""
     if not selected.uses_ollama:

@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shlex
 import subprocess
 import time
@@ -16,7 +17,7 @@ from pathlib import Path
 import terminals
 from opscore.said import Said, said
 
-from claude_sessions import cleanenv, config, live, paths, transcripts
+from claude_sessions import backend, cleanenv, config, live, paths, transcripts
 
 NO_OUTPUT = Said("(no output)", "claude.no_output")
 
@@ -184,6 +185,8 @@ def open_terminal_session(
     """
     sid = str(uuid.uuid4())
     found = config.load()
+    model = model or found["model"]
+    context_env = backend.context_environment(model) if model else {}
     arguments = [
         paths.CLAUDE_BIN,
         "--permission-mode",
@@ -201,10 +204,11 @@ def open_terminal_session(
         arguments += ["--append-system-prompt-file", str(instructions_file)]
     if mcp_config:
         arguments += ["--mcp-config", str(mcp_config), "--strict-mcp-config"]
+    if context_env:
+        arguments = ["env", *[f"{key}={value}" for key, value in context_env.items()], *arguments]
     command = shlex.join(arguments)
     if name:
         command += f" --name {shlex.quote(name)}"
-    model = model or found["model"]
     if model:
         command += f" --model {shlex.quote(model)}"
     if prompt:
@@ -216,7 +220,7 @@ def open_terminal_session(
         # tmux environment as managed workers so CLAUDECODE/session variables from the
         # parent do not turn it into a child session or suppress project customizations.
         ok, where = cleanenv.worker_tmux(
-            extra_environment=cleanenv.forwarded_environment()
+            extra_environment={**cleanenv.forwarded_environment(), **context_env}
         ).launch(title, str(cwd), shlex.split(command))
     else:
         ok, where = terminals.open_terminal(command, cwd, name=title, terminal=terminal)
@@ -241,6 +245,8 @@ def create_headless(
     resumed later by id. Use :func:`open_terminal_session` when the session should be
     visible and injectable.
     """
+    model = model or config.get("model")
+    context_env = backend.context_environment(model) if model else {}
     command = [paths.CLAUDE_BIN]
     if name:
         command += ["--name", name]
@@ -255,7 +261,6 @@ def create_headless(
     if mcp_config:
         command += ["--mcp-config", str(mcp_config), "--strict-mcp-config"]
     command += ["-p", prompt, "--output-format", "json"]
-    model = model or config.get("model")
     if model:
         command += ["--model", model]
     try:
@@ -266,6 +271,7 @@ def create_headless(
             timeout=paths.RESUME_TIMEOUT,
             cwd=cwd,
             stdin=subprocess.DEVNULL,
+            env={**os.environ, **context_env},
             check=False,
         )
         data = json.loads(result.stdout or "{}")
