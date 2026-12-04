@@ -18,14 +18,19 @@ This script keeps everything about one app in a TOML file the user owns,
     fullscreen = true                               # optional, default false
     keep_active = true                              # optional, default false
     categories = ["AudioVideo", "Video"]            # optional
-    profile    = "~/.config/example-profile"        # optional
+    profile    = "~/.config/example-profile"        # optional, absolute or ~
     extra_args = []                                 # optional
 
 Commands::
 
     webapp_launch.py install <id>     icons + menu entry for <id>
     webapp_launch.py run <id>         open it (what the menu entry runs)
+    webapp_launch.py argv <id>        print the browser command, run nothing
     webapp_launch.py uninstall <id>   remove what `install` wrote (not the profile)
+
+`install` copies this script to $XDG_DATA_HOME/webapp-launch/ and points the menu
+entry there, so the entry survives the directory it was run from (a plugin
+cache, for one) being replaced.
 
 Nothing has a default that names something: no browser, no URL. A missing key
 stops the script with the key and the file that fix it. Stdlib only; the window
@@ -52,6 +57,14 @@ ICON_SIZES = (32, 48, 64, 128, 256)
 WINDOW_ICON_SIZES = (64, 32)  # what the window switcher and the task list read
 APP_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 DESKTOP_CATEGORY = re.compile(r"^[A-Za-z0-9-]+$")
+CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
+COMMANDS = ("install", "run", "argv", "uninstall")
+USAGE = """usage:
+    webapp_launch.py install <id>     icons + menu entry for <id>
+    webapp_launch.py run <id>         open it (what the menu entry runs)
+    webapp_launch.py argv <id>        print the browser command, run nothing
+    webapp_launch.py uninstall <id>   remove what `install` wrote (not the profile)
+config: $XDG_CONFIG_HOME/webapp-launch/<id>.toml"""
 # Without these a browser treats a covered window as hidden and throttles it.
 KEEP_ACTIVE_FLAGS = (
     "--disable-backgrounding-occluded-windows",
@@ -121,10 +134,6 @@ def check_app_id(app_id: str) -> str:
     return app_id
 
 
-def _path(value: str) -> Path:
-    return Path(os.path.expanduser(value))
-
-
 def parse_config(app_id: str, raw: dict[str, object], source: Path) -> App:
     """Build an App, refusing a missing required key rather than guessing one."""
 
@@ -133,6 +142,14 @@ def parse_config(app_id: str, raw: dict[str, object], source: Path) -> App:
         if not isinstance(value, str) or not value.strip():
             raise ConfigError(f"{source}: set `{key}` (a non-empty string)")
         return value
+
+    def absolute(key: str, value: str) -> Path:
+        """A relative path would follow the working directory, so the menu and a
+        terminal would open different profiles."""
+        path = Path(os.path.expanduser(value))
+        if not path.is_absolute():
+            raise ConfigError(f"{source}: `{key}` must be an absolute path or start with ~")
+        return path
 
     def optional_str(key: str) -> str | None:
         value = raw.get(key)
@@ -161,15 +178,18 @@ def parse_config(app_id: str, raw: dict[str, object], source: Path) -> App:
     for category in categories:
         if not DESKTOP_CATEGORY.match(category):
             raise ConfigError(f"{source}: category {category!r} is not a desktop category name")
+    title = required("title")
+    if CONTROL_CHARS.search(title):
+        raise ConfigError(f"{source}: `title` must be one line, without control characters")
     icon = optional_str("icon")
     profile = optional_str("profile")
     return App(
         app_id=app_id,
-        title=required("title"),
+        title=title,
         url=url,
         browser=required("browser"),
-        profile=_path(profile) if profile else data_dir(app_id) / "profile",
-        icon=_path(icon) if icon else None,
+        profile=absolute("profile", profile) if profile else data_dir(app_id) / "profile",
+        icon=absolute("icon", icon) if icon else None,
         user_agent=optional_str("user_agent"),
         fullscreen=optional_bool("fullscreen"),
         keep_active=optional_bool("keep_active"),
@@ -214,12 +234,17 @@ def browser_argv(app: App) -> list[str]:
 
 
 def _desktop_escape(arg: str) -> str:
-    """Quote one Exec argument per the Desktop Entry spec."""
+    """Quote one Exec argument per the Desktop Entry spec. Exec is a string
+    value, so a reader first undoes string escapes (backslash pairs) and only
+    then applies the quoting rules: every backslash the quoting level needs is
+    written twice. A literal backslash in an argument becomes four."""
     if re.fullmatch(r"[A-Za-z0-9_./=:+-]+", arg):
-        return arg
-    escaped = arg.replace("\\", "\\\\").replace('"', '\\"').replace("`", "\\`")
-    escaped = escaped.replace("$", "\\$").replace("%", "%%")
-    return f'"{escaped}"'
+        return arg.replace("%", "%%")
+    quoted = arg.replace("\\", "\\\\")
+    for char in ('"', "`", "$"):
+        quoted = quoted.replace(char, "\\" + char)
+    quoted = quoted.replace("%", "%%")
+    return '"' + quoted.replace("\\", "\\\\") + '"'
 
 
 def desktop_entry(app: App, script: Path) -> str:
@@ -270,6 +295,21 @@ def _magick() -> str:
     return found
 
 
+def scale_icon_argv(magick: str, source: Path, size: int, target: Path) -> list[str]:
+    """`-background` and `-density` are read-time settings: before the input
+    they keep an SVG transparent and sharp; after it, the SVG is already a
+    white-backed 96 dpi raster."""
+    return [magick, "-background", "none", "-density", "384", str(source),
+            "-resize", f"{size}x{size}", "-gravity", "center",
+            "-extent", f"{size}x{size}", f"PNG32:{target}"]
+
+
+def installed_script() -> Path:
+    """Where the menu entries point: a copy owned by this tool, so replacing the
+    directory the script ran from (a plugin update does) does not break them."""
+    return _xdg("XDG_DATA_HOME", ".local/share") / "webapp-launch" / "webapp_launch.py"
+
+
 def install(app: App, script: Path) -> list[Path]:
     if app.icon is None:
         raise ConfigError(f"{config_path(app.app_id)}: set `icon` (a PNG or SVG) to install")
@@ -277,31 +317,39 @@ def install(app: App, script: Path) -> list[Path]:
         raise ConfigError(f"{config_path(app.app_id)}: `icon` {app.icon} does not exist")
     magick = _magick()
     written: list[Path] = []
-    for size in ICON_SIZES:
-        target = icon_path(app.app_id, size)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        subprocess.run(
-            [magick, str(app.icon), "-background", "none", "-resize", f"{size}x{size}",
-             "-gravity", "center", "-extent", f"{size}x{size}", f"PNG32:{target}"],
-            check=True,
-        )
-        written.append(target)
-    cardinals: list[int] = []
-    for size in WINDOW_ICON_SIZES:
-        raw = subprocess.run(
-            [magick, str(icon_path(app.app_id, size)), "-depth", "8", "rgba:-"],
-            check=True, capture_output=True,
-        ).stdout
-        cardinals.extend(rgba_to_cardinals(raw, size))
-    data = window_icon_path(app.app_id)
-    data.parent.mkdir(parents=True, exist_ok=True)
-    data.write_text(",".join(map(str, cardinals)), encoding="ascii")
-    written.append(data)
-    entry = desktop_path(app.app_id)
-    entry.parent.mkdir(parents=True, exist_ok=True)
-    entry.write_text(desktop_entry(app, script), encoding="utf-8")
-    entry.chmod(0o755)
-    written.append(entry)
+    try:
+        for size in ICON_SIZES:
+            target = icon_path(app.app_id, size)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            written.append(target)
+            subprocess.run(scale_icon_argv(magick, app.icon, size, target),
+                           check=True, capture_output=True)
+        cardinals: list[int] = []
+        for size in WINDOW_ICON_SIZES:
+            raw = subprocess.run(
+                [magick, str(icon_path(app.app_id, size)), "-depth", "8", "rgba:-"],
+                check=True, capture_output=True,
+            ).stdout
+            cardinals.extend(rgba_to_cardinals(raw, size))
+        data = window_icon_path(app.app_id)
+        data.parent.mkdir(parents=True, exist_ok=True)
+        written.append(data)
+        data.write_text(",".join(map(str, cardinals)), encoding="ascii")
+        copy = installed_script()
+        if copy.resolve() != script.resolve():
+            copy.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(script, copy)
+            copy.chmod(0o755)
+        entry = desktop_path(app.app_id)
+        entry.parent.mkdir(parents=True, exist_ok=True)
+        written.append(entry)
+        entry.write_text(desktop_entry(app, copy), encoding="utf-8")
+        entry.chmod(0o755)
+    except BaseException:
+        # Half an install is a menu entry without icons or icons without one.
+        for path in written:
+            path.unlink(missing_ok=True)
+        raise
     return written
 
 
@@ -391,9 +439,9 @@ class _X11:
     def wm_class(self, window: int) -> bytes:
         return self._get(window, "WM_CLASS", 256)[1]
 
-    def icon_width(self, window: int) -> int | None:
-        head = self._longs(window, "_NET_WM_ICON", 1)
-        return head[0] if head else None
+    def icon(self, window: int, length: int) -> list[int]:
+        """Up to `length` values of the window's _NET_WM_ICON."""
+        return self._longs(window, "_NET_WM_ICON", length)
 
     def set_icon(self, window: int, cardinals: list[int]) -> None:
         data = (ctypes.c_ulong * len(cardinals))(*cardinals)
@@ -408,6 +456,13 @@ def class_matches(wm_class: bytes, wanted: str) -> bool:
     return len(parts) >= 2 and parts[1] == wanted.encode()
 
 
+def icon_needs_setting(current: list[int], wanted: list[int]) -> bool:
+    """Compare the whole property: a browser icon that merely starts with a
+    64x64 image is still the browser's icon. `current` is read with one value
+    more than `wanted`, so a longer property also counts as different."""
+    return current != wanted
+
+
 def watch_icon(app: App, *, wait: float = 60.0, period: float = 5.0) -> int:
     """Give the app's window its real icon, and keep it while the window lives:
     the browser puts its own back each time the page changes its favicon."""
@@ -418,7 +473,7 @@ def watch_icon(app: App, *, wait: float = 60.0, period: float = 5.0) -> int:
     while True:
         windows = [w for w in x.client_windows() if class_matches(x.wm_class(w), app.wm_class)]
         for window in windows:
-            if x.icon_width(window) != cardinals[0]:
+            if icon_needs_setting(x.icon(window, len(cardinals) + 1), cardinals):
                 x.set_icon(window, cardinals)
             seen.add(window)
         if not windows and (seen or time.monotonic() > deadline):
@@ -444,12 +499,9 @@ def run(app: App) -> None:
     os.execvp(argv[0], argv)
 
 
-USAGE = (__doc__ or "").split("Commands::", 1)[1].split("Nothing has", 1)[0].rstrip()
-
-
 def main(argv: list[str]) -> int:
-    if len(argv) != 2 or argv[0] not in {"install", "run", "uninstall", "_watch-icon", "argv"}:
-        print("usage:" + USAGE, file=sys.stderr)
+    if len(argv) != 2 or argv[0] not in {*COMMANDS, "_watch-icon"}:
+        print(USAGE, file=sys.stderr)
         return 2
     command, app_id = argv
     try:
@@ -471,6 +523,14 @@ def main(argv: list[str]) -> int:
     except ConfigError as exc:
         print(f"webapp_launch: {exc}", file=sys.stderr)
         return 2
+    except subprocess.CalledProcessError as exc:
+        detail = (exc.stderr or b"").decode(errors="replace").strip().splitlines()
+        print(f"webapp_launch: {shlex.join(map(str, exc.cmd))} failed with exit "
+              f"{exc.returncode}" + (f": {detail[-1]}" if detail else ""), file=sys.stderr)
+        return 1
+    except OSError as exc:
+        print(f"webapp_launch: {exc}", file=sys.stderr)
+        return 1
     return 0
 
 

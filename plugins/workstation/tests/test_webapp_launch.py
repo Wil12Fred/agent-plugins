@@ -7,6 +7,7 @@ loaded by path rather than imported from a package.
 from __future__ import annotations
 
 import importlib.util
+import subprocess
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -189,3 +190,155 @@ def test_uninstall_removes_only_what_install_owns(tmp_path: Path) -> None:
     assert entry in removed and icon in removed
     assert not entry.exists() and not icon.exists()
     assert profile.exists()
+
+
+# ── review findings ──────────────────────────────────────────────────────────
+
+
+def test_icon_read_settings_come_before_the_input() -> None:
+    """ImageMagick applies -background and -density when it reads the file. Put
+    after the input, an SVG icon came out with a white square behind it and
+    blurry at 256 px."""
+    argv = wl.scale_icon_argv("magick", Path("/i/logo.svg"), 64, Path("/o/x.png"))
+    src = argv.index("/i/logo.svg")
+    assert argv.index("-background") < src and argv.index("-density") < src
+    assert argv[argv.index("-background") + 1] == "none"
+    assert argv[-1] == "PNG32:/o/x.png"
+
+
+def test_icon_is_reset_when_only_its_size_matches() -> None:
+    """The watcher once compared only the first width: a browser icon set that
+    starts with a 64x64 image was taken as ours and never replaced."""
+    ours = [2, 2, 1, 2, 3, 4]
+    assert wl.icon_needs_setting([2, 2, 9, 9, 9, 9], ours)
+    assert wl.icon_needs_setting([], ours)
+    assert wl.icon_needs_setting([*ours, 7], ours)  # a longer property is not ours
+
+
+def test_icon_is_left_alone_when_it_is_already_ours_control() -> None:
+    """Control: an identical property is not rewritten every 5 s."""
+    ours = [2, 2, 1, 2, 3, 4]
+    assert not wl.icon_needs_setting(list(ours), ours)
+
+
+@pytest.mark.parametrize("title", ["Live\nTV", "Tab\tbed", "Bell\x07"])
+def test_a_title_with_control_characters_is_refused(title: str) -> None:
+    """A newline in Name= splits the .desktop line; menus drop the broken entry."""
+    with pytest.raises(wl.ConfigError, match="`title`"):
+        _parse(title=title)
+
+
+def test_a_title_with_ordinary_punctuation_is_accepted_control() -> None:
+    """Control: spaces, accents and symbols are fine."""
+    assert _parse(title="Tele & Más: v2").title == "Tele & Más: v2"
+
+
+@pytest.mark.parametrize("key", ["profile", "icon"])
+def test_a_relative_path_is_refused(key: str) -> None:
+    """A relative path follows the working directory: the menu (cwd = home) and a
+    terminal elsewhere would open two different profiles."""
+    with pytest.raises(wl.ConfigError, match=f"`{key}`"):
+        _parse(**{key: "relative/dir"})
+
+
+def test_a_home_relative_path_is_accepted_control() -> None:
+    """Control: ~ expands to an absolute path and passes."""
+    app = _parse(profile="~/p", icon="~/i.png")
+    assert app.profile.is_absolute() and app.icon is not None and app.icon.is_absolute()
+
+
+def test_exec_doubles_backslashes_for_the_string_level() -> None:
+    """Exec is unescaped as a string before quoting is applied, so a literal
+    backslash inside a quoted argument must be written as four."""
+    entry = wl.desktop_entry(_parse(), Path("/x/a\\b c/w.py"))
+    assert 'Exec="/x/a\\\\\\\\b c/w.py" run sample\n' in entry
+
+
+def test_exec_escapes_a_percent_even_when_unquoted() -> None:
+    """A bare % in Exec starts a field code; a literal one is %%."""
+    assert wl._desktop_escape("50%").replace("%%", "").count("%") == 0
+    assert "%%" in wl._desktop_escape("50%")
+    assert wl._desktop_escape("plain") == "plain"
+
+
+def test_usage_lists_every_command_and_survives_stripped_docstrings() -> None:
+    """The usage text is printed on a bad call. It was cut out of the docstring,
+    which is None under python -OO, so the module failed to import there; and
+    it left out `argv`."""
+    for command in wl.COMMANDS:
+        assert f"webapp_launch.py {command} <id>" in wl.USAGE
+    assert "Commands::" not in wl.USAGE
+
+
+def test_install_points_the_entry_at_a_stable_copy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A plugin update replaces the directory the script was run from; an entry
+    pointing there stops working. The entry points at a copy install owns."""
+    icon = tmp_path / "icon.png"
+    icon.write_bytes(b"png")
+
+    def fake_run(argv: list[str], **_: object) -> object:
+        out = argv[-1]
+        if out.startswith("PNG32:"):
+            Path(out[6:]).write_bytes(b"png")
+            return subprocess.CompletedProcess(argv, 0, b"")
+        size = int(argv[1].split("/")[-3].split("x")[0])
+        return subprocess.CompletedProcess(argv, 0, b"\0" * size * size * 4)
+
+    monkeypatch.setattr(wl, "_magick", lambda: "magick")
+    monkeypatch.setattr(wl.subprocess, "run", fake_run)
+    wl.install(_parse(icon=str(icon)), SCRIPT)
+    entry = wl.desktop_path("sample").read_text()
+    copy = wl.installed_script()
+    assert copy.read_bytes() == SCRIPT.read_bytes()
+    assert f"Exec={copy} run sample\n" in entry
+    assert str(SCRIPT) not in entry
+
+
+def test_a_failed_install_leaves_nothing_behind(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """ImageMagick failing on a bad icon used to surface as a traceback and leave
+    some icon sizes written without a menu entry."""
+    icon = tmp_path / "icon.png"
+    icon.write_bytes(b"not an image")
+    calls = []
+
+    def fake_run(argv: list[str], **_: object) -> object:
+        calls.append(argv)
+        if len(calls) == 3:
+            raise subprocess.CalledProcessError(1, argv, b"", b"improper image header")
+        Path(argv[-1][6:]).write_bytes(b"png")
+        return subprocess.CompletedProcess(argv, 0, b"")
+
+    cfg = wl.config_path("sample")
+    cfg.parent.mkdir(parents=True)
+    cfg.write_text(
+        f'title = "S"\nurl = "https://example.com/"\nbrowser = "b"\nicon = "{icon}"\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(wl, "_magick", lambda: "magick")
+    monkeypatch.setattr(wl.subprocess, "run", fake_run)
+    assert wl.main(["install", "sample"]) == 1
+    err = capsys.readouterr().err
+    assert "improper image header" in err and "Traceback" not in err
+    assert not any(wl.icon_path("sample", s).exists() for s in wl.ICON_SIZES)
+    assert not wl.desktop_path("sample").exists()
+
+
+def test_a_filesystem_error_is_a_message_not_a_traceback(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """An unwritable data directory raised PermissionError straight to the
+    terminal; the entry point renders it with exit 1."""
+
+    def deny(_app: object, _script: Path) -> list[Path]:
+        raise PermissionError(13, "Permission denied", "/data/icons")
+
+    cfg = wl.config_path("sample")
+    cfg.parent.mkdir(parents=True)
+    cfg.write_text('title = "S"\nurl = "https://example.com/"\nbrowser = "b"\n', encoding="utf-8")
+    monkeypatch.setattr(wl, "install", deny)
+    assert wl.main(["install", "sample"]) == 1
+    assert "Permission denied" in capsys.readouterr().err

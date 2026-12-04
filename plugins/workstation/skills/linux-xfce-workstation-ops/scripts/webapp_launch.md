@@ -23,12 +23,14 @@ user_agent = "Mozilla/5.0 (...)"          # optional
 fullscreen = true                         # optional: --start-fullscreen
 keep_active = true                        # optional: do not throttle a covered window
 categories = ["AudioVideo", "Video"]      # optional: where the menu files it
-profile    = "~/.config/<dir>"            # optional: reuse an existing profile
+profile    = "~/.config/<dir>"            # optional: reuse a profile (absolute or ~)
 extra_args = []                           # optional: more browser flags
 ```
 
 A missing required key stops the script with that key and the file named. There
-is no default browser and no default page.
+is no default browser and no default page. `profile` and `icon` must be absolute
+(or start with `~`): a relative path would follow the working directory, so the
+menu and a terminal would open different profiles. `title` must be one line.
 
 ## Use
 
@@ -39,6 +41,11 @@ webapp_launch.py argv <id>        # print the browser command, run nothing
 webapp_launch.py uninstall <id>   # remove what install wrote; the profile stays
 ```
 
+An SVG icon is rasterised at 384 dpi on a transparent background before scaling.
+
+Exit codes: `0` done, `1` a step failed (the message names it), `2` configuration
+or usage.
+
 ## What it writes
 
 | Path | What |
@@ -47,8 +54,17 @@ webapp_launch.py uninstall <id>   # remove what install wrote; the profile stays
 | `~/.local/share/icons/hicolor/<n>x<n>/apps/webapp-<id>.png` | the icon, 32 to 256 px |
 | `~/.local/share/webapp-launch/<id>/window-icon` | the icon as `_NET_WM_ICON` values (64 and 32 px) |
 | `~/.local/share/webapp-launch/<id>/profile/` | the browser profile, unless `profile` is set |
+| `~/.local/share/webapp-launch/webapp_launch.py` | a copy of this script; every entry's `Exec` points here |
 
-`uninstall` never deletes the profile: it holds the sign-in.
+`uninstall` never deletes the profile: it holds the sign-in. It leaves the script
+copy too, since other apps may use it.
+
+The copy exists because `install` may run from a directory that is later replaced
+(an installed plugin lives in a versioned cache that an update deletes). Run
+`install` again after updating the script to refresh the copy.
+
+If ImageMagick or the filesystem fails during `install`, the command prints the
+failing step, exits 1 and removes what it had written.
 
 ## How it works
 
@@ -58,7 +74,8 @@ webapp_launch.py uninstall <id>   # remove what install wrote; the profile stays
   so a profile shared with an ordinary browser window breaks both the class and
   the user agent.
 - **The watcher** finds the window whose `WM_CLASS` class is `webapp-<id>` and
-  sets `_NET_WM_ICON` from the stored data, every 5 s while the window lives,
+  sets `_NET_WM_ICON` from the stored data whenever the property differs from it
+  (compared whole, not by size), every 5 s while the window lives,
   because the browser puts its 16x16 favicon back when the page changes it. It
   exits when the window closes, or after 60 s if none appeared. It writes the
   property through Xlib with `ctypes`: `xprop -set` stops at 64 values.
