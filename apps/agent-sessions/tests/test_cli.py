@@ -280,8 +280,10 @@ def test_workers_start_brings_up_what_is_not_running_from_the_routes(
         "support-worker": {"sid": "s1"}
     }
     assert stack.worker.calls == [("ensure", False)]
-    stack.worker.ensured = Outcome("idle", "already running")
+    stack.worker.ensured = Outcome("idle", "already running", warnings=("a namesake runs",))
     assert invoke("--json", "workers", "start", "--session", "support-worker", ok)[0] == 0
+    # The launch is on file: a start moments later is told so, as the service would be.
+    assert stack.worker.calls[-1] == ("ensure", True)
     stack.worker.ensured = Outcome("conflict", "a namesake runs", advice="close it")
     code, env = invoke("--json", "workers", "start", ok)
     assert code == 1 and env["data"]["workers"][0]["advice"] == "close it"

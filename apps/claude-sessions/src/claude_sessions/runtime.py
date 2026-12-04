@@ -140,7 +140,7 @@ def failure_advice(spec: ClaudeWorker, why: str) -> Said:
         )
     return said(
         "look at `tmux attach -t {session}` and at the service's log; if it does not recover, "
-        "`worker restart`",
+        "restart it with the session manager's `worker restart`",
         "claude.advice_worker",
         session=spec.session,
     )

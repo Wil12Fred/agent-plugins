@@ -126,7 +126,9 @@ def test_a_session_is_started_with_every_argument_it_is_given(box: Box) -> None:
         "--mcp-config", str(mcp), "--setting-sources", "project", "hola",
     ]  # fmt: skip
     assert box.run(*argv)[0] == 5 and not box.log()  # control: guarded, nothing ran
-    box.run(*argv, "--confirm-prod-write")
+    code, found = box.run(*argv, "--confirm-prod-write")
+    # The fake answers nothing, so no session id comes back: exit 1 with the reason, not a crash.
+    assert code == 1 and found["data"]["sid"] in ("", None)
     [line] = [x for x in box.log() if x.startswith("-p ") or " -p " in x]
     for expected in (
         "--name w",
@@ -141,4 +143,5 @@ def test_a_session_is_started_with_every_argument_it_is_given(box: Box) -> None:
 def test_there_is_no_worker_command(box: Box) -> None:
     """Rule: workers moved to the session manager; this tool no longer offers them."""
     code, found = box.run("worker", "status")
-    assert code != 0
+    assert code == 2 and found["message"] == "No such command 'worker'."
+    assert box.run("config", "show")[0] == 0  # control: the CLI itself runs

@@ -144,15 +144,24 @@ def start(
     ):
         return
     store = _store(settings, routes)
+    grace = float(settings["launch_grace"])
     rows = []
     for name in chosen:
         route = known[name]
-        try:
-            outcome = route.runtime.ensure(route.spec, store.worker_record(name), recent=False)
-        except Exception as exc:  # noqa: BLE001 - one worker that fails is a row, not the end
-            outcome = Outcome("error", f"worker failed: {exc}")
-        if outcome.record is not None:
-            store.remember_worker(name, outcome.record)
+        # The service's lock too: deciding together, both would start the worker.
+        with store.worker_lock(name):
+            ago = store.since_launch(name)
+            recent = ago is not None and 0 <= ago < grace
+            try:
+                outcome = route.runtime.ensure(route.spec, store.worker_record(name), recent=recent)
+            except Exception as exc:  # noqa: BLE001 - one worker that fails is a row, not the end
+                outcome = Outcome("error", f"worker failed: {exc}")
+            if outcome.record is not None:
+                store.remember_worker(name, outcome.record)
+            if outcome.launched:
+                store.remember_launch(name)
+        for warning in outcome.warnings:
+            get_output().warn(f"worker {name!r}: {warning}")
         row = {"worker": name, "ok": outcome.ok, "action": outcome.action}
         rows.append({**row, "reason": outcome.reason, "advice": outcome.advice})
     ok = all(r["ok"] for r in rows)
@@ -201,10 +210,14 @@ def restart(
     ):
         return
     how = {"fresh": True} if fresh else {}
-    outcome = route.runtime.restart(route.spec, record, wait=wait, **how)
-    if outcome.record is not None:
-        # Read again: the listener may have queued something while the worker restarted.
-        _store(settings, routes).remember_worker(name, outcome.record)
+    store = _store(settings, routes)
+    with store.worker_lock(name):  # the service hands nothing over mid-restart
+        outcome = route.runtime.restart(route.spec, record, wait=wait, **how)
+        if outcome.record is not None:
+            # Read again: the listener may have queued something while the worker restarted.
+            store.remember_worker(name, outcome.record)
+        if outcome.launched:
+            store.remember_launch(name)
     shown = {
         "session": name,
         **dict(outcome.record or record),

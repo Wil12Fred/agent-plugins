@@ -68,7 +68,8 @@ class Delivery:
             return "error"
         with self._lock:
             self.store.enqueue(route.session, self._entry(event, channel))
-            done = self._deliver(route)
+            with self.store.worker_lock(route.session, wait=False) as held:
+                done = self._deliver(route) if held else self._elsewhere(route.session)
             self._tell_unsaved()
             return done
 
@@ -98,8 +99,8 @@ class Delivery:
             if route is None:
                 self.logger.error("pending prompts for %r, which no route names: kept", name)
                 continue
-            with self._lock:
-                out[name] = self._deliver(route)
+            with self._lock, self.store.worker_lock(name, wait=False) as held:
+                out[name] = self._deliver(route) if held else self._elsewhere(name)
         return out
 
     def ensure(self) -> dict[str, str]:
@@ -110,7 +111,10 @@ class Delivery:
         """
         out: dict[str, str] = {}
         for name, route in self.routes.workers().items():
-            with self._lock:
+            with self._lock, self.store.worker_lock(name, wait=False) as held:
+                if not held:
+                    out[name] = self._elsewhere(name)
+                    continue
                 outcome, _ = self._ask(route, "ensure")
                 self._remember(route, outcome)
                 if not outcome.ok:
@@ -189,16 +193,26 @@ class Delivery:
             return Outcome("error", f"worker failed: {exc}"), True
         return outcome, False
 
+    def _elsewhere(self, name: str) -> str:
+        """Another process (a command starting or restarting it) has the worker: wait."""
+        self.logger.info("worker %r: another process is starting it; kept queued", name)
+        return "queued"
+
     def recent(self, name: str) -> bool:
-        """True right after a launch, when the worker may not be listed yet."""
+        """True right after a launch, when the worker may not be listed yet: this process's
+        own, or one a command made (``workers start``, ``workers restart``)."""
         since = self._launched.get(name)
-        return since is not None and self.monotonic() - since < self.grace
+        if since is not None and self.monotonic() - since < self.grace:
+            return True
+        ago = self.store.since_launch(name)
+        return ago is not None and 0 <= ago < self.grace
 
     def _remember(self, route: Route, outcome: Outcome) -> None:
         if outcome.record is not None:
             self.store.remember_worker(route.session, outcome.record)
         if outcome.launched:
             self._launched[route.session] = self.monotonic()
+            self.store.remember_launch(route.session)
         for warning in outcome.warnings:
             self.logger.warning("worker %r: %s", route.session, warning)
 

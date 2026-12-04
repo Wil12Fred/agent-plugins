@@ -1,4 +1,5 @@
-"""``worker doctor``: is a tmux worker linked to another Claude session?
+"""The runtime's ``doctor`` (the session manager's ``worker doctor``): is a tmux worker
+linked to another Claude session?
 
 Read-only. Measured 2026-11-28: a worker launched from a shell inside a Claude session (or
 into a tmux server first started from one) inherits that session's ``CLAUDECODE`` /

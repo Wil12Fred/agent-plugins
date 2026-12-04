@@ -265,6 +265,18 @@ def test_config_example_has_no_worker_table(call: Any, capsys: pytest.CaptureFix
     assert "launch_timeout" in capsys.readouterr().out
 
 
+def test_a_leftover_worker_table_says_where_workers_went(call: Any, tmp_path: Path) -> None:
+    """Rule: a ``[[worker]]`` table was valid before; it is ignored now, and the warning says
+    so and where workers are declared, not just "unknown key". Control: a plain typo still
+    gets the generic warning."""
+    configure(tmp_path, '[[worker]]\nsession = "w"\ncwd = "/tmp"\n')
+    [warning] = call("config", "show")[1]["data"]["warnings"]
+    assert "session manager" in warning and "ignored" in warning
+    configure(tmp_path, "typo = 1\n")
+    [warning] = call("config", "show")[1]["data"]["warnings"]
+    assert warning.endswith("unknown key 'typo'")
+
+
 def test_a_bad_config_is_one_envelope(call: Any, tmp_path: Path) -> None:
     configure(tmp_path, 'answer_wait = "soon"\n')
     code, answer = call("config", "show")

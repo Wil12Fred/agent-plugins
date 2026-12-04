@@ -170,7 +170,12 @@ def close(sid: SidArgument, dry_run: DryRunOption = False, confirm: ConfirmOptio
 def archive(
     sid: SidArgument, dry_run: DryRunOption = False, confirm: ConfirmOption = False
 ) -> None:
-    """Compress a closed session's transcript and take it out of the listing."""
+    """Compress a closed session's transcript and take it out of the listing.
+
+    Workers are not known here, so a worker's session is not refused: archive one through the
+    session manager (its ``sessions archive``), which keeps the workers' records and refuses
+    it, since the worker's next launch resumes that session.
+    """
     full = _resolve(sid)
     if not _allowed(
         "archive", f"session {full}", Consequence.WORKSTATION, dry_run=dry_run, confirm=confirm

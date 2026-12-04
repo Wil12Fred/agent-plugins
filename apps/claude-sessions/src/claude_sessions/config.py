@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -78,8 +79,26 @@ def product() -> Product:
     )
 
 
+MOVED_WORKERS = (
+    "unknown key 'worker'",
+    "workers are no longer declared here: declare them to the session manager (its routes), "
+    "which starts them; this [[worker]] table is ignored",
+)
+
+
+def _explained(found: Config) -> Config:
+    """The generic warning for a ``[[worker]]`` table, replaced by where workers went.
+
+    Such a file was valid before; "unknown key" alone would not say that nothing starts the
+    worker any more, nor where its declaration belongs now.
+    """
+    old, new = MOVED_WORKERS
+    warnings = tuple(w.replace(old, new) if w.endswith(old) else w for w in found.warnings)
+    return replace(found, warnings=warnings)
+
+
 def _read() -> Config:
-    return product().load()
+    return _explained(product().load())
 
 
 SOURCE = opsconfig.Provider("claude_settings", _read)
@@ -90,13 +109,11 @@ use = SOURCE.use
 def load(
     environ: Mapping[str, str] | None = None, options: Mapping[str, Any] | None = None
 ) -> Config:
-    return product().load(environ=environ, options=options)
+    return _explained(product().load(environ=environ, options=options))
 
 
 def get(key: str, environ: Mapping[str, str] | None = None) -> Any:
     return (current() if environ is None else load(environ))[key]
-
-
 
 
 def example() -> str:

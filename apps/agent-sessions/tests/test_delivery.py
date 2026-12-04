@@ -47,8 +47,37 @@ def test_the_grace_after_a_launch_reaches_the_runtime_and_ends(world: World) -> 
     assert world.worker.calls == [("deliver", False), ("deliver", True)]
     assert len(world.core.store.pending("support-worker")) == 1
     world.clock.mono += 21
+    world.clock.now += 21  # the launch is also on file, by the wall clock, for other processes
     assert world.core.delivery.drain() == {"support-worker": "launch"}
     assert world.core.store.worker_record("support-worker") == {"sid": "s1"}
+
+
+def test_a_launch_by_another_process_is_in_its_grace_here(world: World) -> None:
+    """Rule: a worker a command just started (``workers start``) may not be listed yet either.
+    The service must see that launch, or it takes the fresh worker for a dead or foreign one.
+    Found in review: the grace lived only in the service's memory."""
+    world.restart()  # a new process: nothing launched in its own memory
+    world.core.store.remember_launch("support-worker")  # what the command records
+    world.deliver(top(ALERT_TEXT))
+    assert world.worker.calls[-1] == ("deliver", True)
+    world.clock.now += 21  # control: once the grace is over, it is an ordinary hand-over
+    world.deliver(top(ALERT_TEXT, ts=TS2))
+    assert world.worker.calls[-1] == ("deliver", False)
+
+
+def test_a_worker_another_process_is_starting_is_left_queued(world: World) -> None:
+    """Rule: while a command holds the worker (starting or restarting it), the service hands
+    nothing over and does not wait either: the prompt stays queued for the next drain."""
+    other = world.core.store.worker_lock("support-worker")
+    other.__enter__()
+    try:
+        world.deliver(top(ALERT_TEXT))
+        assert world.worker.calls == [] and len(world.core.store.pending("support-worker")) == 1
+    finally:
+        other.__exit__(None, None, None)
+    # Control: released, the next drain hands it over.
+    assert world.core.delivery.drain() == {"support-worker": "inject"}
+    assert world.worker.calls == [("deliver", False)]
 
 
 def test_only_the_drainer_passes_over_a_worker_no_route_names(world: World) -> None:
