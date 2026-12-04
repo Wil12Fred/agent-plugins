@@ -381,3 +381,31 @@ def test_a_check_that_overruns_is_killed_with_its_children(
         time.sleep(0.05)
     else:
         pytest.fail("the checker's child outlived the timeout")
+
+
+def test_a_top_level_grounded_passes_beside_a_data_object(routed: Bridge, tmp_path: Any) -> None:
+    """Rule: `grounded` or `data.grounded`, as documented — a `data` object does not hide it."""
+    check = _checker(tmp_path, {"ok": True, "grounded": True, "data": {"citations": []}})
+    _reply(routed, check)
+    assert len(_posts(routed)) == 1
+
+
+def test_an_overrun_check_whose_helper_escaped_the_group_still_returns(
+    routed: Bridge, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule: a helper that called setsid keeps the pipes open; the call must not hang."""
+    import sys
+    import time
+
+    monkeypatch.setattr(mcp_server, "CHECK_SECONDS", 1)
+    script = tmp_path / "escapes.py"
+    script.write_text(
+        "import subprocess, sys, time\n"
+        "subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(30)'],"
+        " start_new_session=True)\n"
+        "time.sleep(30)\n"
+    )
+    started = time.monotonic()
+    with pytest.raises(ValueError, match="did not finish"):
+        _reply(routed, f"{sys.executable} {script}")
+    assert time.monotonic() - started < 15

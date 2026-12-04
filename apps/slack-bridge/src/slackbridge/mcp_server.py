@@ -160,7 +160,8 @@ def _grounded(command: str | None, text: str, sources: list[str]) -> None:
             f"the grounding check gave no verdict (exit {returncode}), not posted: {said[0]}"
         ) from exc
     data = verdict["data"] if isinstance(verdict.get("data"), dict) else verdict
-    if returncode != 0 or data.get("grounded") is not True:
+    grounded = verdict.get("grounded") is True or data.get("grounded") is True
+    if returncode != 0 or not grounded:
         reason = data.get("reason") or verdict.get("message") or "not grounded"
         raise ValueError(
             f"ungrounded answer, not posted: {reason}. Cite a verified source, or post it "
@@ -186,7 +187,13 @@ def _run_check(argv: list[str], body: str) -> tuple[int, str, str]:
     except subprocess.TimeoutExpired as exc:
         with contextlib.suppress(ProcessLookupError):
             os.killpg(proc.pid, signal.SIGKILL)
-        proc.communicate()
+        # A descendant that left the group may still hold the pipes: do not wait on them.
+        for pipe in (proc.stdin, proc.stdout, proc.stderr):
+            if pipe:
+                with contextlib.suppress(OSError):
+                    pipe.close()
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            proc.wait(timeout=5)
         raise ValueError(
             f"the grounding check did not finish in {CHECK_SECONDS}s, not posted"
         ) from exc

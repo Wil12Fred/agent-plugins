@@ -90,8 +90,13 @@ def tools_grew(old: list[Any], new: list[Any]) -> bool:
 
 
 def answer_adds_kind(old: list[Any], new: list[Any]) -> bool:
-    """The same answer, with the reply's `kind` reported."""
-    return bool(new) and without(new, "kind") == old and "kind" in text(new)
+    """The same answer, with the reply's `kind` reported as one of the three."""
+    payloads = [part for entry in new for part in entry if isinstance(part, dict)]
+    return (
+        bool(payloads)
+        and all(p.get("kind") in ("answer", "ask", "escalate") for p in payloads)
+        and without(new, "kind") == old
+    )
 
 
 ALERTS, LEDGER = "home/state/alerts.json", "home/state/items.json"
