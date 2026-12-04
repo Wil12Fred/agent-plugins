@@ -87,7 +87,12 @@ leave some files new and some old; running `install` again repairs it.
   (compared whole, not by size), every 5 s while the window lives,
   because the browser puts its 16x16 favicon back when the page changes it. It
   exits when the window closes, or after 60 s if none appeared. Only one watcher
-  runs per app (a lock in its data directory), however often the entry is clicked. It writes the
+  works per app (a lock in its data directory), however often the entry is clicked.
+  A watcher that finds the lock taken waits up to 60 s for it, so a quick close and
+  reopen still gets its icon; it then exits like any other.
+- **Values read back from X are masked to 32 bits.** On a 64-bit system Xlib
+  sign-extends them; unmasked, the watcher saw its own icon as different and
+  rewrote it every 5 s. It writes the
   property through Xlib with `ctypes`: `xprop -set` stops at 64 values.
 
 ## Not covered

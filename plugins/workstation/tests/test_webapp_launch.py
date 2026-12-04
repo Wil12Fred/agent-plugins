@@ -6,11 +6,13 @@ loaded by path rather than imported from a package.
 
 from __future__ import annotations
 
+import ctypes
 import fcntl
 import importlib.util
 import os
 import subprocess
 import sys
+import threading
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -513,7 +515,7 @@ def test_only_one_icon_watcher_runs_per_app() -> None:
     lock_path.parent.mkdir(parents=True)
     with lock_path.open("w") as held:
         fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        assert wl.watch_icon(app) == 0
+        assert wl.watch_icon(app, wait=0.05, period=0.01) == 0
 
 
 def test_a_watcher_without_a_rival_gets_past_the_lock_control() -> None:
@@ -523,4 +525,61 @@ def test_a_watcher_without_a_rival_gets_past_the_lock_control() -> None:
     data = wl.window_icon_path("sample")
     data.parent.mkdir(parents=True)
     data.write_text("64,64,not-a-number", encoding="ascii")
-    assert wl.watch_icon(app) == 1
+    assert wl.watch_icon(app, wait=0.05, period=0.01) == 1
+
+
+# ── fourth review round ──────────────────────────────────────────────────────
+
+
+def test_format32_values_drop_the_sign_extension() -> None:
+    """On a 64-bit system Xlib sign-extends each value. Unmasked, every opaque
+    pixel differed from the stored icon and the icon was rewritten every 5 s
+    (measured with xprop -spy)."""
+    wide = (ctypes.c_ulong * 3)(0xFFFFFFFFFF336699, 0x7F000001, 64)
+    assert wl.format32_values(bytes(wide)) == [0xFF336699, 0x7F000001, 64]
+
+
+def test_a_read_icon_equals_the_stored_one_after_masking_control() -> None:
+    """Control: what the watcher reads back, masked, matches what it wrote, so
+    it stops rewriting."""
+    stored = [2, 1, 0xFF336699, 0x80FFFFFF]
+    read_back = (ctypes.c_ulong * 4)(2, 1, 0xFFFFFFFFFF336699, 0xFFFFFFFF80FFFFFF)
+    assert not wl.icon_needs_setting(wl.format32_values(bytes(read_back)), stored)
+
+
+def test_a_watcher_waits_for_a_lock_released_by_a_closing_one() -> None:
+    """On a quick close-and-reopen the new watcher found the lock still held by
+    the old one and left; the old one then left too, before the new window
+    mapped. A waiting watcher takes over once the lock is free."""
+    app = _parse()
+    data = wl.window_icon_path("sample")
+    data.parent.mkdir(parents=True)
+    data.write_text("64,64,not-a-number", encoding="ascii")  # exits 1 past the lock
+    lock_path = wl.data_dir("sample") / "watch.lock"
+    held = lock_path.open("w")
+    fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    threading.Timer(0.1, held.close).start()
+    assert wl.watch_icon(app, wait=2.0, period=0.02) == 1
+
+
+def test_a_category_with_a_trailing_newline_is_refused() -> None:
+    """`$` also matches before a final newline: "Video\\n" was accepted and
+    split the Categories line, so menus dropped the whole entry."""
+    with pytest.raises(wl.ConfigError, match="category"):
+        _parse(categories=["Video\n"])
+
+
+def test_a_relative_xdg_directory_is_ignored(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The XDG spec says a relative value must be ignored. Used, it put a
+    relative path into the menu entry's Exec, which then ran nowhere."""
+    monkeypatch.setenv("XDG_DATA_HOME", "relative/data")
+    assert wl.installed_script().is_absolute()
+    assert wl.installed_script().parts[-3:] == ("share", "webapp-launch", "webapp_launch.py")
+
+
+def test_an_absolute_xdg_directory_is_used_control(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Control: an absolute value is honoured."""
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "d"))
+    assert wl.installed_script() == tmp_path / "d" / "webapp-launch" / "webapp_launch.py"

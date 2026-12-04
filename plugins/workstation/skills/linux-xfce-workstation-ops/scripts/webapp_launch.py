@@ -109,7 +109,9 @@ class App:
 
 def _xdg(var: str, fallback: str) -> Path:
     value = os.environ.get(var)
-    return Path(value) if value else Path.home() / fallback
+    # The XDG spec says a relative value is invalid and must be ignored; used,
+    # it would write a relative path into the menu entry's Exec.
+    return Path(value) if value and Path(value).is_absolute() else Path.home() / fallback
 
 
 def config_path(app_id: str) -> Path:
@@ -191,7 +193,7 @@ def parse_config(app_id: str, raw: dict[str, object], source: Path) -> App:
         raise ConfigError(f"{source}: `url` must start with https:// or http://")
     categories = optional_list("categories")
     for category in categories:
-        if not DESKTOP_CATEGORY.match(category):
+        if not DESKTOP_CATEGORY.fullmatch(category):
             raise ConfigError(f"{source}: category {category!r} is not a desktop category name")
     title = required("title")
     if CONTROL_CHARS.search(title):
@@ -461,14 +463,15 @@ class _X11:
         fmt, raw = self._get(window, prop, length)
         if fmt != 32:
             return []
-        n = len(raw) // ctypes.sizeof(ctypes.c_ulong)
-        return list((ctypes.c_ulong * n).from_buffer_copy(raw))
+        return format32_values(raw)
 
     def client_windows(self) -> list[int]:
         return self._longs(self.root, "_NET_CLIENT_LIST", 4096)
 
     def wm_class(self, window: int) -> bytes:
-        return self._get(window, "WM_CLASS", 256)[1]
+        # Length is in 32-bit units. The instance field of an --app window is the
+        # page's host and path, so a short limit could cut off the class field.
+        return self._get(window, "WM_CLASS", 1 << 16)[1]
 
     def icon(self, window: int, length: int) -> list[int]:
         """Up to `length` values of the window's _NET_WM_ICON."""
@@ -479,6 +482,15 @@ class _X11:
         self.lib.XChangeProperty(self.dpy, window, self.atom("_NET_WM_ICON"),
                                  self.atom("CARDINAL"), 32, 0, data, len(cardinals))
         self.lib.XFlush(self.dpy)
+
+
+def format32_values(raw: bytes) -> list[int]:
+    """Format-32 property data as Xlib returns it: one C long per value. Xlib
+    widens each 32-bit value by sign extension, so a pixel with alpha >= 0x80
+    came back as 0xFFFFFFFF_xxxxxxxx, never compared equal to the stored icon,
+    and was rewritten every 5 s (measured). Keep the low 32 bits."""
+    n = len(raw) // ctypes.sizeof(ctypes.c_ulong)
+    return [v & 0xFFFFFFFF for v in (ctypes.c_ulong * n).from_buffer_copy(raw)]
 
 
 def class_matches(wm_class: bytes, wanted: str) -> bool:
@@ -500,14 +512,22 @@ def watch_icon(app: App, *, wait: float = 60.0, period: float = 5.0) -> int:
     # One watcher per app. A second launch is handed to the running browser,
     # which opens its window with this app's class; the first watcher already
     # sets the icon on every window of that class (measured: 4 launches, 4
-    # windows, one watcher, every window iconed).
+    # windows, one watcher, every window iconed). A watcher that finds the
+    # lock held keeps trying for `wait` seconds rather than leaving at once:
+    # after a quick close-and-reopen the old watcher may still hold it, see no
+    # window yet, and exit, and the new window would then have no watcher.
     lock_path = data_dir(app.app_id) / "watch.lock"
     lock_path.parent.mkdir(parents=True, exist_ok=True)
     lock = lock_path.open("w")
-    try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        return 0
+    give_up = time.monotonic() + wait
+    while True:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except BlockingIOError:
+            if time.monotonic() > give_up:
+                return 0
+            time.sleep(period)
     try:
         cardinals = read_window_icon(window_icon_path(app.app_id))
     except ValueError:
