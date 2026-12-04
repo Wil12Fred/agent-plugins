@@ -233,6 +233,7 @@ def test_workers_status_restart_and_doctor(stack: World, invoke: Invoke) -> None
         {
             "worker": "support-worker",
             "profile": "support-worker",
+            "enabled": True,
             "runtime": "worker",
             "pending": 1,
             "next": "inject",
@@ -330,3 +331,71 @@ def test_a_usage_error_is_an_envelope_too(invoke: Invoke) -> None:
 
 def test_a_link_no_channel_recognises_is_refused(stack: World, invoke: Invoke) -> None:
     assert invoke("--json", "items", "get", "https://elsewhere.example.com/C1/2.0")[0] == 7
+
+
+MANUAL = """
+[profile.tech]
+cwd = "{project}"
+instances = 2
+enabled = false
+"""
+
+
+def test_a_disabled_profile_starts_only_by_name_up_to_its_instances(
+    stack: World, invoke: Invoke, project: Path
+) -> None:
+    """Rule: a disabled profile is not started with the rest; its sessions are started by name,
+    each remembered as its, and no more of them run than it may have."""
+    (stack.tmp / "routes.toml").write_text(route_toml(project) + MANUAL.format(project=project))
+    _, env = invoke("--json", "workers", "start", "--confirm-prod-write")
+    assert [r["worker"] for r in env["data"]["workers"]] == ["support-worker"]
+    for name in ("tech-SP-1", "tech-SP-2"):
+        code, env = invoke(
+            "--json",
+            "workers",
+            "start",
+            "--profile",
+            "tech",
+            "--session",
+            name,
+            "--confirm-prod-write",
+        )
+        assert code == 0 and [r["worker"] for r in env["data"]["workers"]] == [name]
+    _, env = invoke("--json", "workers", "status")
+    rows = {r["worker"]: (r["profile"], r["enabled"]) for r in env["data"]}
+    assert rows == {
+        "support-worker": ("support-worker", True),
+        "tech-SP-1": ("tech", False),
+        "tech-SP-2": ("tech", False),
+    }
+    third = ("--json", "workers", "start", "--profile", "tech", "--session", "tech-SP-3")
+    code, env = invoke(*third, "--confirm-prod-write")
+    assert code != 0 and "already has 2 session(s) running" in env["message"]
+    stack.worker.outcome = Outcome("launch")  # neither is running any more: room again
+    assert invoke(*third, "--confirm-prod-write")[0] == 0
+
+
+@pytest.mark.parametrize(
+    ("argv", "said"),
+    [
+        (("--profile", "tech", "--session", "other-1"), "cannot be a session of profile 'tech'"),
+        (("--profile", "tech"), "has several sessions: name this one"),
+        (("--profile", "nope", "--session", "nope-1"), "'nope' is not a profile"),
+        (("--session", "tech-SP-9"), "'tech-SP-9' is not a worker"),
+    ],
+)
+def test_a_session_that_cannot_be_the_profiles_is_refused(
+    stack: World, invoke: Invoke, project: Path, argv: tuple[str, ...], said: str
+) -> None:
+    (stack.tmp / "routes.toml").write_text(route_toml(project) + MANUAL.format(project=project))
+    code, env = invoke("--json", "workers", "start", *argv, "--confirm-prod-write")
+    assert code != 0 and said in env["message"]
+
+
+def test_the_service_does_not_start_a_disabled_profile(tmp_path: Path, project: Path) -> None:
+    """Rule: a disabled profile is not started, nor looked at, when the service starts; an
+    enabled one beside it is (the control)."""
+    text = route_toml(project) + f'\n[profile.tech]\ncwd = "{project}"\nenabled = false\n'
+    world = World(tmp_path, text, [])
+    assert world.core.delivery.ensure() == {"support-worker": "idle"}
+    assert world.worker.calls == [("ensure", False)]

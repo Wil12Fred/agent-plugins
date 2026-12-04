@@ -1,7 +1,8 @@
 """Followed alerts, worker records and the pending queue, as one JSON file.
 
 ``{"alerts": {message: {...}}, "workers": {name: record}, "pending": {name: [{...}]}}``, and
-``"launched": {name: epoch}`` once a worker was started, so a restart keeps them all. A worker's
+``"launched": {name: epoch}`` once a worker was started, and ``"instances": {name: profile}``
+once a session was started by name from a profile, so a restart keeps them all. A worker's
 record is its runtime's own and opaque here; a plain string is the oldest form, the bare
 session id.
 
@@ -60,6 +61,7 @@ class AlertStore:
         self._workers: dict[str, dict[str, Any]] = {}
         self._pending: dict[str, list[dict[str, Any]]] = {}
         self._launched: dict[str, float] = {}
+        self._instances: dict[str, str] = {}
         self.problem = ""
         """Why the last change is only in memory; ``""`` when the file holds everything."""
         self._unsaved_workers: set[str] = set()
@@ -92,6 +94,13 @@ class AlertStore:
         }
         launched |= {n: self._launched[n] for n in self._unsaved_workers if n in self._launched}
         self._launched = launched
+        instances = {
+            str(name): str(profile)
+            for name, profile in (own.get("instances") or {}).items()
+            if isinstance(profile, str) and profile
+        }
+        instances |= {n: self._instances[n] for n in self._unsaved_workers if n in self._instances}
+        self._instances = instances
         pending = {k: list(v) for k, v in (own.get("pending") or {}).items() if v}
         for name in self._unsaved_queues:
             pending.pop(name, None)
@@ -167,6 +176,7 @@ class AlertStore:
             # Only once something was launched: a file without it is the shape an older
             # installation reads back after a rollback.
             **({"launched": self._launched} if self._launched else {}),
+            **({"instances": self._instances} if self._instances else {}),
         }
         # Not mkstemp: its mode would take the file away from whoever could read it before.
         tmp = self.path.with_suffix(self.path.suffix + ".tmp")
@@ -243,6 +253,19 @@ class AlertStore:
         with self._changing():
             self._launched[name] = self._clock()
             self._unsaved_workers.add(name)
+
+    def remember_instance(self, name: str, profile: str) -> None:
+        """Session ``name`` was started by name from ``profile``: it is that profile's from now."""
+        if self.instances().get(name) == profile:
+            return
+        with self._changing():
+            self._instances[name] = profile
+            self._unsaved_workers.add(name)
+
+    def instances(self) -> dict[str, str]:
+        """``{session: profile}`` of the sessions started by name from a profile."""
+        with self._reading():
+            return dict(self._instances)
 
     def since_launch(self, name: str) -> float | None:
         """Seconds since worker ``name`` was last launched, by anybody; ``None`` when never."""

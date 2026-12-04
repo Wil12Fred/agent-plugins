@@ -11,7 +11,10 @@ A worker is declared once, as a **profile** (``[profile.<name>]``): which runtim
 starts it, where, with which launch keys, and how many live sessions of it may exist
 (``instances``). A route names the profile it hands its alerts to (``worker_profile =
 "<name>"``; not ``profile``, which a runtime may use for a launch option of its own). A
-profile of one instance is one session, named after the profile. A route may still carry its
+profile of one instance is one session, named after the profile. A profile no route names is a
+worker too: with ``enabled = false`` it is not started when the service starts, only when asked
+for, and it may have several sessions, each started by name (``<profile>-<more>``). A route may
+still carry its
 worker keys itself (``session``, ``cwd``, ``worker``…): that is a profile of one instance named
 after its ``session``.
 
@@ -44,13 +47,16 @@ ANY = "*"
 DEFAULT_FOLLOW_DAYS = 5.0
 DEFAULT_BACKFILL_HOURS = 24.0
 TOP_KEYS = frozenset({"workspace_url", "route", "profile"})
-PROFILE_KEYS = frozenset({"engine", "instances", "cwd"})
+PROFILE_KEYS = frozenset({"engine", "instances", "cwd", "enabled"})
 """A profile's own keys; the rest are its runtime's."""
 WORKER_KEYS = frozenset({"session", "cwd", "worker"})
 """A route's keys that a profile holds instead, when the route names one."""
-MAX_INSTANCES = 1
-"""How many live sessions a profile may have: one, for now. More, each holding its own threads,
-is the next step; a larger number is refused rather than read as one."""
+MAX_INSTANCES = 64
+"""How many live sessions a profile may declare at most."""
+ROUTED_INSTANCES = 1
+"""How many a profile that routes name may have: one, for now. More, each holding its own
+threads, is the next step; a larger number is refused rather than read as one. A profile no
+route names may have more: each is started by name (``workers start --profile``)."""
 REQUIRED_KEYS = ("name", "channels", "session", "cwd", "instructions")
 SHARED_KEYS = frozenset({"session", "cwd"})
 """The session manager's keys that a runtime is given as well."""
@@ -67,7 +73,22 @@ ROUTE_KEYS = frozenset(REQUIRED_KEYS) | {
     "via",
     "worker_profile",
     "instances",
+    "enabled",
 }
+
+
+@dataclass(frozen=True)
+class Worker:
+    """One live session of a profile: what is started, handed prompts, inspected, restarted."""
+
+    session: str
+    profile: str
+    runtime: WorkerRuntime = field(compare=False, repr=False)
+    spec: Any = None
+    via: str = ""
+    """The channel plugin its notices go to; ``""`` = the first."""
+    enabled: bool = True
+    """Started and kept up when the service starts; ``False``: only when asked for by name."""
 
 
 @dataclass(frozen=True)
@@ -97,10 +118,18 @@ class Route:
     """The profile its worker is an instance of; ``""``: the route declared the worker itself,
     a profile of one named after its session."""
     instances: int = 1
+    enabled: bool = True
 
     @property
     def worker_profile(self) -> str:
         return self.profile or self.session
+
+    @property
+    def worker(self) -> Worker:
+        """The session its alerts are handed to."""
+        return Worker(
+            self.session, self.worker_profile, self.runtime, self.spec, self.via, self.enabled
+        )
 
     @property
     def all_channels(self) -> frozenset[str]:
@@ -157,14 +186,26 @@ class Routes:
     workspace_url: str = ""
     """The file's own ``workspace_url``, for a channel that builds links with it."""
     warnings: tuple[str, ...] = ()
+    profiles: Mapping[str, Profile] = field(default_factory=dict)
 
     def find(self, channel: str, plugin: str) -> Route | None:
         """The route watching ``channel`` of that channel plugin, or ``None``."""
         return next((r for r in self.routes if r.watches(channel, plugin)), None)
 
-    def workers(self) -> dict[str, Route]:
-        """One route per worker: routes that share a session share its spec."""
-        return {r.session: r for r in self.routes}
+    def workers(self, named: Mapping[str, str] | None = None) -> dict[str, Worker]:
+        """Every session there is to manage: the routes' (routes that share a session share
+        its spec), each profile of one session no route names, and the sessions started by name
+        from a profile (``named``: ``{session: profile}``, as the state file keeps them)."""
+        found = {r.session: r.worker for r in self.routes}
+        routed = {r.profile for r in self.routes}
+        for name, profile in sorted(self.profiles.items()):
+            if name not in routed and profile.instances == 1:
+                found.setdefault(name, profile.instance(name))
+        for session, name in sorted((named or {}).items()):
+            mine = self.profiles.get(name)
+            if mine is not None and session not in found and mine.may_name(session):
+                found[session] = mine.instance(session)
+        return found
 
     @property
     def seeds(self) -> tuple[Path, ...]:
@@ -262,9 +303,10 @@ def from_table(
                 f"{where}: missing required key {key!r}",
                 detail="required: " + ", ".join(REQUIRED_KEYS),
             )
-    if "instances" in raw and "worker_profile" not in raw:
+    stray = sorted({"instances", "enabled"} & set(raw)) if "worker_profile" not in raw else []
+    if stray:
         raise ConfigError(
-            f"{where}: key 'instances' belongs to a profile",
+            f"{where}: key {stray[0]!r} belongs to a profile",
             detail="declare the worker as [profile.<name>] with `instances`, and name it in the "
             "route with `worker_profile`",
         )
@@ -303,6 +345,7 @@ def from_table(
             else ""
         ),
         instances=_instances(raw.get("instances", 1), where),
+        enabled=_enabled(raw.get("enabled", True), where),
     )
     return route, [*warnings, *more]
 
@@ -351,19 +394,41 @@ class Profile:
     runtime: WorkerRuntime
     keys: Mapping[str, Any]
     """Its route keys: ``session`` (its name), ``worker`` (its engine), ``cwd`` and the
-    runtime's own, plus ``instances``."""
+    runtime's own, plus ``instances`` and ``enabled``."""
+    where: str = ""
+
+    @property
+    def instances(self) -> int:
+        return int(self.keys["instances"])
+
+    @property
+    def enabled(self) -> bool:
+        return bool(self.keys["enabled"])
+
+    def may_name(self, session: str) -> bool:
+        """A session of this profile is named after it: ``<profile>`` or ``<profile>-<more>``."""
+        return session == self.name or (
+            session.startswith(self.name + "-") and len(session) > len(self.name) + 1
+        )
+
+    def instance(self, session: str) -> Worker:
+        """The session ``session`` of this profile, its launch keys checked by its runtime."""
+        own = {k: v for k, v in self.keys.items() if k not in ("worker", "instances", "enabled")}
+        spec, _ = self.runtime.parse({**own, "session": session}, self.where)
+        return Worker(session, self.name, self.runtime, spec, "", self.enabled)
 
 
 def _instances(value: Any, where: str) -> int:
     if not isinstance(value, int) or isinstance(value, bool) or value < 1:
         raise ConfigError(f"{where}: key 'instances' must be a whole number from 1")
     if value > MAX_INSTANCES:
-        raise ConfigError(
-            f"{where}: key 'instances' is {value}: only {MAX_INSTANCES} live session per "
-            "profile is supported yet",
-            detail="several instances, each holding its own threads, are not implemented; "
-            "set instances = 1",
-        )
+        raise ConfigError(f"{where}: key 'instances' is {value}: at most {MAX_INSTANCES}")
+    return value
+
+
+def _enabled(value: Any, where: str) -> bool:
+    if not isinstance(value, bool):
+        raise ConfigError(f"{where}: key 'enabled' must be true or false, got {value!r}")
     return value
 
 
@@ -402,8 +467,15 @@ def _profile(
         raise ConfigError(f"{where}: key 'cwd' — {cwd} is not a directory")
     own = {k: v for k, v in raw.items() if k in own_keys | {"cwd"}}
     _, more = runtime.parse({**own, "session": name}, where)
-    keys = {**own, "session": name, "worker": runtime.key, "instances": count}
-    return Profile(name, runtime, keys), [*warnings, *more]
+    enabled = _enabled(raw.get("enabled", True), where)
+    keys = {
+        **own,
+        "session": name,
+        "worker": runtime.key,
+        "instances": count,
+        "enabled": enabled,
+    }
+    return Profile(name, runtime, keys, where), [*warnings, *more]
 
 
 def _profiles(
@@ -438,7 +510,14 @@ def _with_profile(
             detail=f"declared: {known}",
         )
     profile = profiles[name]
-    worker_keys = WORKER_KEYS | {"instances"} | (profile.runtime.keys() - ROUTE_KEYS)
+    if profile.instances > ROUTED_INSTANCES:
+        raise ConfigError(
+            f"{where}: profile {name!r} has instances = {profile.instances}; a profile that "
+            f"routes name may have {ROUTED_INSTANCES} session for now",
+            detail="several sessions sharing a route's threads are not implemented; set "
+            "instances = 1, or start its sessions by name and give it no route",
+        )
+    worker_keys = WORKER_KEYS | {"instances", "enabled"} | (profile.runtime.keys() - ROUTE_KEYS)
     if clash := sorted(set(raw) & worker_keys):
         raise ConfigError(
             f"{where}: key {clash[0]!r} belongs to profile {name!r}",
@@ -491,16 +570,11 @@ def parse(
         route, more = from_table(_with_profile(raw, where, profiles), where, runtimes, default)
         found.append(route)
         warnings += more
-    used = {r.profile for r in found}
-    warnings += [
-        f"routes file {source}: profile {name!r} is named by no route: nothing starts it"
-        for name in sorted(set(profiles) - used)
-    ]
     check_unique(tuple(found), source)
     url = data.get("workspace_url", "")
     if not isinstance(url, str):
         raise ConfigError(f"routes file {source}: key 'workspace_url' must be a string")
-    return Routes(tuple(found), source, url.strip(), tuple(warnings))
+    return Routes(tuple(found), source, url.strip(), tuple(warnings), profiles)
 
 
 def _read(path: Path) -> str:

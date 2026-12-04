@@ -338,7 +338,7 @@ def test_a_route_names_a_profile_or_declares_its_worker_never_half(
 @pytest.mark.parametrize(
     ("change", "said"),
     [
-        ("instances = 2", "only 1 live session per profile is supported yet"),
+        ("instances = 2", "a profile that routes name may have 1 session for now"),
         ("instances = 0", "key 'instances' must be a whole number from 1"),
         ('engine = "nope"', "key 'engine' is 'nope'"),
     ],
@@ -366,11 +366,26 @@ def test_instances_outside_a_profile_is_refused(project: Path) -> None:
         parse(route_toml(project, instances=1))
 
 
-def test_a_profile_nobody_names_is_a_warning(project: Path) -> None:
-    text = profiled(project) + f'\n[profile.spare]\ncwd = "{project}"\n'
-    assert parse(text).warnings == (
-        "routes file routes.toml: profile 'spare' is named by no route: nothing starts it",
-    )
+def test_a_profile_no_route_names_is_a_worker_and_may_have_several(project: Path) -> None:
+    """Rule: a profile is a worker by itself; one no route names may have several sessions,
+    each started by name, and only names of its own are its sessions."""
+    spare = f'\n[profile.tech]\ncwd = "{project}"\ninstances = 3\nenabled = false\n'
+    solo = f'\n[profile.solo]\ncwd = "{project}"\n'
+    loaded = parse(profiled(project) + spare + solo)
+    assert loaded.warnings == ()
+    workers = loaded.workers({"tech-SP-1": "tech", "other-1": "tech", "tech": "tech"})
+    assert set(workers) == {"support-worker", "solo", "tech-SP-1", "tech"}
+    assert workers["tech-SP-1"].spec.session == "tech-SP-1"
+    assert (workers["tech-SP-1"].profile, workers["tech-SP-1"].enabled) == ("tech", False)
+    assert workers["solo"].enabled and workers["support-worker"].enabled
+    assert "tech" not in loaded.workers()  # several sessions: none exists until started
+
+
+def test_enabled_belongs_to_a_profile(project: Path) -> None:
+    with pytest.raises(ConfigError, match="key 'enabled' belongs to a profile"):
+        parse(route_toml(project, enabled=False))
+    with pytest.raises(ConfigError, match="key 'enabled' must be true or false"):
+        parse(profiled(project, 'enabled = "no"'))
 
 
 def test_with_several_runtimes_a_profile_names_its_engine(project: Path) -> None:

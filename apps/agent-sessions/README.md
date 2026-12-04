@@ -23,8 +23,25 @@ worker_profile = "support-worker"   # not `profile`: a runtime may use that key 
 
 A route that declares its worker itself (`session`, `cwd`, `worker`…) is a profile of one, named
 after its session; half of each is refused. `workers status` says the profile of each session.
-More than one instance per profile, each holding its own threads, is not implemented yet, and
-`instances` above 1 is refused rather than read as 1.
+
+A profile no route names is a worker too. With `enabled = false` the service neither starts it
+nor looks at it when it comes up; it is started by name, and may have several sessions at once:
+
+```toml
+[profile.tech]               # no route names it
+engine = "claude"
+cwd = "/path/to/project"
+enabled = false              # only when asked for
+instances = 4                # up to four running at once, each named tech-<more>
+```
+
+```bash
+agent-sessions workers start --profile tech --session tech-T-101 --confirm-prod-write
+```
+
+The state file remembers which profile each such session belongs to, so `status`, `restart` and
+`doctor` know it afterwards. A profile that routes name still has one session: several sharing
+a route's threads are not implemented, and `instances` above 1 there is refused.
 
 ```bash
 agent-sessions plugins                       # what is installed, and why one is not in use

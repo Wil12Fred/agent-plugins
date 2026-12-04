@@ -23,7 +23,7 @@ from agent_sessions.notices import Notices
 from agent_sessions.ports import Channel, Outcome
 from agent_sessions.prompts import Prompts
 from agent_sessions.queue import AlertStore
-from agent_sessions.routes import Route, Routes
+from agent_sessions.routes import Routes, Worker
 
 RETRY_FIRST, RETRY_LIMIT = 30.0, 900.0
 """Seconds before a runtime that raised is asked again: the first wait, and the longest."""
@@ -66,10 +66,11 @@ class Delivery:
             self.logger.error("alert %s in %s: no route watches it", event.kind, event.channel)
             self._record_failure(event.kind, event.key, why)
             return "error"
+        worker = route.worker
         with self._lock:
-            self.store.enqueue(route.session, self._entry(event, channel))
-            with self.store.worker_lock(route.session, wait=False) as held:
-                done = self._deliver(route) if held else self._elsewhere(route.session)
+            self.store.enqueue(worker.session, self._entry(event, channel))
+            with self.store.worker_lock(worker.session, wait=False) as held:
+                done = self._deliver(worker) if held else self._elsewhere(worker.session)
             self._tell_unsaved()
             return done
 
@@ -104,13 +105,16 @@ class Delivery:
         return out
 
     def ensure(self) -> dict[str, str]:
-        """On start: bring up every worker that is not running.
+        """On start: bring up every enabled worker that is not running. A disabled one is not
+        started, nor looked at: it is up only when somebody asks for it.
 
         One that cannot be used is announced now: as a log line only, the first notice once
         came eight hours later, with the alert nobody received.
         """
         out: dict[str, str] = {}
-        for name, route in self.routes.workers().items():
+        for name, route in self.routes.workers(self.store.instances()).items():
+            if not route.enabled:
+                continue
             with self._lock, self.store.worker_lock(name, wait=False) as held:
                 if not held:
                     out[name] = self._elsewhere(name)
@@ -124,7 +128,7 @@ class Delivery:
         return out
 
     # --- the hand-over --------------------------------------------------------
-    def _deliver(self, route: Route) -> str:
+    def _deliver(self, route: Worker) -> str:
         """Hand every queued prompt of the route's worker over. The caller holds the lock."""
         name = route.session
         entries = self.store.pending(name)
@@ -169,7 +173,7 @@ class Delivery:
         )
         return outcome.action
 
-    def _keep(self, route: Route, entries: list[dict[str, Any]], outcome: Outcome) -> str:
+    def _keep(self, route: Worker, entries: list[dict[str, Any]], outcome: Outcome) -> str:
         """The runtime raised: nothing is known, so nothing is dropped. Wait longer each time."""
         _, interval = self._crashed.get(route.session, (0.0, RETRY_FIRST))
         self._crashed[route.session] = (
@@ -179,7 +183,7 @@ class Delivery:
         self._tell(self.notices.worker_waiting, route, entries, outcome)
         return "queued"
 
-    def _ask(self, route: Route, method: str, *args: str) -> tuple[Outcome, bool]:
+    def _ask(self, route: Worker, method: str, *args: str) -> tuple[Outcome, bool]:
         """What the runtime answered, and whether it raised instead: a plugin that raises has
         failed, it has not stopped the rest."""
         record = self.store.worker_record(route.session)
@@ -207,7 +211,7 @@ class Delivery:
         ago = self.store.since_launch(name)
         return ago is not None and 0 <= ago < self.grace
 
-    def _remember(self, route: Route, outcome: Outcome) -> None:
+    def _remember(self, route: Worker, outcome: Outcome) -> None:
         if outcome.record is not None:
             self.store.remember_worker(route.session, outcome.record)
         if outcome.launched:
@@ -217,7 +221,7 @@ class Delivery:
             self.logger.warning("worker %r: %s", route.session, warning)
 
     # --- failures -------------------------------------------------------------
-    def _fail(self, route: Route, entries: list[dict[str, Any]], outcome: Outcome) -> None:
+    def _fail(self, route: Worker, entries: list[dict[str, Any]], outcome: Outcome) -> None:
         self.logger.error("worker %r: %s: %s", route.session, outcome.action, outcome.reason)
         self._notify(route, entries, outcome)
         for entry in entries:
@@ -233,13 +237,13 @@ class Delivery:
         except Exception as exc:  # noqa: BLE001 - the log line is all that is left to give
             self.logger.error("item %s: cannot record the failed dispatch: %s", key, exc)
 
-    def _notify(self, route: Route, entries: list[dict[str, Any]], outcome: Outcome) -> None:
+    def _notify(self, route: Worker, entries: list[dict[str, Any]], outcome: Outcome) -> None:
         self._tell(self.notices.worker_failed, route, entries, outcome)
 
     def _tell(
         self,
         notice: Callable[..., None],
-        route: Route,
+        route: Worker,
         entries: list[dict[str, Any]],
         outcome: Outcome,
     ) -> None:
