@@ -469,3 +469,37 @@ def test_a_session_started_by_name_stays_by_name_when_the_profile_shrinks(projec
     shrunk = f'\n[profile.tech]\ncwd = "{project}"\nenabled = false\n'
     workers = parse(profiled(project) + shrunk).workers({"tech-T-1": "tech"})
     assert workers["tech-T-1"].by_name and not workers["tech"].by_name
+
+
+def test_a_profile_may_be_started_on_each_engine_it_has_keys_for(project: Path) -> None:
+    """Rule: one profile, several engines: each gets its own launch keys in [profile.X.<engine>];
+    the keys at the top are its own engine's, and routes use that one."""
+    two = {"a": FakeWorker("a"), "b": FakeWorker("b")}
+    text = profiled(project, 'engine = "a"') + '\n[profile.support-worker.b]\nmode = "auto"\n'
+    loaded = parse(text, two)
+    profile = loaded.profiles["support-worker"]
+    assert sorted(profile.engines) == ["a", "b"] and profile.engine == "a"
+    assert {r.runtime.key for r in loaded.routes} == {"a"}
+    on_b = profile.instance("support-worker", "b")
+    assert (on_b.runtime.key, on_b.spec.mode) == ("b", "auto")
+    assert profile.instance("support-worker").spec.mode == "strict"
+    with pytest.raises(ConfigError, match="has no launch keys for engine 'c'"):
+        profile.instance("support-worker", "c")
+
+
+@pytest.mark.parametrize(
+    ("section", "said"),
+    [
+        ('[profile.support-worker.a]\nmode = "auto"\n', r"set both in the profile and in its \["),
+        ('[profile.support-worker.b]\nmode = "x"\n', r"profile 'support-worker' \(b\): key 'mode'"),
+    ],
+)
+def test_an_engine_section_is_checked_as_itself(project: Path, section: str, said: str) -> None:
+    two = {"a": FakeWorker("a"), "b": FakeWorker("b")}
+    with pytest.raises(ConfigError, match=said):
+        parse(profiled(project, 'engine = "a"') + "\n" + section, two)
+
+
+def test_a_section_for_an_engine_not_installed_is_a_warning(project: Path) -> None:
+    text = profiled(project) + '\n[profile.support-worker.missing]\nmode = "auto"\n'
+    assert "[missing] names no installed engine" in parse(text).warnings[0]

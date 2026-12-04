@@ -14,7 +14,7 @@ from opscore.cli import run
 from agent_sessions import cli, cli_common
 from agent_sessions.core import Seams
 from agent_sessions.ports import Outcome
-from agent_sessions.testing import FakeEngine, Point, points
+from agent_sessions.testing import FakeEngine, FakeWorker, Point, points
 from agent_sessions.watchdog import Watchdog
 
 Invoke = Callable[..., tuple[int, dict[str, Any]]]
@@ -495,3 +495,45 @@ def test_forget_dry_run_says_what_the_real_one_would(
     )
     code, env = invoke("--json", "workers", "forget", "--session", "tech-T-1", "--dry-run")
     assert code != 0 and "is running" in env["message"]
+
+
+TWO_ENGINES = """
+[profile.tech]
+engine = "worker"
+cwd = "{project}"
+instances = 2
+enabled = false
+[profile.tech.other]
+mode = "strict"
+"""
+
+
+def test_a_session_starts_on_the_engine_asked_for_and_keeps_it(
+    stack: World, invoke: Invoke, project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule: a session of a profile is started on any engine the profile has keys for, and
+    status, restart and a later start know which one it runs on."""
+    other = FakeWorker("other")
+    install(
+        monkeypatch, engines=stack.engines, workers=[stack.worker, other], channels=[stack.chat]
+    )
+    text = route_toml(project, worker="worker") + TWO_ENGINES.format(project=project)
+    (stack.tmp / "routes.toml").write_text(text)
+    argv = ("--profile", "tech", "--session", "tech-T-1", "--engine", "other")
+    assert invoke("--json", "workers", "start", *argv, "--confirm-prod-write")[0] == 0
+    assert ("ensure", False) in other.calls and ("ensure", False) not in stack.worker.calls
+    _, env = invoke("--json", "workers", "status")
+    assert {r["worker"]: r["runtime"] for r in env["data"]}["tech-T-1"] == "other"
+    code, env = invoke(
+        "--json", "workers", "start", *argv[:4], "--engine", "worker", "--confirm-prod-write"
+    )
+    assert code != 0 and "is running on 'other'" in env["message"]
+    code, env = invoke(
+        "--json", "workers", "start", *argv[:4], "--engine", "nope", "--confirm-prod-write"
+    )
+    assert code != 0 and "no launch keys for engine 'nope'" in env["message"]
+
+
+def test_engine_is_for_sessions_started_by_name(stack: World, invoke: Invoke) -> None:
+    code, env = invoke("--json", "workers", "start", "--engine", "worker", "--confirm-prod-write")
+    assert code != 0 and "use it with --profile" in env["message"]
