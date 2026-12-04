@@ -207,6 +207,9 @@ def archive(
 def new(
     prompt: Annotated[list[str], typer.Argument(help="Opening prompt.")],
     cwd: Annotated[Path | None, typer.Option("--cwd", help="Where it runs. Default: here.")] = None,
+    name: Annotated[
+        str, typer.Option("--name", help="Claude session name. Default: Claude's generated name.")
+    ] = "",
     model: Annotated[str, typer.Option("--model", help="Default: the configured model.")] = "",
     terminal: Annotated[
         str, typer.Option("--terminal", help="auto | vscode | konsole. Default: configured.")
@@ -237,12 +240,12 @@ def new(
     ):
         return
     if headless:
-        sid, answer = claude.create_headless(text, where, model)
+        sid, answer = claude.create_headless(text, where, model, name=name)
         _finish({"sid": sid, "response": answer}, ok=bool(sid), text=f"{sid or ''}\n{answer}")
         return
     target = terminal or config.get("terminal")
     sid, info = claude.open_terminal_session(
-        text, where, model=model, terminal=target, mode=permission_mode
+        text, where, model=model, terminal=target, mode=permission_mode, name=name
     )
     _finish({"sid": sid, "where": info}, ok=bool(sid), text=f"{sid or ''} {info}")
 

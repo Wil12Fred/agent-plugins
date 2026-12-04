@@ -167,6 +167,7 @@ def open_terminal_session(
     model: str = "",
     terminal: str = "auto",
     mode: str = "",
+    name: str = "",
 ) -> tuple[str | None, str]:
     """Open a NEW **live** Claude session in a real terminal; returns ``(sid, where)``.
 
@@ -182,23 +183,31 @@ def open_terminal_session(
         [paths.CLAUDE_BIN, "--permission-mode", mode or found["permission_mode"]]
         + ["--session-id", sid]
     )
+    if name:
+        command += f" --name {shlex.quote(name)}"
     model = model or found["model"]
     if model:
         command += f" --model {shlex.quote(model)}"
     command += f" {shlex.quote(prompt)}"
 
-    ok, where = terminals.open_terminal(command, cwd, name=f"claude {sid[:8]}", terminal=terminal)
+    title = name or f"claude {sid[:8]}"
+    ok, where = terminals.open_terminal(command, cwd, name=title, terminal=terminal)
     return (sid if ok else None), where
 
 
-def create_headless(prompt: str, cwd: Path, model: str = "") -> tuple[str | None, str]:
+def create_headless(
+    prompt: str, cwd: Path, model: str = "", *, name: str = ""
+) -> tuple[str | None, str]:
     """Create a fresh headless session (``claude -p``); returns ``(session_id, answer)``.
 
     Headless sessions have no terminal, so they never show as live — they can only be
     resumed later by id. Use :func:`open_terminal_session` when the session should be
     visible and injectable.
     """
-    command = [paths.CLAUDE_BIN, "-p", prompt, "--output-format", "json"]
+    command = [paths.CLAUDE_BIN]
+    if name:
+        command += ["--name", name]
+    command += ["-p", prompt, "--output-format", "json"]
     model = model or config.get("model")
     if model:
         command += ["--model", model]

@@ -7,7 +7,7 @@ library, and two plugins for a conversation gateway. It needs no gateway to be u
 claude-sessions list                                   # live and closed sessions
 claude-sessions last 1a2b3c4d                          # its last answer; runs nothing
 claude-sessions send 1a2b3c4d "run the tests" --confirm-prod-write
-claude-sessions new --headless "summarise this repo" --confirm-prod-write
+claude-sessions new --headless --name repo-summary "summarise this repo" --confirm-prod-write
 ```
 
 A live session is typed into through its terminal (tmux, Konsole, VS Code); a closed one is

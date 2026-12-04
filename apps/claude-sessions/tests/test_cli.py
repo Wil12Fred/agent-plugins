@@ -170,6 +170,21 @@ def test_new_uses_the_configured_model_mode_and_binary(
     assert "--permission-mode auto" in opened[2] and "--model haiku" in opened[2]
 
 
+def test_new_passes_an_explicit_session_name(call: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Rule: ``new --name`` gives Claude the requested name instead of generating one."""
+    import terminals
+
+    opened: list[str] = []
+    monkeypatch.setattr(
+        terminals,
+        "open_terminal",
+        lambda command, *a, **k: (opened.append(command), (True, "ok"))[1],
+    )
+    code, _ = call("new", "hola", "--name", "qwen-support-worker", "--confirm-prod-write")
+    assert code == OK
+    assert "--name qwen-support-worker" in opened[0]
+
+
 def test_health_answers_without_claude(call: Any, session: Path) -> None:
     code, answer = call("health")
     assert code == OK and answer["data"]["claude_ok"] is False
