@@ -67,14 +67,15 @@ config   = ['mcp_servers.x.url="http://127.0.0.1:8000/mcp"']   # `codex --config
 |---|---|
 | no tmux session | launches `codex resume <thread>` (a new thread the first time), then types the prompt |
 | a pane with no Codex in it | relaunches the same way; within the launch grace it waits instead |
-| a turn running (`esc to interrupt` on screen), or no composer (a dialog, the session picker) | keeps the prompt queued; types nothing |
+| a turn running (its `• Working (… esc to interrupt)` status), or no composer, or a thread still opening | keeps the prompt queued; types nothing (past the launch grace: a person must look, and `restart` clears it) |
 | Codex started with other options than declared | relaunches it on its thread with the declared ones |
 | Codex idle | types the prompt into it |
 
 A prompt is never put on the command line: it is typed once the composer — a `›` line framed by
-two rules — is on screen (`worker_ready_wait`); until then it stays queued. A launch whose Codex
-exits at once is a failure, not a delivery, and a thread that could not be resumed is dropped so
-the next launch starts a new one. A fresh Codex writes no transcript until its first message: its
+two rules — is on screen and Codex has finished opening its thread (`worker_ready_wait`); until
+then it stays queued. A launch whose Codex exits at once is a failure, not a delivery; the thread
+is kept. A thread Codex no longer has (deleted, archived) is not resumed: a new one is started, and
+the warning says so. Status lines are read only below the last prompt: an answer may quote them. A fresh Codex writes no transcript until its first message: its
 thread is adopted when it appears, right after that message is typed.
 
 A killed Codex can outlive its tmux session until its running command ends, holding its thread:
