@@ -42,7 +42,7 @@ def _store(settings: Settings, routes: Routes) -> AlertStore:
 
 def _known(routes: Routes, store: AlertStore) -> dict[str, Worker]:
     """Every session there is to manage, those started by name from a profile included."""
-    return routes.workers(store.instances())
+    return routes.workers(store.instances(), store.engines())
 
 
 def _running(worker: Worker, store: AlertStore, grace: float) -> bool:
@@ -130,6 +130,21 @@ def status(json_mode: JsonOption = False) -> None:
         }
         for name, route in sorted(_known(routes, store).items())
     ]
+    engines = store.engines()
+    rows += [
+        {
+            "worker": name,
+            "profile": profile,
+            "enabled": False,
+            "runtime": engines.get(name, ""),
+            "pending": len(store.pending(name)),
+            "next": "unusable",
+            "reason": f"its profile has no launch keys for {engines.get(name, '')!r} any more; "
+            "`workers forget` drops it",
+        }
+        for name, profile in sorted(store.instances().items())
+        if name not in _known(routes, store)
+    ]
     get_output().table(rows, title="workers")
 
 
@@ -144,6 +159,14 @@ def start(
         typer.Option(
             "--profile",
             help="Start a session of this profile, named by --session (<profile>-<more>).",
+        ),
+    ] = None,
+    engine: Annotated[
+        str | None,
+        typer.Option(
+            "--engine",
+            help="The engine (worker runtime) to start it on: one its profile has keys for. "
+            "Default: the profile's own, or the one it last ran on.",
         ),
     ] = None,
     dry_run: DryRunOption = False,
@@ -169,8 +192,22 @@ def start(
     if profile is not None or (session in known and known[session].by_name):
         capped = profile or known[str(session)].profile
         name, worker = _of_profile(routes, known, capped, session)
+        if engine is not None and name in {r.session for r in routes.routes}:
+            raise ValidationError(
+                f"{name!r} is a route's worker: it runs on its profile's engine "
+                f"({routes.profiles[capped].engine!r}), not one chosen with --engine"
+            )
+        if engine is not None and engine != worker.runtime.key:
+            worker = _on_engine(
+                routes, store, capped, name, engine, float(settings["launch_grace"])
+            )
         known[name] = worker
         chosen = [name]
+    elif engine is not None:
+        raise ValidationError(
+            "--engine chooses the engine of a session started by name: use it with --profile",
+            detail="a route's worker runs on its profile's `engine`",
+        )
     elif session is not None:
         if session not in known:
             raise ValidationError(
@@ -202,6 +239,11 @@ def start(
         held = store.profile_lock(capped) if capped else nullcontext()
         with held:
             if capped:
+                if engine is not None:
+                    # Again under the lock: another start may have moved it meanwhile.
+                    route = _on_engine(routes, store, capped, name, engine, grace)
+                    if store.engines().get(name, "") not in ("", engine):
+                        store.reset_worker(name)
                 # Read again under the lock: another start may have added one meanwhile.
                 _room(routes, store, _known(routes, store) | {name: route}, capped, name, grace)
             # The service's lock too: deciding together, both would start the worker.
@@ -221,7 +263,9 @@ def start(
                 if capped and (outcome.ok or outcome.launched or outcome.record is not None):
                     # Anything that may be running is counted: only a start that did nothing
                     # leaves no session behind.
-                    store.remember_instance(name, capped)
+                    # The engine itself, not "the profile's": editing the profile's `engine`
+                    # must not move a session that runs.
+                    store.remember_instance(name, capped, route.runtime.key)
         for warning in outcome.warnings:
             get_output().warn(f"worker {name!r}: {warning}")
         row = {"worker": name, "ok": outcome.ok, "action": outcome.action}
@@ -357,6 +401,27 @@ def _not_running(routes: Routes, store: AlertStore, session: str, grace: float) 
     worker = _known(routes, store).get(session)
     if worker is not None and _running(worker, store, grace):
         raise ValidationError(f"{session!r} is running: stop it first, then forget it")
+
+
+def _on_engine(
+    routes: Routes, store: AlertStore, profile: str, session: str, engine: str, grace: float
+) -> Worker:
+    """Session ``session`` of ``profile`` on ``engine``: refused while it runs on another, which
+    would leave that one running unseen."""
+    declared = routes.profiles[profile]
+    if engine not in declared.engines:
+        raise ValidationError(
+            f"profile {profile!r} has no launch keys for engine {engine!r}",
+            detail=f"its engines: {', '.join(sorted(declared.engines))}; add "
+            f"[profile.{profile}.{engine}] to the routes file",
+        )
+    current = _known(routes, store).get(session)
+    if current is not None and current.runtime.key != engine and _running(current, store, grace):
+        raise ValidationError(
+            f"{session!r} is running on {current.runtime.key!r}: stop it first to start it on "
+            f"{engine!r}"
+        )
+    return declared.instance(session, engine)
 
 
 def _default(routes: Routes, known: dict[str, Worker]) -> list[str]:

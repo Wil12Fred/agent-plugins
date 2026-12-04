@@ -2,7 +2,8 @@
 
 ``{"alerts": {message: {...}}, "workers": {name: record}, "pending": {name: [{...}]}}``, and
 ``"launched": {name: epoch}`` once a worker was started, and ``"instances": {name: profile}``
-once a session was started by name from a profile, so a restart keeps them all. A worker's
+once a session was started by name from a profile (``"engines": {name: engine}`` when it was
+started on an engine of its own choosing), so a restart keeps them all. A worker's
 record is its runtime's own and opaque here; a plain string is the oldest form, the bare
 session id.
 
@@ -62,6 +63,7 @@ class AlertStore:
         self._pending: dict[str, list[dict[str, Any]]] = {}
         self._launched: dict[str, float] = {}
         self._instances: dict[str, str] = {}
+        self._engines: dict[str, str] = {}
         self._forgotten: set[str] = set()
         """Sessions forgotten here and not saved yet: a read of the file must not bring them
         back."""
@@ -104,8 +106,15 @@ class AlertStore:
         }
         instances |= {n: self._instances[n] for n in self._unsaved_workers if n in self._instances}
         self._instances = instances
+        engines = {
+            str(name): str(engine)
+            for name, engine in (own.get("engines") or {}).items()
+            if isinstance(engine, str) and engine
+        }
+        engines |= {n: self._engines[n] for n in self._unsaved_workers if n in self._engines}
+        self._engines = engines
         for name in self._forgotten:
-            for table in (self._instances, self._workers, self._launched):
+            for table in (self._instances, self._engines, self._workers, self._launched):
                 table.pop(name, None)
         pending = {k: list(v) for k, v in (own.get("pending") or {}).items() if v}
         for name in self._unsaved_queues:
@@ -186,6 +195,7 @@ class AlertStore:
             # installation reads back after a rollback.
             **({"launched": self._launched} if self._launched else {}),
             **({"instances": self._instances} if self._instances else {}),
+            **({"engines": self._engines} if self._engines else {}),
         }
         # Not mkstemp: its mode would take the file away from whoever could read it before.
         tmp = self.path.with_suffix(self.path.suffix + ".tmp")
@@ -263,12 +273,17 @@ class AlertStore:
             self._launched[name] = self._clock()
             self._unsaved_workers.add(name)
 
-    def remember_instance(self, name: str, profile: str) -> None:
-        """Session ``name`` was started by name from ``profile``: it is that profile's from now."""
-        if self.instances().get(name) == profile:
+    def remember_instance(self, name: str, profile: str, engine: str = "") -> None:
+        """Session ``name`` was started by name from ``profile`` (on ``engine``; ``""``: the
+        profile's own): it is that profile's from now."""
+        if self.instances().get(name) == profile and self.engines().get(name, "") == engine:
             return
         with self._changing():
             self._instances[name] = profile
+            if engine:
+                self._engines[name] = engine
+            else:
+                self._engines.pop(name, None)
             self._unsaved_workers.add(name)
 
     def forget_instance(self, name: str) -> bool:
@@ -278,9 +293,28 @@ class AlertStore:
             return True
         with self._changing():
             self._forgotten.add(name)
-            for table in (self._instances, self._workers, self._launched, self._pending):
+            for table in (
+                self._instances,
+                self._engines,
+                self._workers,
+                self._launched,
+                self._pending,
+            ):
                 table.pop(name, None)
         return not self.problem
+
+    def reset_worker(self, name: str) -> None:
+        """Forget what a runtime recorded for ``name`` and when it was launched: it is about to
+        be started on another engine, whose runtime must not be handed the other's record."""
+        with self._changing():
+            self._workers.pop(name, None)
+            self._launched.pop(name, None)
+            self._unsaved_workers.add(name)
+
+    def engines(self) -> dict[str, str]:
+        """``{session: engine}`` of the sessions started by name on an engine of their own."""
+        with self._reading():
+            return dict(self._engines)
 
     def instances(self) -> dict[str, str]:
         """``{session: profile}`` of the sessions started by name from a profile."""

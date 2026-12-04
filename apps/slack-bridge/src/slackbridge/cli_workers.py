@@ -134,8 +134,12 @@ def worker_restart(
     json_after(json_mode)
     settings = cli_common.settings()
     routes = _loaded(settings)
-    named = manager_core.store(settings, routes, current()).instances()
-    known = {n: r for n, r in routes.workers(named).items() if _restartable(r)}
+    store = manager_core.store(settings, routes, current())
+    known = {
+        n: r
+        for n, r in routes.workers(store.instances(), store.engines()).items()
+        if _restartable(r)
+    }
     if session is None:
         candidates = cli_routes._default(routes, known)
         if len(candidates) != 1:

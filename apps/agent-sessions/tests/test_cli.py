@@ -14,7 +14,7 @@ from opscore.cli import run
 from agent_sessions import cli, cli_common
 from agent_sessions.core import Seams
 from agent_sessions.ports import Outcome
-from agent_sessions.testing import FakeEngine, Point, points
+from agent_sessions.testing import FakeEngine, FakeWorker, Point, points
 from agent_sessions.watchdog import Watchdog
 
 Invoke = Callable[..., tuple[int, dict[str, Any]]]
@@ -495,3 +495,116 @@ def test_forget_dry_run_says_what_the_real_one_would(
     )
     code, env = invoke("--json", "workers", "forget", "--session", "tech-T-1", "--dry-run")
     assert code != 0 and "is running" in env["message"]
+
+
+TWO_ENGINES = """
+[profile.tech]
+engine = "worker"
+cwd = "{project}"
+instances = 2
+enabled = false
+[profile.tech.other]
+mode = "strict"
+"""
+
+
+def test_a_session_starts_on_the_engine_asked_for_and_keeps_it(
+    stack: World, invoke: Invoke, project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule: a session of a profile is started on any engine the profile has keys for, and
+    status, restart and a later start know which one it runs on."""
+    other = FakeWorker("other")
+    install(
+        monkeypatch, engines=stack.engines, workers=[stack.worker, other], channels=[stack.chat]
+    )
+    text = route_toml(project, worker="worker") + TWO_ENGINES.format(project=project)
+    (stack.tmp / "routes.toml").write_text(text)
+    argv = ("--profile", "tech", "--session", "tech-T-1", "--engine", "other")
+    assert invoke("--json", "workers", "start", *argv, "--confirm-prod-write")[0] == 0
+    assert ("ensure", False) in other.calls and ("ensure", False) not in stack.worker.calls
+    _, env = invoke("--json", "workers", "status")
+    assert {r["worker"]: r["runtime"] for r in env["data"]}["tech-T-1"] == "other"
+    code, env = invoke(
+        "--json", "workers", "start", *argv[:4], "--engine", "worker", "--confirm-prod-write"
+    )
+    assert code != 0 and "is running on 'other'" in env["message"]
+    code, env = invoke(
+        "--json", "workers", "start", *argv[:4], "--engine", "nope", "--confirm-prod-write"
+    )
+    assert code != 0 and "no launch keys for engine 'nope'" in env["message"]
+
+
+def test_engine_is_for_sessions_started_by_name(stack: World, invoke: Invoke) -> None:
+    """Rule: a route's worker runs on its profile's engine; --engine is for sessions by name."""
+    code, env = invoke("--json", "workers", "start", "--engine", "worker", "--confirm-prod-write")
+    assert code != 0 and "use it with --profile" in env["message"]
+
+
+def test_a_session_remembers_the_engine_itself_and_drops_the_others_record(
+    stack: World, invoke: Invoke, project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Failure (review): a session on the profile's own engine was stored as "the profile's",
+    so editing `engine` moved it; and a move handed the old engine's record to the new one."""
+    other = FakeWorker("other")
+    install(
+        monkeypatch, engines=stack.engines, workers=[stack.worker, other], channels=[stack.chat]
+    )
+    text = route_toml(project, worker="worker") + TWO_ENGINES.format(project=project)
+    (stack.tmp / "routes.toml").write_text(text)
+    # Its record, and no launch within the grace: it is stopped below, free to move.
+    stack.worker.ensured = Outcome("idle", record={"sid": "old"})
+    argv = ("--profile", "tech", "--session", "tech-T-1")
+    assert invoke("--json", "workers", "start", *argv, "--confirm-prod-write")[0] == 0
+    assert stack.core.store.engines() == {"tech-T-1": "worker"}
+    stack.worker.outcome = Outcome("launch")  # it stopped: it may move
+    seen: list[Any] = []
+    other.ensure = lambda spec, record, *, recent: seen.append(record) or Outcome("idle")  # type: ignore[method-assign]
+    assert (
+        invoke("--json", "workers", "start", *argv, "--engine", "other", "--confirm-prod-write")[0]
+        == 0
+    )
+    assert seen == [{}] and stack.core.store.engines() == {"tech-T-1": "other"}
+
+
+def test_a_routes_worker_is_not_moved_to_another_engine(
+    stack: World, invoke: Invoke, project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Failure (review): --engine on a route's worker started it elsewhere while the routes
+    kept handing it prompts on its own engine."""
+    other = FakeWorker("other")
+    install(
+        monkeypatch, engines=stack.engines, workers=[stack.worker, other], channels=[stack.chat]
+    )
+    text = f"""
+[profile.solo]
+engine = "worker"
+cwd = "{project}"
+[profile.solo.other]
+mode = "strict"
+""" + route_toml(project, session=None, cwd=None, worker_profile="solo")
+    (stack.tmp / "routes.toml").write_text(text)
+    code, env = invoke(
+        "--json",
+        "workers",
+        "start",
+        "--profile",
+        "solo",
+        "--engine",
+        "other",
+        "--confirm-prod-write",
+    )
+    assert code != 0 and "is a route's worker" in env["message"]
+
+
+def test_status_shows_a_session_its_profile_can_no_longer_start(
+    stack: World, invoke: Invoke, project: Path
+) -> None:
+    """Rule: it is listed as unusable, and `forget` drops it."""
+    (stack.tmp / "routes.toml").write_text(route_toml(project) + MANUAL.format(project=project))
+    stack.core.store.remember_instance("tech-T-1", "tech", "gone")
+    _, env = invoke("--json", "workers", "status")
+    assert {r["worker"]: r["next"] for r in env["data"]}["tech-T-1"] == "unusable"
+    assert (
+        invoke("--json", "workers", "forget", "--session", "tech-T-1", "--confirm-prod-write")[0]
+        == 0
+    )

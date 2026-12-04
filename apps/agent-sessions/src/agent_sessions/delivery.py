@@ -113,7 +113,9 @@ class Delivery:
         came eight hours later, with the alert nobody received.
         """
         out: dict[str, str] = {}
-        for name, route in self.routes.workers(self.store.instances()).items():
+        for name, route in self.routes.workers(
+            self.store.instances(), self.store.engines()
+        ).items():
             if not route.enabled or route.by_name:
                 continue
             with self._lock, self.store.worker_lock(name, wait=False) as held:

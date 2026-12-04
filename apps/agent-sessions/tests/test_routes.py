@@ -469,3 +469,69 @@ def test_a_session_started_by_name_stays_by_name_when_the_profile_shrinks(projec
     shrunk = f'\n[profile.tech]\ncwd = "{project}"\nenabled = false\n'
     workers = parse(profiled(project) + shrunk).workers({"tech-T-1": "tech"})
     assert workers["tech-T-1"].by_name and not workers["tech"].by_name
+
+
+def test_a_profile_may_be_started_on_each_engine_it_has_keys_for(project: Path) -> None:
+    """Rule: one profile, several engines: each gets its own launch keys in [profile.X.<engine>];
+    the keys at the top are its own engine's, and routes use that one."""
+    two = {"a": FakeWorker("a"), "b": FakeWorker("b")}
+    text = profiled(project, 'engine = "a"') + '\n[profile.support-worker.b]\nmode = "auto"\n'
+    loaded = parse(text, two)
+    profile = loaded.profiles["support-worker"]
+    assert sorted(profile.engines) == ["a", "b"] and profile.engine == "a"
+    assert {r.runtime.key for r in loaded.routes} == {"a"}
+    on_b = profile.instance("support-worker", "b")
+    assert (on_b.runtime.key, on_b.spec.mode) == ("b", "auto")
+    assert profile.instance("support-worker").spec.mode == "strict"
+    with pytest.raises(ConfigError, match="has no launch keys for engine 'c'"):
+        profile.instance("support-worker", "c")
+
+
+@pytest.mark.parametrize(
+    ("section", "said"),
+    [
+        ('[profile.support-worker.a]\nmode = "auto"\n', r"set both in the profile and in its \["),
+        ('[profile.support-worker.b]\nmode = "x"\n', r"profile 'support-worker' \(b\): key 'mode'"),
+    ],
+)
+def test_an_engine_section_is_checked_as_itself(project: Path, section: str, said: str) -> None:
+    """Rule: a launch key lives in one place, and a section's keys are checked by its engine,
+    with the section named in the error."""
+    two = {"a": FakeWorker("a"), "b": FakeWorker("b")}
+    with pytest.raises(ConfigError, match=said):
+        parse(profiled(project, 'engine = "a"') + "\n" + section, two)
+
+
+def test_a_section_for_an_engine_not_installed_is_a_warning(project: Path) -> None:
+    """Rule: an engine that is not installed here must not stop the file from loading."""
+    text = profiled(project) + '\n[profile.support-worker.missing]\nmode = "auto"\n'
+    assert "[missing] names no installed engine" in parse(text).warnings[0]
+
+
+def test_a_launch_key_shaped_as_a_table_is_still_refused(project: Path) -> None:
+    """Failure (review): any table in a profile became an engine section, so a launch key
+    written as a table was dropped with a warning instead of refused by its runtime."""
+
+    class Listed(FakeWorker):
+        def keys(self) -> frozenset[str]:
+            return frozenset({"mode", "extra"})
+
+        def parse(self, raw: Any, where: str) -> Any:
+            if isinstance(raw.get("extra"), dict):
+                raise ConfigError(f"{where}: key 'extra' must be a list")
+            return super().parse(raw, where)
+
+    text = profiled(project) + "\n[profile.support-worker.extra]\nx = 1\n"
+    with pytest.raises(ConfigError, match="key 'extra' must be a list"):
+        parse(text, {"worker": Listed()})
+
+
+def test_a_session_on_an_engine_its_profile_lost_does_not_stop_the_listing(
+    project: Path,
+) -> None:
+    """Failure (review): one remembered session on an engine whose section was removed made
+    every listing raise, `forget` included."""
+    spare = f'\n[profile.tech]\ncwd = "{project}"\ninstances = 2\nenabled = false\n'
+    loaded = parse(profiled(project) + spare)
+    workers = loaded.workers({"tech-T-1": "tech", "tech-T-2": "tech"}, {"tech-T-1": "gone"})
+    assert "tech-T-1" not in workers and "tech-T-2" in workers

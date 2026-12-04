@@ -39,6 +39,21 @@ instances = 4                # up to four running at once, each named tech-<more
 agent-sessions workers start --profile tech --session tech-T-101 --confirm-prod-write
 ```
 
+A profile may be started on more than one engine: each engine's launch keys go in a table of
+its own, and the keys at the top are its own `engine`'s (routes always use that one):
+
+```toml
+[profile.tech.<other-engine>]
+# that engine's launch keys
+```
+
+```bash
+agent-sessions workers start --profile tech --session tech-T-101 --engine <other-engine> --confirm-prod-write
+```
+
+The state file remembers the engine a session runs on, so a later `start`, `status`, `restart`
+and `doctor` use the same one; moving a running session to another engine is refused.
+
 A session of a profile with several is started only by its name — never by `workers start` alone
 nor when the service comes up — and is counted however it is started. It is remembered once it
 started, so `status`, `restart` and `doctor` know it; `workers forget --session <name>` drops one

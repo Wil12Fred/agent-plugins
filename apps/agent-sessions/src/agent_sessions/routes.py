@@ -77,6 +77,16 @@ ROUTE_KEYS = frozenset(REQUIRED_KEYS) | {
 }
 
 
+def _usable(profile: Profile, session: str, engine: str) -> Worker | None:
+    """The session on the engine it was started on; ``None`` when its profile has no keys for
+    that engine any more (or the engine is gone): one such session must not stop every listing.
+    ``workers status`` shows it as unusable, and ``workers forget`` drops it."""
+    try:
+        return profile.instance(session, engine)
+    except ConfigError:
+        return None
+
+
 @dataclass(frozen=True)
 class Worker:
     """One live session of a profile: what is started, handed prompts, inspected, restarted."""
@@ -195,20 +205,27 @@ class Routes:
         """The route watching ``channel`` of that channel plugin, or ``None``."""
         return next((r for r in self.routes if r.watches(channel, plugin)), None)
 
-    def workers(self, named: Mapping[str, str] | None = None) -> dict[str, Worker]:
+    def workers(
+        self, named: Mapping[str, str] | None = None, engines: Mapping[str, str] | None = None
+    ) -> dict[str, Worker]:
         """Every session there is to manage: the routes' (routes that share a session share
         its spec), each profile of one session no route names, and the sessions started by name
-        from a profile (``named``: ``{session: profile}``, as the state file keeps them)."""
+        from a profile (``named``: ``{session: profile}``, as the state file keeps them; on the
+        engine ``engines`` says, else the profile's own)."""
+        chosen = engines or {}
         found = {r.session: r.worker for r in self.routes}
         routed = {r.profile for r in self.routes}
         for name, profile in sorted(self.profiles.items()):
-            if name not in routed and profile.instances == 1:
-                found.setdefault(name, profile.instance(name))
+            single = name not in routed and profile.instances == 1
+            if single and (one := _usable(profile, name, chosen.get(name, ""))) is not None:
+                found.setdefault(name, one)
         for session, name in sorted((named or {}).items()):
             mine = self.profiles.get(name)
-            if mine is not None and session not in found and mine.may_name(session):
-                # Started by name, so started by name only, whatever `instances` says now.
-                found[session] = replace(mine.instance(session), by_name=True)
+            if mine is None or session in found or not mine.may_name(session):
+                continue
+            # Started by name, so started by name only, whatever `instances` says now.
+            if (one := _usable(mine, session, chosen.get(session, ""))) is not None:
+                found[session] = replace(one, by_name=True)
         return found
 
     @property
@@ -400,6 +417,13 @@ class Profile:
     """Its route keys: ``session`` (its name), ``worker`` (its engine), ``cwd`` and the
     runtime's own, plus ``instances`` and ``enabled``."""
     where: str = ""
+    engines: Mapping[str, tuple[WorkerRuntime, Mapping[str, Any]]] = field(default_factory=dict)
+    """Every engine it may be started on: its runtime and its launch keys (``cwd`` included).
+    Its own ``engine`` is one of them, and routes use that one."""
+
+    @property
+    def engine(self) -> str:
+        return str(self.keys["worker"])
 
     @property
     def instances(self) -> int:
@@ -415,12 +439,20 @@ class Profile:
             session.startswith(self.name + "-") and len(session) > len(self.name) + 1
         )
 
-    def instance(self, session: str) -> Worker:
-        """The session ``session`` of this profile, its launch keys checked by its runtime."""
-        own = {k: v for k, v in self.keys.items() if k not in ("worker", "instances", "enabled")}
-        spec, _ = self.runtime.parse({**own, "session": session}, self.where)
+    def instance(self, session: str, engine: str = "") -> Worker:
+        """The session ``session`` of this profile on ``engine`` (``""``: its own), its launch
+        keys checked by that engine's runtime."""
+        chosen = engine or self.engine
+        if chosen not in self.engines:
+            raise ConfigError(
+                f"{self.where}: has no launch keys for engine {chosen!r}",
+                detail=f"its engines: {', '.join(sorted(self.engines))}; add "
+                f"[profile.{self.name}.{chosen}]",
+            )
+        runtime, own = self.engines[chosen]
+        spec, _ = runtime.parse({**own, "session": session}, f"{self.where} ({chosen})")
         several = self.instances > 1
-        return Worker(session, self.name, self.runtime, spec, "", self.enabled, by_name=several)
+        return Worker(session, self.name, runtime, spec, "", self.enabled, by_name=several)
 
 
 def _instances(value: Any, where: str) -> int:
@@ -461,26 +493,56 @@ def _profile(
     if "cwd" not in raw:
         raise ConfigError(f"{where}: missing required key 'cwd'")
     runtime, warnings = _runtime(raw, where, runtimes, default, key="engine")
+    # Only a table named after an installed engine is a section: any other table goes to the
+    # runtime's parser, which refuses a launch key of the wrong shape as it always did.
+    sections = {k: v for k, v in raw.items() if isinstance(v, dict) and k in runtimes}
+    launch_keys = runtime.keys()
+    for key, value in raw.items():
+        if isinstance(value, dict) and key not in runtimes and key not in launch_keys:
+            warnings.append(
+                f"{where}: [{key}] names no installed engine ({', '.join(sorted(runtimes))}): "
+                "ignored"
+            )
     own_keys = runtime.keys() - ROUTE_KEYS
     warnings += [
         f"{where}: unknown key {key!r} ignored"
-        for key in sorted(set(raw) - PROFILE_KEYS - own_keys)
+        for key in sorted(set(raw) - PROFILE_KEYS - own_keys - set(sections))
+        if not isinstance(raw[key], dict)
     ]
     count = _instances(raw.get("instances", 1), where)
     cwd = values.absolute(raw["cwd"], where, "cwd")
     if not cwd.is_dir():
         raise ConfigError(f"{where}: key 'cwd' — {cwd} is not a directory")
-    own = {k: v for k, v in raw.items() if k in own_keys | {"cwd"}}
-    _, more = runtime.parse({**own, "session": name}, where)
+    top = {k: v for k, v in raw.items() if k in own_keys and k not in sections}
+    engines: dict[str, tuple[WorkerRuntime, Mapping[str, Any]]] = {}
+    more: list[str] = []
+    for key, section in sorted(sections.items()):
+        engine = runtimes[key]
+        label = f"{where} ({key})"
+        mine = engine.keys() - ROUTE_KEYS
+        if key == runtime.key and (twice := sorted(set(top) & set(section))):
+            raise ConfigError(
+                f"{where}: key {twice[0]!r} is set both in the profile and in its [{key}]",
+                detail="keep each launch key in one place",
+            )
+        warnings += [f"{label}: unknown key {k!r} ignored" for k in sorted(set(section) - mine)]
+        own = {**(top if key == runtime.key else {}), **section, "cwd": raw["cwd"]}
+        own = {k: v for k, v in own.items() if k in mine | {"cwd"}}
+        _, said = engine.parse({**own, "session": name}, label)
+        engines[key], more = (engine, own), [*more, *said]
+    if runtime.key not in engines:
+        own = {**top, "cwd": raw["cwd"]}
+        _, said = runtime.parse({**own, "session": name}, where)
+        engines[runtime.key], more = (runtime, own), [*more, *said]
     enabled = _enabled(raw.get("enabled", True), where)
     keys = {
-        **own,
+        **engines[runtime.key][1],
         "session": name,
         "worker": runtime.key,
         "instances": count,
         "enabled": enabled,
     }
-    return Profile(name, runtime, keys, where), [*warnings, *more]
+    return Profile(name, runtime, keys, where, engines), [*warnings, *more]
 
 
 def _profiles(
