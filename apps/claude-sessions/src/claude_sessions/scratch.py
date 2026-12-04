@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import re
 import shutil
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -26,6 +27,7 @@ from pathlib import Path
 from opscore.errors import ConfigError, GuardError, NotFoundError, ValidationError
 
 GLOB_CHARS = frozenset("*?[]{}")
+_SID = re.compile(r"[0-9a-fA-F-]{8,64}")
 
 
 @dataclass(frozen=True)
@@ -53,19 +55,37 @@ def claude_tmp(environ: Mapping[str, str] | None = None) -> Path:
 
 
 def scratchpad(environ: Mapping[str, str] | None = None) -> Path:
-    """The calling session's own scratchpad; refuses when it cannot be told apart."""
+    """The calling session's own scratchpad; refuses when it cannot be told apart.
+
+    Only the layout that names the session can be attributed:
+    ``<claude tmp>/<project>/<session id>/scratchpad``. Newer Claude Code builds may put a
+    scratchpad under ``<claude tmp>/s/<number>/`` instead; nothing there names the session,
+    so it is refused rather than guessed.
+    """
     env = os.environ if environ is None else environ
     sid = env.get("CLAUDE_CODE_SESSION_ID", "").strip()
-    if not sid or "/" in sid or sid in (".", ".."):
+    if not sid:
         raise ConfigError(
             "CLAUDE_CODE_SESSION_ID is not set",
             detail="run this from inside the Claude Code session whose scratchpad it is",
         )
-    found = sorted(p for p in claude_tmp(env).glob(f"*/{sid}/scratchpad") if p.is_dir())
+    if not _SID.fullmatch(sid):
+        raise ValidationError(f"{sid!r} is not a session id")
+    base = claude_tmp(env)
+    found = sorted(
+        project / sid / "scratchpad"
+        for project in (base.iterdir() if base.is_dir() else ())
+        if (project / sid / "scratchpad").is_dir()
+    )
     if not found:
-        raise NotFoundError(f"session {sid} has no scratchpad under {claude_tmp(env)}")
+        raise NotFoundError(
+            f"session {sid} has no scratchpad under {base}/<project>/{sid}/",
+            detail="a scratchpad under s/<number>/ cannot be attributed to a session",
+        )
     if len(found) > 1:
         raise GuardError(f"session {sid} has {len(found)} scratchpads; refusing to choose")
+    if any(p.is_symlink() for p in (found[0], found[0].parent, found[0].parent.parent)):
+        raise GuardError(f"{found[0]} is reached through a symlink; refusing")
     return found[0].resolve()
 
 
@@ -98,8 +118,14 @@ def plan(raw: str, root: Path, cwd: Path | None = None) -> Plan:
 
 
 def apply(chosen: Plan) -> None:
+    """Delete the plan's targets; one already gone counts as deleted."""
     for target in chosen.targets:
-        if target.is_symlink() or target.is_file():
-            target.unlink()
-        else:
-            shutil.rmtree(target)
+        try:
+            if target.is_dir() and not target.is_symlink():
+                shutil.rmtree(target)
+            else:  # a file, a link, a socket, a FIFO: unlinked, never followed
+                target.unlink()
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            raise GuardError(f"could not delete {target}: {exc.strerror or exc}") from exc

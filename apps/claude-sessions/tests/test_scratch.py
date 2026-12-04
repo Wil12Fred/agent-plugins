@@ -49,16 +49,40 @@ def test_the_scratchpad_itself_is_emptied_and_kept(tmp_root: dict[str, str]) -> 
 
 
 @pytest.mark.parametrize("target", ["..", "../tasks", "../../other-session/scratchpad"])
-def test_nothing_outside_the_own_scratchpad(tmp_root: dict[str, str], target: str) -> None:
-    """Rule: not the session root, not tasks/, not another session's folder."""
+def test_dotdot_is_refused(tmp_root: dict[str, str], target: str) -> None:
+    """Rule: no `..` component, whatever it would resolve to."""
     root = _root(tmp_root)
-    with pytest.raises((ValidationError, GuardError)):
+    with pytest.raises(ValidationError, match="not allowed"):
         scratch.plan(str(root / target), root)
+
+
+@pytest.mark.parametrize("up", ["session root", "tasks"])
+def test_the_session_root_and_tasks_are_outside(tmp_root: dict[str, str], up: str) -> None:
+    """Rule: the session root and `tasks/` (subagent output) are never deletable."""
+    root = _root(tmp_root)
+    target = root.parent if up == "session root" else root.parent / "tasks"
+    with pytest.raises(GuardError, match="outside"):
+        scratch.plan(str(target), root)
+
+
+def test_a_link_to_a_folder_outside_does_not_reach_it(
+    tmp_root: dict[str, str], tmp_path: Path
+) -> None:
+    """Rule: a path through a linked folder resolves outside, so it is refused."""
+    root = _root(tmp_root)
+    outside = tmp_path / "work"
+    outside.mkdir()
+    (outside / "keep.txt").write_text("keep")
+    (root / "linkdir").symlink_to(outside)
+    with pytest.raises(GuardError, match="outside"):
+        scratch.plan(str(root / "linkdir" / "keep.txt"), root)
+    assert (outside / "keep.txt").exists()
 
 
 def test_another_sessions_folder_by_absolute_path_is_refused(
     tmp_root: dict[str, str],
 ) -> None:
+    """Rule: never another session's scratchpad."""
     root = _root(tmp_root)
     other = root.parents[1] / "other-session" / "scratchpad"
     with pytest.raises(GuardError, match="outside"):
@@ -66,6 +90,7 @@ def test_another_sessions_folder_by_absolute_path_is_refused(
 
 
 def test_globs_are_refused(tmp_root: dict[str, str]) -> None:
+    """Rule: one literal path per call."""
     root = _root(tmp_root)
     with pytest.raises(ValidationError, match="glob"):
         scratch.plan(str(root / "*"), root)
@@ -84,10 +109,54 @@ def test_a_symlink_is_removed_as_a_link_never_followed(
 
 
 def test_without_a_session_id_it_refuses(tmp_root: dict[str, str]) -> None:
+    """Rule: outside a session there is no "own" scratchpad."""
     with pytest.raises(ConfigError, match="CLAUDE_CODE_SESSION_ID"):
         scratch.scratchpad({k: v for k, v in tmp_root.items() if k != "CLAUDE_CODE_SESSION_ID"})
 
 
 def test_an_unknown_session_has_no_scratchpad(tmp_root: dict[str, str]) -> None:
+    """Rule: the newer s/<number>/ layout names no session, so it is not guessed."""
     with pytest.raises(NotFoundError):
-        scratch.scratchpad(tmp_root | {"CLAUDE_CODE_SESSION_ID": "nobody"})
+        scratch.scratchpad(tmp_root | {"CLAUDE_CODE_SESSION_ID": "deadbeef-0000"})
+
+
+@pytest.mark.parametrize("sid", ["*", "1111*", "[0-9]*", "../x"])
+def test_a_session_id_with_glob_or_path_characters_is_refused(
+    tmp_root: dict[str, str], sid: str
+) -> None:
+    """Rule: `*` as an id would match another session's folder."""
+    with pytest.raises(ValidationError, match="not a session id"):
+        scratch.scratchpad(tmp_root | {"CLAUDE_CODE_SESSION_ID": sid})
+
+
+def test_a_scratchpad_that_is_a_symlink_is_refused(
+    tmp_root: dict[str, str], tmp_path: Path
+) -> None:
+    """Rule: a linked scratchpad would make "empty it" empty the link's target."""
+    root = _root(tmp_root)
+    real = tmp_path / "elsewhere"
+    root.rename(real)
+    root.symlink_to(real)
+    with pytest.raises(GuardError, match="symlink"):
+        scratch.scratchpad(tmp_root)
+
+
+def test_a_fifo_is_unlinked(tmp_root: dict[str, str]) -> None:
+    """Rule: special files are removed like files, not handed to rmtree."""
+    import os
+
+    root = _root(tmp_root)
+    os.mkfifo(root / "pipe")
+    scratch.apply(scratch.plan(str(root), root))
+    assert list(root.iterdir()) == []
+
+
+def test_a_target_already_gone_counts_as_deleted(tmp_root: dict[str, str]) -> None:
+    """Rule: something else removing a target mid-run is not a crash."""
+    import shutil
+
+    root = _root(tmp_root)
+    chosen = scratch.plan(str(root), root)
+    shutil.rmtree(root / "run")
+    scratch.apply(chosen)
+    assert list(root.iterdir()) == []
