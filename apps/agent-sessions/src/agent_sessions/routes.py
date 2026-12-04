@@ -7,6 +7,14 @@ is absent, the variables from before the file existed are one equivalent route
 ignored.
 A routes file somebody asked for that does not exist is an error, not a quiet fall back.
 
+A worker is declared once, as a **profile** (``[profile.<name>]``): which runtime (``engine``)
+starts it, where, with which launch keys, and how many live sessions of it may exist
+(``instances``). A route names the profile it hands its alerts to (``worker_profile =
+"<name>"``; not ``profile``, which a runtime may use for a launch option of its own). A
+profile of one instance is one session, named after the profile. A route may still carry its
+worker keys itself (``session``, ``cwd``, ``worker``…): that is a profile of one instance named
+after its ``session``.
+
 The channel half of a route is validated here. The worker half belongs to the runtime the
 route chooses with ``worker`` (default: the only one installed): its keys go to
 :meth:`agent_sessions.ports.WorkerRuntime.parse` and come back as an opaque spec.
@@ -35,7 +43,14 @@ ANY = "*"
 """A trigger meaning: every top-level human message is an alert (a Q&A channel)."""
 DEFAULT_FOLLOW_DAYS = 5.0
 DEFAULT_BACKFILL_HOURS = 24.0
-TOP_KEYS = frozenset({"workspace_url", "route"})
+TOP_KEYS = frozenset({"workspace_url", "route", "profile"})
+PROFILE_KEYS = frozenset({"engine", "instances", "cwd"})
+"""A profile's own keys; the rest are its runtime's."""
+WORKER_KEYS = frozenset({"session", "cwd", "worker"})
+"""A route's keys that a profile holds instead, when the route names one."""
+MAX_INSTANCES = 1
+"""How many live sessions a profile may have: one, for now. More, each holding its own threads,
+is the next step; a larger number is refused rather than read as one."""
 REQUIRED_KEYS = ("name", "channels", "session", "cwd", "instructions")
 SHARED_KEYS = frozenset({"session", "cwd"})
 """The session manager's keys that a runtime is given as well."""
@@ -50,6 +65,8 @@ ROUTE_KEYS = frozenset(REQUIRED_KEYS) | {
     "from",
     "worker",
     "via",
+    "worker_profile",
+    "instances",
 }
 
 
@@ -76,6 +93,14 @@ class Route:
     seed_state: Path | None = None
     via: str = ""
     """The channel plugin its channels belong to; ``""`` = any."""
+    profile: str = ""
+    """The profile its worker is an instance of; ``""``: the route declared the worker itself,
+    a profile of one named after its session."""
+    instances: int = 1
+
+    @property
+    def worker_profile(self) -> str:
+        return self.profile or self.session
 
     @property
     def all_channels(self) -> frozenset[str]:
@@ -111,6 +136,8 @@ class Route:
             "ignore_users": sorted(self.ignore_users),
             "from": sorted(self.from_users),
             "session": self.session,
+            "profile": self.worker_profile,
+            "instances": self.instances,
             "cwd": str(self.cwd),
             "worker": self.runtime.key,
             "via": self.via,
@@ -188,7 +215,11 @@ def _authors(raw: Mapping[str, Any], where: str) -> dict[str, Any]:
 
 
 def _runtime(
-    raw: Mapping[str, Any], where: str, runtimes: Mapping[str, WorkerRuntime], default: str
+    raw: Mapping[str, Any],
+    where: str,
+    runtimes: Mapping[str, WorkerRuntime],
+    default: str,
+    key: str = "worker",
 ) -> tuple[WorkerRuntime, list[str]]:
     """The route's runtime, and a warning when it was chosen for it.
 
@@ -202,11 +233,11 @@ def _runtime(
             detail="install a package with an `agent_sessions.workers` plugin "
             "(`agent-sessions plugins`)",
         )
-    named = "worker" in raw
-    chosen = values.text(raw["worker"], where, "worker") if named else default
+    named = key in raw
+    chosen = values.text(raw[key], where, key) if named else default
     if chosen and chosen not in runtimes:
-        key = "key 'worker'" if named else "default_worker"
-        raise ConfigError(f"{where}: {key} is {chosen!r}", detail=f"expected: {known}")
+        which = f"key {key!r}" if named else "default_worker"
+        raise ConfigError(f"{where}: {which} is {chosen!r}", detail=f"expected: {known}")
     if chosen:
         return runtimes[chosen], []
     first = next(iter(runtimes))
@@ -214,7 +245,7 @@ def _runtime(
         return runtimes[first], []
     return runtimes[first], [
         f"{where}: several worker runtimes are installed ({known}) and it names none: using "
-        f"{first!r}; add worker = {first!r} to the route, or set default_worker"
+        f"{first!r}; add {key} = {first!r} to it, or set default_worker"
     ]
 
 
@@ -231,6 +262,12 @@ def from_table(
                 f"{where}: missing required key {key!r}",
                 detail="required: " + ", ".join(REQUIRED_KEYS),
             )
+    if "instances" in raw and "worker_profile" not in raw:
+        raise ConfigError(
+            f"{where}: key 'instances' belongs to a profile",
+            detail="declare the worker as [profile.<name>] with `instances`, and name it in the "
+            "route with `worker_profile`",
+        )
     runtime, warnings = _runtime(raw, where, runtimes, default)
     warnings += [
         f"{where}: unknown key {key!r} ignored"
@@ -260,6 +297,12 @@ def from_table(
         seed_state=values.absolute(seed, where, "seed_state") if seed else None,
         instructions=values.text(raw["instructions"], where, "instructions"),
         via=values.text(raw["via"], where, "via") if "via" in raw else "",
+        profile=(
+            values.text(raw["worker_profile"], where, "worker_profile")
+            if "worker_profile" in raw
+            else ""
+        ),
+        instances=_instances(raw.get("instances", 1), where),
     )
     return route, [*warnings, *more]
 
@@ -299,6 +342,112 @@ def check_unique(routes: tuple[Route, ...], source: str) -> None:
             )
 
 
+# --- profiles ---------------------------------------------------------------
+@dataclass(frozen=True)
+class Profile:
+    """A worker as declared once: the keys every route that names it is given."""
+
+    name: str
+    runtime: WorkerRuntime
+    keys: Mapping[str, Any]
+    """Its route keys: ``session`` (its name), ``worker`` (its engine), ``cwd`` and the
+    runtime's own, plus ``instances``."""
+
+
+def _instances(value: Any, where: str) -> int:
+    if not isinstance(value, int) or isinstance(value, bool) or value < 1:
+        raise ConfigError(f"{where}: key 'instances' must be a whole number from 1")
+    if value > MAX_INSTANCES:
+        raise ConfigError(
+            f"{where}: key 'instances' is {value}: only {MAX_INSTANCES} live session per "
+            "profile is supported yet",
+            detail="several instances, each holding its own threads, are not implemented; "
+            "set instances = 1",
+        )
+    return value
+
+
+def _profile(
+    name: Any,
+    raw: Any,
+    source: str,
+    runtimes: Mapping[str, WorkerRuntime],
+    default: str,
+) -> tuple[Profile, list[str]]:
+    """One ``[profile.<name>]``, validated as itself: every error names the profile, also when
+    no route names it yet."""
+    where = f"routes file {source}: profile {name!r}"
+    if not isinstance(raw, dict):
+        raise ConfigError(f"{where}: must be a table")
+    if not isinstance(name, str) or not name.strip() or name != name.strip():
+        raise ConfigError(
+            f"{where}: a profile's name is its session's: non-empty, with no spaces around it"
+        )
+    if misplaced := sorted(set(raw) & (WORKER_KEYS - {"cwd"})):
+        raise ConfigError(
+            f"{where}: key {misplaced[0]!r} does not belong in a profile",
+            detail="a profile's session is its name, and its runtime is `engine`",
+        )
+    if "cwd" not in raw:
+        raise ConfigError(f"{where}: missing required key 'cwd'")
+    runtime, warnings = _runtime(raw, where, runtimes, default, key="engine")
+    own_keys = runtime.keys() - ROUTE_KEYS
+    warnings += [
+        f"{where}: unknown key {key!r} ignored"
+        for key in sorted(set(raw) - PROFILE_KEYS - own_keys)
+    ]
+    count = _instances(raw.get("instances", 1), where)
+    cwd = values.absolute(raw["cwd"], where, "cwd")
+    if not cwd.is_dir():
+        raise ConfigError(f"{where}: key 'cwd' — {cwd} is not a directory")
+    own = {k: v for k, v in raw.items() if k in own_keys | {"cwd"}}
+    _, more = runtime.parse({**own, "session": name}, where)
+    keys = {**own, "session": name, "worker": runtime.key, "instances": count}
+    return Profile(name, runtime, keys), [*warnings, *more]
+
+
+def _profiles(
+    data: Mapping[str, Any],
+    source: str,
+    runtimes: Mapping[str, WorkerRuntime],
+    default: str,
+) -> tuple[dict[str, Profile], list[str]]:
+    tables = data.get("profile", {})
+    if not isinstance(tables, dict):
+        raise ConfigError(f"routes file {source}: 'profile' must be tables: [profile.<name>]")
+    found: dict[str, Profile] = {}
+    warnings: list[str] = []
+    for name, raw in tables.items():
+        found[name], more = _profile(name, raw, source, runtimes, default)
+        warnings += more
+    return found, warnings
+
+
+def _with_profile(
+    raw: Mapping[str, Any], where: str, profiles: Mapping[str, Profile]
+) -> Mapping[str, Any]:
+    """The route's table with its profile's keys in: a route either names a profile or
+    declares its worker, never half of each — not even a launch key the profile left unset."""
+    if "worker_profile" not in raw:
+        return raw
+    name = values.text(raw["worker_profile"], where, "worker_profile")
+    if name not in profiles:
+        known = ", ".join(sorted(profiles)) or "none is declared"
+        raise ConfigError(
+            f"{where}: key 'worker_profile' is {name!r}, which no [profile.{name}] declares",
+            detail=f"declared: {known}",
+        )
+    profile = profiles[name]
+    worker_keys = WORKER_KEYS | {"instances"} | (profile.runtime.keys() - ROUTE_KEYS)
+    if clash := sorted(set(raw) & worker_keys):
+        raise ConfigError(
+            f"{where}: key {clash[0]!r} belongs to profile {name!r}",
+            detail="a route that names a profile takes its worker keys from it; move the key "
+            "to the profile, or drop `worker_profile` and declare the worker in the route",
+        )
+    return {**raw, **profile.keys, "worker_profile": name}
+
+
 # --- the file ---------------------------------------------------------------
 def _label(raw: Any, index: int, source: str) -> str:
     if not isinstance(raw, dict):
@@ -334,11 +483,19 @@ def parse(
     warnings = [
         f"routes file {source}: unknown key {k!r} ignored" for k in sorted(set(data) - TOP_KEYS)
     ]
+    profiles, more = _profiles(data, source, runtimes, default)
+    warnings += more
     found: list[Route] = []
     for index, raw in enumerate(tables):
-        route, more = from_table(raw, _label(raw, index, source), runtimes, default)
+        where = _label(raw, index, source)
+        route, more = from_table(_with_profile(raw, where, profiles), where, runtimes, default)
         found.append(route)
         warnings += more
+    used = {r.profile for r in found}
+    warnings += [
+        f"routes file {source}: profile {name!r} is named by no route: nothing starts it"
+        for name in sorted(set(profiles) - used)
+    ]
     check_unique(tuple(found), source)
     url = data.get("workspace_url", "")
     if not isinstance(url, str):

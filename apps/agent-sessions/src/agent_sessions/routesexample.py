@@ -19,8 +19,16 @@ EXAMPLE = '''\
 # Optional: a channel may build links to messages with it.
 workspace_url = "https://chat.example.com"
 
-# Three routes, one worker. Routes that share a `session` must share its cwd and every launch
-# option: one worker has one mode. A channel belongs to exactly one route.
+# A worker is declared once, as a profile: which runtime starts it (`engine`), where (`cwd`),
+# with which of that runtime's keys, and how many live sessions of it may exist (`instances`;
+# 1 for now). Its session is named after the profile. Routes name the profile; a channel
+# belongs to exactly one route.
+
+[profile.support-worker]
+# engine = "<runtime>"                # which worker runtime; default: the only one installed
+cwd = "/path/to/project"              # required, absolute; where the worker runs
+instances = 1                         # one live session, named "support-worker"
+# ...and any key of that runtime (listed at the end)
 
 [[route]]
 name = "critical"                     # required, unique
@@ -30,9 +38,7 @@ trigger = "TICKET CRITICO"            # phrase making a top-level message an ale
 # channel_triggers = { C0000000001 = "*" }  # optional per-channel override of `trigger`
 # test_channels = ["C0000000009"]     # optional; same handling, the prompt says "test"
 ignore_users = ["U0000000001"]        # optional; never routed (the operator's own posts)
-session = "support-worker"            # required; the worker's name
-cwd = "/path/to/project"              # required, absolute; where the worker runs
-# worker = "<runtime>"                # which worker runtime; default: the only one installed
+worker_profile = "support-worker"     # the worker its alerts are handed to
 # via = "<channel plugin>"            # optional; whose channels these are; default: any
 # follow_thread_days = 5              # optional: stop following a thread after this
 # backfill_hours = 24                 # optional: catch-up window on start; 0 = off
@@ -46,8 +52,7 @@ name = "questions"
 channels = ["C0000000002"]
 trigger = "*"                         # every top-level human message is a question
 ignore_users = ["U0000000001"]
-session = "support-worker"
-cwd = "/path/to/project"
+worker_profile = "support-worker"
 instructions = "Answer the question following your instructions for questions."
 
 [[route]]
@@ -58,9 +63,11 @@ trigger = "*"
 from = ["U0000000001"]                # only these authors open items, and their thread
                                       # replies are routed; must not overlap ignore_users.
                                       # Posts made through an API are not theirs.
-session = "support-worker"
-cwd = "/path/to/project"
+worker_profile = "support-worker"
 instructions = "Do what the operator asks, following your instructions for requests."
+
+# A route may instead declare its worker itself, without a profile (the form before profiles):
+#   session = "support-worker"  cwd = "/path/to/project"  worker = "<runtime>"  + runtime keys
 '''
 
 

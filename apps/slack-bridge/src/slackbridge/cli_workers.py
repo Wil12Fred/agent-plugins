@@ -37,7 +37,7 @@ remote_app = typer.Typer(
     help="Remote Control: which named sessions are reachable from elsewhere.",
     no_args_is_help=True,
 )
-NEWER_KEYS = ("worker", "via")
+NEWER_KEYS = ("worker", "via", "profile", "instances")
 """Keys of a route's summary that this command's envelope does not carry."""
 
 

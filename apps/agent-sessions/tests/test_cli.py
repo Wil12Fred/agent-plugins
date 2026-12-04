@@ -232,6 +232,7 @@ def test_workers_status_restart_and_doctor(stack: World, invoke: Invoke) -> None
     assert env["data"] == [
         {
             "worker": "support-worker",
+            "profile": "support-worker",
             "runtime": "worker",
             "pending": 1,
             "next": "inject",

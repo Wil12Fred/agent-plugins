@@ -268,3 +268,177 @@ def test_the_old_variables_route_is_that_channels_only(project: Path) -> None:
     }
     found = routes.load(settings.load({}, old), {"a": FakeWorker("a")})
     assert found.find("C9", "slack") is not None and found.find("C9", "chat") is None
+
+
+# --- profiles -------------------------------------------------------------------
+def profiled(project: Path, profile: str = "", route: str = "") -> str:
+    return f"""
+[profile.support-worker]
+cwd = "{project}"
+instances = 1
+mode = "strict"
+{profile}
+
+[[route]]
+name = "critical"
+channels = ["{ALERTS}"]
+trigger = "URGENT"
+worker_profile = "support-worker"
+instructions = "Triage it."
+{route}
+
+[[route]]
+name = "questions"
+channels = ["{QA}"]
+trigger = "*"
+worker_profile = "support-worker"
+instructions = "Answer it."
+"""
+
+
+def test_a_profile_is_declared_once_and_every_route_naming_it_gets_it(project: Path) -> None:
+    """Rule: a worker is declared once; its session is named after its profile, and the
+    routes naming it share one worker, with the profile's launch keys."""
+    loaded = parse(profiled(project))
+    assert loaded.warnings == ()
+    assert set(loaded.workers()) == {"support-worker"}
+    for route in loaded.routes:
+        assert route.spec.session == "support-worker" and route.spec.mode == "strict"
+        assert (route.profile, route.instances, route.cwd) == ("support-worker", 1, project)
+    assert loaded.routes[0].summary()["profile"] == "support-worker"
+
+
+def test_a_route_without_a_profile_is_a_profile_of_one(project: Path) -> None:
+    """Control: the form before profiles still holds, named after its session."""
+    [route] = parse(route_toml(project)).routes
+    assert (route.profile, route.worker_profile, route.instances) == ("", "support-worker", 1)
+
+
+@pytest.mark.parametrize(
+    ("profile", "route", "said"),
+    [
+        ("", 'session = "other"', "key 'session' belongs to profile 'support-worker'"),
+        ("", 'mode = "auto"', "key 'mode' belongs to profile 'support-worker'"),
+        ('session = "x"', "", "key 'session' does not belong in a profile"),
+        ("", "", None),
+    ],
+)
+def test_a_route_names_a_profile_or_declares_its_worker_never_half(
+    project: Path, profile: str, route: str, said: str | None
+) -> None:
+    """Rule: half of each would leave it unclear which launch keys hold."""
+    text = profiled(project, profile, route)
+    if said is None:
+        assert parse(text).routes
+        return
+    with pytest.raises(ConfigError, match=said):
+        parse(text)
+
+
+@pytest.mark.parametrize(
+    ("change", "said"),
+    [
+        ("instances = 2", "only 1 live session per profile is supported yet"),
+        ("instances = 0", "key 'instances' must be a whole number from 1"),
+        ('engine = "nope"', "key 'engine' is 'nope'"),
+    ],
+)
+def test_a_profile_that_cannot_hold_is_refused(project: Path, change: str, said: str) -> None:
+    """Rule: several instances are not implemented; a number above one is refused, not read as
+    one (refuse rather than guess)."""
+    text = profiled(project).replace("instances = 1\n", change + "\n")
+    with pytest.raises(ConfigError, match=said):
+        parse(text)
+
+
+def test_naming_an_undeclared_profile_lists_the_declared_ones(project: Path) -> None:
+    text = profiled(project).replace(
+        'worker_profile = "support-worker"', 'worker_profile = "typo"', 1
+    )
+    with pytest.raises(
+        ConfigError, match="key 'worker_profile' is 'typo', which no \\[profile.typo\\] declares"
+    ):
+        parse(text)
+
+
+def test_instances_outside_a_profile_is_refused(project: Path) -> None:
+    with pytest.raises(ConfigError, match="key 'instances' belongs to a profile"):
+        parse(route_toml(project, instances=1))
+
+
+def test_a_profile_nobody_names_is_a_warning(project: Path) -> None:
+    text = profiled(project) + f'\n[profile.spare]\ncwd = "{project}"\n'
+    assert parse(text).warnings == (
+        "routes file routes.toml: profile 'spare' is named by no route: nothing starts it",
+    )
+
+
+def test_with_several_runtimes_a_profile_names_its_engine(project: Path) -> None:
+    """Rule: the runtime is the profile's `engine`; without it, the default, and a warning."""
+    two = {"a": FakeWorker("a"), "b": FakeWorker("b")}
+    named = parse(profiled(project, 'engine = "b"'), two)
+    assert {r.runtime.key for r in named.routes} == {"b"} and named.warnings == ()
+    unnamed = parse(profiled(project), two)
+    assert "add engine = 'a' to it" in unnamed.warnings[0]
+
+
+class WithProfileKey(FakeWorker):
+    """A runtime with a launch option called ``profile`` of its own."""
+
+    def keys(self) -> frozenset[str]:
+        return frozenset({"mode", "profile"})
+
+    def parse(self, raw: Any, where: str) -> Any:
+        spec, warnings = super().parse(raw, where)
+        return (spec, raw.get("profile")), warnings
+
+    def summary(self, spec: Any) -> dict[str, Any]:
+        return {"launch_profile": spec[1]}
+
+    def same(self, one: Any, other: Any) -> bool:
+        return bool(one == other)
+
+
+def test_a_runtime_may_have_a_launch_option_called_profile(project: Path) -> None:
+    """Failure (review): routes named their profile with `profile`, which one runtime already
+    used for a launch option; its routes stopped loading. The reference is `worker_profile`."""
+    runtime = {"worker": WithProfileKey()}
+    [old] = parse(route_toml(project, profile="fast"), runtime).routes
+    assert old.spec[1] == "fast" and old.profile == ""
+    new = parse(profiled(project, 'profile = "fast"'), runtime)
+    assert {r.spec[1] for r in new.routes} == {"fast"} and new.warnings == ()
+
+
+def test_a_route_cannot_add_a_launch_key_its_profile_left_unset(project: Path) -> None:
+    """Failure (review): only keys the profile set were checked, so a route could still add
+    one, and the worker launched with it."""
+    text = profiled(project).replace('mode = "strict"\n', "")
+    with pytest.raises(ConfigError, match="key 'mode' belongs to profile 'support-worker'"):
+        parse(
+            text.replace(
+                'instructions = "Triage it."', 'instructions = "Triage it."\nmode = "auto"'
+            )
+        )
+    assert parse(text).routes  # control: without it, the profile's default holds
+
+
+@pytest.mark.parametrize(
+    ("bad", "said"),
+    [
+        ('cwd = "relative/dir"', "profile 'spare': key 'cwd' must be an absolute path"),
+        ('cwd = "/nonexistent/dir"', "profile 'spare': key 'cwd' — /nonexistent/dir is not a dir"),
+        ('mode = "x"', "profile 'spare': key 'mode' is 'x'"),
+    ],
+)
+def test_a_profile_is_checked_as_itself_even_unused(project: Path, bad: str, said: str) -> None:
+    """Failure (review): a profile's keys were checked only through a route naming it, and
+    the error named that route; an unused profile was never checked."""
+    spare = f'\n[profile.spare]\ncwd = "{project}"\n' + bad + "\n"
+    with pytest.raises(ConfigError, match=said):
+        parse(profiled(project) + spare.replace(f'cwd = "{project}"\ncwd', "cwd"))
+
+
+def test_a_profile_needs_a_name_a_session_can_have(project: Path) -> None:
+    text = profiled(project).replace("[profile.support-worker]", '[profile." "]')
+    with pytest.raises(ConfigError, match="a profile's name is its session's"):
+        parse(text)

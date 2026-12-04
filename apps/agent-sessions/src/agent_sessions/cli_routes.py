@@ -95,13 +95,15 @@ def routes_example() -> None:
 
 @workers_app.command("status")
 def status(json_mode: JsonOption = False) -> None:
-    """One row per worker: what the next hand-over would do to it, and why."""
+    """One row per live session a profile has: its profile, what the next hand-over would do
+    to it, and why."""
     json_after(json_mode)
     settings, routes = _loaded()
     store = _store(settings, routes)
     rows = [
         {
             "worker": name,
+            "profile": route.worker_profile,
             "runtime": route.runtime.key,
             "pending": len(store.pending(name)),
             **inspect(route, store),

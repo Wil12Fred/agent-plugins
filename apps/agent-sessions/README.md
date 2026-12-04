@@ -4,8 +4,27 @@ Conversation channels, agent engines and worker sessions behind one policy. It n
 them: each is a plugin found by entry point, and the session manager starts, and says what is
 missing, with none installed.
 
-It is the one place workers are declared (each route's worker keys) and started: an engine
-package only supplies the runtime that knows how to launch and supervise its own sessions.
+It is the one place workers are declared and started: an engine package only supplies the
+runtime that knows how to launch and supervise its own sessions. A worker is declared once, as a
+**profile** in `routes.toml`, and routes name it:
+
+```toml
+[profile.support-worker]     # its session is named after it
+engine = "claude"            # the runtime that starts it (codex, …)
+cwd = "/path/to/project"
+instances = 1                # live sessions it may have: one, for now
+# …and that runtime's own keys
+
+[[route]]
+name = "critical"
+worker_profile = "support-worker"   # not `profile`: a runtime may use that key itself
+# channels, trigger, instructions…
+```
+
+A route that declares its worker itself (`session`, `cwd`, `worker`…) is a profile of one, named
+after its session; half of each is refused. `workers status` says the profile of each session.
+More than one instance per profile, each holding its own threads, is not implemented yet, and
+`instances` above 1 is refused rather than read as 1.
 
 ```bash
 agent-sessions plugins                       # what is installed, and why one is not in use

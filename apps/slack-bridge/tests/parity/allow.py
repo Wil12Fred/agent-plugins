@@ -113,7 +113,7 @@ def launch_remembered(old: list[Any], new: list[Any]) -> bool:
     return bool(times) and all(isinstance(t, float) for t in times.values()) and one == two
 
 
-SEVERAL = r"routes file [^\"]*: route '[a-z]+': several worker runtimes are installed \(claude, codex\) and it names none: using 'claude'; add worker = 'claude' to the route, or set default_worker"
+SEVERAL = r"routes file [^\"]*: route '[a-z]+': several worker runtimes are installed \(claude, codex\) and it names none: using 'claude'; add worker = 'claude' to it, or set default_worker"
 
 
 def _unwarned(value: Any) -> Any:
