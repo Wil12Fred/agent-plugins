@@ -102,6 +102,48 @@ def answer_adds_kind(old: list[Any], new: list[Any]) -> bool:
 ALERTS, LEDGER = "home/state/alerts.json", "home/state/items.json"
 
 
+def launch_remembered(old: list[Any], new: list[Any]) -> bool:
+    """Everything the same, except a ``launched`` time per worker in the state file."""
+    [one], [two] = json.loads(json.dumps([old, new]))
+    state = two.get(ALERTS, {})
+    times = state.pop("launched", None)
+    # Writing it writes the file whole: empty tables the old code left out are spelled out.
+    for key in [k for k, v in state.items() if v == {} and k not in one.get(ALERTS, {})]:
+        del state[key]
+    return bool(times) and all(isinstance(t, float) for t in times.values()) and one == two
+
+
+SEVERAL = r"routes file [^\"]*: route '[a-z]+': several worker runtimes are installed \(claude, codex\) and it names none: using 'claude'; add worker = 'claude' to the route, or set default_worker"
+
+
+def _unwarned(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {k: _unwarned(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [
+            _unwarned(v) for v in value if not (isinstance(v, str) and re.fullmatch(SEVERAL, v))
+        ]
+    return value
+
+
+def names_its_runtime(old: list[Any], new: list[Any]) -> bool:
+    """The same output, plus one warning per route that names no runtime."""
+    return re.search(SEVERAL, text(new)) is not None and _unwarned(new) == old
+
+
+def doctor_per_runtime(old: list[Any], new: list[Any]) -> bool:
+    """The Claude report unchanged, under ``runtimes``, beside an empty Codex one."""
+    [[args, code, body]], [[args2, code2, body2]] = old, new
+    data = body2.get("data", {})
+    runtimes = data.get("runtimes", {})
+    return (
+        (args, code) == (args2, code2)
+        and runtimes.get("claude") == body["data"]
+        and runtimes.get("codex") == {"ok": True, "workers": []}
+        and data.get("ok") == body["data"]["ok"]
+    )
+
+
 def still_queued(old: list[Any], new: list[Any]) -> bool:
     """Everything the same, except that the one alert waits instead of having been handed over."""
     [one], [two] = json.loads(json.dumps([old, new]))
@@ -492,5 +534,30 @@ RULES: tuple[Rule, ...] = (
         "answers",
         "mcp_(reply|edit)",
         answer_adds_kind,
+    ),
+    Rule(
+        "launches are remembered",
+        "the state file keeps when each worker was last launched (`launched`, agent-plugins #11), "
+        "so a launch by a command and one by the service share the grace; an older reader "
+        "ignores the key",
+        "files",
+        r".*",
+        launch_remembered,
+    ),
+    Rule(
+        "a second runtime asks routes to name theirs",
+        "with the Codex worker runtime installed beside Claude's, a route that names none still "
+        "gets Claude's, and every command that reads the routes says so, naming the fix",
+        "cli",
+        r"cli_routes_.*",
+        names_its_runtime,
+    ),
+    Rule(
+        "doctor reports per runtime",
+        "with two worker runtimes installed, each diagnoses its own workers; Claude's report is "
+        "the old one, unchanged, and Codex has none to diagnose",
+        "cli",
+        r"cli_worker_doctor.*",
+        doctor_per_runtime,
     ),
 )

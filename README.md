@@ -29,7 +29,7 @@ apps/                      services and CLIs, sharing `opscore`
 ├── ARCHITECTURE.md        the session stack: products joined by entry points
 ├── terminals/             type into the tmux, Konsole or VS Code terminal hosting a process
 ├── claude-sessions/       find, drive and supervise Claude Code sessions (engine and worker plugin)
-├── codex-sessions/        find and drive Codex sessions (engine plugin)
+├── codex-sessions/        find, drive and supervise Codex sessions (engine and worker plugin)
 ├── agent-sessions/        the session manager: channels, engines and workers joined by routes, a queue and a ledger
 ├── slack-bridge/          Slack as a channel of the session manager, and the `slackbridge` command
 ├── mcp-hub/                one local HTTP service for every installed MCP server, each at /<name>/mcp
@@ -44,7 +44,7 @@ apps/                      services and CLIs, sharing `opscore`
 | `apps/slack-bridge` | 258 unit + 25 integration (parity with the code before the split, standalone, e2e) |
 | `apps/agent-sessions` | 414 + 3 integration |
 | `apps/claude-sessions` | 284 + 5 integration |
-| `apps/codex-sessions` | 96 + 2 integration |
+| `apps/codex-sessions` | 119 + 2 integration |
 | `apps/terminals` | 45 + 3 integration |
 | `apps/tests` (`make layers`) | 37 |
 | `apps/mcp-hub` | 11 |

@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from codex_sessions import config
-from codex_sessions.processes import _codex_processes, match_clients
+from codex_sessions.processes import codex_processes, match_clients
 from codex_sessions.state import active_turns, thread_metadata
 from codex_sessions.transcripts import load_sessions, shorten
 
@@ -35,7 +35,7 @@ def list_sessions(
     want = str((project or Path.cwd()).resolve())
     rows = [s for s in sessions if all_projects or s.cwd == want][:limit]
     now = time.time()
-    matched = match_clients(load_sessions(), _codex_processes())
+    matched = match_clients(load_sessions(), codex_processes())
     return [
         {
             "engine": ENGINE_KEY,

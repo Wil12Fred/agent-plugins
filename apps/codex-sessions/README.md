@@ -1,7 +1,7 @@
 # codex-sessions
 
 Find, drive and archive Codex sessions: those open in a terminal are typed into, closed ones
-are resumed. Needs `opscore` and `terminals` from this repository, and no conversation service.
+are resumed. It also keeps named Codex **workers** alive for the session manager. Needs `opscore` and `terminals` from this repository, and no conversation service.
 
 ## Command
 
@@ -45,6 +45,36 @@ Option → environment → `$XDG_CONFIG_HOME/codex-sessions/config.toml` (or the
 
 How a terminal is typed into is configured in [`terminals`](../terminals).
 
+## Workers
+
+A route of the session manager with `worker = "codex"` gets an interactive `codex` in a detached
+tmux session named after it (`tmux attach -t <session>` to watch it). The session manager
+declares and starts it; this package only knows how:
+
+```toml
+[[route]]
+worker   = "codex"
+session  = "support-codex"        # also the tmux session name
+cwd      = "/abs/path"
+sandbox  = "workspace-write"      # read-only | workspace-write | danger-full-access
+approval = "never"                # the default: nobody sits at a worker's terminal
+model    = "…"                    # optional, as `profile` is
+config   = ['mcp_servers.x.url="http://127.0.0.1:8000/mcp"']   # `codex --config` overrides
+```
+
+| The next prompt finds | It |
+|---|---|
+| no tmux session | launches `codex resume <thread>` carrying the prompt (a new thread the first time) |
+| a pane with no Codex in it | relaunches the same way; within the launch grace it waits instead |
+| a turn running, or no composer on screen (a dialog) | keeps the prompt queued; types nothing |
+| Codex started with other options than declared | relaunches it on its thread with the declared ones |
+| Codex idle | types the prompt into it |
+
+A fresh Codex writes no transcript until its first message, so its thread is adopted once it
+appears (paired with the pane's process, as above). `restart` waits for the turn to end and
+resumes the thread; `fresh` starts a new one. A thread open in another Codex is a conflict: a
+second client cannot resume it.
+
 ## Library
 
 | Module | Does |
@@ -56,6 +86,8 @@ How a terminal is typed into is configured in [`terminals`](../terminals).
 | `listing` | rows |
 | `sessions` | all of the above under one name |
 | `engine` | the plugin, under the `agent_sessions.engines` entry point (and the previous group) |
+| `workerspec` | a worker's route keys, their validation, its `codex` command line |
+| `runtime` | the worker plugin, under the `agent_sessions.workers` entry point as `codex` |
 
 A client that could be two sessions, or a session that could be two clients, is never typed
 into or ended: the pid would be a guess.

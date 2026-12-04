@@ -38,8 +38,8 @@ def transcript(home: Path, sid: str, cwd: str = "/tmp", answer: str = "done") ->
 def home(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     found = tmp_path / "codex"
     monkeypatch.setenv("CODEX_HOME", str(found))
-    monkeypatch.setattr(processes, "_codex_processes", list)
-    monkeypatch.setattr(listing, "_codex_processes", list)
+    monkeypatch.setattr(processes, "codex_processes", list)
+    monkeypatch.setattr(listing, "codex_processes", list)
     transcript(found, ONE)
     return found
 
@@ -95,8 +95,8 @@ def test_a_listing_never_shows_a_pid_that_live_pid_refuses(
     session left was paired with the only client left, and that pid was then refused, or, worse,
     closed somebody else's client. Control: a pair the matcher accepts is listed."""
     clients: list[tuple[int, str, float]] = []
-    monkeypatch.setattr(processes, "_codex_processes", lambda: clients)
-    monkeypatch.setattr(listing, "_codex_processes", lambda: clients)
+    monkeypatch.setattr(processes, "codex_processes", lambda: clients)
+    monkeypatch.setattr(listing, "codex_processes", lambda: clients)
     file = home / "sessions" / f"rollout-{ONE}.jsonl"
     file.write_text(file.read_text().replace('"cwd"', '"timestamp": "2026-12-01T10:00:00Z", "cwd"'))
     session = codex.find_session(ONE)

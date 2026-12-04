@@ -67,7 +67,7 @@ apps/            services and CLIs, sharing `opscore` through a uv workspace
 ├── jiractl/     JIRA Cloud, markdown → ADF, and an MCP server
 ├── terminals/   tmux, Konsole, VS Code behind one interface; knows no agent
 ├── claude-sessions/  Claude Code sessions, engine and worker plugin; knows no channel
-├── codex-sessions/   Codex sessions, engine plugin; knows no channel
+├── codex-sessions/   Codex sessions, engine and worker plugin; knows no channel
 ├── agent-sessions/  the session manager: routes, queue, ledger, dispatch; finds every plugin by entry point
 ├── slack-bridge/  Slack as a channel plugin of the session manager, and the `slackbridge` command
 ├── transbank-sandbox/  Transbank integration environment

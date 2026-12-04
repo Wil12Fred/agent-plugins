@@ -17,6 +17,9 @@ codex-sessions = "codex_sessions.cli:main"
 [project.entry-points."agent_sessions.engines"]
 codex = "codex_sessions.engine:ENGINE"
 
+[project.entry-points."agent_sessions.workers"]
+codex = "codex_sessions.runtime:RUNTIME"
+
 [dependency-groups]
 dev = ["pytest>=8", "ruff>=0.9", "mypy>=1.14"]
 

@@ -123,6 +123,7 @@ def test_together_every_plugin_loads(together: Path, tmp_path: Path) -> None:
         ("agent_sessions.engines", "claude", "loaded"),
         ("agent_sessions.engines", "codex", "loaded"),
         ("agent_sessions.workers", "claude", "loaded"),
+        ("agent_sessions.workers", "codex", "loaded"),
     ]
 
 
@@ -134,11 +135,14 @@ from agent_sessions.testing import check_channel, check_engine, check_worker
 found = Registry()
 for engine in found.engines(): check_engine(engine)
 for channel in found.channels(): check_channel(channel)
-[runtime] = found.workers().values()
+runtimes = found.workers()
 base = {{"session": "w", "cwd": {str(tmp_path)!r}, "terminal": "background"}}
-check_worker(runtime, base, other={{**base, "permission_mode": "plan"}},
+check_worker(runtimes["claude"], base, other={{**base, "permission_mode": "plan"}},
              invalid={{**base, "permission_mode": "nope"}})
-print([e.key for e in found.engines()])
+plain = {{"session": "w", "cwd": {str(tmp_path)!r}}}
+check_worker(runtimes["codex"], plain, other={{**plain, "sandbox": "read-only"}},
+             invalid={{**plain, "sandbox": "nope"}})
+print([e.key for e in found.engines()], sorted(runtimes))
 """
     env = {"HOME": str(tmp_path), "PATH": "/usr/bin:/bin", "SLACK_BOT_TOKEN": "xoxb-x"}
     done = subprocess.run(
@@ -149,7 +153,7 @@ print([e.key for e in found.engines()])
         env=env,
         check=False,
     )
-    assert done.stdout.strip() == "['claude', 'codex']", done.stderr
+    assert done.stdout.strip() == "['claude', 'codex'] ['claude', 'codex']", done.stderr
 
 
 def test_together_both_commands_check(together: Path, tmp_path: Path) -> None:
