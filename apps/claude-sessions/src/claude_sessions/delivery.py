@@ -171,6 +171,8 @@ def open_terminal_session(
     bare: bool = False,
     instructions_file: Path | None = None,
     mcp_config: Path | None = None,
+    settings: Path | None = None,
+    setting_sources: str = "",
 ) -> tuple[str | None, str]:
     """Open a NEW **live** Claude session in a real terminal; returns ``(sid, where)``.
 
@@ -191,6 +193,10 @@ def open_terminal_session(
     ]
     if bare:
         arguments.append("--bare")
+    if setting_sources:
+        arguments += ["--setting-sources", setting_sources]
+    if settings:
+        arguments += ["--settings", str(settings)]
     if instructions_file:
         arguments += ["--append-system-prompt-file", str(instructions_file)]
     if mcp_config:
@@ -218,6 +224,8 @@ def create_headless(
     bare: bool = False,
     instructions_file: Path | None = None,
     mcp_config: Path | None = None,
+    settings: Path | None = None,
+    setting_sources: str = "",
 ) -> tuple[str | None, str]:
     """Create a fresh headless session (``claude -p``); returns ``(session_id, answer)``.
 
@@ -230,6 +238,10 @@ def create_headless(
         command += ["--name", name]
     if bare:
         command.append("--bare")
+    if setting_sources:
+        command += ["--setting-sources", setting_sources]
+    if settings:
+        command += ["--settings", str(settings)]
     if instructions_file:
         command += ["--append-system-prompt-file", str(instructions_file)]
     if mcp_config:

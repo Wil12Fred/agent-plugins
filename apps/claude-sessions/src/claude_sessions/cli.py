@@ -234,6 +234,16 @@ def new(
         Path | None,
         typer.Option("--mcp-config", help="Explicit MCP config; only these MCP servers load."),
     ] = None,
+    settings: Annotated[
+        Path | None, typer.Option("--settings", help="Explicit Claude settings JSON file.")
+    ] = None,
+    setting_sources: Annotated[
+        str,
+        typer.Option(
+            "--setting-sources",
+            help="Comma-separated settings sources: user, project, local.",
+        ),
+    ] = "",
     dry_run: DryRunOption = False,
     confirm: ConfirmOption = False,
 ) -> None:
@@ -244,15 +254,29 @@ def new(
     where = (cwd or Path.cwd()).expanduser().resolve()
     if not where.is_dir():
         raise ValidationError(f"--cwd {where} is not a directory")
-    for option, path in (("--instructions-file", instructions_file), ("--mcp-config", mcp_config)):
+    for option, path in (
+        ("--instructions-file", instructions_file),
+        ("--mcp-config", mcp_config),
+        ("--settings", settings),
+    ):
         if path is not None:
             path = path.expanduser().resolve()
             if not path.is_file():
                 raise ValidationError(f"{option} {path} is not a file")
             if option == "--instructions-file":
                 instructions_file = path
-            else:
+            elif option == "--mcp-config":
                 mcp_config = path
+            else:
+                settings = path
+    if setting_sources:
+        sources = [source.strip() for source in setting_sources.split(",") if source.strip()]
+        invalid = [source for source in sources if source not in {"user", "project", "local"}]
+        if not sources or invalid:
+            raise ValidationError(
+                "--setting-sources must contain only: user, project, local"
+            )
+        setting_sources = ",".join(dict.fromkeys(sources))
     kind = "headless" if headless else "terminal"
     if not _allowed(
         f"start a {kind} session",
@@ -271,6 +295,8 @@ def new(
             bare=bare,
             instructions_file=instructions_file,
             mcp_config=mcp_config,
+            settings=settings,
+            setting_sources=setting_sources,
         )
         _finish({"sid": sid, "response": answer}, ok=bool(sid), text=f"{sid or ''}\n{answer}")
         return
@@ -285,6 +311,8 @@ def new(
         bare=bare,
         instructions_file=instructions_file,
         mcp_config=mcp_config,
+        settings=settings,
+        setting_sources=setting_sources,
     )
     _finish({"sid": sid, "where": info}, ok=bool(sid), text=f"{sid or ''} {info}")
 
