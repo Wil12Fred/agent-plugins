@@ -16,6 +16,10 @@ ES: Mapping[str, str] = {
         "reinícialo con `worker restart` del gestor de sesiones"
     ),
     "codex.advice_view": "revisa `tmux attach -t {session}` y responde lo que Codex está mostrando",
+    "codex.advice_stuck": (
+        "revisa `tmux attach -t {session}`; si nada avanza, reinícialo con `worker restart` del "
+        "gestor de sesiones (`--fresh` para un hilo nuevo)"
+    ),
     "codex.no_final": "(la sesión terminó sin mensaje final)",
     "codex.still_working": (
         "⏳ Codex sigue trabajando (más de {minutes} min). Responde solo "

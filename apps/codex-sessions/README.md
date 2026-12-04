@@ -74,8 +74,10 @@ config   = ['mcp_servers.x.url="http://127.0.0.1:8000/mcp"']   # `codex --config
 A prompt is never put on the command line: it is typed once the composer — a `›` line framed by
 two rules — is on screen and Codex has finished opening its thread (`worker_ready_wait`); until
 then it stays queued. A launch whose Codex exits at once is a failure, not a delivery; the thread
-is kept. A thread Codex no longer has (deleted, archived) is not resumed: a new one is started, and
-the warning says so. Status lines are read only below the last prompt: an answer may quote them. A fresh Codex writes no transcript until its first message: its
+is kept and counted: only two failed resumes in a row drop it. A thread Codex no longer has
+(deleted, archived) is not resumed: a new one is started, and the warning says so. A turn left
+open that cannot be told the running Codex's is neither typed into nor waited on: a person looks,
+and `restart` clears it. Status lines are read only below the last prompt: an answer may quote them. A fresh Codex writes no transcript until its first message: its
 thread is adopted when it appears, right after that message is typed.
 
 A killed Codex can outlive its tmux session until its running command ends, holding its thread:

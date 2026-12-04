@@ -55,6 +55,10 @@ RESUMING_LINE = re.compile(r"^\s*Resuming session")
 """What Codex shows, composer and all, while it opens a thread it may yet fail to open
 (measured: an unknown id is drawn ready, then quits with "No saved session found")."""
 RULE = "─"
+RESUME_TRIES = 2
+"""Launches in a row that may fail resuming one thread before it is dropped: Codex can refuse a
+thread whose transcript is there (corrupt, from another version), and it would be retried, and
+fail, at every prompt."""
 THREAD_WAIT = 5.0
 """Seconds to wait, after typing a worker's first prompt, for its new thread to be known."""
 
@@ -128,22 +132,26 @@ def started_at(pid: int) -> float | None:
         return None
 
 
-def turn_since(sid: str, since: float | None) -> bool:
-    """True while a turn of ``sid`` that this process wrote has not ended.
+def open_turn(sid: str, since: float | None) -> str:
+    """Whether ``sid`` has a turn that has not ended: ``""`` none, ``"mine"`` one the running
+    process wrote (at or after ``since``), ``"unsure"`` one it cannot be told whose.
 
     Measured: a turn cut short by a kill stays open in the transcript, also after the thread
-    is resumed; counting it made the worker busy for good.
+    is resumed. Counted as running, it made the worker busy for good; ignored when its owner is
+    not known, a prompt could be typed into a running turn. ``"unsure"`` is neither: nothing is
+    typed, and a restart clears it.
     """
     path = transcripts.transcript_of(sid)
     found = transcripts.turn(path, "") if path else None
     if not found or not found.running:
-        return False
+        return ""
     try:
         when = datetime.fromisoformat(found.at.replace("Z", "+00:00")).timestamp()
     except ValueError:
-        return True
-    # Unknown start: counted. Typing into a running turn is worse than a prompt that waits.
-    return since is None or when >= since
+        return "unsure"
+    if since is None:
+        return "unsure"
+    return "mine" if when >= since else ""
 
 
 def thread_exists(sid: str) -> bool:
@@ -195,12 +203,15 @@ def launcher(argv: Sequence[str]) -> bool:
     (or starts) Codex itself."""
     binary = Path(config.current().binary).name
     scripts = {binary, *(f"{binary}.{ext}" for ext in ("js", "mjs", "cjs"))}
-    names = [Path(arg).name for arg in argv]
-    return (
-        bool(names)
-        and (names[0].startswith("node") or names[0] == "env")
-        and any(name in scripts for name in names[1:])
-    )
+    rest = list(argv)
+    if rest and Path(rest[0]).name == "env":
+        rest = rest[1:]
+        while rest and ("=" in rest[0] or rest[0].startswith("-")):
+            rest = rest[1:]
+    if not rest or not Path(rest[0]).name.startswith("node"):
+        return False
+    script = next((arg for arg in rest[1:] if not arg.startswith("-")), "")
+    return Path(script).name in scripts
 
 
 def codex_in(pane: int | None) -> int | None:
@@ -237,7 +248,8 @@ def _since_last_prompt(screen: str) -> list[str]:
     prompts = [
         j for j, line in enumerate(lines[: i - 1]) if line.lstrip().startswith(drive.COMPOSER)
     ]
-    return lines[(prompts[-1] + 1 if prompts else 0) : i - 1]
+    # With the prompt scrolled off, only the status lines right above the composer.
+    return lines[prompts[-1] + 1 : i - 1] if prompts else lines[max(0, i - 3) : i - 1]
 
 
 def working(screen: str) -> bool:
@@ -246,7 +258,12 @@ def working(screen: str) -> bool:
 
 
 def resuming(screen: str) -> bool:
-    """True while Codex is still opening a thread, composer drawn or not."""
+    """True while Codex is still opening a thread, composer drawn or not.
+
+    Read where the status is, like :func:`working`: measured (0.174.0), while it opens a thread
+    the screen holds that line and the composer and no history yet, and the line is gone
+    within a second of a resume that worked. Read anywhere, an answer quoting it would block
+    the worker."""
     return any(RESUMING_LINE.match(line) for line in _since_last_prompt(screen))
 
 
@@ -268,7 +285,8 @@ class Plan:
     sid: str | None = None
     """The worker's thread as far as is known: the live one, else the recorded one."""
     needs: str = ""
-    """For ``busy``: ``view`` when a person must look at the pane."""
+    """For ``busy``: ``view`` when a person must answer the pane, ``stuck`` when it will not move
+    by itself. Either way :meth:`CodexRuntime.restart` does not wait on it."""
     dead: bool = False
     """For ``relaunch``: nothing runs in the pane, so even :meth:`ensure` replaces it."""
     dropped: str | None = None
@@ -294,9 +312,10 @@ def _held(live: Mapping[str, int], sid: str | None, own: int | None) -> Plan | N
     )
 
 
-def _stuck(spec: CodexWorker, why: str, pid: int | None, sid: str | None) -> Plan:
-    """Busy past the launch grace: a person must look, and ``restart`` may clear it."""
-    return Plan("busy", f"{why}: nothing is typed", pid, sid, needs="view")
+def _stuck(why: str, pid: int | None, sid: str | None) -> Plan:
+    """Busy in a way that does not end by itself: a person must look, and ``restart`` clears
+    it (it does not wait on this)."""
+    return Plan("busy", f"{why}: nothing is typed", pid, sid, needs="stuck")
 
 
 def plan(spec: CodexWorker, record: Record, *, recent: bool) -> Plan:
@@ -320,7 +339,7 @@ def plan(spec: CodexWorker, record: Record, *, recent: bool) -> Plan:
         if recent:
             return Plan("busy", "Codex is still starting", sid=recorded)
         if pane and launcher(command_line(pane)):
-            return _stuck(spec, "Codex's launcher has not started Codex", None, recorded)
+            return _stuck("Codex's launcher has not started Codex", None, recorded)
         return _held(live, recorded, None) or Plan(
             "relaunch",
             f"tmux session {spec.session!r} has no Codex in it",
@@ -330,17 +349,30 @@ def plan(spec: CodexWorker, record: Record, *, recent: bool) -> Plan:
         )
     sid = next((s for s, owner in live.items() if owner == pid), None) or recorded
     screen = tmux.capture(spec.session)
-    if working(screen) or (sid and turn_since(sid, started_at(pid))):
+    turn = open_turn(sid, started_at(pid)) if sid else ""
+    if working(screen) or turn == "mine":
         return Plan("busy", f"Codex is in the middle of a turn (thread {sid})", pid, sid)
+    if turn == "unsure":
+        return _stuck(f"thread {sid} has a turn open that may not be this Codex's", pid, sid)
     if not ready(screen) or resuming(screen):
         if recent:
             return Plan("busy", "Codex is still starting", pid, sid)
         if resuming(screen):
-            return _stuck(spec, "Codex has not finished opening its thread", pid, sid)
-        return _stuck(spec, "Codex shows no composer (a dialog is open?)", pid, sid)
+            return _stuck("Codex has not finished opening its thread", pid, sid)
+        return Plan(
+            "busy",
+            "Codex shows no composer (a dialog is open?): nothing is typed",
+            pid,
+            sid,
+            needs="view",
+        )
     if not spec.started_with(command_line(pid)):
         return _held(live, sid, pid) or Plan(
-            "relaunch", "it was started with other options than declared", pid, sid
+            "relaunch",
+            "it was started with other options than declared",
+            pid,
+            sid,
+            dropped=dropped,
         )
     return Plan("inject", f"Codex is idle in tmux session {spec.session!r}", pid, sid)
 
@@ -378,6 +410,13 @@ def _busy(spec: CodexWorker, decided: Plan, **more: Any) -> Outcome:
         advice = said(
             "look at `tmux attach -t {session}` and answer what Codex is showing",
             "codex.advice_view",
+            session=spec.session,
+        )
+    elif decided.needs == "stuck":
+        advice = said(
+            "look at `tmux attach -t {session}`; if nothing moves, restart it with the session "
+            "manager's `worker restart` (`--fresh` for a new thread)",
+            "codex.advice_stuck",
             session=spec.session,
         )
     return Outcome("busy", decided.reason, advice=advice, **more)
@@ -460,19 +499,50 @@ def _start(spec: CodexWorker, resume: str | None, *, replace: bool) -> Started:
         pause(0.25)
 
 
+def _tries(record: Record, decided: Plan) -> int:
+    """Failed launches in a row resuming this thread, this one included."""
+    if not decided.sid:
+        return 0
+    return int(record.get("failed_resumes") or 0) + 1
+
+
+def _after_failure(spec: CodexWorker, record: Record, decided: Plan) -> Record | None:
+    """What a failed launch leaves on record. One failure says nothing about the thread (tmux,
+    login, configuration can all fail), so it is kept, and counted; only :data:`RESUME_TRIES`
+    in a row drop it. A thread already found gone is not kept either."""
+    tries = _tries(record, decided)
+    if decided.dropped or tries >= RESUME_TRIES:
+        return _changed({"tmux": spec.session}, record)
+    if tries:
+        return _changed({**record, "failed_resumes": tries}, record)
+    return None
+
+
+def _given_up(spec: CodexWorker, record: Record, decided: Plan) -> tuple[str, ...]:
+    if _tries(record, decided) < RESUME_TRIES:
+        return ()
+    return (
+        f"worker {spec.session!r}: thread {decided.sid} failed to resume {RESUME_TRIES} times in "
+        "a row; the next launch starts a new thread",
+    )
+
+
 def _launch(spec: CodexWorker, record: Record, decided: Plan, prompt: str | None) -> Outcome:
     """Launch (or relaunch), then type ``prompt`` once Codex can take it."""
     warnings: tuple[str, ...] = ()
     if decided.dropped:
         warnings = (
             f"worker {spec.session!r}: thread {decided.dropped} is no longer in Codex's sessions "
-            "(deleted or archived); a new thread is started",
+            "(deleted or archived), so it is not resumed",
         )
     started = _start(spec, decided.sid, replace=decided.action == "relaunch")
     if started.state == "gone":
-        # The thread is kept: a launch that failed (tmux, login, configuration, an old Codex
-        # that will not exit) says nothing about whether it can be resumed.
-        return _failed(spec, f"{decided.action} failed: {started.info}", warnings=warnings)
+        return _failed(
+            spec,
+            f"{decided.action} failed: {started.info}",
+            record=_after_failure(spec, record, decided),
+            warnings=warnings + _given_up(spec, record, decided),
+        )
     sid, pid = decided.sid, started.pid
     if started.state == "starting" or not pid:
         made = _changed(_record(spec, sid, pid), record)
@@ -601,7 +671,7 @@ class CodexRuntime:
         try:
             decided = plan(spec, record, recent=False)
             deadline = clock() + max(0.0, wait)
-            while decided.action == "busy" and decided.needs != "view":
+            while decided.action == "busy" and not decided.needs:
                 if clock() >= deadline:
                     return _failed(spec, f"not restarted: {decided.reason}")
                 pause(min(2.0, max(0.1, deadline - clock())))

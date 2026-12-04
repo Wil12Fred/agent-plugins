@@ -69,6 +69,8 @@ class Machine:
     lingering: set[int] = field(default_factory=set)
     """Processes still alive after their tmux session was killed."""
     terminated: list[int] = field(default_factory=list)
+    unsure: dict[str, str] = field(default_factory=dict)
+    """Threads with an open turn that cannot be told whose."""
     forgotten: set[str] = field(default_factory=set)
     """Threads Codex no longer has a transcript of."""
     adopt: str = ""
@@ -95,7 +97,9 @@ def machine(monkeypatch: pytest.MonkeyPatch, spec: CodexWorker) -> Machine:
     monkeypatch.setattr(runtime, "command_line", m.command_line)
     monkeypatch.setattr(runtime, "children", lambda pid: m.kids.get(pid, []))
     monkeypatch.setattr(runtime, "started_at", lambda pid: 100.0)
-    monkeypatch.setattr(runtime, "turn_since", lambda sid, since: sid in m.busy)
+    monkeypatch.setattr(
+        runtime, "open_turn", lambda sid, since: "mine" if sid in m.busy else m.unsure.get(sid, "")
+    )
     monkeypatch.setattr(runtime, "process_id", lambda pid: f"proc-{pid}" if pid else None)
     monkeypatch.setattr(runtime, "pause", lambda seconds: None)
     monkeypatch.setattr(runtime, "thread_exists", lambda sid: sid not in m.forgotten)
@@ -280,12 +284,23 @@ def test_a_codex_that_exits_at_launch_is_a_failure_not_a_delivery(
     machine: Machine, spec: CodexWorker
 ) -> None:
     """Failure (review): tmux accepting the session was reported as delivered while Codex had
-    quit. It is an error now, and the thread is kept: an exit (login, configuration, a crash)
-    says nothing about whether the thread can be resumed."""
+    quit. It is an error; one exit (login, configuration, a crash) says nothing about the
+    thread, so it is kept and counted, and only a second in a row drops it."""
     machine.tmux.exits = True
-    done = RUNTIME.deliver(spec, {"tmux": "worker", "sid": THREAD}, "hello", recent=False)
-    assert done.action == "error" and not done.delivered
-    assert done.record is None and machine.typed == []
+    record = {"tmux": "worker", "sid": THREAD}
+    first = RUNTIME.deliver(spec, record, "hello", recent=False)
+    assert first.action == "error" and not first.delivered and machine.typed == []
+    assert first.record == {**record, "failed_resumes": 1} and first.warnings == ()
+    second = RUNTIME.deliver(spec, first.record, "hello", recent=False)
+    assert second.record == {"tmux": "worker"} and THREAD in second.warnings[0]
+
+
+def test_a_launch_that_works_forgets_the_failures(machine: Machine, spec: CodexWorker) -> None:
+    """Control: failures count only in a row."""
+    done = RUNTIME.deliver(
+        spec, {"tmux": "worker", "sid": THREAD, "failed_resumes": 1}, "hi", recent=False
+    )
+    assert done.delivered and done.record is not None and "failed_resumes" not in done.record
 
 
 def test_a_launch_not_ready_in_time_keeps_the_prompt(machine: Machine, spec: CodexWorker) -> None:
@@ -403,8 +418,9 @@ def test_a_turn_cut_short_before_this_process_does_not_keep_it_busy(
     started += '"payload":{"type":"task_started","turn_id":"t1"}}'
     (day / f"rollout-2026-12-04T10-00-00-{THREAD}.jsonl").write_text(started + "\n")
     at = datetime(2026, 12, 4, 10, 0, tzinfo=UTC).timestamp()
-    assert runtime.turn_since(THREAD, at - 60)
-    assert not runtime.turn_since(THREAD, at + 60)
+    assert runtime.open_turn(THREAD, at - 60) == "mine"
+    assert runtime.open_turn(THREAD, at + 60) == ""
+    assert runtime.open_turn(THREAD, None) == "unsure"
 
 
 def test_a_launcher_that_does_not_exec_is_looked_through(
@@ -451,7 +467,8 @@ def test_a_failure_that_says_nothing_about_the_thread_keeps_it(
     slow to exit cost the worker its whole conversation."""
     machine.tmux.refuses = True
     done = RUNTIME.deliver(spec, {"tmux": "worker", "sid": THREAD}, "hello", recent=False)
-    assert done.action == "error" and done.record is None and done.warnings == ()
+    assert done.action == "error" and done.warnings == ()
+    assert done.record is not None and done.record["sid"] == THREAD
 
 
 def test_a_fresh_restart_is_not_held_back_by_the_thread_it_drops(
@@ -486,14 +503,6 @@ def test_a_worker_always_gets_this_codex_home(tmp_path: Path) -> None:
     assert given == {"CODEX_HOME": str(tmp_path / "home" / ".codex")}
 
 
-def test_the_launcher_is_starting_even_after_the_grace(machine: Machine, spec: CodexWorker) -> None:
-    """Rule: a pane running Codex's launcher is about to hold Codex; it is never replaced."""
-    running_worker(machine, spec, argv=["node", "/usr/bin/codex"])
-    assert runtime.plan(spec, {}, recent=False).action == "busy"
-    running_worker(machine, spec, argv=["bash"])
-    assert runtime.plan(spec, {}, recent=False).action == "relaunch"
-
-
 def test_a_thread_still_opening_is_not_ready(machine: Machine, spec: CodexWorker) -> None:
     """Failure (measured): Codex draws its composer under "Resuming session…" and only then
     quits on a thread it cannot open; the prompt was typed into it and reported delivered."""
@@ -522,17 +531,37 @@ def test_a_start_stuck_past_the_grace_needs_a_person_and_restart_clears_it(
     running_worker(machine, spec, pid=41, argv=["node", "--no-warnings", "/usr/lib/codex.mjs"])
     assert runtime.plan(spec, {}, recent=True).needs == ""
     stuck = runtime.plan(spec, {}, recent=False)
-    assert (stuck.action, stuck.needs) == ("busy", "view")
+    assert (stuck.action, stuck.needs) == ("busy", "stuck")
     assert RUNTIME.restart(spec, {}, wait=60).action == "relaunch"
 
 
-def test_an_open_turn_counts_when_the_start_is_unknown(tmp_path: Path) -> None:
-    """Rule: without the process start the open turn counts: typing into a running turn is
-    worse than a prompt that waits."""
-    day = tmp_path / "home" / ".codex" / "sessions" / "2026" / "12" / "04"
-    day.mkdir(parents=True)
-    started = '{"timestamp":"2026-12-04T10:00:00.000Z","type":"event_msg",'
-    started += '"payload":{"type":"task_started","turn_id":"t1"}}'
-    (day / f"rollout-2026-12-04T10-00-00-{THREAD}.jsonl").write_text(started + "\n")
-    assert runtime.turn_since(THREAD, None)
-    assert runtime.thread_exists(THREAD) and not runtime.thread_exists(THREAD.replace("1", "2"))
+def test_the_launcher_alone_is_starting_and_not_any_node_program(
+    machine: Machine, spec: CodexWorker
+) -> None:
+    """Rule: only Codex's own script makes a node pane the launcher; a node program that
+    merely mentions codex is a pane with no Codex, and is replaced."""
+    for argv in (["node", "--no-warnings", "/lib/codex.mjs"], ["env", "A=1", "node", "/b/codex"]):
+        assert runtime.launcher(argv), argv
+    for argv in (["node", "server.js", "--root", "/srv/codex"], ["env", "bash", "-c", "codex"]):
+        assert not runtime.launcher(argv), argv
+
+
+def test_an_unsure_open_turn_types_nothing_and_restart_clears_it(
+    machine: Machine, spec: CodexWorker
+) -> None:
+    """Rule (reviews 3 and 4 disagreed): a turn that cannot be told this process's is neither
+    typed into nor waited on for good: a person looks, and restart does not wait on it."""
+    running_worker(machine, spec)
+    machine.live[THREAD] = 42
+    machine.unsure[THREAD] = "unsure"
+    found = runtime.plan(spec, {}, recent=False)
+    assert (found.action, found.needs) == ("busy", "stuck")
+    assert RUNTIME.restart(spec, {}, wait=60).action == "relaunch"
+
+
+def test_with_the_prompt_scrolled_off_only_the_status_lines_count() -> None:
+    """Failure (review): with no prompt on screen every line above the composer was read, so
+    a long answer quoting the status kept the worker busy."""
+    answer = "• Working (3s • esc to interrupt) is what it says.\n" + "  more\n" * 5
+    assert not runtime.working(answer + COMPOSER)
+    assert runtime.working("  text\n• Working (3s • esc to interrupt)\n" + COMPOSER)
