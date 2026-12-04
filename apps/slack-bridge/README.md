@@ -72,6 +72,7 @@ Slack's own values are in `$XDG_CONFIG_HOME/slack-channel/config.toml` (or
 | `SLACK_BOT_USER_ID` | — | the app's own user id, never allowlisted |
 | `SLACK_PRIVATE_USER_ID` | — | fallback single-user allowlist, and the `<@id>` mention prefix |
 | `SLACK_PRIVATE_EMAIL` | — | DM recipient when no channel is configured |
+| `SLACK_REPLY_CHECK` | unset | command that must approve an MCP `slack_reply`/`slack_edit` of `kind=answer` (text, then `sources:` one per line, on stdin; `--kind answer`; passes on exit 0 with a last JSON line whose `grounded`, or `data.grounded`, is `true`). **Unset refuses answers**; exactly `off` posts them unchecked. `ask`/`escalate` are not checked |
 | `NEW_SESSION_CWD` | cwd | where a session started from Slack begins |
 | `NEW_SESSION_TERMINAL` | `auto` | terminal to open for a new session |
 | `SLACK_WATCHDOG_SECONDS` | `600` | how long before a silent session is reported stuck |

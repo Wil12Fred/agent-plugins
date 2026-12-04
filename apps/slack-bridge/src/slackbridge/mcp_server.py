@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
+import os
 import re
 import shlex
+import signal
 import subprocess
 from dataclasses import dataclass
 from typing import Any
@@ -139,35 +142,55 @@ def _grounded(command: str | None, text: str, sources: list[str]) -> None:
         from opscore.errors import ConfigError
 
         raise ConfigError(
-            "an answer needs a grounding check: set SLACK_REPLY_CHECK (or exactly `off`)",
-            detail="post it as kind=ask or kind=escalate if it states no fact",
+            "an answer needs a grounding check: set SLACK_REPLY_CHECK (or exactly `off`); "
+            "post it as kind=ask or kind=escalate if it states no fact"
         )
     if command == "off":
         return
     # One source per line, so a source with spaces stays whole.
     body = text if not sources else text + "\n\nsources:\n" + "\n".join(sources)
+    returncode, stdout, stderr = _run_check([*shlex.split(command), "--kind", "answer"], body)
     try:
-        done = subprocess.run(
-            [*shlex.split(command), "--kind", "answer"],
-            input=body,
-            capture_output=True,
-            text=True,
-            timeout=CHECK_SECONDS,
-            check=False,
-            start_new_session=True,  # a timeout kills the checker's children too
-        )
-        verdict = json.loads(done.stdout.strip().splitlines()[-1])
+        verdict = json.loads(stdout.strip().splitlines()[-1])
         if not isinstance(verdict, dict):
             raise ValueError(f"its last line is {type(verdict).__name__}, not a JSON object")
-    except (OSError, subprocess.TimeoutExpired, ValueError, IndexError) as exc:
-        raise ValueError(f"the grounding check did not run, not posted: {exc}") from exc
+    except (ValueError, IndexError) as exc:
+        said = stderr.strip().splitlines()[-1:] or [str(exc)]
+        raise ValueError(
+            f"the grounding check gave no verdict (exit {returncode}), not posted: {said[0]}"
+        ) from exc
     data = verdict["data"] if isinstance(verdict.get("data"), dict) else verdict
-    if done.returncode != 0 or data.get("grounded") is not True:
+    if returncode != 0 or data.get("grounded") is not True:
         reason = data.get("reason") or verdict.get("message") or "not grounded"
         raise ValueError(
             f"ungrounded answer, not posted: {reason}. Cite a verified source, or post it "
             "as kind=ask / kind=escalate if it states no fact"
         )
+
+
+def _run_check(argv: list[str], body: str) -> tuple[int, str, str]:
+    """Run the checker in its own process group, killed whole when it overruns."""
+    try:
+        proc = subprocess.Popen(
+            argv,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            start_new_session=True,
+        )
+    except OSError as exc:
+        raise ValueError(f"the grounding check did not run, not posted: {exc}") from exc
+    try:
+        out, err = proc.communicate(body, timeout=CHECK_SECONDS)
+    except subprocess.TimeoutExpired as exc:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(proc.pid, signal.SIGKILL)
+        proc.communicate()
+        raise ValueError(
+            f"the grounding check did not finish in {CHECK_SECONDS}s, not posted"
+        ) from exc
+    return proc.returncode, out, err
 
 
 def _content(arguments: dict[str, Any]) -> tuple[str, str, list[str]]:
@@ -179,10 +202,12 @@ def _content(arguments: dict[str, Any]) -> tuple[str, str, list[str]]:
     if not isinstance(text, str) or not text.strip():
         raise ValueError("empty reply")
     if len(text) > MAX_REPLY_CHARS:
-        raise ValueError(f"reply is {len(text)} chars; keep it under {MAX_REPLY_CHARS}")
+        raise ValueError(f"reply is {len(text)} chars; at most {MAX_REPLY_CHARS}")
     sources = arguments.get("sources") or []
     if not isinstance(sources, list) or not all(isinstance(x, str) for x in sources):
         raise ValueError("sources must be a list of strings")
+    if any("\n" in x or "\r" in x for x in sources):
+        raise ValueError("a source is one line; pass several as separate items")
     return str(kind), text, [x for x in sources if x.strip()]
 
 

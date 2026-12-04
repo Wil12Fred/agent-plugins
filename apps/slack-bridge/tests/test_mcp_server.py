@@ -233,7 +233,7 @@ def test_a_verdict_that_is_not_an_object_refuses(
     routed: Bridge, tmp_path: Any, last_line: Any
 ) -> None:
     """Rule: a misconfigured checker is a refusal that says so, not an AttributeError."""
-    with pytest.raises(ValueError, match="did not run"):
+    with pytest.raises(ValueError, match="no verdict"):
         _reply(routed, _checker(tmp_path, last_line))
     assert _posts(routed) == []
 
@@ -331,6 +331,7 @@ def test_off_posts_answers_unchecked(routed: Bridge) -> None:
         ({"text": "x" * 3501}, "3501"),
         ({"sources": "specs/X-1/README.md"}, "list of strings"),
         ({"kind": ["answer"]}, "kind must be"),
+        ({"sources": ["a\nb"]}, "one line"),
     ],
 )
 def test_a_malformed_reply_is_refused_before_slack(
@@ -339,3 +340,44 @@ def test_a_malformed_reply_is_refused_before_slack(
     with pytest.raises(ValueError, match=message):
         _reply(routed, "off", **more)
     assert routed.slack.calls == []
+
+
+def test_a_failing_check_reports_what_it_said(routed: Bridge, tmp_path: Any) -> None:
+    """Rule: exit 1 with only stderr is reported with that stderr, not "list index"."""
+    import sys
+
+    script = tmp_path / "fails.py"
+    script.write_text("import sys\nprint('token expired', file=sys.stderr)\nsys.exit(1)\n")
+    with pytest.raises(ValueError, match="exit 1.*token expired"):
+        _reply(routed, f"{sys.executable} {script}")
+    assert _posts(routed) == []
+
+
+def test_a_check_that_overruns_is_killed_with_its_children(
+    routed: Bridge, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule: a timeout kills the checker's whole process group, and refuses."""
+    import os
+    import sys
+    import time
+
+    monkeypatch.setattr(mcp_server, "CHECK_SECONDS", 1)
+    pidfile = tmp_path / "child.pid"
+    script = tmp_path / "hangs.py"
+    script.write_text(
+        "import subprocess, sys, time\n"
+        "c = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+        f"open({str(pidfile)!r}, 'w').write(str(c.pid))\n"
+        "time.sleep(60)\n"
+    )
+    with pytest.raises(ValueError, match="did not finish"):
+        _reply(routed, f"{sys.executable} {script}")
+    child = int(pidfile.read_text())
+    for _ in range(50):
+        try:
+            os.kill(child, 0)
+        except ProcessLookupError:
+            break
+        time.sleep(0.05)
+    else:
+        pytest.fail("the checker's child outlived the timeout")
