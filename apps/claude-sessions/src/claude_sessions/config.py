@@ -62,7 +62,9 @@ def product() -> Product:
             _setting("archive_dir", path, home / "archived-sessions", "Compressed transcripts."),
             _setting("permission_mode", text, "auto", "Mode of a new terminal session."),
             _setting("model", text, "", "Model of a new session; empty = Claude's own default."),
-            _setting("terminal", text, "auto", "Where a new session opens: auto|vscode|konsole."),
+            _setting(
+                "terminal", text, "auto", "Where a new session opens: auto|tmux|vscode|konsole."
+            ),
             _setting("backend", text, "claude-code", "Worker backend: claude-code | ollama."),
             _setting("worker_model", text, "", "Worker model; required by the ollama backend."),
             _setting("ollama_url", text, DEFAULT_OLLAMA_URL, "Ollama address."),

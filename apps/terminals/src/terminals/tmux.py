@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import shlex
 import shutil
 import subprocess
 import time
@@ -61,6 +62,14 @@ class TmuxPane:
         if problem := self._keys(target, "Escape"):
             raise OSError(f"tmux refused the key for {target}: {problem}")
         return f"tmux:{target} (ESC)"
+
+    def open(self, command: str, cwd: object, name: str) -> str:
+        """Start a detached named tmux session with the supplied shell command."""
+        argv = shlex.split(command)
+        ok, info = Tmux().launch(name, str(cwd), argv)
+        if not ok:
+            raise OSError(info or f"tmux refused session {name!r}")
+        return f"tmux:{name}"
 
     def _keys(self, target: str, *keys: str) -> str:
         """Press keys in a pane; the reason when tmux did not."""

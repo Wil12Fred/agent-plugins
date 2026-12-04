@@ -205,28 +205,84 @@ def archive(
 
 @app.command("new")
 def new(
-    prompt: Annotated[list[str], typer.Argument(help="Opening prompt.")],
+    prompt: Annotated[list[str] | None, typer.Argument(help="Optional opening prompt.")] = None,
     cwd: Annotated[Path | None, typer.Option("--cwd", help="Where it runs. Default: here.")] = None,
+    name: Annotated[
+        str, typer.Option("--name", help="Claude session name. Default: Claude's generated name.")
+    ] = "",
     model: Annotated[str, typer.Option("--model", help="Default: the configured model.")] = "",
     terminal: Annotated[
-        str, typer.Option("--terminal", help="auto | vscode | konsole. Default: configured.")
+        str, typer.Option("--terminal", help="auto | tmux | vscode | konsole. Default: configured.")
     ] = "",
     permission_mode: Annotated[
         str, typer.Option("--permission-mode", help="Default: the configured mode.")
     ] = "",
+    permission_prompts: Annotated[
+        str,
+        typer.Option("--permission-prompts", help="host | none. Default: Claude Code.")
+    ] = "",
     headless: Annotated[
         bool, typer.Option("--headless", help="Run `claude -p`: one answer, no terminal.")
     ] = False,
+    bare: Annotated[
+        bool, typer.Option("--bare", help="Do not auto-discover CLAUDE.md or AGENTS.md.")
+    ] = False,
+    instructions_file: Annotated[
+        Path | None,
+        typer.Option(
+            "--instructions-file",
+            help="Explicit instructions file, passed as --append-system-prompt-file.",
+        ),
+    ] = None,
+    mcp_config: Annotated[
+        Path | None,
+        typer.Option("--mcp-config", help="Explicit MCP config; only these MCP servers load."),
+    ] = None,
+    settings: Annotated[
+        Path | None, typer.Option("--settings", help="Explicit Claude settings JSON file.")
+    ] = None,
+    setting_sources: Annotated[
+        str,
+        typer.Option(
+            "--setting-sources",
+            help="Comma-separated settings sources: user, project, local.",
+        ),
+    ] = "",
     dry_run: DryRunOption = False,
     confirm: ConfirmOption = False,
 ) -> None:
     """Start a session, in a real terminal unless ``--headless``."""
-    text = " ".join(prompt).strip()
-    if not text:
+    text = " ".join(prompt or []).strip()
+    if headless and not text:
         raise ValidationError("empty prompt")
     where = (cwd or Path.cwd()).expanduser().resolve()
     if not where.is_dir():
         raise ValidationError(f"--cwd {where} is not a directory")
+    for option, path in (
+        ("--instructions-file", instructions_file),
+        ("--mcp-config", mcp_config),
+        ("--settings", settings),
+    ):
+        if path is not None:
+            path = path.expanduser().resolve()
+            if not path.is_file():
+                raise ValidationError(f"{option} {path} is not a file")
+            if option == "--instructions-file":
+                instructions_file = path
+            elif option == "--mcp-config":
+                mcp_config = path
+            else:
+                settings = path
+    if setting_sources:
+        sources = [source.strip() for source in setting_sources.split(",") if source.strip()]
+        invalid = [source for source in sources if source not in {"user", "project", "local"}]
+        if not sources or invalid:
+            raise ValidationError(
+                "--setting-sources must contain only: user, project, local"
+            )
+        setting_sources = ",".join(dict.fromkeys(sources))
+    if permission_prompts not in {"", "host", "none"}:
+        raise ValidationError("--permission-prompts must be host or none")
     kind = "headless" if headless else "terminal"
     if not _allowed(
         f"start a {kind} session",
@@ -237,12 +293,35 @@ def new(
     ):
         return
     if headless:
-        sid, answer = claude.create_headless(text, where, model)
+        sid, answer = claude.create_headless(
+            text,
+            where,
+            model,
+            name=name,
+            mode=permission_mode,
+            permission_prompts=permission_prompts,
+            bare=bare,
+            instructions_file=instructions_file,
+            mcp_config=mcp_config,
+            settings=settings,
+            setting_sources=setting_sources,
+        )
         _finish({"sid": sid, "response": answer}, ok=bool(sid), text=f"{sid or ''}\n{answer}")
         return
     target = terminal or config.get("terminal")
     sid, info = claude.open_terminal_session(
-        text, where, model=model, terminal=target, mode=permission_mode
+        text,
+        where,
+        model=model,
+        terminal=target,
+        mode=permission_mode,
+        permission_prompts=permission_prompts,
+        name=name,
+        bare=bare,
+        instructions_file=instructions_file,
+        mcp_config=mcp_config,
+        settings=settings,
+        setting_sources=setting_sources,
     )
     _finish({"sid": sid, "where": info}, ok=bool(sid), text=f"{sid or ''} {info}")
 

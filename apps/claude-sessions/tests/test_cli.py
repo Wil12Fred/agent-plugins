@@ -170,6 +170,70 @@ def test_new_uses_the_configured_model_mode_and_binary(
     assert "--permission-mode auto" in opened[2] and "--model haiku" in opened[2]
 
 
+def test_new_passes_an_explicit_session_name(call: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Rule: ``new --name`` gives Claude the requested name instead of generating one."""
+    import terminals
+
+    opened: list[str] = []
+    monkeypatch.setattr(
+        terminals,
+        "open_terminal",
+        lambda command, *a, **k: (opened.append(command), (True, "ok"))[1],
+    )
+    code, _ = call("new", "hola", "--name", "qwen-support-worker", "--confirm-prod-write")
+    assert code == OK
+    assert "--name qwen-support-worker" in opened[0]
+
+
+def test_new_accepts_tmux_as_the_terminal(call: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Rule: ``new --terminal tmux`` uses the clean worker tmux launcher."""
+    from claude_sessions import delivery
+
+    opened: list[tuple[str, str]] = []
+
+    class FakeWorkerTmux:
+        def launch(self, name: str, cwd: str, argv: list[str]) -> tuple[bool, str]:
+            opened.append((" ".join(argv), name))
+            return True, "ok"
+
+    monkeypatch.setattr(
+        delivery.cleanenv, "worker_tmux", lambda **_: FakeWorkerTmux()
+    )
+    code, _ = call(
+        "new",
+        "hola",
+        "--name",
+        "qwen-support-worker",
+        "--terminal",
+        "tmux",
+        "--confirm-prod-write",
+    )
+    assert code == OK and opened[0][1] == "qwen-support-worker"
+
+
+def test_new_without_a_prompt_starts_an_interactive_session(
+    call: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule: interactive ``new`` may start empty; headless ``new`` still needs a prompt."""
+    from claude_sessions import delivery
+
+    opened: list[str] = []
+
+    class FakeWorkerTmux:
+        def launch(self, name: str, cwd: str, argv: list[str]) -> tuple[bool, str]:
+            opened.append(" ".join(argv))
+            return True, "ok"
+
+    monkeypatch.setattr(
+        delivery.cleanenv, "worker_tmux", lambda **_: FakeWorkerTmux()
+    )
+    assert (
+        call("new", "--name", "empty-worker", "--terminal", "tmux", "--confirm-prod-write")[0] == OK
+    )
+    assert " ''" not in opened[0]
+    assert call("new", "--headless", "--confirm-prod-write")[0] == INVALID
+
+
 def test_health_answers_without_claude(call: Any, session: Path) -> None:
     code, answer = call("health")
     assert code == OK and answer["data"]["claude_ok"] is False

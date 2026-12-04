@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -91,10 +92,33 @@ def proc_environ(pid: int, proc: Path = Path("/proc")) -> dict[str, str] | None:
     return env
 
 
-def worker_tmux() -> Tmux:
-    """tmux for workers: the backend's variables in, the launcher's session variables out."""
+FORWARD_VARS = (
+    "ANTHROPIC_BASE_URL",
+    "ANTHROPIC_AUTH_TOKEN",
+    "ANTHROPIC_API_KEY",
+    "CLAUDE_CODE_MAX_CONTEXT_TOKENS",
+    "CLAUDE_CODE_AUTO_COMPACT_WINDOW",
+)
+"""Explicit provider/context variables that a new tmux session must receive."""
+
+
+def forwarded_environment(environ: Mapping[str, str] | None = None) -> dict[str, str]:
+    """Return explicit provider/context variables for a newly created tmux session."""
+    values = os.environ if environ is None else environ
+    return {key: values[key] for key in FORWARD_VARS if key in values}
+
+
+def worker_tmux(extra_environment: Mapping[str, str] | None = None) -> Tmux:
+    """tmux for workers: backend and explicit variables in, session variables out."""
+    extra = dict(extra_environment or {})
+
+    def environment() -> Mapping[str, str]:
+        values = backend.worker_environment()
+        values.update(extra)
+        return values
+
     return Tmux(
-        environment=backend.worker_environment,
+        environment=environment,
         private=is_session_var,
         always_private=SESSION_VARS,
     )

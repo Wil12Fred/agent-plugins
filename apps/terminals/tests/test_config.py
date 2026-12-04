@@ -202,7 +202,18 @@ class TestOpen:
         assert terminals.open_terminal("ls", Path("/"), name="n")[1] == "Konsole"
         assert "VS Code" in terminals.open_terminal("ls", Path("/"), name="n", terminal="vscode")[1]
 
-    @pytest.mark.parametrize("wanted", ["tmux", "nope"])
+    def test_tmux_opens_a_named_detached_session(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        launched: list[tuple[str, str, list[str]]] = []
+        monkeypatch.setattr(
+            tmux.Tmux,
+            "launch",
+            lambda _self, name, cwd, argv: (launched.append((name, cwd, argv)), (True, ""))[1],
+        )
+        ok, info = terminals.open_terminal("claude --name n", Path("/"), name="n", terminal="tmux")
+        assert ok and info == "tmux:n"
+        assert launched == [("n", "/", ["claude", "--name", "n"])]
+
+    @pytest.mark.parametrize("wanted", ["nope"])
     def test_a_host_that_cannot_open_is_refused_not_swapped_for_konsole(self, wanted: str) -> None:
         ok, info = terminals.open_terminal("ls", Path("/"), name="n", terminal=wanted)
         assert not ok and wanted in info and not self.opened
