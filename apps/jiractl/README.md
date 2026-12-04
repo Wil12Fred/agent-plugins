@@ -17,6 +17,7 @@ uvx --from apps/jiractl jiractl --json get PROJ-123
 | `mcp` | serve these commands as MCP tools |
 | `transitions` / `transition` | see and move the workflow |
 | `whois` | resolve a person to the `accountId` a mention needs |
+| `whoami` | the account the token belongs to — who every write is made as |
 | `attach` / `attachments` | upload a file and get the media id that embeds it *inside* a comment |
 | `projects` | the projects you can see |
 | `adf` | convert markdown to ADF and print it, to review before posting |
@@ -60,7 +61,7 @@ order = "updated DESC"
 ```
 
 Read-only: `jira_get`, `jira_search`, `jira_comments`, `jira_transitions`,
-`jira_attachments`, `jira_projects`, `jira_whois`. With `--allow-writes` it also lists
+`jira_attachments`, `jira_projects`, `jira_whois`, `jira_whoami`. With `--allow-writes` it also lists
 `jira_comment`, `jira_transition`, `jira_assign` and `jira_create`; each one rehearses
 unless the call passes `confirm: true`. Start it in the project, so its `.env` and
 `.jiractl.toml` are the ones found.

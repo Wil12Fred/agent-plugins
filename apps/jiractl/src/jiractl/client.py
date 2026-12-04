@@ -101,6 +101,11 @@ class JiraClient:
         self._http.put(f"{API_V3}/issue/{key}/assignee", json_body={"accountId": account_id})
 
     # --- users --------------------------------------------------------------
+    def myself(self) -> dict[str, Any]:
+        """The account that owns the token: who every write is attributed to."""
+        result = self._http.get(f"{API_V3}/myself")
+        return dict(result) if isinstance(result, dict) else {}
+
     def search_users(self, query: str, *, limit: int = 10) -> list[dict[str, Any]]:
         result = self._http.get(
             f"{API_V3}/user/search", params={"query": query, "maxResults": limit}
