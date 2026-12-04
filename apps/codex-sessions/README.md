@@ -39,6 +39,7 @@ Option → environment → `$XDG_CONFIG_HOME/codex-sessions/config.toml` (or the
 | `poll` | `CODEX_SESSIONS_POLL` | `3` | seconds between looks |
 | `start_window` | `CODEX_SESSIONS_START_WINDOW` | `120` | how late a client marks its session |
 | `active_window` | `CODEX_SESSIONS_ACTIVE_WINDOW` | `10` | how recent a transcript counts as busy |
+| `worker_ready_wait` | `CODEX_SESSIONS_WORKER_READY_WAIT` | `20` | how long a launched worker may take to take a prompt |
 | `reply_language` | `CODEX_SESSIONS_REPLY_LANGUAGE` | | asks `send` and `new` for a language |
 | `reply_suffix` | `CODEX_SESSIONS_REPLY_SUFFIX` | | added to every instruction |
 | `exec_args` | `CODEX_SESSIONS_EXEC_ARGS` | | extra `codex exec` arguments, e.g. `["-m", "…"]` |
@@ -64,16 +65,23 @@ config   = ['mcp_servers.x.url="http://127.0.0.1:8000/mcp"']   # `codex --config
 
 | The next prompt finds | It |
 |---|---|
-| no tmux session | launches `codex resume <thread>` carrying the prompt (a new thread the first time) |
+| no tmux session | launches `codex resume <thread>` (a new thread the first time), then types the prompt |
 | a pane with no Codex in it | relaunches the same way; within the launch grace it waits instead |
-| a turn running, or no composer on screen (a dialog) | keeps the prompt queued; types nothing |
+| a turn running (`esc to interrupt` on screen), or no composer (a dialog, the session picker) | keeps the prompt queued; types nothing |
 | Codex started with other options than declared | relaunches it on its thread with the declared ones |
 | Codex idle | types the prompt into it |
 
-A fresh Codex writes no transcript until its first message, so its thread is adopted once it
-appears (paired with the pane's process, as above). `restart` waits for the turn to end and
-resumes the thread; `fresh` starts a new one. A thread open in another Codex is a conflict: a
-second client cannot resume it.
+A prompt is never put on the command line: it is typed once the composer — a `›` line framed by
+two rules — is on screen (`worker_ready_wait`); until then it stays queued. A launch whose Codex
+exits at once is a failure, not a delivery, and a thread that could not be resumed is dropped so
+the next launch starts a new one. A fresh Codex writes no transcript until its first message: its
+thread is adopted when it appears, right after that message is typed.
+
+A killed Codex can outlive its tmux session until its running command ends, holding its thread:
+a relaunch waits for it (then terminates it), and meanwhile any other resume of that thread is a
+conflict that keeps the prompt queued. A turn cut short stays open in the transcript; only a turn
+written by the running process counts. `restart` waits for a turn to end and resumes the thread
+(`fresh`: a new one); a dialog is not waited for, since nothing in it ends by itself.
 
 ## Library
 

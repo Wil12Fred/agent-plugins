@@ -63,6 +63,13 @@ PRODUCT = Product(
             "CODEX_SESSIONS_ACTIVE_WINDOW",
         ),
         Setting(
+            "worker_ready_wait",
+            seconds,
+            20.0,
+            "Seconds a worker just launched may take to show its composer before a prompt waits.",
+            "CODEX_SESSIONS_WORKER_READY_WAIT",
+        ),
+        Setting(
             "reply_language",
             config.text,
             "",
@@ -98,6 +105,7 @@ class Settings:
     poll: float
     start_window: float
     active_window: float
+    worker_ready_wait: float
     reply_language: str
     reply_suffix: str
     exec_args: tuple[str, ...]
