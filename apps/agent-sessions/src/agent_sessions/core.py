@@ -90,7 +90,7 @@ def worker_of(routes: Routes, records: AlertStore) -> Callable[[str], str | None
     """Who asks "is this session a worker's?" gets the worker's name, or ``None``."""
 
     def find(sid: str) -> str | None:
-        for name, route in sorted(routes.workers().items()):
+        for name, route in sorted(routes.workers(records.instances()).items()):
             if route.runtime.owns(records.worker_record(name), sid):
                 return name
         return None

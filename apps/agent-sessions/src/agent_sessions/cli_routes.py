@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -16,7 +17,7 @@ from agent_sessions import settings as settings_mod
 from agent_sessions.cli_common import ConfirmOption, DryRunOption, JsonOption, json_after, permitted
 from agent_sessions.ports import Outcome, WorkerRuntime
 from agent_sessions.queue import AlertStore
-from agent_sessions.routes import Route, Routes
+from agent_sessions.routes import Routes, Worker
 from agent_sessions.routesexample import example
 from agent_sessions.settings import Settings
 
@@ -39,7 +40,25 @@ def _store(settings: Settings, routes: Routes) -> AlertStore:
     return core.store(settings, routes, cli_common.current())
 
 
-def inspect(route: Route, store: AlertStore) -> dict[str, Any]:
+def _known(routes: Routes, store: AlertStore) -> dict[str, Worker]:
+    """Every session there is to manage, those started by name from a profile included."""
+    return routes.workers(store.instances())
+
+
+def _running(worker: Worker, store: AlertStore, grace: float) -> bool:
+    """Whether a session of it is up: launched within the grace (it may not be listed yet), or
+    the next hand-over would not have to launch it."""
+    ago = store.since_launch(worker.session)
+    if ago is not None and 0 <= ago < grace:
+        return True
+    try:
+        step = worker.runtime.inspect(worker.spec, store.worker_record(worker.session))
+    except Exception:  # noqa: BLE001 - one that cannot be read counts as up: never one too many
+        return True
+    return step.action != "launch"
+
+
+def inspect(route: Worker, store: AlertStore) -> dict[str, Any]:
     """What the next hand-over would do to a worker. Reads, never writes."""
     record = store.worker_record(route.session)
     try:
@@ -77,7 +96,7 @@ def check(
         store = _store(settings, loaded)
         for row, route in zip(rows, loaded.routes, strict=True):
             # ``worker`` named the runtime; the hand-over's answer takes its place, as always.
-            row["runtime"], row["worker"] = row["worker"], inspect(route, store)
+            row["runtime"], row["worker"] = row["worker"], inspect(route.worker, store)
     get_output().result(
         {"source": loaded.source or None, "routes": rows, "warnings": list(loaded.warnings)}
     )
@@ -95,20 +114,21 @@ def routes_example() -> None:
 
 @workers_app.command("status")
 def status(json_mode: JsonOption = False) -> None:
-    """One row per live session a profile has: its profile, what the next hand-over would do
-    to it, and why."""
+    """One row per session a profile has: its profile, whether the service keeps it up
+    (``enabled``), what the next hand-over would do to it, and why."""
     json_after(json_mode)
     settings, routes = _loaded()
     store = _store(settings, routes)
     rows = [
         {
             "worker": name,
-            "profile": route.worker_profile,
+            "profile": route.profile,
+            "enabled": route.enabled,
             "runtime": route.runtime.key,
             "pending": len(store.pending(name)),
             **inspect(route, store),
         }
-        for name, route in sorted(routes.workers().items())
+        for name, route in sorted(_known(routes, store).items())
     ]
     get_output().table(rows, title="workers")
 
@@ -116,13 +136,25 @@ def status(json_mode: JsonOption = False) -> None:
 @workers_app.command("start")
 def start(
     session: Annotated[
-        str | None, typer.Option("--session", help="Worker name. Default: every worker.")
+        str | None,
+        typer.Option("--session", help="Worker name. Default: every enabled worker."),
+    ] = None,
+    profile: Annotated[
+        str | None,
+        typer.Option(
+            "--profile",
+            help="Start a session of this profile, named by --session (<profile>-<more>).",
+        ),
     ] = None,
     dry_run: DryRunOption = False,
     confirm: ConfirmOption = False,
     json_mode: JsonOption = False,
 ) -> None:
-    """Start each worker that is not running, from its route's configuration.
+    """Start each worker that is not running, from its profile's configuration.
+
+    Without --session, every enabled one; a disabled profile's sessions start only by name.
+    With --profile, the session named by --session is started as one of that profile's, up to
+    its ``instances`` running at once.
 
     A running one is left as it is (``idle``); one that cannot be used is reported, and exits 1.
     The worker's own runtime does the starting: this reads the configuration and records what
@@ -130,12 +162,28 @@ def start(
     """
     json_after(json_mode)
     settings, routes = _loaded()
-    known = routes.workers()
-    if session is not None and session not in known:
-        raise ValidationError(f"{session!r} is not a worker; known: {sorted(known)}")
-    chosen = [session] if session is not None else sorted(known)
+    store = _store(settings, routes)
+    known = _known(routes, store)
+    capped = ""
+    """The profile whose count is checked: one of several sessions is being started."""
+    if profile is not None or (session in known and known[session].by_name):
+        capped = profile or known[str(session)].profile
+        name, worker = _of_profile(routes, known, capped, session)
+        known[name] = worker
+        chosen = [name]
+    elif session is not None:
+        if session not in known:
+            raise ValidationError(
+                f"{session!r} is not a worker; known: {sorted(known)}",
+                detail="a new session of a profile is started with --profile",
+            )
+        chosen = [session]
+    else:
+        chosen = sorted(n for n, w in known.items() if w.enabled and not w.by_name)
     if not chosen:
-        raise ValidationError("no route names a worker", detail="`agent-sessions routes check`")
+        raise ValidationError(
+            "no enabled worker to start", detail="`agent-sessions workers status`"
+        )
     if not permitted(
         Consequence.LOCAL_PROCESS,
         "start the workers that are not running",
@@ -145,23 +193,35 @@ def start(
         confirm=confirm,
     ):
         return
-    store = _store(settings, routes)
     grace = float(settings["launch_grace"])
     rows = []
     for name in chosen:
         route = known[name]
-        # The service's lock too: deciding together, both would start the worker.
-        with store.worker_lock(name):
-            ago = store.since_launch(name)
-            recent = ago is not None and 0 <= ago < grace
-            try:
-                outcome = route.runtime.ensure(route.spec, store.worker_record(name), recent=recent)
-            except Exception as exc:  # noqa: BLE001 - one worker that fails is a row, not the end
-                outcome = Outcome("error", f"worker failed: {exc}")
-            if outcome.record is not None:
-                store.remember_worker(name, outcome.record)
-            if outcome.launched:
-                store.remember_launch(name)
+        # Counting and launching under one lock per profile: two starts at once would both
+        # find room for one more.
+        held = store.profile_lock(capped) if capped else nullcontext()
+        with held:
+            if capped:
+                # Read again under the lock: another start may have added one meanwhile.
+                _room(routes, store, _known(routes, store) | {name: route}, capped, name, grace)
+            # The service's lock too: deciding together, both would start the worker.
+            with store.worker_lock(name):
+                ago = store.since_launch(name)
+                recent = ago is not None and 0 <= ago < grace
+                try:
+                    outcome = route.runtime.ensure(
+                        route.spec, store.worker_record(name), recent=recent
+                    )
+                except Exception as exc:  # noqa: BLE001 - one worker that fails is a row
+                    outcome = Outcome("error", f"worker failed: {exc}")
+                if outcome.record is not None:
+                    store.remember_worker(name, outcome.record)
+                if outcome.launched:
+                    store.remember_launch(name)
+                if capped and (outcome.ok or outcome.launched or outcome.record is not None):
+                    # Anything that may be running is counted: only a start that did nothing
+                    # leaves no session behind.
+                    store.remember_instance(name, capped)
         for warning in outcome.warnings:
             get_output().warn(f"worker {name!r}: {warning}")
         row = {"worker": name, "ok": outcome.ok, "action": outcome.action}
@@ -172,6 +232,45 @@ def start(
     )
     if not ok:
         raise SystemExit(1)
+
+
+@workers_app.command("forget")
+def forget(
+    session: Annotated[str, typer.Option("--session", help="The session to forget.")],
+    dry_run: DryRunOption = False,
+    confirm: ConfirmOption = False,
+    json_mode: JsonOption = False,
+) -> None:
+    """Forget a session started by name from a profile: it is not listed any more. Refused
+    while it runs; nothing is stopped."""
+    json_after(json_mode)
+    settings, routes = _loaded()
+    store = _store(settings, routes)
+    named = store.instances()
+    if session not in named:
+        raise ValidationError(
+            f"{session!r} is not a session started by name; those are: {sorted(named)}"
+        )
+    grace = float(settings["launch_grace"])
+    _not_running(routes, store, session, grace)  # before the dry run, so that it tells the truth
+    if not permitted(
+        Consequence.LOCAL_PROCESS,
+        "forget the session",
+        session,
+        {"session": session, "profile": named[session]},
+        dry_run=dry_run,
+        confirm=confirm,
+    ):
+        return
+    with store.profile_lock(named[session]), store.worker_lock(session):
+        _not_running(routes, store, session, grace)  # again: a start may have come between
+        if not store.forget_instance(session):
+            raise ValidationError(
+                f"{session!r} is forgotten here, but the state file could not be written: "
+                f"{store.problem}",
+                detail="fix the file's permissions or space; it is saved with the next change",
+            )
+    get_output().result({"session": session, "forgotten": True})
 
 
 @workers_app.command("restart")
@@ -192,10 +291,11 @@ def restart(
     """Restart a worker on its recorded session: the conversation continues, unless --fresh."""
     json_after(json_mode)
     settings, routes = _loaded()
-    known = routes.workers()
-    if session is None and len(known) != 1:
+    known = _known(routes, _store(settings, routes))
+    candidates = _default(routes, known)
+    if session is None and len(candidates) != 1:
         raise ValidationError(f"pass --session: workers are {sorted(known)}")
-    name = session or next(iter(known))
+    name = session or candidates[0]
     route = known.get(name)
     if route is None:
         raise ValidationError(f"{name!r} is not a worker; known: {sorted(known)}")
@@ -238,10 +338,10 @@ def restart(
 def doctor(json_mode: JsonOption = False) -> None:
     """Every runtime's own diagnosis of its workers. Changes nothing; exits 1 when one fails."""
     json_after(json_mode)
-    routes = _loaded()[1]
+    settings, routes = _loaded()
     specs: dict[str, list[Any]] = {}
     runtimes: dict[str, WorkerRuntime] = {}
-    for route in routes.workers().values():
+    for route in _known(routes, _store(settings, routes)).values():
         runtimes[route.runtime.key] = route.runtime
         specs.setdefault(route.runtime.key, []).append(route.spec)
     reports = {key: runtimes[key].doctor(found) for key, found in sorted(specs.items())}
@@ -251,3 +351,67 @@ def doctor(json_mode: JsonOption = False) -> None:
         # The runner calls the app with standalone_mode=False, where typer.Exit(1) only
         # becomes a return value nobody reads. SystemExit gets through.
         raise SystemExit(1)
+
+
+def _not_running(routes: Routes, store: AlertStore, session: str, grace: float) -> None:
+    worker = _known(routes, store).get(session)
+    if worker is not None and _running(worker, store, grace):
+        raise ValidationError(f"{session!r} is running: stop it first, then forget it")
+
+
+def _default(routes: Routes, known: dict[str, Worker]) -> list[str]:
+    """The workers ``restart`` may mean when none is named: the routes', else those not
+    started by name."""
+    routed = sorted({r.session for r in routes.routes} & set(known))
+    return routed or sorted(n for n, w in known.items() if not w.by_name)
+
+
+def _of_profile(
+    routes: Routes,
+    known: dict[str, Worker],
+    name: str,
+    session: str | None,
+) -> tuple[str, Worker]:
+    """The session ``session`` of profile ``name``, refused when it cannot be one of its."""
+    declared = routes.profiles.get(name)
+    if declared is None:
+        raise ValidationError(
+            f"{name!r} is not a profile; declared: {sorted(routes.profiles)}",
+            detail="declare it as [profile.<name>] in the routes file",
+        )
+    chosen = session or (name if declared.instances == 1 else None)
+    if chosen is None:
+        raise ValidationError(
+            f"profile {name!r} has several sessions: name this one with --session {name}-<more>"
+        )
+    if not declared.may_name(chosen):
+        raise ValidationError(
+            f"{chosen!r} cannot be a session of profile {name!r}",
+            detail=f"its sessions are named {name!r} or {name}-<more>",
+        )
+    if chosen in known and known[chosen].profile != name:
+        raise ValidationError(f"{chosen!r} is already a session of {known[chosen].profile!r}")
+    return chosen, known.get(chosen) or declared.instance(chosen)
+
+
+def _room(
+    routes: Routes,
+    store: AlertStore,
+    known: dict[str, Worker],
+    name: str,
+    session: str,
+    grace: float,
+) -> None:
+    """Refuse when profile ``name`` already runs as many sessions as it may, ``session`` aside."""
+    limit = routes.profiles[name].instances
+    running = sorted(
+        s
+        for s, w in known.items()
+        if w.profile == name and s != session and _running(w, store, grace)
+    )
+    if len(running) >= limit:
+        raise ValidationError(
+            f"profile {name!r} already has {len(running)} session(s) running, its limit "
+            f"(instances = {limit}): {', '.join(running)}",
+            detail="stop one, or raise `instances` in its profile",
+        )

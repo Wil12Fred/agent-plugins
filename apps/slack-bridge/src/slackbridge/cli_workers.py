@@ -12,7 +12,7 @@ from agent_sessions import core as manager_core
 from agent_sessions import routes as routes_mod
 from agent_sessions.cli_common import current
 from agent_sessions.ports import WorkerRuntime
-from agent_sessions.routes import Route, Routes
+from agent_sessions.routes import Routes, Worker
 from agent_sessions.routesexample import example
 from agent_sessions.settings import Settings
 from opscore.errors import ConfigError, ValidationError
@@ -49,7 +49,7 @@ def _loaded(settings: Settings) -> Routes:
     return routes_mod.load(settings, _runtimes(settings))
 
 
-def _session_of(route: Route, record: dict[str, Any]) -> str | None:
+def _session_of(route: Worker, record: dict[str, Any]) -> str | None:
     find = getattr(route.runtime, "session_of", None)
     found = find(route.spec, record) if find else record.get("sid")
     return str(found) if found else None
@@ -94,7 +94,7 @@ def routes_check(
     if workers:
         store = manager_core.store(settings, loaded, current())
         for row, route in zip(rows, loaded.routes, strict=True):
-            row["worker"] = cli_routes.inspect(route, store)
+            row["worker"] = cli_routes.inspect(route.worker, store)
     get_output().result(
         {"source": loaded.source or None, "routes": rows, "warnings": list(loaded.warnings)}
     )
@@ -134,11 +134,13 @@ def worker_restart(
     json_after(json_mode)
     settings = cli_common.settings()
     routes = _loaded(settings)
-    known = {n: r for n, r in routes.workers().items() if _restartable(r)}
+    named = manager_core.store(settings, routes, current()).instances()
+    known = {n: r for n, r in routes.workers(named).items() if _restartable(r)}
     if session is None:
-        if len(known) != 1:
+        candidates = cli_routes._default(routes, known)
+        if len(candidates) != 1:
             raise ValidationError(f"pass --session: workers are {sorted(known)}")
-        session = next(iter(known))
+        session = candidates[0]
     route = known.get(session)
     if route is None:
         raise ValidationError(f"{session!r} is not a worker to restart; known: {sorted(known)}")
@@ -166,7 +168,7 @@ def worker_restart(
         raise SystemExit(1)
 
 
-def _restartable(route: Route) -> bool:
+def _restartable(route: Worker) -> bool:
     asked = getattr(route.runtime, "restartable", None)
     return bool(asked(route.spec)) if asked else True
 
