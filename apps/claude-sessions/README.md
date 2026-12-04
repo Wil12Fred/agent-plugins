@@ -21,6 +21,7 @@ resumed with `claude --resume` from its own directory. Ids are full or a unique 
 | `remote-control check` | are named sessions reachable from claude.ai; exits 1 if not |
 | `worker status\|ensure\|send\|restart\|doctor` | supervise named workers (below) |
 | `config show\|example` | every value and its source; a template |
+| `scratch-clean <path>` | delete inside the calling session's own scratchpad only (for a session denied `rm`); a write. Only the `<project>/<session id>/scratchpad` layout can be attributed; a scratchpad under `s/<number>/` is refused |
 
 `--json` (before the command) prints exactly one envelope. Exit codes: 1 not done, 2
 configuration, 4 not found, 5 refused by the write guard, 7 bad input.
@@ -85,6 +86,7 @@ file `CLAUDE_SESSIONS_CONFIG` names) → default. Each key's variable is
 | `runtime` | `RUNTIME`: deliver / ensure / inspect / restart / doctor (`gateway.workers`) |
 | `engine` | `ENGINE`: an agent a gateway can talk to (`gateway.engines`) |
 | `workerspec`, `worker`, `tmuxworker`, `restart`, `cleanenv`, `doctor` | what `RUNTIME` is made of |
+| `scratch` | the guards of `scratch-clean`: own session id, inside its scratchpad, links never followed |
 | `backend` | which model/provider a worker runs on |
 | `remotecontrol` | is a named session reachable from claude.ai |
 
