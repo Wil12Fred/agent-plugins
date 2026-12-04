@@ -262,6 +262,16 @@ class AlertStore:
             self._instances[name] = profile
             self._unsaved_workers.add(name)
 
+    def forget_instance(self, name: str) -> None:
+        """Session ``name`` is no longer one of its profile's: it is not listed any more."""
+        if name not in self.instances():
+            return
+        with self._changing():
+            self._instances.pop(name, None)
+            self._workers.pop(name, None)
+            self._launched.pop(name, None)
+            self._unsaved_workers.add(name)
+
     def instances(self) -> dict[str, str]:
         """``{session: profile}`` of the sessions started by name from a profile."""
         with self._reading():

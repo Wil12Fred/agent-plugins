@@ -372,11 +372,15 @@ def test_a_profile_no_route_names_is_a_worker_and_may_have_several(project: Path
     spare = f'\n[profile.tech]\ncwd = "{project}"\ninstances = 3\nenabled = false\n'
     solo = f'\n[profile.solo]\ncwd = "{project}"\n'
     loaded = parse(profiled(project) + spare + solo)
-    assert loaded.warnings == ()
-    workers = loaded.workers({"tech-SP-1": "tech", "other-1": "tech", "tech": "tech"})
-    assert set(workers) == {"support-worker", "solo", "tech-SP-1", "tech"}
-    assert workers["tech-SP-1"].spec.session == "tech-SP-1"
-    assert (workers["tech-SP-1"].profile, workers["tech-SP-1"].enabled) == ("tech", False)
+    assert loaded.warnings == (
+        "routes file routes.toml: profile 'solo' is named by no route and is enabled: the "
+        "service starts it and keeps it up; set enabled = false to start it only by name",
+    )
+    workers = loaded.workers({"tech-T-1": "tech", "other-1": "tech", "tech": "tech"})
+    assert set(workers) == {"support-worker", "solo", "tech-T-1", "tech"}
+    assert workers["tech-T-1"].spec.session == "tech-T-1"
+    assert workers["tech-T-1"].by_name and not workers["solo"].by_name
+    assert (workers["tech-T-1"].profile, workers["tech-T-1"].enabled) == ("tech", False)
     assert workers["solo"].enabled and workers["support-worker"].enabled
     assert "tech" not in loaded.workers()  # several sessions: none exists until started
 

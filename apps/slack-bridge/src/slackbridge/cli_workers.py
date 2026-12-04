@@ -134,11 +134,13 @@ def worker_restart(
     json_after(json_mode)
     settings = cli_common.settings()
     routes = _loaded(settings)
-    known = {n: r for n, r in routes.workers().items() if _restartable(r)}
+    named = manager_core.store(settings, routes, current()).instances()
+    known = {n: r for n, r in routes.workers(named).items() if _restartable(r)}
     if session is None:
-        if len(known) != 1:
+        routed = sorted({r.session for r in routes.routes} & set(known))
+        if len(routed) != 1:
             raise ValidationError(f"pass --session: workers are {sorted(known)}")
-        session = next(iter(known))
+        session = routed[0]
     route = known.get(session)
     if route is None:
         raise ValidationError(f"{session!r} is not a worker to restart; known: {sorted(known)}")

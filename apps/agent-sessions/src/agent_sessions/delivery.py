@@ -106,14 +106,15 @@ class Delivery:
 
     def ensure(self) -> dict[str, str]:
         """On start: bring up every enabled worker that is not running. A disabled one is not
-        started, nor looked at: it is up only when somebody asks for it.
+        started, nor looked at, and neither is one of several sessions of a profile: each is
+        up only when somebody asks for it by name.
 
         One that cannot be used is announced now: as a log line only, the first notice once
         came eight hours later, with the alert nobody received.
         """
         out: dict[str, str] = {}
         for name, route in self.routes.workers(self.store.instances()).items():
-            if not route.enabled:
+            if not route.enabled or route.by_name:
                 continue
             with self._lock, self.store.worker_lock(name, wait=False) as held:
                 if not held:

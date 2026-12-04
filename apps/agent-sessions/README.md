@@ -39,8 +39,11 @@ instances = 4                # up to four running at once, each named tech-<more
 agent-sessions workers start --profile tech --session tech-T-101 --confirm-prod-write
 ```
 
-The state file remembers which profile each such session belongs to, so `status`, `restart` and
-`doctor` know it afterwards. A profile that routes name still has one session: several sharing
+A session of a profile with several is started only by its name — never by `workers start` alone
+nor when the service comes up — and is counted however it is started. It is remembered once it
+started, so `status`, `restart` and `doctor` know it; `workers forget --session <name>` drops one
+that is not running. An enabled profile no route names is started by the service, and
+`routes check` says so. A profile that routes name still has one session: several sharing
 a route's threads are not implemented, and `instances` above 1 there is refused.
 
 ```bash

@@ -89,6 +89,9 @@ class Worker:
     """The channel plugin its notices go to; ``""`` = the first."""
     enabled: bool = True
     """Started and kept up when the service starts; ``False``: only when asked for by name."""
+    by_name: bool = False
+    """One of several sessions of a profile: started only when asked for by its name, and
+    never more of them at once than the profile's ``instances``."""
 
 
 @dataclass(frozen=True)
@@ -415,7 +418,8 @@ class Profile:
         """The session ``session`` of this profile, its launch keys checked by its runtime."""
         own = {k: v for k, v in self.keys.items() if k not in ("worker", "instances", "enabled")}
         spec, _ = self.runtime.parse({**own, "session": session}, self.where)
-        return Worker(session, self.name, self.runtime, spec, "", self.enabled)
+        several = self.instances > 1
+        return Worker(session, self.name, self.runtime, spec, "", self.enabled, by_name=several)
 
 
 def _instances(value: Any, where: str) -> int:
@@ -570,6 +574,13 @@ def parse(
         route, more = from_table(_with_profile(raw, where, profiles), where, runtimes, default)
         found.append(route)
         warnings += more
+    routed = {r.profile for r in found}
+    warnings += [
+        f"routes file {source}: profile {name!r} is named by no route and is enabled: the "
+        "service starts it and keeps it up; set enabled = false to start it only by name"
+        for name, profile in sorted(profiles.items())
+        if name not in routed and profile.enabled and profile.instances == 1
+    ]
     check_unique(tuple(found), source)
     url = data.get("workspace_url", "")
     if not isinstance(url, str):
