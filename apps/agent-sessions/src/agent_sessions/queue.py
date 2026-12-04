@@ -1,13 +1,19 @@
 """Followed alerts, worker records and the pending queue, as one JSON file.
 
-``{"alerts": {message: {...}}, "workers": {name: record}, "pending": {name: [{...}]}}``, so a
-restart keeps all three. A worker's record is its runtime's own and opaque here; a plain
-string is the oldest form, the bare session id.
+``{"alerts": {message: {...}}, "workers": {name: record}, "pending": {name: [{...}]}}``, and
+``"launched": {name: epoch}`` once a worker was started, so a restart keeps them all. A worker's
+record is its runtime's own and opaque here; a plain string is the oldest form, the bare
+session id.
 
 Two processes write it: the service, and a command that restarts a worker. Every change is
 read-modify-write under an exclusive ``flock`` on a sidecar ``.lock`` file, as the ledger's are.
 Rewriting the file from memory, the service used to undo the record a restart had just stored,
 and the worker then looked like somebody else's session.
+
+Starting a worker is decided and done under a second, per-worker lock (:meth:`worker_lock`),
+and the time it was launched is kept here: a command that starts a worker and the service
+that hands it work are two processes, and each must see the other's launch, or both start it,
+or one takes the other's fresh worker for a dead one.
 
 A change that cannot be saved is kept in memory, which is then the authority until a save
 succeeds: read back from the old file, a prompt already handed over would go out again every
@@ -19,6 +25,7 @@ from __future__ import annotations
 import fcntl
 import json
 import os
+import re
 import threading
 import time
 from collections.abc import Callable, Iterable, Iterator
@@ -52,6 +59,7 @@ class AlertStore:
         self._alerts: dict[str, dict[str, Any]] = {}
         self._workers: dict[str, dict[str, Any]] = {}
         self._pending: dict[str, list[dict[str, Any]]] = {}
+        self._launched: dict[str, float] = {}
         self.problem = ""
         """Why the last change is only in memory; ``""`` when the file holds everything."""
         self._unsaved_workers: set[str] = set()
@@ -77,6 +85,13 @@ class AlertStore:
         # Somebody else's record is news even while ours cannot be written.
         workers |= {n: self._workers[n] for n in self._unsaved_workers}
         self._workers = workers
+        launched = {
+            name: float(at)
+            for name, at in (own.get("launched") or {}).items()
+            if isinstance(at, int | float) and not isinstance(at, bool)
+        }
+        launched |= {n: self._launched[n] for n in self._unsaved_workers if n in self._launched}
+        self._launched = launched
         pending = {k: list(v) for k, v in (own.get("pending") or {}).items() if v}
         for name in self._unsaved_queues:
             pending.pop(name, None)
@@ -145,7 +160,14 @@ class AlertStore:
                 pass
 
     def _save(self) -> None:
-        data = {"alerts": self._alerts, "workers": self._workers, "pending": self._pending}
+        data = {
+            "alerts": self._alerts,
+            "workers": self._workers,
+            "pending": self._pending,
+            # Only once something was launched: a file without it is the shape an older
+            # installation reads back after a rollback.
+            **({"launched": self._launched} if self._launched else {}),
+        }
         # Not mkstemp: its mode would take the file away from whoever could read it before.
         tmp = self.path.with_suffix(self.path.suffix + ".tmp")
         tmp.write_text(json.dumps(data), encoding="utf-8")
@@ -215,6 +237,54 @@ class AlertStore:
         with self._changing():
             self._workers[name] = dict(record)
             self._unsaved_workers.add(name)
+
+    def remember_launch(self, name: str) -> None:
+        """Worker ``name`` was launched now: every process sees its grace from here."""
+        with self._changing():
+            self._launched[name] = self._clock()
+            self._unsaved_workers.add(name)
+
+    def since_launch(self, name: str) -> float | None:
+        """Seconds since worker ``name`` was last launched, by anybody; ``None`` when never."""
+        with self._reading():
+            at = self._launched.get(name)
+        return None if at is None else self._clock() - at
+
+    @contextmanager
+    def worker_lock(self, name: str, *, wait: bool = True) -> Iterator[bool]:
+        """Held around deciding whether to start worker ``name`` and starting it.
+
+        The service takes it for every hand-over, and a command for every start or restart:
+        two processes deciding at once both see the worker stopped and both start it. Yields
+        whether it is held. With ``wait=False`` (the service, which must not stall every other
+        worker behind one restart) it yields ``False`` at once when another process holds it,
+        and the caller keeps its prompt queued. A lock file that cannot be opened at all is
+        logged and the caller goes on (``True``), as with an unsaved change: a worker that is
+        never started for want of a lock file is an alert nobody receives.
+        """
+        safe = re.sub(r"[^A-Za-z0-9_.-]", "_", name)
+        handle: TextIO | None = None
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            handle = open(  # noqa: SIM115 - held until the caller's block ends
+                self.path.with_name(f"{self.path.name}.worker-{safe}.lock"), "a"
+            )
+            fcntl.flock(handle, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            if handle is not None:
+                handle.close()
+            yield False
+            return
+        except OSError as exc:
+            if handle is not None:
+                handle.close()
+                handle = None
+            self._logger.warning("worker %r: not locked, going ahead: %s", name, exc)
+        try:
+            yield True
+        finally:
+            if handle is not None:
+                handle.close()
 
     # --- the pending queue ----------------------------------------------------
     def enqueue(self, name: str, entry: dict[str, Any]) -> None:

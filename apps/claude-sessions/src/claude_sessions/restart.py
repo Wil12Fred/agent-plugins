@@ -246,7 +246,7 @@ def restart(
             res.error = (
                 f"running as {agent.get('name')!r}, not {name!r}, and linked to {who}: a "
                 "/rename would rename both. Restart it from a shell outside any Claude "
-                "session; `worker doctor` shows the inherited variables"
+                "session; the session manager's `worker doctor` shows the inherited variables"
             )
             return res
         ops.send(name, f"/rename {name}")

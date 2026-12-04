@@ -85,12 +85,10 @@ def test_the_example_is_valid_once_uncommented() -> None:
     lines = [
         re.sub(r"^# ", "", line)
         for line in config.example().splitlines()
-        if re.match(r"# ([a-z_]+ = |\[\[worker\]\])", line)
+        if re.match(r"# [a-z_]+ = ", line)
     ]
     found = tomllib.loads("\n".join(lines))
-    [worker] = found.pop("worker")
     assert set(found) == {s.key for s in config.product().settings}
-    assert set(worker) == RUNTIME.keys()
 
 
 # --- replacing a name -----------------------------------------------------------

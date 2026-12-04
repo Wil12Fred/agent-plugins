@@ -110,33 +110,38 @@ def test_sessions_are_listed_and_read(box: Box) -> None:
 
 def test_configuration_is_shown_and_exemplified(box: Box) -> None:
     assert box.run("config", "show")[0] == 0
-    assert "[[worker]]" in box.run("config", "example")[1]["data"]["example"]
+    example = box.run("config", "example")[1]["data"]["example"]
+    assert "[[worker]]" not in example and "launch_timeout" in example
 
 
-def test_a_worker_is_supervised_with_no_gateway(box: Box) -> None:
-    """Rule: from its own config file alone, a prompt reaches the worker's `claude`."""
-    assert box.run("worker", "status")[0] == 2  # control: none configured
-    folder = box.home / ".config" / "claude-sessions"
-    folder.mkdir(parents=True)
-    (folder / "config.toml").write_text(
-        f'[[worker]]\nsession = "w"\ncwd = "{box.home}"\nterminal = "background"\n'
-        'permission_mode = "dontAsk"\n'
-    )
+def test_a_session_is_started_with_every_argument_it_is_given(box: Box) -> None:
+    """Rule: workers are the session manager's, but a session started here still takes every
+    argument a worker is launched with, and they reach `claude` as given."""
+    settings, mcp = box.home / "settings.json", box.home / "mcp.json"
+    settings.write_text("{}")
+    mcp.write_text("{}")
+    argv = [
+        "new", "--headless", "--name", "w", "--cwd", str(box.home),
+        "--permission-mode", "dontAsk", "--settings", str(settings),
+        "--mcp-config", str(mcp), "--setting-sources", "project", "hola",
+    ]  # fmt: skip
+    assert box.run(*argv)[0] == 5 and not box.log()  # control: guarded, nothing ran
+    code, found = box.run(*argv, "--confirm-prod-write")
+    # The fake answers nothing, so no session id comes back: exit 1 with the reason, not a crash.
+    assert code == 1 and found["data"]["sid"] in ("", None)
+    [line] = [x for x in box.log() if x.startswith("-p ") or " -p " in x]
+    for expected in (
+        "--name w",
+        "--permission-mode dontAsk",
+        f"--settings {settings}",
+        f"--mcp-config {mcp}",
+        "--setting-sources project",
+    ):
+        assert expected in line, (expected, line)
+
+
+def test_there_is_no_worker_command(box: Box) -> None:
+    """Rule: workers moved to the session manager; this tool no longer offers them."""
     code, found = box.run("worker", "status")
-    assert code == 0 and found["data"]["workers"][0]["action"] == "new"
-    assert box.run("worker", "send", "hola")[0] == 5 and not any("--bg" in x for x in box.log())
-    code, found = box.run("worker", "send", "hola", "--confirm-prod-write")
-    assert code == 0 and found["data"]["delivered"] is True
-    [launch] = [line for line in box.log() if "--bg" in line]
-    assert launch == "--bg --name w --permission-mode dontAsk --permission-prompts none hola"
-    code, found = box.run("worker", "send", "otra", "--confirm-prod-write")
-    assert code == 1 and found["data"]["action"] == "busy"  # within the launch grace
-    assert box.run("worker", "doctor")[0] == 0
-
-
-def test_a_tmux_worker_without_tmux_is_refused_with_the_fix(box: Box) -> None:
-    folder = box.home / ".config" / "claude-sessions"
-    folder.mkdir(parents=True)
-    (folder / "config.toml").write_text(f'[[worker]]\nsession = "w"\ncwd = "{box.home}"\n')
-    code, found = box.run("worker", "status")
-    assert code == 2 and "tmux is not installed" in found["message"]
+    assert code == 2 and found["message"] == "No such command 'worker'."
+    assert box.run("config", "show")[0] == 0  # control: the CLI itself runs

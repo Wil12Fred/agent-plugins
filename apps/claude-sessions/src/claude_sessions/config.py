@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -72,19 +73,32 @@ def product() -> Product:
             _setting("ollama_context", text, "", "Context length when Ollama does not say."),
             _setting("launch_timeout", _whole, 60, "Seconds for `claude --bg` to return."),
             _setting(
-                "launch_grace", opsconfig.seconds, 20.0, "Seconds a launched worker counts as busy."
-            ),
-            _setting(
                 "discovery_wait", opsconfig.seconds, 5.0, "Seconds to wait for a launch's real id."
             ),
-            _setting("workers_state", path, state / "workers.json", "Recorded worker sessions."),
         ),
-        tables=frozenset({"worker"}),
     )
 
 
+MOVED_WORKERS = (
+    "unknown key 'worker'",
+    "workers are no longer declared here: declare them to the session manager (its routes), "
+    "which starts them; this [[worker]] table is ignored",
+)
+
+
+def _explained(found: Config) -> Config:
+    """The generic warning for a ``[[worker]]`` table, replaced by where workers went.
+
+    Such a file was valid before; "unknown key" alone would not say that nothing starts the
+    worker any more, nor where its declaration belongs now.
+    """
+    old, new = MOVED_WORKERS
+    warnings = tuple(w.replace(old, new) if w.endswith(old) else w for w in found.warnings)
+    return replace(found, warnings=warnings)
+
+
 def _read() -> Config:
-    return product().load()
+    return _explained(product().load())
 
 
 SOURCE = opsconfig.Provider("claude_settings", _read)
@@ -95,33 +109,12 @@ use = SOURCE.use
 def load(
     environ: Mapping[str, str] | None = None, options: Mapping[str, Any] | None = None
 ) -> Config:
-    return product().load(environ=environ, options=options)
+    return _explained(product().load(environ=environ, options=options))
 
 
 def get(key: str, environ: Mapping[str, str] | None = None) -> Any:
     return (current() if environ is None else load(environ))[key]
 
 
-WORKER_EXAMPLE = """\
-# A worker: a named Claude session this tool starts and keeps. Only `session` and `cwd` are
-# required. Check with `claude-sessions worker status`; start with `worker ensure`.
-#
-# [[worker]]
-# session = "my-worker"                 # also its tmux session name
-# cwd = "/path/to/project"              # absolute
-# terminal = "tmux"                     # detached tmux session; or "background" (claude --bg)
-# permission_mode = "auto"              # acceptEdits, auto, bypassPermissions, manual,
-#                                       # dontAsk, plan
-# permission_prompts = "none"           # host | none; default "none" under dontAsk
-# settings = "/path/to/settings.json"
-# instructions_file = "/path/to/instructions.md"
-# mcp_config = "/path/to/mcp.json"      # only these servers are loaded
-# setting_sources = "project"           # user, project, local (list or "a,b"). Allow-lists
-#                                       # MERGE across sources: leave "user" out to restrict.
-# remote_control = false
-# bare = false                          # skip CLAUDE.md/AGENTS.md auto-discovery
-"""
-
-
 def example() -> str:
-    return product().example() + "\n" + WORKER_EXAMPLE
+    return product().example()
