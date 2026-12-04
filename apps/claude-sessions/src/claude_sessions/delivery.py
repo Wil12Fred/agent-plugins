@@ -168,6 +168,7 @@ def open_terminal_session(
     model: str = "",
     terminal: str = "auto",
     mode: str = "",
+    permission_prompts: str = "",
     name: str = "",
     bare: bool = False,
     instructions_file: Path | None = None,
@@ -197,6 +198,8 @@ def open_terminal_session(
         "--session-id",
         sid,
     ]
+    if permission_prompts:
+        arguments += ["--permission-prompts", permission_prompts]
     if bare:
         arguments.append("--bare")
     if setting_sources:
@@ -240,6 +243,8 @@ def create_headless(
     model: str = "",
     *,
     name: str = "",
+    mode: str = "",
+    permission_prompts: str = "",
     bare: bool = False,
     instructions_file: Path | None = None,
     mcp_config: Path | None = None,
@@ -258,6 +263,10 @@ def create_headless(
     context_env = backend.context_environment(model, lookup_environment) if model else {}
     runtime_environment = {**provider_env, **context_env}
     command = [paths.CLAUDE_BIN]
+    if mode:
+        command += ["--permission-mode", mode]
+    if permission_prompts:
+        command += ["--permission-prompts", permission_prompts]
     if name:
         command += ["--name", name]
     if bare:

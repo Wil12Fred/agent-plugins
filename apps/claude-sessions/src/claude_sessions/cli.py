@@ -217,6 +217,10 @@ def new(
     permission_mode: Annotated[
         str, typer.Option("--permission-mode", help="Default: the configured mode.")
     ] = "",
+    permission_prompts: Annotated[
+        str,
+        typer.Option("--permission-prompts", help="host | none. Default: Claude Code.")
+    ] = "",
     headless: Annotated[
         bool, typer.Option("--headless", help="Run `claude -p`: one answer, no terminal.")
     ] = False,
@@ -277,6 +281,8 @@ def new(
                 "--setting-sources must contain only: user, project, local"
             )
         setting_sources = ",".join(dict.fromkeys(sources))
+    if permission_prompts not in {"", "host", "none"}:
+        raise ValidationError("--permission-prompts must be host or none")
     kind = "headless" if headless else "terminal"
     if not _allowed(
         f"start a {kind} session",
@@ -292,6 +298,8 @@ def new(
             where,
             model,
             name=name,
+            mode=permission_mode,
+            permission_prompts=permission_prompts,
             bare=bare,
             instructions_file=instructions_file,
             mcp_config=mcp_config,
@@ -307,6 +315,7 @@ def new(
         model=model,
         terminal=target,
         mode=permission_mode,
+        permission_prompts=permission_prompts,
         name=name,
         bare=bare,
         instructions_file=instructions_file,
