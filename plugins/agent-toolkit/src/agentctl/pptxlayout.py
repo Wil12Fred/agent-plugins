@@ -378,7 +378,9 @@ def _walk(
         stroke = _colour(line.find(f"{A}solidFill") if line is not None else None, theme)
         line_pt = emu_to_pt(line.get("w") if line is not None else None, 1.0)
         if stroke:
-            style.append(f"border:{max(line_pt, 0.75):.2f}pt solid {stroke}")
+            style.append(
+                f"border:{max(line_pt, 0.75):.2f}pt solid {stroke}"
+            )
         prst = sppr.find(f"{A}prstGeom") if sppr is not None else None
         shape_kind = prst.get("prst") if prst is not None else None
         if shape_kind in ("ellipse", "roundRect"):
@@ -405,9 +407,7 @@ def _rels(archive: zipfile.ZipFile, part: str) -> dict[str, str]:
     root = ET.fromstring(archive.read(rels))
     base = posixpath.dirname(part)
     out: dict[str, str] = {}
-    for rel in root.findall(
-        "{http://schemas.openxmlformats.org/package/2006/relationships}Relationship"
-    ):
+    for rel in root.findall("{http://schemas.openxmlformats.org/package/2006/relationships}Relationship"):
         if rel.get("TargetMode") == "External":
             continue
         rid, target = rel.get("Id"), rel.get("Target")

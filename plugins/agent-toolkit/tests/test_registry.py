@@ -640,3 +640,18 @@ def test_mcp_tools_reach_the_session(tmp_path: Path) -> None:
     loaded = registry.load(path)
     alpha = next(s for s in loaded.sessions if s.name == "alpha")
     assert alpha.mcp_tools == ("ops:db_*",)
+
+
+def test_a_plugin_server_and_fnmatch_negation_are_valid() -> None:
+    """Rule: the server is everything before the last colon; `[!w]*` is fnmatch too."""
+    entries = '["plugin:kit:ctl:repo_*", "ops:[!w]*"]'
+    text = VALID.replace('handoff_to = ["beta"]', f'handoff_to = ["beta"]\nmcp_tools = {entries}')
+    assert errors_for(text) == []
+
+
+def test_a_trailing_newline_or_a_duplicate_is_reported() -> None:
+    """Rule: an entry ending in a newline matches nothing a server compares; a repeat is a typo."""
+    entries = '["ops:db_*\\n", "ops:x", "ops:x"]'
+    text = VALID.replace('handoff_to = ["beta"]', f'handoff_to = ["beta"]\nmcp_tools = {entries}')
+    errors = [e for e in errors_for(text) if "mcp_tools" in e]
+    assert len(errors) == 2 and any("twice" in e for e in errors)

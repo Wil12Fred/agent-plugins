@@ -67,8 +67,9 @@ _SESSION_LISTS = ("owns", "never", "handoff_to", "subagents", "mcp_tools")
 _SESSION_OPTIONAL_STRINGS = ("notes",)
 _SESSION_KEYS = set(_SESSION_STRINGS) | set(_SESSION_LISTS) | set(_SESSION_OPTIONAL_STRINGS)
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
-_MCP_TOOL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*:[A-Za-z0-9_*?.\[\]-]+$")
-"""``server:pattern`` — an MCP server name and an fnmatch pattern of its tool names."""
+_MCP_PATTERN = re.compile(r"[A-Za-z0-9_*?.!\[\]-]+")
+"""The pattern half of ``server:pattern``: an fnmatch pattern of tool names. The server half
+is everything before the LAST colon, so a plugin server (``plugin:<p>:<server>``) can be named."""
 
 STATE_ALIVE = "alive"
 STATE_MISSING = "missing"
@@ -206,11 +207,18 @@ def validate_data(data: Mapping[str, Any]) -> list[str]:
                 errors.append(f"{where}.{key}: must be a list of non-empty strings")
         tools = raw.get("mcp_tools", [])
         if isinstance(tools, list):
+            seen: set[str] = set()
             for entry in tools:
-                if isinstance(entry, str) and entry.strip() and not _MCP_TOOL.match(entry):
+                if not isinstance(entry, str) or not entry.strip():
+                    continue  # reported above, as a list of non-empty strings
+                server, _, pattern = entry.rpartition(":")
+                if not server.strip() or "\n" in server or not _MCP_PATTERN.fullmatch(pattern):
                     errors.append(
                         f"{where}.mcp_tools: {entry!r} must be `server:pattern`, e.g. `ops:db_*`"
                     )
+                elif entry in seen:
+                    errors.append(f"{where}.mcp_tools: {entry!r} is listed twice")
+                seen.add(entry)
         policy = raw.get("policy")
         if isinstance(policy, str) and policy.strip() and policy not in POLICIES:
             errors.append(f"{where}.policy: must be one of {', '.join(POLICIES)}, got {policy!r}")
@@ -779,6 +787,8 @@ def context(
             for pattern, matched in resolve_subagents(me.subagents, definitions):
                 parts += [d.name for d in matched] or [f"{pattern} (no definition found)"]
             head.append(f"Its subagents: {', '.join(parts)}")
+        if me.mcp_tools:
+            head.append(f"Its MCP tools (the only ones it is served): {', '.join(me.mcp_tools)}")
     elif identity.candidates:
         head.append(
             f"This session is one of {', '.join(identity.candidates)} ({identity.basis}); "

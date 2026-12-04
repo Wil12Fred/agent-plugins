@@ -117,28 +117,20 @@ def test_a_flipped_connector_runs_the_other_way() -> None:
     Ignore them and every arrow in a review deck points the same way, which is
     worse than drawing no arrows — it asserts something false.
     """
-    plain = _el(
-        '<p:cxnSp><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="100" cy="100"/>'
-        "</a:xfrm></p:spPr></p:cxnSp>"
-    )[0]
-    flipped = _el(
-        '<p:cxnSp><p:spPr><a:xfrm flipV="1"><a:off x="0" y="0"/>'
-        '<a:ext cx="100" cy="100"/></a:xfrm></p:spPr></p:cxnSp>'
-    )[0]
+    plain = _el('<p:cxnSp><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="100" cy="100"/>'
+                "</a:xfrm></p:spPr></p:cxnSp>")[0]
+    flipped = _el('<p:cxnSp><p:spPr><a:xfrm flipV="1"><a:off x="0" y="0"/>'
+                  '<a:ext cx="100" cy="100"/></a:xfrm></p:spPr></p:cxnSp>')[0]
 
     assert 'y1="0.00"' in L._connector(plain, 10, 10, {})
     assert 'y1="10.00"' in L._connector(flipped, 10, 10, {}), "flipV must swap the endpoints"
 
 
 def test_an_arrowhead_is_drawn_only_when_the_line_has_one() -> None:
-    with_head = _el(
-        '<p:cxnSp><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1" cy="1"/></a:xfrm>'
-        '<a:ln><a:tailEnd type="triangle"/></a:ln></p:spPr></p:cxnSp>'
-    )[0]
-    without = _el(
-        '<p:cxnSp><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1" cy="1"/></a:xfrm>'
-        "</p:spPr></p:cxnSp>"
-    )[0]
+    with_head = _el('<p:cxnSp><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1" cy="1"/></a:xfrm>'
+                    '<a:ln><a:tailEnd type="triangle"/></a:ln></p:spPr></p:cxnSp>')[0]
+    without = _el('<p:cxnSp><p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="1" cy="1"/></a:xfrm>'
+                  "</p:spPr></p:cxnSp>")[0]
     assert "marker-end" in L._connector(with_head, 5, 5, {})
     assert "marker-end" not in L._connector(without, 5, 5, {})
 
