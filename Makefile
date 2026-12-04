@@ -14,7 +14,7 @@ INTEGRATION := apps/jiractl apps/terminals apps/claude-sessions apps/codex-sessi
 PLUGINS := plugins/agent-toolkit
 ALL     := $(APPS) $(PLUGINS)
 
-.PHONY: help sync test lint fmt typecheck validate layers namegate check integration install-claude install-agents clean
+.PHONY: help sync test lint fmt typecheck validate layers namegate scripts check integration install-claude install-agents clean
 
 help: ## Show the available targets
 	@grep -hE '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) | awk -F':.*?## ' '{printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}'
@@ -97,7 +97,29 @@ layers: ## What each package of the stack may import and must never name
 			|| { echo; echo "$$out"; exit 1; }; \
 		echo "$$out" | tail -1
 
-check: lint typecheck test validate layers namegate ## Everything CI runs
+# Skill scripts are standalone stdlib files copied with their skill, so they belong
+# to no package; their tests live beside the plugin and run without one. Only the
+# scripts listed here are gated; older ones join when they get tests.
+SCRIPTS := plugins/workstation/skills/linux-xfce-workstation-ops/scripts/webapp_launch.py
+SCRIPT_TESTS := plugins/workstation/tests
+scripts: ## Lint, type-check and test the skill scripts listed in SCRIPTS
+	@printf "%-26s " "skill scripts lint"; \
+		out=$$($(UV) run --quiet --no-project --with ruff \
+			ruff check $(LAYERS_RUFF) --output-format=concise $(SCRIPTS) $(SCRIPT_TESTS)) \
+			|| { echo; echo "$$out"; exit 1; }; \
+		echo "$$out" | tail -1
+	@printf "%-26s " "skill scripts types"; \
+		out=$$($(UV) run --quiet --no-project --with mypy --with pytest \
+			mypy --strict --python-version 3.11 $(SCRIPTS) $(SCRIPT_TESTS)) \
+			|| { echo; echo "$$out"; exit 1; }; \
+		echo "$$out" | tail -1
+	@printf "%-26s " "skill scripts tests"; \
+		out=$$($(UV) run --quiet --no-project --with pytest \
+			pytest -q -p no:cacheprovider $(SCRIPT_TESTS)) \
+			|| { echo; echo "$$out"; exit 1; }; \
+		echo "$$out" | tail -1
+
+check: lint typecheck test validate layers namegate scripts ## Everything CI runs
 	@echo "check: all packages clean"
 
 install-claude: ## Install the plugins into Claude Code (run from your own terminal)
