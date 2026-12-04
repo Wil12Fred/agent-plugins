@@ -70,8 +70,10 @@ The copy exists because `install` may run from a directory that is later replace
 `install` again after updating the script to refresh the copy.
 
 `install` writes every file beside its target first and moves them into place only
-when all steps succeed. If ImageMagick or the filesystem fails, it prints the failing
-step, exits 1, and an earlier install of the same app is left as it was.
+when all steps succeed. If ImageMagick or writing a file fails, it prints the failing
+step, exits 1, and an earlier install of the same app is left as it was. Each final
+move is atomic but the set is not: a target that cannot be replaced (read-only) can
+leave some files new and some old; running `install` again repairs it.
 
 ## How it works
 
@@ -84,7 +86,8 @@ step, exits 1, and an earlier install of the same app is left as it was.
   sets `_NET_WM_ICON` from the stored data whenever the property differs from it
   (compared whole, not by size), every 5 s while the window lives,
   because the browser puts its 16x16 favicon back when the page changes it. It
-  exits when the window closes, or after 60 s if none appeared. It writes the
+  exits when the window closes, or after 60 s if none appeared. Only one watcher
+  runs per app (a lock in its data directory), however often the entry is clicked. It writes the
   property through Xlib with `ctypes`: `xprop -set` stops at 64 values.
 
 ## Not covered

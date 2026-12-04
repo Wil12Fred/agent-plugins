@@ -6,7 +6,9 @@ loaded by path rather than imported from a package.
 
 from __future__ import annotations
 
+import fcntl
 import importlib.util
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -428,3 +430,97 @@ def test_help_lists_the_config_keys_and_exits_zero(capsys: pytest.CaptureFixture
     assert wl.main(["--help"]) == 0
     out = capsys.readouterr().out
     assert all(k in out for k in (*wl.REQUIRED_KEYS, *wl.OPTIONAL_KEYS))
+
+
+# ── third review round ───────────────────────────────────────────────────────
+
+
+def test_an_app_id_with_a_trailing_newline_is_refused() -> None:
+    """`$` in re.match also matches before a final newline, so "tv\\n" passed and
+    became a file name, a window class and a split StartupWMClass line."""
+    with pytest.raises(wl.ConfigError):
+        wl.check_app_id("tv\n")
+
+
+@pytest.mark.parametrize("key", ["browser", "title", "url"])
+def test_a_required_value_with_stray_whitespace_is_refused(key: str) -> None:
+    """`browser = "cmd "` passed and then failed as "not on PATH" with no hint."""
+    value = {"browser": "cmd ", "title": " T", "url": "https://example.com/ "}[key]
+    with pytest.raises(wl.ConfigError, match=f"`{key}`"):
+        _parse(**{key: value})
+
+
+def _write_config(raw: bytes) -> Path:
+    cfg: Path = wl.config_path("sample")
+    cfg.parent.mkdir(parents=True, exist_ok=True)
+    cfg.write_bytes(raw)
+    return cfg
+
+
+def test_a_config_that_is_not_utf8_is_a_configuration_error(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A Latin-1 file raised UnicodeDecodeError as a traceback, not exit 2."""
+    _write_config('title = "Más"\nurl = "https://example.com/"\nbrowser = "b"\n'.encode("latin-1"))
+    assert wl.main(["argv", "sample"]) == 2
+    assert "not UTF-8" in capsys.readouterr().err
+
+
+def test_an_unreadable_config_is_a_configuration_error(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """An unreadable file exited 1 ("a step failed"); it is configuration: 2."""
+    cfg = _write_config(b'title = "T"\nurl = "https://example.com/"\nbrowser = "b"\n')
+    cfg.chmod(0)
+    try:
+        if os.access(cfg, os.R_OK):
+            pytest.skip("running as a user that can read a mode-000 file")
+        assert wl.main(["argv", "sample"]) == 2
+        assert "cannot read" in capsys.readouterr().err
+    finally:
+        cfg.chmod(0o600)
+
+
+def test_a_failed_final_move_leaves_no_staged_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The moves into place ran outside the cleanup, so a failure there left
+    `.new` files in the applications and icon directories."""
+    icon = tmp_path / "icon.png"
+    icon.write_bytes(b"png")
+    monkeypatch.setattr(wl, "_magick", lambda: "magick")
+    monkeypatch.setattr(wl.subprocess, "run", _fake_magick())
+    real_replace = os.replace
+    moves = []
+
+    def flaky_replace(src: Path, dst: Path) -> None:
+        moves.append(dst)
+        if len(moves) == 3:
+            raise PermissionError(13, "Permission denied", str(dst))
+        real_replace(src, dst)
+
+    monkeypatch.setattr(wl.os, "replace", flaky_replace)
+    with pytest.raises(PermissionError):
+        wl.install(_parse(icon=str(icon)), SCRIPT)
+    assert list((tmp_path / "data").rglob(".*.new")) == []
+
+
+def test_only_one_icon_watcher_runs_per_app() -> None:
+    """Every click on the entry started another watcher polling the same
+    window. A second one now finds the lock held and exits at once."""
+    app = _parse()
+    lock_path = wl.data_dir("sample") / "watch.lock"
+    lock_path.parent.mkdir(parents=True)
+    with lock_path.open("w") as held:
+        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        assert wl.watch_icon(app) == 0
+
+
+def test_a_watcher_without_a_rival_gets_past_the_lock_control() -> None:
+    """Control: with the lock free the watcher proceeds; here it reaches the
+    icon data, finds it corrupt, and exits 1 before touching the display."""
+    app = _parse()
+    data = wl.window_icon_path("sample")
+    data.parent.mkdir(parents=True)
+    data.write_text("64,64,not-a-number", encoding="ascii")
+    assert wl.watch_icon(app) == 1

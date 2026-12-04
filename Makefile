@@ -98,10 +98,11 @@ layers: ## What each package of the stack may import and must never name
 		echo "$$out" | tail -1
 
 # Skill scripts are standalone stdlib files copied with their skill, so they belong
-# to no package; their tests live beside the plugin and run without one.
+# to no package; their tests live beside the plugin and run without one. Only the
+# scripts listed here are gated; older ones join when they get tests.
 SCRIPTS := plugins/workstation/skills/linux-xfce-workstation-ops/scripts/webapp_launch.py
 SCRIPT_TESTS := plugins/workstation/tests
-scripts: ## Lint, type-check and test the skills' standalone scripts
+scripts: ## Lint, type-check and test the skill scripts listed in SCRIPTS
 	@printf "%-26s " "skill scripts lint"; \
 		out=$$($(UV) run --quiet --no-project --with ruff \
 			ruff check $(LAYERS_RUFF) --output-format=concise $(SCRIPTS) $(SCRIPT_TESTS)) \

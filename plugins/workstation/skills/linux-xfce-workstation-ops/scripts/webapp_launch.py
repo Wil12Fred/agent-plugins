@@ -42,6 +42,7 @@ from __future__ import annotations
 
 import ctypes
 import ctypes.util
+import fcntl
 import os
 import re
 import shlex
@@ -133,7 +134,7 @@ def icon_path(app_id: str, size: int) -> Path:
 
 def check_app_id(app_id: str) -> str:
     """An id becomes a file name and a window class, so it may not carry a path."""
-    if not APP_ID.match(app_id):
+    if not APP_ID.fullmatch(app_id):
         raise ConfigError(
             f"invalid app id {app_id!r}: use lowercase letters, digits and '-' "
             "(it names files and the window class)"
@@ -148,6 +149,8 @@ def parse_config(app_id: str, raw: dict[str, object], source: Path) -> App:
         value = raw.get(key)
         if not isinstance(value, str) or not value.strip():
             raise ConfigError(f"{source}: set `{key}` (a non-empty string)")
+        if value != value.strip():
+            raise ConfigError(f"{source}: `{key}` has leading or trailing whitespace")
         return value
 
     def absolute(key: str, value: str) -> Path:
@@ -217,6 +220,10 @@ def load_app(app_id: str) -> App:
                           "(keys: webapp_launch.py --help)")
     try:
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
+    except UnicodeDecodeError as exc:
+        raise ConfigError(f"{path}: not UTF-8 text ({exc.reason})") from exc
+    except OSError as exc:
+        raise ConfigError(f"{path}: cannot read it ({exc.strerror})") from exc
     except tomllib.TOMLDecodeError as exc:
         raise ConfigError(f"{path}: not valid TOML ({exc})") from exc
     return parse_config(app_id, raw, path)
@@ -366,8 +373,14 @@ def install(app: App, script: Path) -> list[Path]:
         for tmp in staged.values():
             tmp.unlink(missing_ok=True)
         raise
-    for target, tmp in staged.items():
-        os.replace(tmp, target)
+    # Each move is atomic, the set is not: a failure here (a read-only target)
+    # can leave some files new and some old. Staged leftovers are removed.
+    try:
+        for target, tmp in staged.items():
+            os.replace(tmp, target)
+    finally:
+        for tmp in staged.values():
+            tmp.unlink(missing_ok=True)
     return list(staged)
 
 
@@ -484,7 +497,21 @@ def icon_needs_setting(current: list[int], wanted: list[int]) -> bool:
 def watch_icon(app: App, *, wait: float = 60.0, period: float = 5.0) -> int:
     """Give the app's window its real icon, and keep it while the window lives:
     the browser puts its own back each time the page changes its favicon."""
-    cardinals = read_window_icon(window_icon_path(app.app_id))
+    # One watcher per app. A second launch is handed to the running browser,
+    # which opens its window with this app's class; the first watcher already
+    # sets the icon on every window of that class (measured: 4 launches, 4
+    # windows, one watcher, every window iconed).
+    lock_path = data_dir(app.app_id) / "watch.lock"
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    lock = lock_path.open("w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return 0
+    try:
+        cardinals = read_window_icon(window_icon_path(app.app_id))
+    except ValueError:
+        return 1  # corrupt icon data; `install` again rewrites it
     x = _X11()
     deadline = time.monotonic() + wait
     seen: set[int] = set()
