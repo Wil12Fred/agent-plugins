@@ -342,6 +342,23 @@ def whois(query: Annotated[str, typer.Argument(help="Alias, display name or emai
     get_output().result(person.as_dict())
 
 
+@app.command("whoami")
+def whoami() -> None:
+    """Show the account the token belongs to: the one every comment and transition is made as."""
+    with JiraClient() as client:
+        me = client.myself()
+    if not me.get("accountId"):
+        raise NotFoundError("JIRA did not return the authenticated account")
+    get_output().result(
+        {
+            "account_id": str(me["accountId"]),
+            "display_name": str(me.get("displayName") or ""),
+            "email": me.get("emailAddress"),
+            "active": me.get("active"),
+        }
+    )
+
+
 @app.command("attach")
 def attach_file(
     key: Annotated[str, typer.Argument(help="Issue key.")],

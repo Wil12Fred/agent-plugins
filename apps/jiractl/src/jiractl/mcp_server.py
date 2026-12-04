@@ -113,6 +113,13 @@ TOOLS: tuple[Tool, ...] = (
         required=("query",),
     ),
     Tool(
+        "jira_whoami",
+        "whoami",
+        "The JIRA account this server acts as (the token's owner): "
+        "account_id, display_name, email, active.",
+        {},
+    ),
+    Tool(
         "jira_comment",
         "comment",
         "Post a comment written as markdown.",
