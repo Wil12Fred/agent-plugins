@@ -209,6 +209,25 @@ def test_new_accepts_tmux_as_the_terminal(call: Any, monkeypatch: pytest.MonkeyP
     assert code == OK and opened[0][1] == "tmux"
 
 
+def test_new_without_a_prompt_starts_an_interactive_session(
+    call: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule: interactive ``new`` may start empty; headless ``new`` still needs a prompt."""
+    import terminals
+
+    opened: list[str] = []
+    monkeypatch.setattr(
+        terminals,
+        "open_terminal",
+        lambda command, *a, **k: (opened.append(command), (True, "ok"))[1],
+    )
+    assert (
+        call("new", "--name", "empty-worker", "--terminal", "tmux", "--confirm-prod-write")[0] == OK
+    )
+    assert " ''" not in opened[0]
+    assert call("new", "--headless", "--confirm-prod-write")[0] == INVALID
+
+
 def test_health_answers_without_claude(call: Any, session: Path) -> None:
     code, answer = call("health")
     assert code == OK and answer["data"]["claude_ok"] is False

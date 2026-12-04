@@ -188,7 +188,8 @@ def open_terminal_session(
     model = model or found["model"]
     if model:
         command += f" --model {shlex.quote(model)}"
-    command += f" {shlex.quote(prompt)}"
+    if prompt:
+        command += f" {shlex.quote(prompt)}"
 
     title = name or f"claude {sid[:8]}"
     ok, where = terminals.open_terminal(command, cwd, name=title, terminal=terminal)

@@ -205,7 +205,7 @@ def archive(
 
 @app.command("new")
 def new(
-    prompt: Annotated[list[str], typer.Argument(help="Opening prompt.")],
+    prompt: Annotated[list[str] | None, typer.Argument(help="Optional opening prompt.")] = None,
     cwd: Annotated[Path | None, typer.Option("--cwd", help="Where it runs. Default: here.")] = None,
     name: Annotated[
         str, typer.Option("--name", help="Claude session name. Default: Claude's generated name.")
@@ -224,8 +224,8 @@ def new(
     confirm: ConfirmOption = False,
 ) -> None:
     """Start a session, in a real terminal unless ``--headless``."""
-    text = " ".join(prompt).strip()
-    if not text:
+    text = " ".join(prompt or []).strip()
+    if headless and not text:
         raise ValidationError("empty prompt")
     where = (cwd or Path.cwd()).expanduser().resolve()
     if not where.is_dir():
