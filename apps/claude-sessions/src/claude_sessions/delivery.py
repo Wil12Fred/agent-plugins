@@ -186,7 +186,10 @@ def open_terminal_session(
     sid = str(uuid.uuid4())
     found = config.load()
     model = model or found["model"]
-    context_env = backend.context_environment(model) if model else {}
+    provider_env = backend.inferred_environment(model) if model else {}
+    lookup_environment = {**os.environ, **provider_env}
+    context_env = backend.context_environment(model, lookup_environment) if model else {}
+    runtime_environment = {**provider_env, **context_env}
     arguments = [
         paths.CLAUDE_BIN,
         "--permission-mode",
@@ -204,8 +207,12 @@ def open_terminal_session(
         arguments += ["--append-system-prompt-file", str(instructions_file)]
     if mcp_config:
         arguments += ["--mcp-config", str(mcp_config), "--strict-mcp-config"]
-    if context_env:
-        arguments = ["env", *[f"{key}={value}" for key, value in context_env.items()], *arguments]
+    if runtime_environment:
+        arguments = [
+            "env",
+            *[f"{key}={value}" for key, value in runtime_environment.items()],
+            *arguments,
+        ]
     command = shlex.join(arguments)
     if name:
         command += f" --name {shlex.quote(name)}"
@@ -220,7 +227,7 @@ def open_terminal_session(
         # tmux environment as managed workers so CLAUDECODE/session variables from the
         # parent do not turn it into a child session or suppress project customizations.
         ok, where = cleanenv.worker_tmux(
-            extra_environment={**cleanenv.forwarded_environment(), **context_env}
+            extra_environment={**cleanenv.forwarded_environment(), **runtime_environment}
         ).launch(title, str(cwd), shlex.split(command))
     else:
         ok, where = terminals.open_terminal(command, cwd, name=title, terminal=terminal)
@@ -246,7 +253,10 @@ def create_headless(
     visible and injectable.
     """
     model = model or config.get("model")
-    context_env = backend.context_environment(model) if model else {}
+    provider_env = backend.inferred_environment(model) if model else {}
+    lookup_environment = {**os.environ, **provider_env}
+    context_env = backend.context_environment(model, lookup_environment) if model else {}
+    runtime_environment = {**provider_env, **context_env}
     command = [paths.CLAUDE_BIN]
     if name:
         command += ["--name", name]
@@ -271,7 +281,7 @@ def create_headless(
             timeout=paths.RESUME_TIMEOUT,
             cwd=cwd,
             stdin=subprocess.DEVNULL,
-            env={**os.environ, **context_env},
+            env={**os.environ, **runtime_environment},
             check=False,
         )
         data = json.loads(result.stdout or "{}")

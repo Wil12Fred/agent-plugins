@@ -194,6 +194,25 @@ def context_environment(
     return {}
 
 
+def inferred_environment(
+    model: str, environ: MutableMapping[str, str] | None = None
+) -> dict[str, str]:
+    """Infer the local Ollama provider for a Qwen model when no provider was supplied."""
+    values = os.environ if environ is None else environ
+    if not model.lower().startswith("qwen"):
+        return {}
+    configured_base = values.get("ANTHROPIC_BASE_URL", "").strip()
+    if configured_base and "127.0.0.1:11434" not in configured_base:
+        return {}
+    found = config.load(values)
+    return {
+        "ANTHROPIC_BASE_URL": configured_base or str(found["ollama_url"]).strip(),
+        "ANTHROPIC_AUTH_TOKEN": values.get("ANTHROPIC_AUTH_TOKEN", "").strip()
+        or str(found["ollama_token"]).strip(),
+        "ANTHROPIC_API_KEY": "",
+    }
+
+
 def available(selected: AgentBackend, environ: dict[str, str] | None = None) -> bool:
     """Return whether the selected local backend exposes the requested model."""
     if not selected.uses_ollama:
