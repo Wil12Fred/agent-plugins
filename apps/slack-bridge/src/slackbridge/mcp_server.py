@@ -1,4 +1,4 @@
-"""MCP tools backed by the same Slack identity as the bridge and the gateway's routes."""
+"""MCP tools backed by the same Slack identity as the bridge and the session manager's routes."""
 
 from __future__ import annotations
 
@@ -111,7 +111,7 @@ class Access:
 
     config: SlackConfig
     channels: frozenset[str]
-    """The channels of ours some route watches (:func:`gateway.routes.watched`)."""
+    """The channels of ours some route watches (:func:`agent_sessions.routes.watched`)."""
 
     def watched(self, channel: str) -> bool:
         return channel in self.channels
@@ -328,7 +328,7 @@ def build_server(allowed: Access) -> Any:
 
 def access() -> Access:
     """The bridge's own token, and the channels its routes watch: what ``slackbridge mcp`` uses."""
-    from gateway import routes as routes_mod
+    from agent_sessions import routes as routes_mod
 
     from slackbridge import cli_common, config
 

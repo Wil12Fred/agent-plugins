@@ -1,4 +1,4 @@
-"""The command line: guarded writes, one envelope, workers with no gateway at all."""
+"""The command line: guarded writes, one envelope, workers with no session manager at all."""
 
 from __future__ import annotations
 
@@ -196,9 +196,7 @@ def test_new_accepts_tmux_as_the_terminal(call: Any, monkeypatch: pytest.MonkeyP
             opened.append((" ".join(argv), name))
             return True, "ok"
 
-    monkeypatch.setattr(
-        delivery.cleanenv, "worker_tmux", lambda **_: FakeWorkerTmux()
-    )
+    monkeypatch.setattr(delivery.cleanenv, "worker_tmux", lambda **_: FakeWorkerTmux())
     code, _ = call(
         "new",
         "hola",
@@ -224,9 +222,7 @@ def test_new_without_a_prompt_starts_an_interactive_session(
             opened.append(" ".join(argv))
             return True, "ok"
 
-    monkeypatch.setattr(
-        delivery.cleanenv, "worker_tmux", lambda **_: FakeWorkerTmux()
-    )
+    monkeypatch.setattr(delivery.cleanenv, "worker_tmux", lambda **_: FakeWorkerTmux())
     assert (
         call("new", "--name", "empty-worker", "--terminal", "tmux", "--confirm-prod-write")[0] == OK
     )
@@ -259,7 +255,7 @@ def configure(tmp_path: Path, body: str) -> None:
 
 
 def test_a_worker_is_supervised_from_the_config_alone(call: Any, workers: FakeTmux) -> None:
-    """Rule: no gateway. Ensure launches and records; a second one within the grace waits
+    """Rule: no session manager. Ensure launches and records; a second one within the grace waits
     instead of launching twice; afterwards the recorded conversation is resumed."""
     assert call("worker", "status")[1]["data"]["workers"][0]["action"] == "launch"
     code, answer = call("worker", "ensure", "--confirm-prod-write")

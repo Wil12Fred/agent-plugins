@@ -19,13 +19,17 @@ HERE = Path(__file__).resolve().parent
 APPS = HERE.parents[1]
 sys.path.insert(0, str(HERE / "parity"))
 
-ALERTS, ITEMS, ROUTES = "gateway/test_alerts", "gateway/test_items", "gateway/test_routes"
+ALERTS, ITEMS, ROUTES = (
+    "agent-sessions/test_alerts",
+    "agent-sessions/test_items",
+    "agent-sessions/test_routes",
+)
 SETTINGS, DELIVERY, SESSIONS = (
-    "gateway/test_settings",
-    "gateway/test_delivery",
-    "gateway/test_sessions",
+    "agent-sessions/test_settings",
+    "agent-sessions/test_delivery",
+    "agent-sessions/test_sessions",
 )  # noqa: E501
-SERVICE, TALK = "gateway/test_service", "gateway/test_conversation"
+SERVICE, TALK = "agent-sessions/test_service", "agent-sessions/test_conversation"
 RUNTIME, SPEC = "claude-sessions/test_runtime", "claude-sessions/test_workerspec"
 HEARD, SAYS = "slack-bridge/test_listener", "slack-bridge/test_cli"
 
@@ -117,7 +121,7 @@ MOVED: dict[str, str] = {
     "test_markdown_wrapped_id_in_the_parent_is_still_found": f"{HEARD}::test_what_a_thread_resolves_to",
     "test_unknown_first_token_is_not_dispatched": f"{HEARD}::test_what_a_thread_resolves_to",
     "test_ordinary_prose_is_not_dispatched_to_a_fake_session": f"{HEARD}::test_what_a_thread_resolves_to",
-    "test_id_inside_a_later_reply_pulls_the_other_replies_in": "gateway/test_threads::test_what_a_thread_resolves_to",
+    "test_id_inside_a_later_reply_pulls_the_other_replies_in": "agent-sessions/test_threads::test_what_a_thread_resolves_to",
     "test_the_threads_own_id_alone_asks_for_the_last_response": f"{HEARD}::test_what_a_thread_resolves_to",
     "test_an_id_typed_first_is_an_address_not_part_of_the_message": f"{HEARD}::test_what_a_thread_resolves_to",
     # test_requirements.py

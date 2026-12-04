@@ -1,10 +1,12 @@
-"""The plugin against the gateway's channel port, over a fake Slack."""
+"""The plugin against the session manager's channel port, over a fake Slack."""
 
 from __future__ import annotations
 
 from importlib.metadata import entry_points
 
 import pytest
+from agent_sessions.registry import Registry
+from agent_sessions.testing import check_channel
 from conftest import (
     ALERTS,
     BOT_USER,
@@ -21,8 +23,6 @@ from conftest import (
     reply,
     route,
 )
-from gateway.registry import Registry
-from gateway.testing import check_channel
 
 from slackbridge import config as config_mod
 from slackbridge.channel import CHANNEL, SlackChannel
@@ -34,7 +34,7 @@ CARD = {
 
 
 def test_the_plugin_is_found_by_entry_point_and_keeps_the_contract() -> None:
-    [point] = [p for p in entry_points(group="gateway.channels") if p.name == "slack"]
+    [point] = [p for p in entry_points(group="agent_sessions.channels") if p.name == "slack"]
     assert point.load() is CHANNEL and CHANNEL.label == "Slack"
     assert CHANNEL in Registry().channels()
     check_channel(SlackChannel(make_config(SLACK_WORKSPACE_URL="https://team.slack.com")))

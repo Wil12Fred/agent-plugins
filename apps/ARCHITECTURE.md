@@ -6,9 +6,9 @@ entry points. Nothing imports a sibling it could discover.
 
 ```
  channels      slack-bridge (CLI slackbridge)
-                    │ gateway.channels
- gateway       routes · queue · ledger · dispatch            (CLI gateway)
-                    │ gateway.engines      │ gateway.workers
+                    │ agent_sessions.channels
+ agent-sessions routes · queue · ledger · dispatch           (CLI agent-sessions)
+                    │ agent_sessions.engines      │ agent_sessions.workers
  engines       claude-sessions · codex-sessions              (CLIs of the same name)
                     │
  terminals     tmux · konsole · vscode                       (CLI terminals)
@@ -20,26 +20,26 @@ entry points. Nothing imports a sibling it could discover.
 | Package | May import (of ours) | Must never name |
 |---|---|---|
 | `terminals` | `opscore` | an agent, a channel |
-| `claude-sessions`, `codex-sessions` | `opscore`, `terminals` | each other, a channel, the gateway |
-| `gateway` | `opscore` | any engine, worker, channel or terminal |
-| `slack-bridge` (configuration product `slack-channel`) | `opscore`, `gateway` | any engine, worker or terminal |
-| `transbank-sandbox` | `opscore` | an agent, a channel, the gateway |
+| `claude-sessions`, `codex-sessions` | `opscore`, `terminals` | each other, a channel, the session manager |
+| `agent-sessions` | `opscore` | any engine, worker, channel or terminal |
+| `slack-bridge` (configuration product `slack-channel`) | `opscore`, `agent-sessions` | any engine, worker or terminal |
+| `transbank-sandbox` | `opscore` | an agent, a channel, the session manager |
 
 "Name" covers imports, environment variables, config paths, row values and messages. An
-engine plugin satisfies the gateway's port **structurally**: it imports nothing from it. The
+engine plugin satisfies the session manager's port **structurally**: it imports nothing from it. The
 exceptions are the `legacy.py` modules, which read names from before the split, and
 `apps/tests/test_layers.py` lists each with its reason.
 
 **Sentences.** A package speaks English. One a person may read carries a code and its
 parameters (`opscore.said`), its translations sit in the package's `messages` module, and a
-plugin offers them as `texts = {language: {code: template}}`. The gateway renders them in its
+plugin offers them as `texts = {language: {code: template}}`. The session manager renders them in its
 `language`, and `[messages]` replaces any. Nothing matches on the English.
 
-## Ports (declared in `gateway.ports`, as `typing.Protocol` + frozen dataclasses)
+## Ports (declared in `agent_sessions.ports`, as `typing.Protocol` + frozen dataclasses)
 
 Plugin objects are found by entry point. One that fails to load is logged and skipped.
 
-### `gateway.engines` — an agent you can talk to
+### `agent_sessions.engines` — an agent you can talk to
 
 `key`, `label` (badge text, e.g. `"🔵 Claude"`), `order`, `wake_word`; `resolve`,
 `find_token`, `last_response`, `live_pid`, `dispatch(sid, instruction, *, wait, fork,
@@ -49,7 +49,7 @@ satisfied, purpose, install). Optional, read when present: `lookup_error(sid)`, 
 `headless` (with `start(terminal="headless")`), `remote_status(names)`, `status_label(row)`,
 `texts`.
 
-### `gateway.workers` — a named session kept alive to receive work
+### `agent_sessions.workers` — a named session kept alive to receive work
 
 ```python
 class WorkerRuntime(Protocol):
@@ -66,7 +66,7 @@ class WorkerRuntime(Protocol):
     def doctor(self, specs: Sequence[Any]) -> dict[str, Any]: ...
     def owns(self, record: Record, sid: str) -> bool: ...   # never archive a worker's session
 
-Record = Mapping[str, Any]          # opaque to the gateway, persisted per worker name
+Record = Mapping[str, Any]          # opaque to the session manager, persisted per worker name
 
 @dataclass(frozen=True)
 class Outcome:
@@ -83,7 +83,7 @@ class Outcome:
     def delivered(self) -> bool: return self.ok and self.action not in ("busy", "idle")
 ```
 
-### `gateway.channels` — a conversation service
+### `agent_sessions.channels` — a conversation service
 
 ```python
 @dataclass(frozen=True)
@@ -116,9 +116,9 @@ class Channel(Protocol):
 Optional: a worker runtime's `forward_hint`, `restartable(spec)`, `session_of(spec, record)`,
 `texts`; a channel's `bind(core)`, called once when a core is built.
 
-`gateway.conversation.handle(message, channel, core)` is the whole policy — guards, routes,
+`agent_sessions.conversation.handle(message, channel, core)` is the whole policy — guards, routes,
 threads, new sessions — and is tested with a fake channel and fake engines only. A channel
-adds its own surface (Slack's buttons, slash commands, home tab) by calling `gateway.sessions`.
+adds its own surface (Slack's buttons, slash commands, home tab) by calling `agent_sessions.sessions`.
 
 ## Configuration
 
@@ -141,7 +141,7 @@ commands behind `opscore.guard` (dry run, `--confirm-prod-write`), exit codes fr
 
 1. Each package installs alone in a clean venv and its CLI does its job there (tested by
    `tests/test_standalone.py`, marked `integration`).
-2. `gateway` starts with no engine, worker or channel installed and says so.
+2. `agent-sessions` starts with no engine, worker or channel installed and says so.
 3. A fake channel receives a message and gets the answer, with no `slack_sdk` importable.
 4. `apps/tests/test_layers.py` enforces the table above over source text, with a control.
 5. `apps/slack-bridge/tests/parity` runs the code from before the split and this one over the

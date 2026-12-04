@@ -5,13 +5,13 @@ build-backend = "hatchling.build"
 [project]
 name = "slack-bridge"
 version = "0.1.0"
-description = "Slack as a conversation channel of the gateway: reply in a thread, the agent answers there."
+description = "Slack as a conversation channel of the session manager: reply in a thread, the agent answers there."
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
 dependencies = [
     "opscore",
-    "gateway",
+    "agent-sessions",
     "slack-bolt>=1.21",
     "slack-sdk>=3.33",
     "mcp>=2.0",
@@ -29,7 +29,7 @@ slackbridge = "slackbridge.cli:main"
 
 [project.entry-points."agent_plugins.mcp"]
 slack = "slackbridge.mcp_server:hosted"
-[project.entry-points."gateway.channels"]
+[project.entry-points."agent_sessions.channels"]
 slack = "slackbridge.channel:CHANNEL"
 
 [dependency-groups]
@@ -64,6 +64,6 @@ markers = ["integration: exercises the real machine; run with -m integration"]
 
 [tool.uv.sources]
 opscore = { workspace = true }
-gateway = { workspace = true }
+agent-sessions = { workspace = true }
 claude-sessions = { workspace = true }
 codex-sessions = { workspace = true }

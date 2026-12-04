@@ -68,8 +68,8 @@ apps/            services and CLIs, sharing `opscore` through a uv workspace
 ├── terminals/   tmux, Konsole, VS Code behind one interface; knows no agent
 ├── claude-sessions/  Claude Code sessions, engine and worker plugin; knows no channel
 ├── codex-sessions/   Codex sessions, engine plugin; knows no channel
-├── gateway/     routes, queue, ledger, dispatch; finds every plugin by entry point
-├── slack-bridge/  Slack as a channel plugin of the gateway, and the `slackbridge` command
+├── agent-sessions/  the session manager: routes, queue, ledger, dispatch; finds every plugin by entry point
+├── slack-bridge/  Slack as a channel plugin of the session manager, and the `slackbridge` command
 ├── transbank-sandbox/  Transbank integration environment
 ├── ARCHITECTURE.md  the products, the ports that join them, what each may import
 └── tests/       what reads the whole stack as text (`make layers`): no package of its own

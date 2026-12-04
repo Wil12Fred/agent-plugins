@@ -11,10 +11,10 @@ from typing import Any
 
 import pytest
 import slack_sdk.web.client
-from gateway.conversation import handle
-from gateway.core import Core
-from gateway.ports import Message
-from gateway.testing import FakeEngine, FakeWorker, make_core
+from agent_sessions.conversation import handle
+from agent_sessions.core import Core
+from agent_sessions.ports import Message
+from agent_sessions.testing import FakeEngine, FakeWorker, make_core
 from opscore.output import Output, set_output
 from slack_sdk.errors import SlackApiError
 from slack_sdk.web.slack_response import SlackResponse
@@ -107,7 +107,16 @@ def _own_home(
         return
     for key in list(os.environ):
         if key.startswith(
-            ("SLACK", "GATEWAY_", "NEW_SESSION", "CODEX_", "CLAUDE", "XDG_", "AGENT_", "TERMINALS_")
+            (
+                "SLACK",
+                "AGENT_SESSIONS_",
+                "NEW_SESSION",
+                "CODEX_",
+                "CLAUDE",
+                "XDG_",
+                "AGENT_",
+                "TERMINALS_",
+            )
         ):
             monkeypatch.delenv(key)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
@@ -125,7 +134,7 @@ def make_config(**changes: str | None) -> SlackConfig:
 
 @dataclass
 class Bridge:
-    """Slack in front of a gateway of fakes: an event in, calls and prompts out."""
+    """Slack in front of a session manager of fakes: an event in, calls and prompts out."""
 
     tmp: Path
     slack: FakeSlack

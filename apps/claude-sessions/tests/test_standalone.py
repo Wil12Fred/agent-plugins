@@ -1,4 +1,4 @@
-"""This package alone, in a clean venv, does its job: no gateway, no channel, no other engine.
+"""This package alone, in a clean venv, does its job: no manager, no channel, no other engine.
 
 Builds a venv and runs the installed CLI in it against a *fake* ``claude`` script and an empty
 home. It never reaches a real session, tmux or Claude.
@@ -86,7 +86,7 @@ def test_only_this_package_is_installed(venv: Path) -> None:
     """Control for everything below: its siblings really are absent."""
     code = (
         "import importlib.util as u, claude_sessions.runtime, claude_sessions.engine;"
-        "names = ('slackbridge', 'codex_sessions', 'gateway', 'slack_sdk');"
+        "names = ('slackbridge', 'codex_sessions', 'agent_sessions', 'slack_sdk');"
         "print([n for n in names if u.find_spec(n)])"
     )
     done = subprocess.run(

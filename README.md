@@ -30,8 +30,8 @@ apps/                      services and CLIs, sharing `opscore`
 ├── terminals/             type into the tmux, Konsole or VS Code terminal hosting a process
 ├── claude-sessions/       find, drive and supervise Claude Code sessions (engine and worker plugin)
 ├── codex-sessions/        find and drive Codex sessions (engine plugin)
-├── gateway/               channels, engines and workers joined by routes, a queue and a ledger
-├── slack-bridge/          Slack as a channel of the gateway, and the `slackbridge` command
+├── agent-sessions/        the session manager: channels, engines and workers joined by routes, a queue and a ledger
+├── slack-bridge/          Slack as a channel of the session manager, and the `slackbridge` command
 ├── mcp-hub/                one local HTTP service for every installed MCP server, each at /<name>/mcp
 ├── cloudprobe/            GKE + Cloudflare forensics, and a deploy watcher
 ├── gpull/                 read-only Gmail attachments and Drive/Sheets exports
@@ -42,7 +42,7 @@ apps/                      services and CLIs, sharing `opscore`
 |---|---|
 | `plugins/agent-toolkit` | 279 |
 | `apps/slack-bridge` | 258 unit + 25 integration (parity with the code before the split, standalone, e2e) |
-| `apps/gateway` | 402 + 3 integration |
+| `apps/agent-sessions` | 405 + 3 integration |
 | `apps/claude-sessions` | 294 + 5 integration |
 | `apps/codex-sessions` | 96 + 2 integration |
 | `apps/terminals` | 45 + 3 integration |
@@ -315,7 +315,7 @@ is not in the upload response. `jiractl mcp` serves it to an agent, read-only by
 Socket Mode listener that lets you drive Claude Code and Codex sessions from a
 private Slack channel. Reply in a thread, the agent answers in that thread, and
 the session survives — so you can pick one up from your phone. It is one channel
-of the [`gateway`](apps/gateway); the engines are plugins of their own.
+of [`agent-sessions`](apps/agent-sessions); the engines are plugins of their own.
 
 ```bash
 uvx --from 'apps/slack-bridge[agents]' slackbridge health

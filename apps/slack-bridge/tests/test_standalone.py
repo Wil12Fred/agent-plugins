@@ -1,4 +1,4 @@
-"""Slack and the gateway alone in a clean environment, and everything together.
+"""Slack and the session manager alone in a clean environment, and everything together.
 
 Integration: it creates real virtual environments and installs real packages into them. Nothing
 connects to Slack.
@@ -20,7 +20,7 @@ pytestmark = pytest.mark.integration
 
 APPS = Path(__file__).resolve().parents[2]
 REAL = {k: v for k, v in os.environ.items() if k not in ("VIRTUAL_ENV", "PYTHONPATH")}
-ALONE = ("opscore", "gateway", "slack-bridge")
+ALONE = ("opscore", "agent-sessions", "slack-bridge")
 TOGETHER = (*ALONE, "terminals", "claude-sessions", "codex-sessions")
 
 
@@ -70,11 +70,11 @@ def run(bin_: Path, home: Path, *argv: str, **env: str) -> tuple[int, dict[str, 
 
 def test_alone_there_is_no_engine_worker_or_terminal(alone: Path) -> None:
     """Control: the environment really holds nothing else of ours."""
-    code = "import importlib.util as u; print([m for m in ('terminals', 'claude_sessions', 'codex_sessions', 'gateway', 'slackbridge') if u.find_spec(m)])"  # noqa: E501
+    code = "import importlib.util as u; print([m for m in ('terminals', 'claude_sessions', 'codex_sessions', 'agent_sessions', 'slackbridge') if u.find_spec(m)])"  # noqa: E501
     done = subprocess.run(
         [str(alone / "python"), "-c", code], capture_output=True, text=True, check=True
     )
-    assert done.stdout.strip() == "['gateway', 'slackbridge']"
+    assert done.stdout.strip() == "['agent_sessions', 'slackbridge']"
 
 
 def test_alone_it_checks_itself_and_shows_its_configuration(alone: Path, tmp_path: Path) -> None:
@@ -89,8 +89,12 @@ def test_alone_it_checks_itself_and_shows_its_configuration(alone: Path, tmp_pat
 
 def test_alone_serve_says_what_is_missing(alone: Path, tmp_path: Path) -> None:
     code, out = run(alone, tmp_path, "slackbridge", "serve", "--confirm-prod-write")
-    assert code == 2 and "gateway.engines" in out["message"] and "gateway.workers" in out["message"]
-    assert "`gateway plugins`" in out["detail"]
+    assert (
+        code == 2
+        and "agent_sessions.engines" in out["message"]
+        and "agent_sessions.workers" in out["message"]
+    )
+    assert "`agent-sessions plugins`" in out["detail"]
 
 
 def test_alone_a_route_says_what_would_receive_it(alone: Path, tmp_path: Path) -> None:
@@ -105,28 +109,28 @@ def test_alone_a_route_says_what_would_receive_it(alone: Path, tmp_path: Path) -
 
 
 def test_the_gateway_finds_slack_as_its_channel(alone: Path, tmp_path: Path) -> None:
-    code, out = run(alone, tmp_path, "gateway", "plugins")
+    code, out = run(alone, tmp_path, "agent-sessions", "plugins")
     assert code == 0
     assert [(r["group"], r["name"], r["status"]) for r in out["data"]] == [
-        ("gateway.channels", "slack", "loaded")
+        ("agent_sessions.channels", "slack", "loaded")
     ]
 
 
 def test_together_every_plugin_loads(together: Path, tmp_path: Path) -> None:
-    _, out = run(together, tmp_path, "gateway", "plugins")
+    _, out = run(together, tmp_path, "agent-sessions", "plugins")
     assert sorted((r["group"], r["name"], r["status"]) for r in out["data"]) == [
-        ("gateway.channels", "slack", "loaded"),
-        ("gateway.engines", "claude", "loaded"),
-        ("gateway.engines", "codex", "loaded"),
-        ("gateway.workers", "claude", "loaded"),
+        ("agent_sessions.channels", "slack", "loaded"),
+        ("agent_sessions.engines", "claude", "loaded"),
+        ("agent_sessions.engines", "codex", "loaded"),
+        ("agent_sessions.workers", "claude", "loaded"),
     ]
 
 
 def test_together_the_contracts_hold(together: Path, tmp_path: Path) -> None:
     """Rule: the port's own checks, against the real plugins and with nothing running."""
     code = f"""
-from gateway.registry import Registry
-from gateway.testing import check_channel, check_engine, check_worker
+from agent_sessions.registry import Registry
+from agent_sessions.testing import check_channel, check_engine, check_worker
 found = Registry()
 for engine in found.engines(): check_engine(engine)
 for channel in found.channels(): check_channel(channel)
@@ -191,5 +195,5 @@ def test_new_code_in_an_environment_that_was_not_synced_says_so(tmp_path: Path) 
     subprocess.run([*pip, str(APPS / "opscore"), "typer"], check=True, env=REAL)
     subprocess.run([*pip, "--no-deps", str(APPS / "slack-bridge")], check=True, env=REAL)
     code, out = run(target / "bin", tmp_path, "slackbridge", "serve")
-    assert code == 2 and out["message"] == "gateway is not installed in this environment"
+    assert code == 2 and out["message"] == "agent_sessions is not installed in this environment"
     assert "uv sync --all-packages" in out["detail"]

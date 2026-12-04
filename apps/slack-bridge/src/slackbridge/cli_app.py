@@ -1,4 +1,4 @@
-"""``slackbridge`` — Slack in front of the gateway.
+"""``slackbridge`` — Slack in front of the session manager.
 
 * **one-shot commands**: list sessions, read a session's last answer, dispatch an instruction,
   read or process the replies in a Slack thread, purge the control channel;
@@ -14,7 +14,7 @@ Operational facts that must not be lost:
   **first token is a session id** sends the rest as an instruction;
 * required bot scopes: ``users:read.email``, ``im:write``, ``chat:write``, ``im:history``.
 
-Everything about sessions, routes, the ledger and workers is the gateway's and its plugins';
+Everything about sessions, routes, the ledger and workers is the session manager's and its plugins';
 this command only keeps the names they have always had here.
 """
 
@@ -26,10 +26,10 @@ from pathlib import Path
 from typing import Annotated, Any
 
 import typer
-from gateway import cli_common as gateway_common
-from gateway import cli_items, service
-from gateway import core as gateway_core
-from gateway.ports import Engine, Message
+from agent_sessions import cli_common as manager_common
+from agent_sessions import cli_items, service
+from agent_sessions import core as manager_core
+from agent_sessions.ports import Engine, Message
 from opscore.env import project_root
 from opscore.errors import ConfigError
 from opscore.guard import Consequence
@@ -168,13 +168,13 @@ def serve(
 
     settings = cli_common.settings()
     # Before the routes are read: with nothing installed, that is what to say.
-    plugins = gateway_core.registry(settings, gateway_common.current())
+    plugins = manager_core.registry(settings, manager_common.current())
     service.check_plugins(plugins)
     if not plugins.engines():
         raise ConfigError(
-            "cannot serve: no plugin for gateway.engines, so no session can be opened",
+            "cannot serve: no plugin for agent_sessions.engines, so no session can be opened",
             detail="after an update the environment must be synced: run `uv sync --all-packages`; "
-            "`gateway plugins` lists what is found",
+            "`agent-sessions plugins` lists what is found",
         )
     service.check_requirements(plugins)
     target = cli_common.require_channel(settings)
@@ -288,13 +288,13 @@ def mcp() -> None:
 # --- configuration --------------------------------------------------------------------
 @config_app.command("show")
 def config_show() -> None:
-    """Every value in use and where it came from: Slack's own, then the gateway's."""
+    """Every value in use and where it came from: Slack's own, then the session manager's."""
     settings, slack = cli_common.settings(), config.load()
     for warning in (*slack.config.warnings, *settings.warnings):
         get_output().warn(warning)
     rows = [
         {"product": name, **row}
-        for name, found in ((config.NAME, slack.config.show()), ("gateway", settings.show()))
+        for name, found in ((config.NAME, slack.config.show()), ("agent-sessions", settings.show()))
         for row in found
     ]
     get_output().table(rows, columns=["product", "key", "value", "source", "deprecated"])

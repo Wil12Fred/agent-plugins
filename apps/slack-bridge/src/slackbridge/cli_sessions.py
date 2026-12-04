@@ -6,8 +6,8 @@ from pathlib import Path
 from typing import Annotated
 
 import typer
-from gateway.ports import Engine
-from gateway.sessions import Sessions
+from agent_sessions.ports import Engine
+from agent_sessions.sessions import Sessions
 from opscore.errors import ConfigError, NotFoundError, ValidationError
 from opscore.guard import Consequence
 from opscore.output import get_output
@@ -33,7 +33,8 @@ def _default_engine(found: Sessions) -> Engine:
     if engine is None:
         raise ConfigError(
             "no agent engine is installed, so no session can be started",
-            detail="install a package with a `gateway.engines` plugin; see `gateway plugins`",
+            detail="install a package with an `agent_sessions.engines` plugin; "
+            "see `agent-sessions plugins`",
         )
     return engine
 

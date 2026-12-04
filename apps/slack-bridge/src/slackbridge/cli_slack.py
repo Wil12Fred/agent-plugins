@@ -6,9 +6,9 @@ from dataclasses import dataclass, replace
 from typing import Annotated, Any
 
 import typer
-from gateway import access, threads
-from gateway.ports import Attachment, Message
-from gateway.sessions import Sessions
+from agent_sessions import access, threads
+from agent_sessions.ports import Attachment, Message
+from agent_sessions.sessions import Sessions
 from opscore.errors import NotFoundError
 from opscore.guard import Consequence
 from opscore.output import get_output
@@ -144,7 +144,8 @@ def read_replies(
 
 
 def _shown_parent(reader: Reader, batch: Batch) -> str:
-    """The opening counts only when it may name the session (:func:`gateway.threads.hint`)."""
+    """The opening counts only when it may name the session
+    (:func:`agent_sessions.threads.hint`)."""
     if batch.thread is None or not batch.parent:
         return ""
     return (

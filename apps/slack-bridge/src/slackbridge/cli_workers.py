@@ -1,5 +1,5 @@
-"""``slackbridge routes``, ``worker`` and ``remote-control``: what belongs to the gateway, its
-worker runtimes and its engines, under the names this command always had."""
+"""``slackbridge routes``, ``worker`` and ``remote-control``: what belongs to the session
+manager, its worker runtimes and its engines, under the names this command always had."""
 
 from __future__ import annotations
 
@@ -7,14 +7,14 @@ from pathlib import Path
 from typing import Annotated, Any
 
 import typer
-from gateway import cli_routes
-from gateway import core as gateway_core
-from gateway import routes as routes_mod
-from gateway.cli_common import current
-from gateway.ports import WorkerRuntime
-from gateway.routes import Route, Routes
-from gateway.routesexample import example
-from gateway.settings import Settings
+from agent_sessions import cli_routes
+from agent_sessions import core as manager_core
+from agent_sessions import routes as routes_mod
+from agent_sessions.cli_common import current
+from agent_sessions.ports import WorkerRuntime
+from agent_sessions.routes import Route, Routes
+from agent_sessions.routesexample import example
+from agent_sessions.settings import Settings
 from opscore.errors import ConfigError, ValidationError
 from opscore.output import get_output
 
@@ -42,7 +42,7 @@ NEWER_KEYS = ("worker", "via")
 
 
 def _runtimes(settings: Settings) -> dict[str, WorkerRuntime]:
-    return gateway_core.registry(settings, current()).workers()
+    return manager_core.registry(settings, current()).workers()
 
 
 def _loaded(settings: Settings) -> Routes:
@@ -92,7 +92,7 @@ def routes_check(
         {k: v for k, v in route.summary().items() if k not in NEWER_KEYS} for route in loaded.routes
     ]
     if workers:
-        store = gateway_core.store(settings, loaded, current())
+        store = manager_core.store(settings, loaded, current())
         for row, route in zip(rows, loaded.routes, strict=True):
             row["worker"] = cli_routes.inspect(route, store)
     get_output().result(
@@ -103,8 +103,10 @@ def routes_check(
 @routes_app.command("example")
 def routes_example() -> None:
     """Print a commented ``routes.toml`` template (validate yours with ``routes check``)."""
-    text = example(_runtimes(cli_common.settings())).replace("gateway routes", "slackbridge routes")
-    typer.echo(text.replace("`gateway config show`", "`slackbridge config show`"), nl=False)
+    text = example(_runtimes(cli_common.settings())).replace(
+        "agent-sessions routes", "slackbridge routes"
+    )
+    typer.echo(text.replace("`agent-sessions config show`", "`slackbridge config show`"), nl=False)
 
 
 # --- workers --------------------------------------------------------------------------
@@ -140,7 +142,7 @@ def worker_restart(
     route = known.get(session)
     if route is None:
         raise ValidationError(f"{session!r} is not a worker to restart; known: {sorted(known)}")
-    record = gateway_core.store(settings, routes, current()).worker_record(session)
+    record = manager_core.store(settings, routes, current()).worker_record(session)
     sid = _session_of(route, record)
     if not sid:
         raise ValidationError(f"no recorded session for worker {session!r}")
@@ -149,7 +151,7 @@ def worker_restart(
         return
     outcome = route.runtime.restart(route.spec, record, wait=wait)
     if outcome.record is not None:
-        gateway_core.store(settings, routes, current()).remember_worker(session, outcome.record)
+        manager_core.store(settings, routes, current()).remember_worker(session, outcome.record)
         sid = _session_of(route, dict(outcome.record)) or sid
     get_output().result(
         {
@@ -181,7 +183,8 @@ def worker_doctor(json_mode: JsonOption = False) -> None:
     if not runtimes:
         raise ConfigError(
             "no worker runtime is installed, so there is nothing to diagnose",
-            detail="install a package with a `gateway.workers` plugin; see `gateway plugins`",
+            detail="install a package with an `agent_sessions.workers` plugin; "
+            "see `agent-sessions plugins`",
         )
     routes = _loaded(settings).routes
     reports = {
@@ -225,12 +228,13 @@ def remote_control_check(
     json_after(json_mode)
     settings = cli_common.settings()
     engine = next(
-        (e for e in gateway_core.registry(settings, current()).engines() if _has_remote(e)), None
+        (e for e in manager_core.registry(settings, current()).engines() if _has_remote(e)), None
     )
     if engine is None:
         raise ConfigError(
             "no installed engine has Remote Control",
-            detail="install one whose plugin offers it; `gateway plugins` lists what is installed",
+            detail="install one whose plugin offers it; "
+            "`agent-sessions plugins` lists what is installed",
         )
     names = None if every else session or [r.session for r in _loaded(settings).routes]
     if names is not None:

@@ -254,13 +254,13 @@ class Old:
 
 
 class New:
-    """The gateway with Slack as its channel."""
+    """The session manager with Slack as its channel."""
 
     def __init__(self) -> None:
         self.boot()
 
     def boot(self) -> None:
-        from gateway import service
+        from agent_sessions import service
 
         from slackbridge import bolt_app, cli_common
 
@@ -280,14 +280,14 @@ class New:
     def watch(self) -> None:
         from functools import partial
 
-        from gateway.watchdog import Watchdog
+        from agent_sessions.watchdog import Watchdog
 
         where = self.core.settings.control_channel(self.channel.key)
         dog = Watchdog(self.core.sessions, partial(self.channel.post, where))
         dog.run(600, time.sleep)
 
     def mcp(self, name: str, arguments: dict[str, Any]) -> Any:
-        from gateway import routes
+        from agent_sessions import routes
 
         from slackbridge import mcp_server
 

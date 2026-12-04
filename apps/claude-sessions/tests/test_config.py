@@ -148,8 +148,8 @@ def test_the_plugins_are_found_by_entry_point() -> None:
     def loaded(group: str) -> dict[str, object]:
         return {p.name: p.load() for p in entry_points(group=group)}
 
-    assert loaded("gateway.engines")["claude"] is ENGINE
-    assert loaded("gateway.workers")["claude"] is RUNTIME
+    assert loaded("agent_sessions.engines")["claude"] is ENGINE
+    assert loaded("agent_sessions.workers")["claude"] is RUNTIME
     assert ENGINE.label == "🔵 Claude"
     assert loaded("slackbridge.engines") == {}  # the previous group went with its reader
 

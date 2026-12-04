@@ -11,7 +11,7 @@ import json
 import sys
 from typing import Any
 
-OURS = {"opscore", "gateway", "slackbridge"}
+OURS = {"opscore", "agent_sessions", "slackbridge"}
 EXIT_CONFIG = 2
 
 

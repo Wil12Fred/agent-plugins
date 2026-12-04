@@ -1,4 +1,4 @@
-"""What every command group shares: options, and the gateway as this command runs it."""
+"""What every command group shares: options, and the session manager as this command runs it."""
 
 from __future__ import annotations
 
@@ -6,12 +6,12 @@ from collections.abc import Mapping
 from typing import Annotated, Any
 
 import typer
-from gateway import cli_common as gateway_common
-from gateway import core as gateway_core
-from gateway import settings as settings_mod
-from gateway.core import Core
-from gateway.sessions import Sessions
-from gateway.settings import Settings
+from agent_sessions import cli_common as manager_common
+from agent_sessions import core as manager_core
+from agent_sessions import settings as settings_mod
+from agent_sessions.core import Core
+from agent_sessions.sessions import Sessions
+from agent_sessions.settings import Settings
 from opscore.errors import ConfigError
 from opscore.guard import Consequence, WriteIntent, check_write
 from opscore.output import Output, get_output, set_output
@@ -50,17 +50,17 @@ def settings() -> Settings:
 
 
 def build() -> Core:
-    """The whole gateway, with the routes validated."""
-    return gateway_core.build(OPTIONS, defaults=DEFAULTS, seams=gateway_common.current())
+    """The whole session manager, with the routes validated."""
+    return manager_core.build(OPTIONS, defaults=DEFAULTS, seams=manager_common.current())
 
 
 def sessions() -> Sessions:
     """Sessions alone: a routes file that does not validate must not stop a listing."""
-    return gateway_core.sessions_only(settings(), gateway_common.current())
+    return manager_core.sessions_only(settings(), manager_common.current())
 
 
 def channel_of(core: Core) -> SlackChannel:
-    """The Slack plugin as the gateway loaded it."""
+    """The Slack plugin as the session manager loaded it."""
     for each in core.registry.channels():
         if isinstance(each, SlackChannel):
             return each

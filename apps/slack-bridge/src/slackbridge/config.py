@@ -1,7 +1,7 @@
 """Slack's own configuration: credentials, and how this channel talks to Slack.
 
 Where messages are taken, who may drive sessions, the routes and their state belong to the
-gateway, which reads the old ``SLACK_*`` names of those as aliases.
+session manager, which reads the old ``SLACK_*`` names of those as aliases.
 
 Two token identities exist and they are not interchangeable:
 

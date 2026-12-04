@@ -6,7 +6,7 @@ import re
 from importlib.metadata import entry_points
 from pathlib import Path
 
-from gateway import routes
+from agent_sessions import routes
 
 KEY = re.compile(r"^(?:# )?([a-z_]+) = ", re.MULTILINE)
 """A key, also in an optional line."""
@@ -15,7 +15,7 @@ EXAMPLE = Path(__file__).resolve().parents[1] / "routes.example.toml"
 
 def test_the_shipped_example_is_valid_for_the_claude_runtime(tmp_path: Path) -> None:
     """Rule: somebody copies it. Every key, optional ones too, is known."""
-    [point] = [p for p in entry_points(group="gateway.workers") if p.name == "claude"]
+    [point] = [p for p in entry_points(group="agent_sessions.workers") if p.name == "claude"]
     text = EXAMPLE.read_text().replace("/path/to/project", str(tmp_path))
     settings = tmp_path / ".claude/worker.settings.json"
     settings.parent.mkdir()

@@ -21,7 +21,7 @@ OURS = {
     "terminals",
     "claude_sessions",
     "codex_sessions",
-    "gateway",
+    "agent_sessions",
     "slackbridge",
     "slack_channel",
     "transbank_sandbox",
@@ -33,7 +33,8 @@ OURS = {
 AGENT = r"claude|codex|anthropic|openai|ollama"
 CHANNEL = r"slack"
 TERMINAL = r"tmux|konsole|vscode|vs code"
-GATEWAY = r"\bgateway\b"
+GATEWAY = r"\bagent[-_]sessions\b|\bgateway\b"
+"""The session manager, by its name and by the one it had before."""
 VENDORS = {
     "transbank-sandbox": "transbank",
 }
@@ -86,7 +87,7 @@ LAYERS = (
             "a product": r"jiractl|slackbridge|agentctl|\bjira\b",
             "an agent": AGENT,
             "a channel": CHANNEL,
-            "the gateway": GATEWAY,
+            "the session manager": GATEWAY,
         },
     ),
     layer(
@@ -100,7 +101,7 @@ LAYERS = (
     layer(
         "claude-sessions",
         "opscore terminals",
-        {"another agent": "codex|openai", "a channel": CHANNEL, "the gateway": GATEWAY},
+        {"another agent": "codex|openai", "a channel": CHANNEL, "the session manager": GATEWAY},
         exempt={
             "legacy.py": "reads the variables and the file from when a channel's bridge owned them"
         },
@@ -111,11 +112,11 @@ LAYERS = (
         {
             "another agent": "claude|anthropic",
             "a channel": CHANNEL,
-            "the gateway": GATEWAY,
+            "the session manager": GATEWAY,
         },
     ),
     layer(
-        "gateway",
+        "agent-sessions",
         "opscore",
         {"an engine or worker": AGENT, "a channel": CHANNEL, "a terminal": TERMINAL},
         exempt={
@@ -124,7 +125,7 @@ LAYERS = (
     ),
     layer(
         "slack-bridge",
-        "opscore gateway",
+        "opscore agent_sessions",
         {"an engine or worker": AGENT, "a terminal": TERMINAL},
     ),
     *(
@@ -137,7 +138,7 @@ LAYERS = (
                 ),
                 "an agent": AGENT,
                 "a channel": CHANNEL,
-                "the gateway": GATEWAY,
+                "the session manager": GATEWAY,
             },
         )
         for package in VENDORS
@@ -214,7 +215,7 @@ NAMING: dict[str, dict[str, str]] = {
     "an engine or worker": {"": "codex"},
     "a channel": {"": "SLACK_TOKEN"},
     "a terminal": {"": "tmux attach"},
-    "the gateway": {"": "the gateway's port"},
+    "the session manager": {"": "the agent-sessions port"},
     "another vendor": {"": "Mercado Pago"},
     "a product": {"": "jiractl"},
 }
@@ -249,7 +250,7 @@ def test_every_package_of_the_stack_has_a_row() -> None:
         "terminals",
         "claude-sessions",
         "codex-sessions",
-        "gateway",
+        "agent-sessions",
         "mcp-hub",
         *VENDORS,
     }
@@ -265,6 +266,9 @@ def test_no_row_is_waiting() -> None:
 
 
 def test_the_previous_entry_point_group_is_gone() -> None:
-    """Rule: engines register for the gateway alone; nothing reads the bridge's own group now."""
+    """Rule: plugins register under the session manager's groups alone. Nothing reads the
+    bridge's own group, nor the ``gateway.*`` groups from before the package was renamed."""
     for project in sorted(APPS.glob("*/pyproject.toml")):
-        assert "slackbridge.engines" not in project.read_text(encoding="utf-8"), project
+        text = project.read_text(encoding="utf-8")
+        assert "slackbridge.engines" not in text, project
+        assert '"gateway.' not in text, project

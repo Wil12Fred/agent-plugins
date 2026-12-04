@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from gateway.ports import Attachment, Message
+from agent_sessions.ports import Attachment, Message
 
 from slackbridge.config import SlackConfig
 

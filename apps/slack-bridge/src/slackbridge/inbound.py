@@ -1,10 +1,10 @@
-"""A Slack event, or a message read back from Slack, as the gateway's :class:`Message`."""
+"""A Slack event, or a message read back from Slack, as the session manager's :class:`Message`."""
 
 from __future__ import annotations
 
 from typing import Any
 
-from gateway.ports import Message
+from agent_sessions.ports import Message
 
 from slackbridge import access
 from slackbridge.files import SlackFile
