@@ -1,10 +1,9 @@
 """Resolving people to ``accountId`` so a comment can actually tag them.
 
 An ADF mention needs the account id, not a name. The scripts this replaces each
-pasted a hardcoded id ("Kenia", "Ronaldo", Customer Success) with no way to look
-up anyone else. Here a mention is resolved by name or email against
-``GET /rest/api/3/user/search``, with the well-known recipients kept as aliases
-so the common case stays a single word.
+pasted a hardcoded id with no way to look up anyone else. Here a mention is resolved by
+name or email against ``GET /rest/api/3/user/search``; a project's well-known
+recipients are aliases in its `.jiractl.toml`, so the common case stays a single word.
 """
 
 from __future__ import annotations
@@ -13,13 +12,8 @@ from dataclasses import dataclass
 
 from opscore.errors import NotFoundError, ValidationError
 
+from jiractl import project
 from jiractl.client import JiraClient
-
-# Recipients this repo tags constantly. Everything else goes through search.
-ALIASES: dict[str, tuple[str, str]] = {
-    "cs": ("5b45231f978af72cc15b7a06", "@Customer Success"),
-    "customer-success": ("5b45231f978af72cc15b7a06", "@Customer Success"),
-}
 
 ACCOUNT_ID_HINT = ":"
 
@@ -50,9 +44,9 @@ def resolve(client: JiraClient, query: str) -> Person:
     if not normalized:
         raise ValidationError("empty mention query")
 
-    alias = ALIASES.get(normalized.lower())
+    alias = project.load().aliases.get(normalized.lower())
     if alias:
-        return Person(account_id=alias[0], display_name=alias[1])
+        return Person(account_id=alias.account_id, display_name=alias.name)
 
     # Account ids look like `712020:09716950-...` or a 24-char hex string.
     if ACCOUNT_ID_HINT in normalized or (len(normalized) == 24 and normalized.isalnum()):

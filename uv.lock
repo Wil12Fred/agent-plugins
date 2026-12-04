@@ -585,6 +585,7 @@ version = "0.1.0"
 source = { editable = "apps/jiractl" }
 dependencies = [
     { name = "httpx" },
+    { name = "mcp" },
     { name = "opscore" },
     { name = "rich" },
     { name = "typer" },
@@ -600,6 +601,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "httpx", specifier = ">=0.27" },
+    { name = "mcp", specifier = ">=2.0" },
     { name = "opscore", editable = "apps/opscore" },
     { name = "rich", specifier = ">=13.9" },
     { name = "typer", specifier = ">=0.15" },

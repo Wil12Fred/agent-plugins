@@ -12,6 +12,7 @@ from opscore.guard import Consequence, WriteIntent, check_write
 from opscore.output import get_output
 
 from jiractl import adf, attachments, config, mentions
+from jiractl import project as project_module
 from jiractl.client import JiraClient
 
 app = typer.Typer(
@@ -60,10 +61,25 @@ def get_issue(
 
 @app.command("search")
 def search(
-    jql: Annotated[str, typer.Argument(help="JQL query.")],
+    jql: Annotated[str | None, typer.Argument(help="JQL query.")] = None,
     limit: Annotated[int, typer.Option("--limit", help="Maximum issues to return.")] = 50,
+    profile: Annotated[
+        str | None,
+        typer.Option("--profile", help="A saved query from .jiractl.toml, instead of JQL."),
+    ] = None,
+    pending: Annotated[
+        bool, typer.Option("--pending", help="Add the profile's `pending` clause.")
+    ] = False,
 ) -> None:
-    """Search issues with JQL."""
+    """Search issues with JQL or a saved profile."""
+    if (jql is None) == (profile is None):
+        raise ValidationError("pass exactly one of JQL or --profile")
+    if profile is not None:
+        jql = project_module.load().profile(profile).build(pending=pending)
+    elif pending:
+        raise ValidationError("--pending requires --profile")
+    assert jql is not None
+
     with JiraClient() as client:
         issues = client.search(jql, limit=limit)
     get_output().table(
@@ -101,9 +117,7 @@ def comment(
 ) -> None:
     """Post a comment, authored as markdown.
 
-    The ticket folders already hold comments as markdown files, so the usual
-    flow is ``--file specs/<KEY>/jira-comment-summary.md``. Mentions are
-    resolved to account ids and prepended; attachments are uploaded and embedded
+    Mentions are resolved to account ids and prepended; attachments are uploaded and embedded
     as media cards in the body, not just dropped in the attachment panel.
     """
     if (file is None) == (body is None):
@@ -165,22 +179,90 @@ def comment(
 def list_comments(
     key: Annotated[str, typer.Argument(help="Issue key.")],
     limit: Annotated[int, typer.Option("--limit", help="How many comments.")] = 10,
+    show_body: Annotated[
+        bool, typer.Option("--body", help="Print each comment's text, not just who wrote it.")
+    ] = False,
+    comment_id: Annotated[
+        str | None, typer.Option("--id", help="Only this comment. Implies --body.")
+    ] = None,
 ) -> None:
-    """List an issue's comments (author and date; bodies are ADF)."""
+    """List an issue's comments, and with ``--body`` print what they say.
+
+    The table alone was a trap. Reading a comment meant fetching the raw ADF and
+    flattening it by hand, and a hand-rolled walker takes the ``text`` of each
+    node — which is exactly where a link is NOT: a URL lives in a ``link`` mark's
+    attrs, or in an ``inlineCard``, and a naive walk renders that list item as an
+    empty string. It happened: the first of six answers, a URL, arrived as
+    a blank bullet and was read as "not answered".
+
+    ``adf.to_markdown`` already resolves links, cards, mentions and emoji. This
+    exposes it, so nobody has a reason to write the walker again. Attachments are
+    named too — a comment whose content is four screenshots renders as almost
+    nothing otherwise.
+    """
     with JiraClient() as client:
         items = client.list_comments(key, limit=limit)
-    get_output().table(
-        [
-            {
-                "id": c.get("id"),
-                "author": (c.get("author") or {}).get("displayName"),
-                "created": c.get("created"),
-            }
-            for c in items
-        ],
-        columns=["id", "author", "created"],
-        title=f"{key}: {len(items)} comment(s)",
+    if comment_id:
+        items = [c for c in items if str(c.get("id")) == str(comment_id)]
+        if not items:
+            raise NotFoundError(f"{key} has no comment {comment_id}")
+        show_body = True
+
+    if not show_body:
+        get_output().table(
+            [
+                {
+                    "id": c.get("id"),
+                    "author": (c.get("author") or {}).get("displayName"),
+                    "created": c.get("created"),
+                }
+                for c in items
+            ],
+            columns=["id", "author", "created"],
+            title=f"{key}: {len(items)} comment(s)",
+        )
+        return
+
+    rendered = [
+        {
+            "id": c.get("id"),
+            "author": (c.get("author") or {}).get("displayName"),
+            "created": c.get("created"),
+            "body": adf.to_markdown(c.get("body")),
+            "attachments": _media_ids(c.get("body")),
+        }
+        for c in items
+    ]
+    human = "\n\n".join(
+        f"--- {c['id']} · {c['author']} · {str(c['created'])[:16]}"
+        + (f" · {len(c['attachments'])} attachment(s)" if c["attachments"] else "")
+        + f" ---\n{c['body']}"
+        for c in rendered
     )
+    get_output().result({"issue": key, "comments": rendered}, human=human)
+
+
+def _media_ids(node: object) -> list[str]:
+    """Every attachment id a comment embeds.
+
+    `to_markdown` drops media on purpose — an id is not an image and rendering it
+    as one produces a broken picture in every viewer. But dropping it silently
+    makes a comment carrying four screenshots read as empty prose, so the ids are
+    reported beside the text instead of inside it.
+    """
+    found: list[str] = []
+    stack = [node]
+    while stack:
+        current = stack.pop()
+        if isinstance(current, dict):
+            if current.get("type") == "media":
+                media_id = (current.get("attrs") or {}).get("id")
+                if media_id:
+                    found.append(str(media_id))
+            stack.extend(current.get("content") or [])
+        elif isinstance(current, list):
+            stack.extend(current)
+    return found
 
 
 @app.command("transitions")
@@ -204,12 +286,7 @@ def transition(
         bool, typer.Option("--confirm-prod-write", help="Actually transition.")
     ] = False,
 ) -> None:
-    """Move an issue through the workflow.
-
-    Remember what the statuses mean: a ticket waiting on an answer from CS or
-    the client goes to `CS - Cliente` (4), never `CS - QA PROD` (2) — that one
-    says "it is deployed, please validate".
-    """
+    """Move an issue through the workflow."""
     intent = WriteIntent(
         consequence=Consequence.EXTERNAL, action=f"transition to {transition_id}", target=key
     )
@@ -219,6 +296,42 @@ def transition(
     with JiraClient() as client:
         client.transition(key, transition_id)
     get_output().result({"issue": key, "transition": transition_id, "applied": True})
+
+
+@app.command("assign")
+def assign(
+    key: Annotated[str, typer.Argument(help="Issue key.")],
+    assignee: Annotated[
+        str, typer.Option("--assignee", help="Alias, email or accountId of the new owner.")
+    ],
+    dry_run: Annotated[bool, typer.Option("--dry-run", help="Do not apply.")] = False,
+    confirm: Annotated[bool, typer.Option("--confirm-prod-write", help="Actually assign.")] = False,
+) -> None:
+    """Give an existing issue an owner.
+
+    `create` takes `--assignee`, but nothing could re-assign an issue that already
+    exists — which is the first step of taking a ticket. The person is
+    resolved like a mention (alias, email or accountId) and must match exactly one.
+    """
+    intent = WriteIntent(
+        consequence=Consequence.EXTERNAL, action=f"assign to {assignee}", target=key
+    )
+    if not check_write(intent, dry_run=dry_run, confirmed=confirm):
+        get_output().result({"issue": key, "assignee": assignee, "applied": False})
+        return
+    with JiraClient() as client:
+        resolved = mentions.resolve_all(client, [assignee])
+        if not resolved:
+            raise NotFoundError(f"could not resolve an assignee for {assignee!r}")
+        if len(resolved) > 1:
+            raise ValidationError(
+                f"{assignee!r} matches {len(resolved)} people: "
+                + ", ".join(p.mention_text for p in resolved),
+                detail="pass the accountId to disambiguate",
+            )
+        person = resolved[0]
+        client.assign(key, person.account_id)
+    get_output().result({"issue": key, "assignee": person.as_dict(), "applied": True})
 
 
 @app.command("whois")
@@ -285,13 +398,11 @@ def render_adf(
 
 @app.command("create")
 def create_issue(
-    project: Annotated[
-        str, typer.Option("--project", help="Project key, e.g. OPER. AGENTS.md requires it.")
-    ],
-    summary: Annotated[str, typer.Option("--summary", help="Issue title, in Spanish.")],
+    project: Annotated[str, typer.Option("--project", help="Project key, e.g. PROJ.")],
+    summary: Annotated[str, typer.Option("--summary", help="Issue title.")],
     assignee: Annotated[
         str,
-        typer.Option("--assignee", help="Alias, email or accountId. AGENTS.md requires one."),
+        typer.Option("--assignee", help="Alias, email or accountId."),
     ],
     file: Annotated[
         Path | None,
@@ -316,22 +427,13 @@ def create_issue(
 ) -> None:
     """Create an issue, with its description authored as markdown.
 
-    `JiraClient.create_issue` shipped with the port but nothing called it, so
-    `create-ticket.sh` — whose whole purpose was `POST /rest/api/3/issue` — had
-    no replacement even though the manifest said it did.
+    `--project` and `--assignee` are both **required**: an issue created without an
+    owner is one nobody picks up. Placement (sprint or backlog) goes through `--field`,
+    since the custom field id differs per site.
 
-    `--project` and `--assignee` are both **required**, because AGENTS.md makes
-    them mandatory for a new ticket: an issue created without an owner is one
-    nobody picks up. Placement (sprint vs backlog) goes through `--field`, since
-    the custom field id differs per project — `--field customfield_10020=[2041]`
-    for OPER.
+    JIRA starts every issue at its workflow's first status; `jiractl transition` moves it.
 
-    JIRA starts every issue at its workflow's first status, so the initial
-    status AGENTS.md also asks for is set afterwards with `jiractl
-    transition`.
-
-    The description is markdown for the same reason comments are: the ticket
-    folders already hold it that way.
+    The description is markdown for the same reason comments are.
     """
     if (file is None) == (body is None):
         raise ValidationError("pass exactly one of --file or --body")
@@ -383,6 +485,18 @@ def create_issue(
         browse = f"{client.base_url}/browse/{created.get('key')}" if created.get("key") else None
 
     out.result({"issue": created.get("key"), "created": True, "url": browse})
+
+
+@app.command("mcp")
+def serve_mcp(
+    allow_writes: Annotated[
+        bool, typer.Option("--allow-writes", help="Also list the tools that write.")
+    ] = False,
+) -> None:
+    """Serve these commands as MCP tools on stdio; read-only by default."""
+    from jiractl.mcp_server import serve
+
+    serve(allow_writes=allow_writes)
 
 
 def main() -> None:

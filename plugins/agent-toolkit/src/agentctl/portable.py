@@ -107,7 +107,7 @@ class Vocabulary:
 
     Attributes:
         terms: matched case-insensitively, as whole words where the term is
-            alphanumeric. A term like `oper-` is a prefix and is matched as one.
+            alphanumeric. A term like `proj-` is a prefix and is matched as one.
         source: the file it came from, or None when nothing was declared —
             which is a refusal, not an empty vocabulary. Measuring against no
             terms would report the entire repository as portable, and be
@@ -127,7 +127,7 @@ class Vocabulary:
         parts = []
         for term in self.terms:
             escaped = re.escape(term)
-            # A trailing `-` or `_` marks a prefix (`oper-`, `sp_`): those are
+            # A trailing `-` or `_` marks a prefix (`proj-`, `sp_`): those are
             # ticket keys and must match `ABC-123`, so no closing boundary.
             parts.append(escaped if term[-1] in "-_" else rf"\b{escaped}\b")
         return re.compile("|".join(parts), re.IGNORECASE)
