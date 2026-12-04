@@ -12,13 +12,13 @@ This script keeps everything about one app in a TOML file the user owns,
 
     title      = "Example TV"                       # required
     url        = "https://example.com/tv"           # required
-    browser    = "chromium"                         # required: command on PATH
+    browser    = "<command on PATH>"                # required, no default
     icon       = "~/Pictures/example.png"           # required for `install`
     user_agent = "Mozilla/5.0 (...)"                # optional
     fullscreen = true                               # optional, default false
     keep_active = true                              # optional, default false
     categories = ["AudioVideo", "Video"]            # optional
-    profile    = "~/.config/example-profile"        # optional, absolute or ~
+    profile    = "~/.config/example-profile"        # optional, absolute or ~; this app's only
     extra_args = []                                 # optional
 
 Commands::
@@ -59,12 +59,19 @@ APP_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,62}$")
 DESKTOP_CATEGORY = re.compile(r"^[A-Za-z0-9-]+$")
 CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
 COMMANDS = ("install", "run", "argv", "uninstall")
-USAGE = """usage:
+REQUIRED_KEYS = ("title", "url", "browser")
+OPTIONAL_KEYS = ("icon", "user_agent", "fullscreen", "keep_active", "categories",
+                 "profile", "extra_args")
+USAGE = f"""usage:
     webapp_launch.py install <id>     icons + menu entry for <id>
     webapp_launch.py run <id>         open it (what the menu entry runs)
     webapp_launch.py argv <id>        print the browser command, run nothing
     webapp_launch.py uninstall <id>   remove what `install` wrote (not the profile)
-config: $XDG_CONFIG_HOME/webapp-launch/<id>.toml"""
+
+config: $XDG_CONFIG_HOME/webapp-launch/<id>.toml
+    required: {", ".join(REQUIRED_KEYS)}
+    optional: {", ".join(OPTIONAL_KEYS)}
+    (`icon` is required by install; details in webapp_launch.md)"""
 # Without these a browser treats a covered window as hidden and throttles it.
 KEEP_ACTIVE_FLAGS = (
     "--disable-backgrounding-occluded-windows",
@@ -171,6 +178,11 @@ def parse_config(app_id: str, raw: dict[str, object], source: Path) -> App:
             raise ConfigError(f"{source}: `{key}` must be a list of strings")
         return tuple(value)
 
+    unknown = sorted(set(raw) - {*REQUIRED_KEYS, *OPTIONAL_KEYS})
+    if unknown:
+        # A misspelt optional key (`user-agent`) would otherwise run without it.
+        raise ConfigError(f"{source}: unknown key(s) {', '.join(unknown)}; "
+                          f"known: {', '.join((*REQUIRED_KEYS, *OPTIONAL_KEYS))}")
     url = required("url")
     if not url.startswith(("https://", "http://")):
         raise ConfigError(f"{source}: `url` must start with https:// or http://")
@@ -201,7 +213,8 @@ def parse_config(app_id: str, raw: dict[str, object], source: Path) -> App:
 def load_app(app_id: str) -> App:
     path = config_path(check_app_id(app_id))
     if not path.is_file():
-        raise ConfigError(f"no configuration for {app_id!r}: create {path} (see --help)")
+        raise ConfigError(f"no configuration for {app_id!r}: create {path} "
+                          "(keys: webapp_launch.py --help)")
     try:
         raw = tomllib.loads(path.read_text(encoding="utf-8"))
     except tomllib.TOMLDecodeError as exc:
@@ -254,7 +267,8 @@ def desktop_entry(app: App, script: Path) -> str:
     lines = [
         "[Desktop Entry]",
         "Type=Application",
-        f"Name={app.title}",
+        # Name is a string value: a literal backslash is written as two.
+        "Name=" + app.title.replace("\\", "\\\\"),
         f"Exec={exec_line}",
         f"Icon=webapp-{app.app_id}",
         "Terminal=false",
@@ -316,41 +330,45 @@ def install(app: App, script: Path) -> list[Path]:
     if not app.icon.is_file():
         raise ConfigError(f"{config_path(app.app_id)}: `icon` {app.icon} does not exist")
     magick = _magick()
-    written: list[Path] = []
+    # Everything is written beside its target first and moved into place only
+    # when every step has succeeded. Deleting on failure instead would remove a
+    # previous, working install's icons and leave its menu entry iconless.
+    staged: dict[Path, Path] = {}
+
+    def stage(target: Path) -> Path:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        staged[target] = target.with_name(f".{target.name}.new")
+        return staged[target]
+
+    copy = installed_script()
     try:
         for size in ICON_SIZES:
-            target = icon_path(app.app_id, size)
-            target.parent.mkdir(parents=True, exist_ok=True)
-            written.append(target)
-            subprocess.run(scale_icon_argv(magick, app.icon, size, target),
-                           check=True, capture_output=True)
+            subprocess.run(
+                scale_icon_argv(magick, app.icon, size, stage(icon_path(app.app_id, size))),
+                check=True, capture_output=True,
+            )
         cardinals: list[int] = []
         for size in WINDOW_ICON_SIZES:
             raw = subprocess.run(
-                [magick, str(icon_path(app.app_id, size)), "-depth", "8", "rgba:-"],
+                [magick, str(staged[icon_path(app.app_id, size)]), "-depth", "8", "rgba:-"],
                 check=True, capture_output=True,
             ).stdout
             cardinals.extend(rgba_to_cardinals(raw, size))
-        data = window_icon_path(app.app_id)
-        data.parent.mkdir(parents=True, exist_ok=True)
-        written.append(data)
-        data.write_text(",".join(map(str, cardinals)), encoding="ascii")
-        copy = installed_script()
+        stage(window_icon_path(app.app_id)).write_text(
+            ",".join(map(str, cardinals)), encoding="ascii")
         if copy.resolve() != script.resolve():
-            copy.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(script, copy)
-            copy.chmod(0o755)
-        entry = desktop_path(app.app_id)
-        entry.parent.mkdir(parents=True, exist_ok=True)
-        written.append(entry)
+            shutil.copyfile(script, stage(copy))
+            staged[copy].chmod(0o755)
+        entry = stage(desktop_path(app.app_id))
         entry.write_text(desktop_entry(app, copy), encoding="utf-8")
         entry.chmod(0o755)
     except BaseException:
-        # Half an install is a menu entry without icons or icons without one.
-        for path in written:
-            path.unlink(missing_ok=True)
+        for tmp in staged.values():
+            tmp.unlink(missing_ok=True)
         raise
-    return written
+    for target, tmp in staged.items():
+        os.replace(tmp, target)
+    return list(staged)
 
 
 def uninstall(app_id: str) -> list[Path]:
@@ -500,6 +518,9 @@ def run(app: App) -> None:
 
 
 def main(argv: list[str]) -> int:
+    if argv in (["--help"], ["-h"], ["help"]):
+        print(USAGE)
+        return 0
     if len(argv) != 2 or argv[0] not in {*COMMANDS, "_watch-icon"}:
         print(USAGE, file=sys.stderr)
         return 2

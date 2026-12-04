@@ -342,3 +342,89 @@ def test_a_filesystem_error_is_a_message_not_a_traceback(
     monkeypatch.setattr(wl, "install", deny)
     assert wl.main(["install", "sample"]) == 1
     assert "Permission denied" in capsys.readouterr().err
+
+
+# ── second review round ──────────────────────────────────────────────────────
+
+
+def _fake_magick(fail_at: int | None = None) -> object:
+    """A stand-in for ImageMagick: writes the PNG32: target, or returns blank
+    RGBA for the size in the path; raises on call number `fail_at`."""
+    calls: list[list[str]] = []
+
+    def run(argv: list[str], **_: object) -> object:
+        calls.append(argv)
+        if fail_at is not None and len(calls) == fail_at:
+            raise subprocess.CalledProcessError(1, argv, b"", b"improper image header")
+        if argv[-1].startswith("PNG32:"):
+            Path(argv[-1][6:]).write_bytes(b"new")
+            return subprocess.CompletedProcess(argv, 0, b"")
+        size = int(argv[1].split("/")[-3].split("x")[0])
+        return subprocess.CompletedProcess(argv, 0, b"\0" * size * size * 4)
+
+    return run
+
+
+def test_a_failed_reinstall_keeps_the_working_install(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Cleaning up by deleting what was written removed the previous install's
+    good icons, leaving its menu entry iconless. Staged files are moved into
+    place only when every step succeeded."""
+    icon = tmp_path / "icon.png"
+    icon.write_bytes(b"png")
+    monkeypatch.setattr(wl, "_magick", lambda: "magick")
+    monkeypatch.setattr(wl.subprocess, "run", _fake_magick())
+    app = _parse(icon=str(icon))
+    wl.install(app, SCRIPT)
+    before = {p: p.read_bytes() for p in (wl.desktop_path("sample"),
+                                          *(wl.icon_path("sample", s) for s in wl.ICON_SIZES))}
+    monkeypatch.setattr(wl.subprocess, "run", _fake_magick(fail_at=3))
+    with pytest.raises(subprocess.CalledProcessError):
+        wl.install(app, SCRIPT)
+    assert {p: p.read_bytes() for p in before} == before
+    leftovers = [p for p in (tmp_path / "data").rglob(".*.new")]
+    assert leftovers == []
+
+
+def test_a_successful_install_moves_every_file_into_place_control(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Control: on success every target exists and no staged file is left."""
+    icon = tmp_path / "icon.png"
+    icon.write_bytes(b"png")
+    monkeypatch.setattr(wl, "_magick", lambda: "magick")
+    monkeypatch.setattr(wl.subprocess, "run", _fake_magick())
+    written = wl.install(_parse(icon=str(icon)), SCRIPT)
+    assert all(p.exists() for p in written)
+    assert wl.desktop_path("sample") in written
+    assert list((tmp_path / "data").rglob(".*.new")) == []
+
+
+def test_an_unknown_key_is_refused_and_named() -> None:
+    """A misspelt optional key (`user-agent`) was ignored, so the app ran
+    without the user agent asked for and nothing said why."""
+    with pytest.raises(wl.ConfigError, match="user-agent"):
+        _parse(**{"user-agent": "TV/1.0"})
+
+
+def test_every_documented_optional_key_is_accepted_control() -> None:
+    """Control: each known key parses, so the unknown-key check is not just
+    refusing everything optional."""
+    app = _parse(icon="/i.png", user_agent="UA", fullscreen=True, keep_active=True,
+                 categories=["Video"], profile="/p", extra_args=["--x"])
+    assert app.user_agent == "UA" and app.extra_args == ("--x",)
+
+
+def test_a_backslash_in_the_title_is_escaped_in_name() -> None:
+    """Name= is a string value: an unescaped `\\n` in a title became a line break."""
+    entry = wl.desktop_entry(_parse(title="Docs\\news"), Path("/x/w.py"))
+    assert "Name=Docs\\\\news\n" in entry
+
+
+def test_help_lists_the_config_keys_and_exits_zero(capsys: pytest.CaptureFixture[str]) -> None:
+    """The missing-config error points at --help, so --help must succeed and
+    name the keys the file needs."""
+    assert wl.main(["--help"]) == 0
+    out = capsys.readouterr().out
+    assert all(k in out for k in (*wl.REQUIRED_KEYS, *wl.OPTIONAL_KEYS))

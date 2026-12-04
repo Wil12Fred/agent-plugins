@@ -23,7 +23,7 @@ user_agent = "Mozilla/5.0 (...)"          # optional
 fullscreen = true                         # optional: --start-fullscreen
 keep_active = true                        # optional: do not throttle a covered window
 categories = ["AudioVideo", "Video"]      # optional: where the menu files it
-profile    = "~/.config/<dir>"            # optional: reuse a profile (absolute or ~)
+profile    = "~/.config/<dir>"            # optional: absolute or ~, used by this app only
 extra_args = []                           # optional: more browser flags
 ```
 
@@ -31,6 +31,12 @@ A missing required key stops the script with that key and the file named. There
 is no default browser and no default page. `profile` and `icon` must be absolute
 (or start with `~`): a relative path would follow the working directory, so the
 menu and a terminal would open different profiles. `title` must be one line.
+An unknown key is refused, so a misspelt one (`user-agent`) is not silently
+ignored. `webapp_launch.py --help` lists the keys.
+
+`profile` must belong to this app alone. Pointing it at a profile an ordinary
+browser window also uses hands every launch to that browser process, which
+drops this app's window class and user agent.
 
 ## Use
 
@@ -63,8 +69,9 @@ The copy exists because `install` may run from a directory that is later replace
 (an installed plugin lives in a versioned cache that an update deletes). Run
 `install` again after updating the script to refresh the copy.
 
-If ImageMagick or the filesystem fails during `install`, the command prints the
-failing step, exits 1 and removes what it had written.
+`install` writes every file beside its target first and moves them into place only
+when all steps succeed. If ImageMagick or the filesystem fails, it prints the failing
+step, exits 1, and an earlier install of the same app is left as it was.
 
 ## How it works
 
