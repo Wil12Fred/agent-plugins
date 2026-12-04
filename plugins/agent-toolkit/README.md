@@ -83,6 +83,7 @@ owns = ["the plan"]
 never = ["writes feature code"]
 handoff_to = ["api-worker"]                # must be declared in this file
 subagents = ["repo-auditor", "agent-toolkit:*"]   # names or globs
+mcp_tools = ["ops:db_*", "ops:code_grep"]  # server:pattern — a server that profiles by session serves only these
 notes = "optional"
 ```
 

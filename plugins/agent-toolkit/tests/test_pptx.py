@@ -119,10 +119,12 @@ def build_deck(
         deck.writestr("ppt/slides/slide2.xml", _slide_xml([["Slide two"]], ["rId9"]))
         deck.writestr(
             "ppt/slides/_rels/slide2.xml.rels",
-            _rels([
-                ("rId9", "image", "../media/image2.png"),
-                ("rId1", "slideLayout", "../slideLayouts/slideLayout1.xml"),
-            ]),
+            _rels(
+                [
+                    ("rId9", "image", "../media/image2.png"),
+                    ("rId1", "slideLayout", "../slideLayouts/slideLayout1.xml"),
+                ]
+            ),
         )
         deck.writestr("ppt/slides/slide3.xml", _slide_xml([["Slide three"]], []))
 
@@ -407,9 +409,7 @@ def test_the_report_says_when_formatting_was_collapsed(deck: Path, tmp_path: Pat
     assert applied[0].collapsed_runs == 3
 
 
-def test_a_match_inside_one_run_does_not_collapse_the_paragraph(
-    deck: Path, tmp_path: Path
-) -> None:
+def test_a_match_inside_one_run_does_not_collapse_the_paragraph(deck: Path, tmp_path: Path) -> None:
     """Rule: collapse on the *match*, not on the paragraph's run count.
 
     Found by running the tool on a real 27-slide deck: all five edits sat inside
@@ -606,9 +606,7 @@ def test_the_export_writes_slides_in_display_order(deck: Path, tmp_path: Path) -
     assert body.index("Slide three") < body.index("Total: 42") < body.index("Slide two")
 
 
-def test_an_image_is_referenced_from_every_slide_that_uses_it(
-    deck: Path, tmp_path: Path
-) -> None:
+def test_an_image_is_referenced_from_every_slide_that_uses_it(deck: Path, tmp_path: Path) -> None:
     """Rule: one file, referenced as many times as the deck references it.
 
     Writing a second copy per slide is the obvious implementation and the wrong
@@ -734,9 +732,7 @@ def test_quantizing_never_touches_a_video(
     assert any(p.suffix == ".png" for p in seen), "but the images were still done"
 
 
-def test_images_can_live_outside_the_markdown_and_stay_linked(
-    deck: Path, tmp_path: Path
-) -> None:
+def test_images_can_live_outside_the_markdown_and_stay_linked(deck: Path, tmp_path: Path) -> None:
     """Rule: splitting the two must not break the document.
 
     The markdown is the half worth committing; the images are the half that is
@@ -758,9 +754,7 @@ def test_images_can_live_outside_the_markdown_and_stay_linked(
         assert (out / link).resolve().is_file(), f"dead link: {link}"
 
 
-def test_the_default_still_puts_images_beside_the_markdown(
-    deck: Path, tmp_path: Path
-) -> None:
+def test_the_default_still_puts_images_beside_the_markdown(deck: Path, tmp_path: Path) -> None:
     """The control: the split must be opt-in, and the simple case stay simple."""
     out = tmp_path / "out"
     pptxdeck.export_folder(deck, out)

@@ -613,3 +613,30 @@ def test_the_registry_module_imports_only_the_standard_library() -> None:
         [sys.executable, "-I", "-c", code, str(PLUGIN / "src")], capture_output=True, check=False
     )
     assert done.returncode == 0, done.stderr
+
+
+def test_mcp_tools_are_server_and_pattern() -> None:
+    """Rule: `server:pattern`, so a server serving a profile knows which entries are its own."""
+    good = VALID.replace(
+        'handoff_to = ["beta"]',
+        'handoff_to = ["beta"]\nmcp_tools = ["ops:db_*", "ops:code_grep"]',
+    )
+    assert errors_for(good) == []
+    bad = VALID.replace(
+        'handoff_to = ["beta"]', 'handoff_to = ["beta"]\nmcp_tools = ["db_*", "ops:"]'
+    )
+    errors = errors_for(bad)
+    assert len([e for e in errors if "mcp_tools" in e]) == 2
+
+
+def test_mcp_tools_reach_the_session(tmp_path: Path) -> None:
+    """Control: a valid list is loaded, not just accepted."""
+    from agentctl import registry
+
+    path = write(
+        tmp_path,
+        VALID.replace('handoff_to = ["beta"]', 'handoff_to = ["beta"]\nmcp_tools = ["ops:db_*"]'),
+    )
+    loaded = registry.load(path)
+    alpha = next(s for s in loaded.sessions if s.name == "alpha")
+    assert alpha.mcp_tools == ("ops:db_*",)

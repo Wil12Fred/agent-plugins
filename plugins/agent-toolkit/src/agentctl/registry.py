@@ -63,10 +63,12 @@ CONTEXT_MAX_LINE_CHARS = 240
 
 _TOP_KEYS = {"version": True, "project": True, "session": True}
 _SESSION_STRINGS = {"name": True, "role": True, "cwd": True, "policy": True, "start": True}
-_SESSION_LISTS = ("owns", "never", "handoff_to", "subagents")
+_SESSION_LISTS = ("owns", "never", "handoff_to", "subagents", "mcp_tools")
 _SESSION_OPTIONAL_STRINGS = ("notes",)
 _SESSION_KEYS = set(_SESSION_STRINGS) | set(_SESSION_LISTS) | set(_SESSION_OPTIONAL_STRINGS)
 _NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+_MCP_TOOL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*:[A-Za-z0-9_*?.\[\]-]+$")
+"""``server:pattern`` — an MCP server name and an fnmatch pattern of its tool names."""
 
 STATE_ALIVE = "alive"
 STATE_MISSING = "missing"
@@ -91,6 +93,9 @@ class Session:
     never: tuple[str, ...] = ()
     handoff_to: tuple[str, ...] = ()
     subagents: tuple[str, ...] = ()
+    mcp_tools: tuple[str, ...] = ()
+    """``server:pattern`` entries: the tools of each MCP server this session is served
+    (a server that profiles by session reads them; an empty list declares nothing)."""
     notes: str | None = None
 
     def as_dict(self) -> dict[str, Any]:
@@ -104,6 +109,7 @@ class Session:
             "never": list(self.never),
             "handoff_to": list(self.handoff_to),
             "subagents": list(self.subagents),
+            "mcp_tools": list(self.mcp_tools),
             "notes": self.notes,
         }
 
@@ -198,6 +204,13 @@ def validate_data(data: Mapping[str, Any]) -> list[str]:
                 isinstance(v, str) and v.strip() for v in value
             ):
                 errors.append(f"{where}.{key}: must be a list of non-empty strings")
+        tools = raw.get("mcp_tools", [])
+        if isinstance(tools, list):
+            for entry in tools:
+                if isinstance(entry, str) and entry.strip() and not _MCP_TOOL.match(entry):
+                    errors.append(
+                        f"{where}.mcp_tools: {entry!r} must be `server:pattern`, e.g. `ops:db_*`"
+                    )
         policy = raw.get("policy")
         if isinstance(policy, str) and policy.strip() and policy not in POLICIES:
             errors.append(f"{where}.policy: must be one of {', '.join(POLICIES)}, got {policy!r}")
@@ -260,6 +273,7 @@ def load(path: Path) -> Registry:
                 never=tuple(raw.get("never", [])),
                 handoff_to=tuple(raw.get("handoff_to", [])),
                 subagents=tuple(raw.get("subagents", [])),
+                mcp_tools=tuple(raw.get("mcp_tools", [])),
                 notes=raw.get("notes"),
             )
         )
@@ -642,6 +656,8 @@ def render(registry: Registry, definitions_for: Callable[[Session], list[AgentDe
                     subagent_rows.append((session.name, pattern, "—", "no definition found"))
                 for d in matched:
                     subagent_rows.append((session.name, d.name, d.source, d.description))
+        if session.mcp_tools:
+            out.append(f"- **MCP tools:** {', '.join(f'`{t}`' for t in session.mcp_tools)}")
         if session.notes:
             out += ["", session.notes.strip()]
         out.append("")

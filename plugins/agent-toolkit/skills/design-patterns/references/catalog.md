@@ -45,9 +45,9 @@ project profile may tighten or relax them.
 - **Shape.** Separate *deciding* from *doing* from *presenting*.
 
   ```python
-  def overdue(invoices: list[Invoice], today: date) -> list[Invoice]: ...   # decide
-  def fetch_invoices(repo: InvoiceRepo) -> list[Invoice]: ...                # do
-  def render(invoices: list[Invoice]) -> str: ...                            # present
+  def overdue(invoices: list[Invoice], today: date) -> list[Invoice]: ...  # decide
+  def fetch_invoices(repo: InvoiceRepo) -> list[Invoice]: ...  # do
+  def render(invoices: list[Invoice]) -> str: ...  # present
   ```
   ```ts
   export const overdue = (xs: readonly Invoice[], today: Date): Invoice[] => ...;
@@ -183,7 +183,9 @@ project profile may tighten or relax them.
   class RetryingClient:
       inner: Client
       policy: RetryPolicy
-      def get(self, url: str) -> Response: return self.policy.run(lambda: self.inner.get(url))
+
+      def get(self, url: str) -> Response:
+          return self.policy.run(lambda: self.inner.get(url))
   ```
   ```ts
   const retrying = (inner: Client, policy: RetryPolicy): Client => ({
@@ -234,10 +236,13 @@ project profile may tighten or relax them.
   @dataclass(frozen=True)
   class Expirer:
       store: SessionStore
-      now: Callable[[], datetime]          # inject the clock, not datetime.now()
-      def run(self) -> int: return self.store.delete_older_than(self.now() - TTL)
+      now: Callable[[], datetime]  # inject the clock, not datetime.now()
 
-  def main() -> None:                      # composition root
+      def run(self) -> int:
+          return self.store.delete_older_than(self.now() - TTL)
+
+
+  def main() -> None:  # composition root
       Expirer(store=SqlSessionStore(connect(env("DB_URL"))), now=lambda: datetime.now(UTC)).run()
   ```
   ```ts
@@ -266,11 +271,14 @@ project profile may tighten or relax them.
   translates it to one technology.
 
   ```python
-  class PaymentGateway(Protocol):                        # port: domain words
+  class PaymentGateway(Protocol):  # port: domain words
       def charge(self, amount: Money, token: str) -> ChargeResult: ...
 
-  class HttpPaymentGateway:                              # adapter: one vendor
-      def __init__(self, client: httpx.Client) -> None: self._c = client
+
+  class HttpPaymentGateway:  # adapter: one vendor
+      def __init__(self, client: httpx.Client) -> None:
+          self._c = client
+
       def charge(self, amount: Money, token: str) -> ChargeResult: ...
   ```
   ```ts
@@ -318,7 +326,9 @@ project profile may tighten or relax them.
   ```python
   class Storage:
       def publish(self, name: str, data: bytes) -> Url:
-          key = self._upload(name, data); self._set_public(key); return self._url(key)
+          key = self._upload(name, data)
+          self._set_public(key)
+          return self._url(key)
   ```
   ```ts
   export const publish = async (name: string, data: Uint8Array): Promise<URL> => { ... };
@@ -379,7 +389,7 @@ project profile may tighten or relax them.
 
   ```python
   @app.command()
-  def expire(days: int, dry_run: bool = True) -> None:        # parse + delegate + render
+  def expire(days: int, dry_run: bool = True) -> None:  # parse + delegate + render
       result = services.expire_sessions(repo(), days=days, dry_run=dry_run)
       typer.echo(render(result))
   ```
@@ -431,7 +441,10 @@ project profile may tighten or relax them.
 
   ```python
   Pricing = Callable[[Cart], Money]
-  def checkout(cart: Cart, pricing: Pricing) -> Money: return pricing(cart)
+
+
+  def checkout(cart: Cart, pricing: Pricing) -> Money:
+      return pricing(cart)
   ```
   ```ts
   type Pricing = (cart: Cart) => Money;
@@ -455,8 +468,10 @@ project profile may tighten or relax them.
   ```python
   def make_store(cfg: Config) -> Store:
       match cfg.store:
-          case "memory": return MemoryStore()
-          case "sqlite": return SqliteStore(cfg.require("STORE_PATH"))
+          case "memory":
+              return MemoryStore()
+          case "sqlite":
+              return SqliteStore(cfg.require("STORE_PATH"))
   ```
   ```ts
   export const makeStore = (cfg: Config): Store => cfg.store === "memory" ? new MemoryStore() : new SqliteStore(cfg.require("STORE_PATH"));
@@ -482,6 +497,7 @@ project profile may tighten or relax them.
   @dataclass(frozen=True)
   class DeletePlan:
       ids: tuple[str, ...]
+
 
   def plan_delete(repo: SessionRepo, cutoff: datetime) -> DeletePlan: ...
   def apply(repo: SessionRepo, plan: DeletePlan, *, confirm: bool) -> int:
@@ -543,11 +559,18 @@ project profile may tighten or relax them.
 
   ```python
   Listener = Callable[[OrderPlaced], None]
+
+
   class Bus:
-      def __init__(self) -> None: self._ls: list[Listener] = []
-      def on(self, fn: Listener) -> None: self._ls.append(fn)
+      def __init__(self) -> None:
+          self._ls: list[Listener] = []
+
+      def on(self, fn: Listener) -> None:
+          self._ls.append(fn)
+
       def emit(self, e: OrderPlaced) -> None:
-          for fn in self._ls: fn(e)
+          for fn in self._ls:
+              fn(e)
   ```
   ```ts
   const target = new EventTarget(); target.addEventListener("order-placed", handler);
@@ -579,8 +602,10 @@ project profile may tighten or relax them.
   class Money:
       cents: int
       currency: str
+
       def __post_init__(self) -> None:
-          if len(self.currency) != 3: raise ValueError(f"currency must be ISO-4217, got {self.currency!r}")
+          if len(self.currency) != 3:
+              raise ValueError(f"currency must be ISO-4217, got {self.currency!r}")
   ```
   ```ts
   export type Money = Readonly<{ cents: number; currency: CurrencyCode }>;
@@ -687,7 +712,7 @@ project profile may tighten or relax them.
   try:
       resp = self._c.get(url)
   except httpx.TimeoutException as e:
-      raise UpstreamUnavailable(f"{url} timed out") from e     # keep the cause
+      raise UpstreamUnavailable(f"{url} timed out") from e  # keep the cause
   ```
   ```ts
   const input = Schema.safeParse(req.body);
@@ -721,14 +746,21 @@ project profile may tighten or relax them.
 - **Shape.**
 
   ```python
-  def with_retry(fn: Callable[[], T], *, attempts: int = 4, base_s: float = 0.2,
-                 sleep: Callable[[float], None] = time.sleep, rand: Callable[[], float] = random.random) -> T:
+  def with_retry(
+      fn: Callable[[], T],
+      *,
+      attempts: int = 4,
+      base_s: float = 0.2,
+      sleep: Callable[[float], None] = time.sleep,
+      rand: Callable[[], float] = random.random,
+  ) -> T:
       for i in range(attempts):
           try:
               return fn()
           except TransientError:
-              if i == attempts - 1: raise
-              sleep(min(5.0, base_s * 2**i) * rand())       # full jitter
+              if i == attempts - 1:
+                  raise
+              sleep(min(5.0, base_s * 2**i) * rand())  # full jitter
       raise AssertionError("unreachable")
   ```
   ```ts
