@@ -589,10 +589,12 @@ def scratch_clean(
         target=path,
     )
     if not check_write(intent, dry_run=dry_run, confirmed=confirm):
-        get_output().result(chosen.as_dict() | {"deleted": False})
+        get_output().result(chosen.as_dict() | {"dry_run": True, "deleted": [], "failed": []})
         return
-    scratch.apply(chosen)
-    get_output().result(chosen.as_dict() | {"deleted": True})
+    deleted, failed = scratch.apply(chosen)
+    get_output().result(chosen.as_dict() | {"dry_run": False, "deleted": deleted, "failed": failed})
+    if failed:
+        raise typer.Exit(1)
 
 
 def main() -> None:

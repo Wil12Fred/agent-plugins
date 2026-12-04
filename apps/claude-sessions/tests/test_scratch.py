@@ -151,6 +151,67 @@ def test_a_fifo_is_unlinked(tmp_root: dict[str, str]) -> None:
     assert list(root.iterdir()) == []
 
 
+def test_a_folder_swapped_for_a_link_after_planning_is_not_followed(
+    tmp_root: dict[str, str], tmp_path: Path
+) -> None:
+    """Rule: plan and delete are separate steps; a swap in between must not reach outside."""
+    import shutil
+
+    root = _root(tmp_root)
+    (root / "a" / "b").mkdir(parents=True)
+    chosen = scratch.plan(str(root / "a" / "b"), root)
+    outside = tmp_path / "work"
+    (outside / "b").mkdir(parents=True)
+    (outside / "b" / "keep.txt").write_text("keep")
+    shutil.rmtree(root / "a")
+    (root / "a").symlink_to(outside)
+    deleted, failed = scratch.apply(chosen)
+    assert deleted == [] and "symlink" in failed[0]
+    assert (outside / "b" / "keep.txt").exists()
+
+
+def test_brackets_and_braces_are_ordinary_names(tmp_root: dict[str, str]) -> None:
+    """Control for the glob refusal: `report[1].txt` is a literal file name."""
+    root = _root(tmp_root)
+    (root / "report[1].txt").write_text("x")
+    deleted, _ = scratch.apply(scratch.plan(str(root / "report[1].txt"), root))
+    assert deleted == [str(root / "report[1].txt")]
+
+
+def test_the_newer_numbered_layout_is_not_attributed(tmp_root: dict[str, str]) -> None:
+    """Rule: <claude tmp>/s/<number>/scratchpad names no session, so it is never chosen."""
+    base = Path(tmp_root["CLAUDE_CODE_TMPDIR"]) / f"claude-{__import__('os').getuid()}"
+    (base / "s" / "123" / "scratchpad").mkdir(parents=True)
+    with pytest.raises(NotFoundError):
+        scratch.scratchpad(tmp_root | {"CLAUDE_CODE_SESSION_ID": "deadbeef-0000"})
+    assert scratch.scratchpad(tmp_root).parent.name == SID
+
+
+def test_the_command_rehearses_without_confirm(
+    tmp_root: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule: a write — without --confirm-prod-write nothing is deleted."""
+    import json
+
+    from typer.testing import CliRunner
+
+    from claude_sessions import cli
+
+    for key, value in tmp_root.items():
+        monkeypatch.setenv(key, value)
+    root = _root(tmp_root)
+    dry = CliRunner().invoke(
+        cli.app, ["--json", "scratch-clean", str(root / "note.txt"), "--dry-run"]
+    )
+    assert json.loads(dry.stdout)["data"]["dry_run"] is True
+    assert (root / "note.txt").exists()
+    real = CliRunner().invoke(
+        cli.app, ["--json", "scratch-clean", str(root / "note.txt"), "--confirm-prod-write"]
+    )
+    assert json.loads(real.stdout)["data"]["deleted"] == [str(root / "note.txt")]
+    assert not (root / "note.txt").exists()
+
+
 def test_a_target_already_gone_counts_as_deleted(tmp_root: dict[str, str]) -> None:
     """Rule: something else removing a target mid-run is not a crash."""
     import shutil
@@ -158,5 +219,5 @@ def test_a_target_already_gone_counts_as_deleted(tmp_root: dict[str, str]) -> No
     root = _root(tmp_root)
     chosen = scratch.plan(str(root), root)
     shutil.rmtree(root / "run")
-    scratch.apply(chosen)
-    assert list(root.iterdir()) == []
+    _, failed = scratch.apply(chosen)
+    assert failed == [] and list(root.iterdir()) == []

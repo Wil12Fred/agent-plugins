@@ -26,7 +26,9 @@ from pathlib import Path
 
 from opscore.errors import ConfigError, GuardError, NotFoundError, ValidationError
 
-GLOB_CHARS = frozenset("*?[]{}")
+GLOB_CHARS = frozenset("*?")
+"""Brackets and braces are legal in names and nothing here expands them; `*` and `?` are
+refused because a path containing them almost always means a glob the shell did not expand."""
 _SID = re.compile(r"[0-9a-fA-F-]{8,64}")
 
 
@@ -117,15 +119,32 @@ def plan(raw: str, root: Path, cwd: Path | None = None) -> Plan:
     return Plan(root, targets, sum(_size(t) for t in targets))
 
 
-def apply(chosen: Plan) -> None:
-    """Delete the plan's targets; one already gone counts as deleted."""
+def _through_link(target: Path, root: Path) -> bool:
+    """Whether a folder between ``root`` and ``target`` is (now) a symlink."""
+    return any(p.is_symlink() for p in target.parents if root in p.parents)
+
+
+def apply(chosen: Plan) -> tuple[list[str], list[str]]:
+    """Delete the plan's targets; returns what was deleted and what could not be.
+
+    Each target is re-checked just before it goes: a folder on its path swapped for a link
+    since :func:`plan` would make ``rmtree`` delete outside the scratchpad.
+    """
+    deleted: list[str] = []
+    failed: list[str] = []
     for target in chosen.targets:
+        if _through_link(target, chosen.scratchpad):
+            failed.append(f"{target}: a folder on its path became a symlink")
+            continue
         try:
             if target.is_dir() and not target.is_symlink():
                 shutil.rmtree(target)
             else:  # a file, a link, a socket, a FIFO: unlinked, never followed
                 target.unlink()
         except FileNotFoundError:
-            continue
+            pass  # already gone counts as deleted
         except OSError as exc:
-            raise GuardError(f"could not delete {target}: {exc.strerror or exc}") from exc
+            failed.append(f"{target}: {exc.strerror or exc}")
+            continue
+        deleted.append(str(target))
+    return deleted, failed
