@@ -254,3 +254,31 @@ def test_alerts_drains_and_a_command_at_once_deliver_each_prompt_once(world: Wor
     final = json.loads(core.store.path.read_text())
     assert final["pending"] == {}
     assert {f"cli{i}" for i in range(30)} <= set(final["workers"])
+
+
+def test_a_forgotten_session_stays_forgotten_while_the_file_cannot_be_written(
+    tmp_path: Path, full: dict[str, bool]
+) -> None:
+    """Failure (review): a forget that could not be saved said it was done, and the next read
+    of the file brought the session back; its queue stayed behind as well."""
+    full["now"] = False
+    one = store(tmp_path)
+    one.remember_instance("tech-T-1", "tech")
+    one.remember_worker("tech-T-1", {"sid": "s"})
+    one.enqueue("tech-T-1", {"key": "k"})
+    full["now"] = True
+    assert one.forget_instance("tech-T-1") is False  # told: not saved
+    assert one.instances() == {} and one.pending("tech-T-1") == []  # and not brought back
+    full["now"] = False
+    one.flush()
+    again = store(tmp_path)
+    assert again.instances() == {} and again.worker_record("tech-T-1") == {}
+    assert again.pending_names() == []
+
+
+def test_a_profile_lock_is_not_a_session_lock(tmp_path: Path) -> None:
+    """Failure (review): profile `tech`'s count lock was the lock file of a session named
+    `profile-tech`."""
+    one = store(tmp_path)
+    with one.profile_lock("tech"), one.worker_lock("profile-tech", wait=False) as held:
+        assert held

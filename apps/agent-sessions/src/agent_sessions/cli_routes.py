@@ -199,10 +199,11 @@ def start(
         route = known[name]
         # Counting and launching under one lock per profile: two starts at once would both
         # find room for one more.
-        held = store.worker_lock(f"profile-{capped}") if capped else nullcontext()
+        held = store.profile_lock(capped) if capped else nullcontext()
         with held:
             if capped:
-                _room(routes, store, known, capped, name, grace)
+                # Read again under the lock: another start may have added one meanwhile.
+                _room(routes, store, _known(routes, store) | {name: route}, capped, name, grace)
             # The service's lock too: deciding together, both would start the worker.
             with store.worker_lock(name):
                 ago = store.since_launch(name)
@@ -217,7 +218,9 @@ def start(
                     store.remember_worker(name, outcome.record)
                 if outcome.launched:
                     store.remember_launch(name)
-                if capped and outcome.ok:
+                if capped and (outcome.ok or outcome.launched or outcome.record is not None):
+                    # Anything that may be running is counted: only a start that did nothing
+                    # leaves no session behind.
                     store.remember_instance(name, capped)
         for warning in outcome.warnings:
             get_output().warn(f"worker {name!r}: {warning}")
@@ -248,6 +251,8 @@ def forget(
         raise ValidationError(
             f"{session!r} is not a session started by name; those are: {sorted(named)}"
         )
+    grace = float(settings["launch_grace"])
+    _not_running(routes, store, session, grace)  # before the dry run, so that it tells the truth
     if not permitted(
         Consequence.LOCAL_PROCESS,
         "forget the session",
@@ -257,10 +262,14 @@ def forget(
         confirm=confirm,
     ):
         return
-    worker = _known(routes, store).get(session)
-    if worker is not None and _running(worker, store, float(settings["launch_grace"])):
-        raise ValidationError(f"{session!r} is running: stop it first, then forget it")
-    store.forget_instance(session)
+    with store.profile_lock(named[session]), store.worker_lock(session):
+        _not_running(routes, store, session, grace)  # again: a start may have come between
+        if not store.forget_instance(session):
+            raise ValidationError(
+                f"{session!r} is forgotten here, but the state file could not be written: "
+                f"{store.problem}",
+                detail="fix the file's permissions or space; it is saved with the next change",
+            )
     get_output().result({"session": session, "forgotten": True})
 
 
@@ -283,10 +292,10 @@ def restart(
     json_after(json_mode)
     settings, routes = _loaded()
     known = _known(routes, _store(settings, routes))
-    routed = sorted({r.session for r in routes.routes})
-    if session is None and len(routed) != 1:
+    candidates = _default(routes, known)
+    if session is None and len(candidates) != 1:
         raise ValidationError(f"pass --session: workers are {sorted(known)}")
-    name = session or routed[0]
+    name = session or candidates[0]
     route = known.get(name)
     if route is None:
         raise ValidationError(f"{name!r} is not a worker; known: {sorted(known)}")
@@ -342,6 +351,19 @@ def doctor(json_mode: JsonOption = False) -> None:
         # The runner calls the app with standalone_mode=False, where typer.Exit(1) only
         # becomes a return value nobody reads. SystemExit gets through.
         raise SystemExit(1)
+
+
+def _not_running(routes: Routes, store: AlertStore, session: str, grace: float) -> None:
+    worker = _known(routes, store).get(session)
+    if worker is not None and _running(worker, store, grace):
+        raise ValidationError(f"{session!r} is running: stop it first, then forget it")
+
+
+def _default(routes: Routes, known: dict[str, Worker]) -> list[str]:
+    """The workers ``restart`` may mean when none is named: the routes', else those not
+    started by name."""
+    routed = sorted({r.session for r in routes.routes} & set(known))
+    return routed or sorted(n for n, w in known.items() if not w.by_name)
 
 
 def _of_profile(

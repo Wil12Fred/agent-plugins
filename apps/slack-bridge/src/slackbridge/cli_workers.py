@@ -137,10 +137,10 @@ def worker_restart(
     named = manager_core.store(settings, routes, current()).instances()
     known = {n: r for n, r in routes.workers(named).items() if _restartable(r)}
     if session is None:
-        routed = sorted({r.session for r in routes.routes} & set(known))
-        if len(routed) != 1:
+        candidates = cli_routes._default(routes, known)
+        if len(candidates) != 1:
             raise ValidationError(f"pass --session: workers are {sorted(known)}")
-        session = routed[0]
+        session = candidates[0]
     route = known.get(session)
     if route is None:
         raise ValidationError(f"{session!r} is not a worker to restart; known: {sorted(known)}")

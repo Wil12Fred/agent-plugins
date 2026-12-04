@@ -461,3 +461,11 @@ def test_a_profile_needs_a_name_a_session_can_have(project: Path) -> None:
     text = profiled(project).replace("[profile.support-worker]", '[profile." "]')
     with pytest.raises(ConfigError, match="a profile's name is its session's"):
         parse(text)
+
+
+def test_a_session_started_by_name_stays_by_name_when_the_profile_shrinks(project: Path) -> None:
+    """Failure (review): `by name` came from the profile's current `instances`; lowered to 1,
+    its remembered sessions became ordinary workers the service started all at once."""
+    shrunk = f'\n[profile.tech]\ncwd = "{project}"\nenabled = false\n'
+    workers = parse(profiled(project) + shrunk).workers({"tech-T-1": "tech"})
+    assert workers["tech-T-1"].by_name and not workers["tech"].by_name

@@ -30,7 +30,7 @@ import re
 import threading
 import time
 from collections.abc import Callable, Iterable, Iterator
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from logging import getLogger
 from pathlib import Path
 from typing import Any, TextIO
@@ -62,6 +62,9 @@ class AlertStore:
         self._pending: dict[str, list[dict[str, Any]]] = {}
         self._launched: dict[str, float] = {}
         self._instances: dict[str, str] = {}
+        self._forgotten: set[str] = set()
+        """Sessions forgotten here and not saved yet: a read of the file must not bring them
+        back."""
         self.problem = ""
         """Why the last change is only in memory; ``""`` when the file holds everything."""
         self._unsaved_workers: set[str] = set()
@@ -101,12 +104,17 @@ class AlertStore:
         }
         instances |= {n: self._instances[n] for n in self._unsaved_workers if n in self._instances}
         self._instances = instances
+        for name in self._forgotten:
+            for table in (self._instances, self._workers, self._launched):
+                table.pop(name, None)
         pending = {k: list(v) for k, v in (own.get("pending") or {}).items() if v}
         for name in self._unsaved_queues:
             pending.pop(name, None)
             if self._pending.get(name):
                 pending[name] = self._pending[name]
         self._pending = pending
+        for name in self._forgotten:
+            self._pending.pop(name, None)
 
     @contextmanager
     def _reading(self) -> Iterator[None]:
@@ -156,6 +164,7 @@ class AlertStore:
         self.problem = ""
         self._unsaved_workers.clear()
         self._unsaved_queues.clear()
+        self._forgotten.clear()
 
     def _unsaved(self, exc: OSError) -> None:
         if not self.problem:  # once: it is tried again with every change and every drain
@@ -262,15 +271,16 @@ class AlertStore:
             self._instances[name] = profile
             self._unsaved_workers.add(name)
 
-    def forget_instance(self, name: str) -> None:
-        """Session ``name`` is no longer one of its profile's: it is not listed any more."""
+    def forget_instance(self, name: str) -> bool:
+        """Session ``name`` is no longer one of its profile's: not listed, its record and its
+        queue gone. ``False`` when that could not be saved (it is kept, and saved later)."""
         if name not in self.instances():
-            return
+            return True
         with self._changing():
-            self._instances.pop(name, None)
-            self._workers.pop(name, None)
-            self._launched.pop(name, None)
-            self._unsaved_workers.add(name)
+            self._forgotten.add(name)
+            for table in (self._instances, self._workers, self._launched, self._pending):
+                table.pop(name, None)
+        return not self.problem
 
     def instances(self) -> dict[str, str]:
         """``{session: profile}`` of the sessions started by name from a profile."""
@@ -283,8 +293,13 @@ class AlertStore:
             at = self._launched.get(name)
         return None if at is None else self._clock() - at
 
+    def profile_lock(self, name: str) -> AbstractContextManager[bool]:
+        """Held around counting a profile's sessions and starting one: its own file, which no
+        session's lock can share (``profile`` sessions are named ``<profile>-<more>``)."""
+        return self.worker_lock(name, kind="profile")
+
     @contextmanager
-    def worker_lock(self, name: str, *, wait: bool = True) -> Iterator[bool]:
+    def worker_lock(self, name: str, *, wait: bool = True, kind: str = "worker") -> Iterator[bool]:
         """Held around deciding whether to start worker ``name`` and starting it.
 
         The service takes it for every hand-over, and a command for every start or restart:
@@ -300,7 +315,7 @@ class AlertStore:
         try:
             self.path.parent.mkdir(parents=True, exist_ok=True)
             handle = open(  # noqa: SIM115 - held until the caller's block ends
-                self.path.with_name(f"{self.path.name}.worker-{safe}.lock"), "a"
+                self.path.with_name(f"{self.path.name}.{kind}-{safe}.lock"), "a"
             )
             fcntl.flock(handle, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:

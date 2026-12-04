@@ -31,7 +31,7 @@ from __future__ import annotations
 
 import tomllib
 from collections.abc import Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
@@ -207,7 +207,8 @@ class Routes:
         for session, name in sorted((named or {}).items()):
             mine = self.profiles.get(name)
             if mine is not None and session not in found and mine.may_name(session):
-                found[session] = mine.instance(session)
+                # Started by name, so started by name only, whatever `instances` says now.
+                found[session] = replace(mine.instance(session), by_name=True)
         return found
 
     @property

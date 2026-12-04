@@ -462,3 +462,36 @@ def test_restart_without_a_session_is_still_the_routes_only_worker(
     stack.core.store.remember_worker("support-worker", {"sid": "s"})
     code, env = invoke("--json", "workers", "restart", "--confirm-prod-write")
     assert code == 0 and env["data"]["session"] == "support-worker"
+
+
+def test_a_session_launched_then_failing_is_counted(
+    stack: World, invoke: Invoke, project: Path
+) -> None:
+    """Failure (review): a launch that then reported an error left a process running that no
+    count saw."""
+    (stack.tmp / "routes.toml").write_text(route_toml(project) + MANUAL.format(project=project))
+    stack.worker.ensured = Outcome("error", "verify failed", launched=True)
+    argv = ("--profile", "tech", "--session", "tech-T-1")
+    assert invoke("--json", "workers", "start", *argv, "--confirm-prod-write")[0] != 0
+    _, env = invoke("--json", "workers", "status")
+    assert "tech-T-1" in [r["worker"] for r in env["data"]]
+
+
+def test_forget_dry_run_says_what_the_real_one_would(
+    stack: World, invoke: Invoke, project: Path
+) -> None:
+    """Failure (review): the dry run said it would forget a running session the real command
+    refuses."""
+    (stack.tmp / "routes.toml").write_text(route_toml(project) + MANUAL.format(project=project))
+    invoke(
+        "--json",
+        "workers",
+        "start",
+        "--profile",
+        "tech",
+        "--session",
+        "tech-T-1",
+        "--confirm-prod-write",
+    )
+    code, env = invoke("--json", "workers", "forget", "--session", "tech-T-1", "--dry-run")
+    assert code != 0 and "is running" in env["message"]
