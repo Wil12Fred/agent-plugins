@@ -13,10 +13,11 @@ from typing import Any
 
 import pytest
 from click.testing import Result
-from opscore.errors import NotFoundError
+from opscore.errors import ApiError, NotFoundError
 from typer.testing import CliRunner
 
 from jiractl import cli
+from jiractl.client import JiraClient
 
 
 class _FakeClient:
@@ -64,3 +65,34 @@ def test_whoami_refuses_an_answer_without_an_account(monkeypatch: pytest.MonkeyP
     assert result.exit_code != 0
     # The console entry point (opscore.cli.run) renders it as the JSON envelope.
     assert isinstance(result.exception, NotFoundError)
+
+
+def test_a_null_display_name_is_empty_not_the_word_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Rule: `displayName: null` must not print as a person called "None"."""
+    result = _invoke(monkeypatch, {"accountId": "acc-1", "displayName": None})
+    assert result.exit_code == 0
+    assert json.loads(result.stdout)["data"]["display_name"] == ""
+
+
+class _FakeHttp:
+    def __init__(self, reply: object) -> None:
+        self._reply = reply
+
+    def get(self, *_args: object, **_kwargs: object) -> object:
+        return self._reply
+
+
+@pytest.mark.parametrize("reply", ["<html>login</html>", [], None])
+def test_myself_refuses_a_reply_that_is_not_an_account(reply: object) -> None:
+    """Rule: a proxy or login page answering 200 is an API error, not "no account found"."""
+    client = JiraClient.__new__(JiraClient)
+    client._http = _FakeHttp(reply)  # type: ignore[assignment]
+    with pytest.raises(ApiError):
+        client.myself()
+
+
+def test_myself_passes_an_account_through() -> None:
+    """Control: a JSON object is returned as is."""
+    client = JiraClient.__new__(JiraClient)
+    client._http = _FakeHttp({"accountId": "acc-1"})  # type: ignore[assignment]
+    assert client.myself() == {"accountId": "acc-1"}

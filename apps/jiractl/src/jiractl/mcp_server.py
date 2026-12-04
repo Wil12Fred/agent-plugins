@@ -115,7 +115,8 @@ TOOLS: tuple[Tool, ...] = (
     Tool(
         "jira_whoami",
         "whoami",
-        "The JIRA account this server acts as (the token's owner): accountId, name, email.",
+        "The JIRA account this server acts as (the token's owner): "
+        "account_id, display_name, email, active.",
         {},
     ),
     Tool(

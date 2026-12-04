@@ -14,7 +14,7 @@ import base64
 from typing import Any
 
 from opscore.env import load_env_file
-from opscore.errors import NotFoundError
+from opscore.errors import ApiError, NotFoundError
 from opscore.http import HttpClient
 
 from jiractl import config
@@ -104,7 +104,13 @@ class JiraClient:
     def myself(self) -> dict[str, Any]:
         """The account that owns the token: who every write is attributed to."""
         result = self._http.get(f"{API_V3}/myself")
-        return dict(result) if isinstance(result, dict) else {}
+        if not isinstance(result, dict):
+            # A proxy or login page answering 200 is a broken connection, not "no account".
+            raise ApiError(
+                "JIRA answered /myself with something other than a JSON object",
+                body=str(result)[:200],
+            )
+        return dict(result)
 
     def search_users(self, query: str, *, limit: int = 10) -> list[dict[str, Any]]:
         result = self._http.get(

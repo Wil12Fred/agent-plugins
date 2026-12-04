@@ -352,7 +352,7 @@ def whoami() -> None:
     get_output().result(
         {
             "account_id": str(me["accountId"]),
-            "display_name": str(me.get("displayName", "")),
+            "display_name": str(me.get("displayName") or ""),
             "email": me.get("emailAddress"),
             "active": me.get("active"),
         }
