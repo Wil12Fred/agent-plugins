@@ -130,3 +130,48 @@ def test_read_channel_refuses_an_oldest_that_is_not_a_timestamp(routed: Bridge) 
             "slack_read_channel", {"channel": ALERTS, "oldest": "ayer"}, access(routed)
         )
     assert routed.slack.calls == []
+
+
+def test_read_channel_lists_only_messages_a_thread_can_be_opened_from(routed: Bridge) -> None:
+    """Rule: a reply also sent to the channel, or a join notice, is not a top-level message;
+    passing its ts to slack_reply fails, so it is not listed."""
+    routed.slack.pages = [
+        [
+            {
+                "ts": "1796000003.000000",
+                "user": HUMAN,
+                "text": "eco",
+                "thread_ts": "1796000001.000000",
+                "subtype": "thread_broadcast",
+            },
+            {
+                "ts": "1796000002.000000",
+                "user": HUMAN,
+                "text": "se unió",
+                "subtype": "channel_join",
+            },
+            {
+                "ts": "1796000001.000000",
+                "user": HUMAN,
+                "text": "pregunta",
+                "thread_ts": "1796000001.000000",
+                "reply_count": 2,
+            },
+        ],
+        [],
+    ]
+    read = mcp_server._call("slack_read_channel", {"channel": ALERTS}, access(routed))
+    assert [m["text"] for m in read["messages"]] == ["pregunta"]
+    assert read["has_more"] is True
+
+
+@pytest.mark.parametrize("oldest", [None, "", "1796000000"])
+def test_read_channel_accepts_an_unset_or_whole_second_oldest(
+    routed: Bridge, oldest: object
+) -> None:
+    """Control for the refusal above: null means unset; Slack accepts whole seconds."""
+    read = mcp_server._call(
+        "slack_read_channel", {"channel": ALERTS, "oldest": oldest, "limit": None}, access(routed)
+    )
+    assert read["messages"] == [] and read["has_more"] is False
+    assert routed.slack.calls[-1][2]["limit"] == 20
