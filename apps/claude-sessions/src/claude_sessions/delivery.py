@@ -168,6 +168,9 @@ def open_terminal_session(
     terminal: str = "auto",
     mode: str = "",
     name: str = "",
+    bare: bool = False,
+    instructions_file: Path | None = None,
+    mcp_config: Path | None = None,
 ) -> tuple[str | None, str]:
     """Open a NEW **live** Claude session in a real terminal; returns ``(sid, where)``.
 
@@ -179,10 +182,20 @@ def open_terminal_session(
     """
     sid = str(uuid.uuid4())
     found = config.load()
-    command = shlex.join(
-        [paths.CLAUDE_BIN, "--permission-mode", mode or found["permission_mode"]]
-        + ["--session-id", sid]
-    )
+    arguments = [
+        paths.CLAUDE_BIN,
+        "--permission-mode",
+        mode or found["permission_mode"],
+        "--session-id",
+        sid,
+    ]
+    if bare:
+        arguments.append("--bare")
+    if instructions_file:
+        arguments += ["--append-system-prompt-file", str(instructions_file)]
+    if mcp_config:
+        arguments += ["--mcp-config", str(mcp_config), "--strict-mcp-config"]
+    command = shlex.join(arguments)
     if name:
         command += f" --name {shlex.quote(name)}"
     model = model or found["model"]
@@ -197,7 +210,14 @@ def open_terminal_session(
 
 
 def create_headless(
-    prompt: str, cwd: Path, model: str = "", *, name: str = ""
+    prompt: str,
+    cwd: Path,
+    model: str = "",
+    *,
+    name: str = "",
+    bare: bool = False,
+    instructions_file: Path | None = None,
+    mcp_config: Path | None = None,
 ) -> tuple[str | None, str]:
     """Create a fresh headless session (``claude -p``); returns ``(session_id, answer)``.
 
@@ -208,6 +228,12 @@ def create_headless(
     command = [paths.CLAUDE_BIN]
     if name:
         command += ["--name", name]
+    if bare:
+        command.append("--bare")
+    if instructions_file:
+        command += ["--append-system-prompt-file", str(instructions_file)]
+    if mcp_config:
+        command += ["--mcp-config", str(mcp_config), "--strict-mcp-config"]
     command += ["-p", prompt, "--output-format", "json"]
     model = model or config.get("model")
     if model:

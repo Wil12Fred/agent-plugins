@@ -220,6 +220,20 @@ def new(
     headless: Annotated[
         bool, typer.Option("--headless", help="Run `claude -p`: one answer, no terminal.")
     ] = False,
+    bare: Annotated[
+        bool, typer.Option("--bare", help="Do not auto-discover CLAUDE.md or AGENTS.md.")
+    ] = False,
+    instructions_file: Annotated[
+        Path | None,
+        typer.Option(
+            "--instructions-file",
+            help="Explicit instructions file, passed as --append-system-prompt-file.",
+        ),
+    ] = None,
+    mcp_config: Annotated[
+        Path | None,
+        typer.Option("--mcp-config", help="Explicit MCP config; only these MCP servers load."),
+    ] = None,
     dry_run: DryRunOption = False,
     confirm: ConfirmOption = False,
 ) -> None:
@@ -230,6 +244,15 @@ def new(
     where = (cwd or Path.cwd()).expanduser().resolve()
     if not where.is_dir():
         raise ValidationError(f"--cwd {where} is not a directory")
+    for option, path in (("--instructions-file", instructions_file), ("--mcp-config", mcp_config)):
+        if path is not None:
+            path = path.expanduser().resolve()
+            if not path.is_file():
+                raise ValidationError(f"{option} {path} is not a file")
+            if option == "--instructions-file":
+                instructions_file = path
+            else:
+                mcp_config = path
     kind = "headless" if headless else "terminal"
     if not _allowed(
         f"start a {kind} session",
@@ -240,12 +263,28 @@ def new(
     ):
         return
     if headless:
-        sid, answer = claude.create_headless(text, where, model, name=name)
+        sid, answer = claude.create_headless(
+            text,
+            where,
+            model,
+            name=name,
+            bare=bare,
+            instructions_file=instructions_file,
+            mcp_config=mcp_config,
+        )
         _finish({"sid": sid, "response": answer}, ok=bool(sid), text=f"{sid or ''}\n{answer}")
         return
     target = terminal or config.get("terminal")
     sid, info = claude.open_terminal_session(
-        text, where, model=model, terminal=target, mode=permission_mode, name=name
+        text,
+        where,
+        model=model,
+        terminal=target,
+        mode=permission_mode,
+        name=name,
+        bare=bare,
+        instructions_file=instructions_file,
+        mcp_config=mcp_config,
     )
     _finish({"sid": sid, "where": info}, ok=bool(sid), text=f"{sid or ''} {info}")
 
