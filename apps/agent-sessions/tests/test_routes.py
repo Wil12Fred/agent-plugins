@@ -283,7 +283,7 @@ mode = "strict"
 name = "critical"
 channels = ["{ALERTS}"]
 trigger = "URGENT"
-profile = "support-worker"
+worker_profile = "support-worker"
 instructions = "Triage it."
 {route}
 
@@ -291,7 +291,7 @@ instructions = "Triage it."
 name = "questions"
 channels = ["{QA}"]
 trigger = "*"
-profile = "support-worker"
+worker_profile = "support-worker"
 instructions = "Answer it."
 """
 
@@ -352,8 +352,12 @@ def test_a_profile_that_cannot_hold_is_refused(project: Path, change: str, said:
 
 
 def test_naming_an_undeclared_profile_lists_the_declared_ones(project: Path) -> None:
-    text = profiled(project).replace('profile = "support-worker"', 'profile = "typo"', 1)
-    with pytest.raises(ConfigError, match="'typo', which no \\[profile.typo\\] declares"):
+    text = profiled(project).replace(
+        'worker_profile = "support-worker"', 'worker_profile = "typo"', 1
+    )
+    with pytest.raises(
+        ConfigError, match="key 'worker_profile' is 'typo', which no \\[profile.typo\\] declares"
+    ):
         parse(text)
 
 
@@ -376,3 +380,65 @@ def test_with_several_runtimes_a_profile_names_its_engine(project: Path) -> None
     assert {r.runtime.key for r in named.routes} == {"b"} and named.warnings == ()
     unnamed = parse(profiled(project), two)
     assert "add engine = 'a' to it" in unnamed.warnings[0]
+
+
+class WithProfileKey(FakeWorker):
+    """A runtime with a launch option called ``profile`` of its own."""
+
+    def keys(self) -> frozenset[str]:
+        return frozenset({"mode", "profile"})
+
+    def parse(self, raw: Any, where: str) -> Any:
+        spec, warnings = super().parse(raw, where)
+        return (spec, raw.get("profile")), warnings
+
+    def summary(self, spec: Any) -> dict[str, Any]:
+        return {"launch_profile": spec[1]}
+
+    def same(self, one: Any, other: Any) -> bool:
+        return bool(one == other)
+
+
+def test_a_runtime_may_have_a_launch_option_called_profile(project: Path) -> None:
+    """Failure (review): routes named their profile with `profile`, which one runtime already
+    used for a launch option; its routes stopped loading. The reference is `worker_profile`."""
+    runtime = {"worker": WithProfileKey()}
+    [old] = parse(route_toml(project, profile="fast"), runtime).routes
+    assert old.spec[1] == "fast" and old.profile == ""
+    new = parse(profiled(project, 'profile = "fast"'), runtime)
+    assert {r.spec[1] for r in new.routes} == {"fast"} and new.warnings == ()
+
+
+def test_a_route_cannot_add_a_launch_key_its_profile_left_unset(project: Path) -> None:
+    """Failure (review): only keys the profile set were checked, so a route could still add
+    one, and the worker launched with it."""
+    text = profiled(project).replace('mode = "strict"\n', "")
+    with pytest.raises(ConfigError, match="key 'mode' belongs to profile 'support-worker'"):
+        parse(
+            text.replace(
+                'instructions = "Triage it."', 'instructions = "Triage it."\nmode = "auto"'
+            )
+        )
+    assert parse(text).routes  # control: without it, the profile's default holds
+
+
+@pytest.mark.parametrize(
+    ("bad", "said"),
+    [
+        ('cwd = "relative/dir"', "profile 'spare': key 'cwd' must be an absolute path"),
+        ('cwd = "/nonexistent/dir"', "profile 'spare': key 'cwd' — /nonexistent/dir is not a dir"),
+        ('mode = "x"', "profile 'spare': key 'mode' is 'x'"),
+    ],
+)
+def test_a_profile_is_checked_as_itself_even_unused(project: Path, bad: str, said: str) -> None:
+    """Failure (review): a profile's keys were checked only through a route naming it, and
+    the error named that route; an unused profile was never checked."""
+    spare = f'\n[profile.spare]\ncwd = "{project}"\n' + bad + "\n"
+    with pytest.raises(ConfigError, match=said):
+        parse(profiled(project) + spare.replace(f'cwd = "{project}"\ncwd', "cwd"))
+
+
+def test_a_profile_needs_a_name_a_session_can_have(project: Path) -> None:
+    text = profiled(project).replace("[profile.support-worker]", '[profile." "]')
+    with pytest.raises(ConfigError, match="a profile's name is its session's"):
+        parse(text)

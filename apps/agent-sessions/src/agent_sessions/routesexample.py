@@ -38,7 +38,7 @@ trigger = "TICKET CRITICO"            # phrase making a top-level message an ale
 # channel_triggers = { C0000000001 = "*" }  # optional per-channel override of `trigger`
 # test_channels = ["C0000000009"]     # optional; same handling, the prompt says "test"
 ignore_users = ["U0000000001"]        # optional; never routed (the operator's own posts)
-profile = "support-worker"            # the worker its alerts are handed to
+worker_profile = "support-worker"     # the worker its alerts are handed to
 # via = "<channel plugin>"            # optional; whose channels these are; default: any
 # follow_thread_days = 5              # optional: stop following a thread after this
 # backfill_hours = 24                 # optional: catch-up window on start; 0 = off
@@ -52,7 +52,7 @@ name = "questions"
 channels = ["C0000000002"]
 trigger = "*"                         # every top-level human message is a question
 ignore_users = ["U0000000001"]
-profile = "support-worker"
+worker_profile = "support-worker"
 instructions = "Answer the question following your instructions for questions."
 
 [[route]]
@@ -63,7 +63,7 @@ trigger = "*"
 from = ["U0000000001"]                # only these authors open items, and their thread
                                       # replies are routed; must not overlap ignore_users.
                                       # Posts made through an API are not theirs.
-profile = "support-worker"
+worker_profile = "support-worker"
 instructions = "Do what the operator asks, following your instructions for requests."
 
 # A route may instead declare its worker itself, without a profile (the form before profiles):

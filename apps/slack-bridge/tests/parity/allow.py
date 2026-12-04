@@ -127,11 +127,8 @@ def _unwarned(value: Any) -> Any:
 
 
 def names_its_runtime(old: list[Any], new: list[Any]) -> bool:
-    """The same output, plus one warning per route that names no runtime, and each route's
-    profile (its session) and instances (one)."""
-    if re.search(SEVERAL, text(new)) is None or '"profile"' not in text(new):
-        return False
-    return _unwarned(without(without(new, "profile"), "instances")) == old
+    """The same output, plus one warning per route that names no runtime."""
+    return re.search(SEVERAL, text(new)) is not None and _unwarned(new) == old
 
 
 def doctor_per_runtime(old: list[Any], new: list[Any]) -> bool:
@@ -550,8 +547,7 @@ RULES: tuple[Rule, ...] = (
     Rule(
         "a second runtime asks routes to name theirs",
         "with the Codex worker runtime installed beside Claude's, a route that names none still "
-        "gets Claude's, and every command that reads the routes says so, naming the fix; each "
-        "route's summary also says its worker's profile (its session) and instances (one)",
+        "gets Claude's, and every command that reads the routes says so, naming the fix",
         "cli",
         r"cli_routes_.*",
         names_its_runtime,

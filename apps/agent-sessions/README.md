@@ -17,7 +17,7 @@ instances = 1                # live sessions it may have: one, for now
 
 [[route]]
 name = "critical"
-profile = "support-worker"
+worker_profile = "support-worker"   # not `profile`: a runtime may use that key itself
 # channels, trigger, instructions…
 ```
 
