@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from dataclasses import dataclass
 from typing import Any
 
 from slackbridge.api import SlackAPI
 from slackbridge.config import SlackConfig
+
+_TS = re.compile(r"\d{10}\.\d{6}")
 
 TOOLS: tuple[dict[str, Any], ...] = (
     {
@@ -22,6 +25,25 @@ TOOLS: tuple[dict[str, Any], ...] = (
                 "limit": {"type": "integer", "minimum": 1, "maximum": 200},
             },
             "required": ["channel", "thread_ts"],
+        },
+    },
+    {
+        "name": "slack_read_channel",
+        "description": (
+            "List the latest top-level messages of a watched Slack channel, newest first, "
+            "each with its reply_count; open one with slack_read_thread."
+        ),
+        "schema": {
+            "type": "object",
+            "properties": {
+                "channel": {"type": "string", "description": "Slack channel id."},
+                "limit": {"type": "integer", "minimum": 1, "maximum": 100},
+                "oldest": {
+                    "type": "string",
+                    "description": "Only messages after this Slack timestamp.",
+                },
+            },
+            "required": ["channel"],
         },
     },
     {
@@ -114,6 +136,18 @@ def _call(name: str, arguments: dict[str, Any], allowed: Access) -> dict[str, An
             "thread_ts": ts,
             "parent": _message(messages[0]) if messages else None,
             "replies": [_message(message) for message in messages[1:]],
+        }
+    if name == "slack_read_channel":
+        limit = min(max(int(arguments.get("limit", 20)), 1), 100)
+        oldest = str(arguments.get("oldest", ""))
+        if oldest and not _TS.fullmatch(oldest):
+            raise ValueError(f"oldest {oldest!r} is not a Slack timestamp")
+        found = SlackAPI.user(allowed.config).history(channel, limit=limit, oldest=oldest)
+        return {
+            "channel": channel,
+            "messages": [
+                _message(m) | {"reply_count": int(m.get("reply_count") or 0)} for m in found
+            ],
         }
     if name == "slack_reply":
         api = SlackAPI.user(allowed.config)
