@@ -16,7 +16,7 @@ from pathlib import Path
 import terminals
 from opscore.said import Said, said
 
-from claude_sessions import config, live, paths, transcripts
+from claude_sessions import cleanenv, config, live, paths, transcripts
 
 NO_OUTPUT = Said("(no output)", "claude.no_output")
 
@@ -211,7 +211,13 @@ def open_terminal_session(
         command += f" {shlex.quote(prompt)}"
 
     title = name or f"claude {sid[:8]}"
-    ok, where = terminals.open_terminal(command, cwd, name=title, terminal=terminal)
+    if terminal == "tmux":
+        # A new session is often launched from inside Claude Code. Use the same clean
+        # tmux environment as managed workers so CLAUDECODE/session variables from the
+        # parent do not turn it into a child session or suppress project customizations.
+        ok, where = cleanenv.worker_tmux().launch(title, str(cwd), shlex.split(command))
+    else:
+        ok, where = terminals.open_terminal(command, cwd, name=title, terminal=terminal)
     return (sid if ok else None), where
 
 
