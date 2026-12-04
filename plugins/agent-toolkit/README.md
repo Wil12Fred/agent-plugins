@@ -83,6 +83,7 @@ owns = ["the plan"]
 never = ["writes feature code"]
 handoff_to = ["api-worker"]                # must be declared in this file
 subagents = ["repo-auditor", "agent-toolkit:*"]   # names or globs
+mcp_tools = ["ops:db_*", "ops:code_grep"]  # server:pattern — a server that profiles by session serves only these
 notes = "optional"
 ```
 
@@ -92,7 +93,7 @@ checked and reported, `manual` that a person starts it when needed.
 
 | Command | Does |
 |---|---|
-| `agentctl registry validate <file>` | strict: unknown keys, duplicate names, dangling or self `handoff_to`, missing required keys — every error at once, each naming its field. Exit 5 |
+| `agentctl registry validate <file>` | strict: unknown keys, duplicate names, dangling or self `handoff_to`, missing required keys, malformed or repeated `mcp_tools` (`server:pattern`) — every error at once, each naming its field. Exit 5 |
 | `agentctl registry render <file>` | Markdown: a section per session, the hand-off graph, each subagent with the `description` from its definition (`.claude/agents/` in the session's cwd, user agents, installed plugins, `--plugin-dir`) |
 | `agentctl registry status <file>` | each declared session `alive` / `missing` / `duplicate-name`, plus live sessions inside the project that are `alive-but-undeclared`. Exit 7 when an `ensure` or `verify` session is missing or duplicated |
 | `agentctl registry context <file>` | the ≤ 60-line block the hook injects: who this session probably is and why, the map with live state, the hand-off convention |
