@@ -303,6 +303,14 @@ class AlertStore:
                 table.pop(name, None)
         return not self.problem
 
+    def reset_worker(self, name: str) -> None:
+        """Forget what a runtime recorded for ``name`` and when it was launched: it is about to
+        be started on another engine, whose runtime must not be handed the other's record."""
+        with self._changing():
+            self._workers.pop(name, None)
+            self._launched.pop(name, None)
+            self._unsaved_workers.add(name)
+
     def engines(self) -> dict[str, str]:
         """``{session: engine}`` of the sessions started by name on an engine of their own."""
         with self._reading():

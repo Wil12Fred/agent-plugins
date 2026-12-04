@@ -130,6 +130,21 @@ def status(json_mode: JsonOption = False) -> None:
         }
         for name, route in sorted(_known(routes, store).items())
     ]
+    engines = store.engines()
+    rows += [
+        {
+            "worker": name,
+            "profile": profile,
+            "enabled": False,
+            "runtime": engines.get(name, ""),
+            "pending": len(store.pending(name)),
+            "next": "unusable",
+            "reason": f"its profile has no launch keys for {engines.get(name, '')!r} any more; "
+            "`workers forget` drops it",
+        }
+        for name, profile in sorted(store.instances().items())
+        if name not in _known(routes, store)
+    ]
     get_output().table(rows, title="workers")
 
 
@@ -177,6 +192,11 @@ def start(
     if profile is not None or (session in known and known[session].by_name):
         capped = profile or known[str(session)].profile
         name, worker = _of_profile(routes, known, capped, session)
+        if engine is not None and name in {r.session for r in routes.routes}:
+            raise ValidationError(
+                f"{name!r} is a route's worker: it runs on its profile's engine "
+                f"({routes.profiles[capped].engine!r}), not one chosen with --engine"
+            )
         if engine is not None and engine != worker.runtime.key:
             worker = _on_engine(
                 routes, store, capped, name, engine, float(settings["launch_grace"])
@@ -219,6 +239,11 @@ def start(
         held = store.profile_lock(capped) if capped else nullcontext()
         with held:
             if capped:
+                if engine is not None:
+                    # Again under the lock: another start may have moved it meanwhile.
+                    route = _on_engine(routes, store, capped, name, engine, grace)
+                    if store.engines().get(name, "") not in ("", engine):
+                        store.reset_worker(name)
                 # Read again under the lock: another start may have added one meanwhile.
                 _room(routes, store, _known(routes, store) | {name: route}, capped, name, grace)
             # The service's lock too: deciding together, both would start the worker.
@@ -238,10 +263,9 @@ def start(
                 if capped and (outcome.ok or outcome.launched or outcome.record is not None):
                     # Anything that may be running is counted: only a start that did nothing
                     # leaves no session behind.
-                    own = routes.profiles[capped].engine
-                    store.remember_instance(
-                        name, capped, "" if route.runtime.key == own else route.runtime.key
-                    )
+                    # The engine itself, not "the profile's": editing the profile's `engine`
+                    # must not move a session that runs.
+                    store.remember_instance(name, capped, route.runtime.key)
         for warning in outcome.warnings:
             get_output().warn(f"worker {name!r}: {warning}")
         row = {"worker": name, "ok": outcome.ok, "action": outcome.action}
