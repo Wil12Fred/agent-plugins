@@ -113,7 +113,7 @@ def launch_remembered(old: list[Any], new: list[Any]) -> bool:
     return bool(times) and all(isinstance(t, float) for t in times.values()) and one == two
 
 
-SEVERAL = r"routes file [^\"]*: route '[a-z]+': several worker runtimes are installed \(claude, codex\) and it names none: using 'claude'; add worker = 'claude' to the route, or set default_worker"
+SEVERAL = r"routes file [^\"]*: route '[a-z]+': several worker runtimes are installed \(claude, codex\) and it names none: using 'claude'; add worker = 'claude' to it, or set default_worker"
 
 
 def _unwarned(value: Any) -> Any:
@@ -127,8 +127,11 @@ def _unwarned(value: Any) -> Any:
 
 
 def names_its_runtime(old: list[Any], new: list[Any]) -> bool:
-    """The same output, plus one warning per route that names no runtime."""
-    return re.search(SEVERAL, text(new)) is not None and _unwarned(new) == old
+    """The same output, plus one warning per route that names no runtime, and each route's
+    profile (its session) and instances (one)."""
+    if re.search(SEVERAL, text(new)) is None or '"profile"' not in text(new):
+        return False
+    return _unwarned(without(without(new, "profile"), "instances")) == old
 
 
 def doctor_per_runtime(old: list[Any], new: list[Any]) -> bool:
@@ -547,7 +550,8 @@ RULES: tuple[Rule, ...] = (
     Rule(
         "a second runtime asks routes to name theirs",
         "with the Codex worker runtime installed beside Claude's, a route that names none still "
-        "gets Claude's, and every command that reads the routes says so, naming the fix",
+        "gets Claude's, and every command that reads the routes says so, naming the fix; each "
+        "route's summary also says its worker's profile (its session) and instances (one)",
         "cli",
         r"cli_routes_.*",
         names_its_runtime,
