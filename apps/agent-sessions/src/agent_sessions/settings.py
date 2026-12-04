@@ -52,9 +52,11 @@ def control_channels(value: Any) -> dict[str, str]:
 
 
 def _s(key: str, parse: Any, default: Any, text_: str, aliases: tuple[str, ...] = ()) -> Setting:
-    # GATEWAY_<KEY> is the name from before the package was renamed; it still works.
-    old = f"GATEWAY_{key.upper()}"
-    return Setting(key, parse, default, text_, f"AGENT_SESSIONS_{key.upper()}", (*aliases, old))
+    # GATEWAY_<KEY> is the name from before the package was renamed: it still works and ranks
+    # where it did, right below the new name and above every older, one-channel name.
+    return Setting(
+        key, parse, default, text_, f"AGENT_SESSIONS_{key.upper()}", (legacy.old_env(key), *aliases)
+    )
 
 
 SETTINGS = (
@@ -170,6 +172,9 @@ SETTINGS = (
     _s("clear_command", text, "/clear", "What a clear word becomes."),
 )
 
+KNOWN_KEYS = frozenset({s.key for s in SETTINGS} | {"messages"})
+"""What only this package's file holds: how an old file is told from another program's."""
+
 PRODUCT = Product("agent-sessions", SETTINGS, tables=frozenset({"messages"}))
 
 
@@ -258,7 +263,7 @@ def load(
     defaults: Mapping[str, Any] | None = None,
 ) -> Settings:
     env = os.environ if environ is None else environ
-    legacy.refuse_old_config(env, PRODUCT.file(env), PRODUCT.file_variable)
+    legacy.refuse_old_config(env, PRODUCT.file(env), PRODUCT.file_variable, KNOWN_KEYS)
     data, target = PRODUCT.read(env)
     messages = data.get("messages", {})
     where = f"{target}: messages"
@@ -268,7 +273,8 @@ def load(
     values = dict(config.values)
     for key in legacy.SCOPED:
         found = values[key]
-        if found.deprecated:  # it came from one of the old names, which are one channel's
+        # It came from one of the old one-channel names; GATEWAY_<KEY> was never one channel's.
+        if found.deprecated and found.source != f"env {legacy.old_env(key)}":
             values[key] = replace(found, value=legacy.scoped(found.value))
     config = replace(config, values=values)
     return Settings(config, Texts(messages, where, config["language"]), env)

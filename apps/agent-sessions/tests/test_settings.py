@@ -204,3 +204,46 @@ def test_the_old_config_variable_alone_is_refused(tmp_path: Path) -> None:
     # Control: the new variable set is read, whatever the old one says.
     env = {"GATEWAY_CONFIG": "/nowhere", "AGENT_SESSIONS_CONFIG": str(file)}
     assert settings.load(environ=env)["wait"] == 5
+
+
+def test_the_old_name_ranks_right_below_the_new_one() -> None:
+    """Rule: before the rename GATEWAY_<KEY> was the primary name and beat the older one-channel
+    names (SLACKBRIDGE_BIN, SLACK_CHANNEL_ID). Moved to an alias, it must still beat them."""
+    found = settings.load(environ={"GATEWAY_COMMAND": "/new", "SLACKBRIDGE_BIN": "/old"})
+    assert found["command"] == "/new"
+    # Control: the one-channel name alone is still read.
+    assert settings.load(environ={"SLACKBRIDGE_BIN": "/old"})["command"] == "/old"
+
+
+def test_what_the_old_name_holds_is_for_every_channel() -> None:
+    """Rule: only the one-channel names (SLACK_*) are scoped to that channel. GATEWAY_<KEY> was
+    every channel's: a bare id there is still for all of them. Found when GATEWAY_* became an
+    alias and a non-Slack channel lost its control channel and its allowlist."""
+    env = {
+        "GATEWAY_CONTROL_CHANNELS": "C1",
+        "GATEWAY_ALLOWED_USERS": "U1",
+        "GATEWAY_MENTION_USER": "U2",
+    }
+    found = settings.load(environ=env)
+    assert found.control_channel("chat") == "C1" and "U1" in found.allowed("chat")
+    assert found.mention_user("chat") == "U2"
+    # Control: the one-channel name is still scoped to its channel.
+    old = settings.load(environ={"SLACK_CHANNEL_ID": "C1"})
+    assert old.control_channel("slack") == "C1" and old.control_channel("chat") == ""
+
+
+def test_another_programs_file_under_the_old_name_is_left_alone(tmp_path: Path) -> None:
+    """Rule: ``gateway`` is a common directory name. A file there that holds none of this
+    package's keys is another program's, and must not stop the start."""
+    (tmp_path / "gateway").mkdir()
+    (tmp_path / "gateway" / "config.toml").write_text('listen = ":8080"\n')
+    assert settings.load(environ={"XDG_CONFIG_HOME": str(tmp_path)})["wait"] is not None
+
+
+def test_a_leftover_old_variable_does_not_stop_a_moved_config(tmp_path: Path) -> None:
+    """Rule: once the file is at the new default location, a GATEWAY_CONFIG still exported by a
+    shell profile is not an error: the new file is the one in use."""
+    (tmp_path / "agent-sessions").mkdir()
+    (tmp_path / "agent-sessions" / "config.toml").write_text("wait = 4\n")
+    env = {"XDG_CONFIG_HOME": str(tmp_path), "GATEWAY_CONFIG": str(tmp_path / "old.toml")}
+    assert settings.load(environ=env)["wait"] == 4

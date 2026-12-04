@@ -110,6 +110,7 @@ def _own_home(
             (
                 "SLACK",
                 "AGENT_SESSIONS_",
+                "GATEWAY_",
                 "NEW_SESSION",
                 "CODEX_",
                 "CLAUDE",

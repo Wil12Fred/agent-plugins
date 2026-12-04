@@ -27,7 +27,8 @@ TS, TS2 = "1795564509.630819", "1795564600.000100"
 @pytest.fixture(autouse=True)
 def _own_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     for key in list(os.environ):
-        if key.startswith(("SLACK", "AGENT_SESSIONS_", "NEW_SESSION", "CODEX_", "XDG_")):
+        old = ("GATEWAY_",)  # the name before the rename, still read
+        if key.startswith(("SLACK", "AGENT_SESSIONS_", *old, "NEW_SESSION", "CODEX_", "XDG_")):
             monkeypatch.delenv(key)
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
     monkeypatch.setenv("OPSCORE_ENV_FILE", str(tmp_path / "none.env"))

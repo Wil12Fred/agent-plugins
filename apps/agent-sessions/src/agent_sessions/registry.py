@@ -27,8 +27,27 @@ from agent_sessions.ports import (
 Points = Callable[[str], Iterable[EntryPoint]]
 
 
+OLD_GROUP_PREFIX = "agent_sessions."
+"""Every group was ``gateway.<port>`` before the package was renamed."""
+
+
 def installed_points(group: str) -> Iterable[EntryPoint]:
-    return entry_points(group=group)
+    """The group's entry points, and for one release those of its name before the rename.
+
+    A plugin built against the old name is found and works, and the log says what to rename,
+    rather than the plugin vanishing from every listing without a word.
+    """
+    found = list(entry_points(group=group))
+    old = "gateway." + group.removeprefix(OLD_GROUP_PREFIX)
+    for point in entry_points(group=old):
+        getLogger(__name__).warning(
+            "plugin %r registers under %r, the group's name before the rename: use %r",
+            point.name,
+            old,
+            group,
+        )
+        found.append(point)
+    return found
 
 
 @dataclass(frozen=True)

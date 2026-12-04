@@ -190,7 +190,7 @@ def test_an_outcome_means_what_the_port_says(action: str, ok: bool, delivered: b
 
 
 # --- layering ---------------------------------------------------------------------
-FORBIDDEN = re.compile(r"slack|codex|\bgateway\.(?!engines|workers)", re.I)
+FORBIDDEN = re.compile(r"slack|codex|\b(?:gateway|agent[-_]sessions)\.(?!engines|workers)", re.I)
 
 
 def _offences(text: str) -> list[str]:

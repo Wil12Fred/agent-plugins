@@ -8,6 +8,7 @@ they belong to the channel's own package.
 
 from __future__ import annotations
 
+import tomllib
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -182,26 +183,47 @@ OLD_CONFIG_VARIABLE = "GATEWAY_CONFIG"
 """The configuration file's variable from before the package was renamed."""
 
 
-def refuse_old_config(environ: Mapping[str, str], new_file: Path | None, new_variable: str) -> None:
+def old_env(key: str) -> str:
+    """A setting's variable from before the package was renamed."""
+    return f"GATEWAY_{key.upper()}"
+
+
+def refuse_old_config(
+    environ: Mapping[str, str],
+    new_file: Path | None,
+    new_variable: str,
+    known: frozenset[str],
+) -> None:
     """Refuse a configuration only the old name points at, instead of ignoring it.
 
     The package was called ``gateway``: its file was ``$XDG_CONFIG_HOME/gateway/config.toml``,
     or the one ``GATEWAY_CONFIG`` named. Reading neither would run on defaults and look
-    configured, so a file that only the old name finds stops the start and says what to move.
+    configured, so when no new file is in use, an old one stops the start and says what to
+    move. ``gateway`` is a common name: a file there counts only when it holds one of
+    ``known``, this package's own keys; another program's file is left alone.
     """
+    if new_file is not None:
+        return
     old = environ.get(OLD_CONFIG_VARIABLE, "").strip()
     if old and not environ.get(new_variable, "").strip():
         raise ConfigError(
             f"{OLD_CONFIG_VARIABLE} is set and {new_variable} is not",
-            detail=f"rename the variable: {new_variable}={old}",
+            detail=f"move that file's settings to a file {new_variable} names, "
+            f"or to the default location, and unset {OLD_CONFIG_VARIABLE}",
         )
-    if new_file is not None:
-        return
     xdg = environ.get("XDG_CONFIG_HOME", "").strip()
     base = Path(xdg) if xdg and Path(xdg).is_absolute() else Path.home() / ".config"
     found = base / "gateway" / "config.toml"
-    if found.is_file():
+    if found.is_file() and _holds_any(found, known):
         raise ConfigError(
             f"config file {found}: the package was renamed, so it is no longer read",
             detail=f"move it to {base / 'agent-sessions' / 'config.toml'}",
         )
+
+
+def _holds_any(file: Path, keys: frozenset[str]) -> bool:
+    try:
+        data = tomllib.loads(file.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+        return False  # not readable as ours: another program's, or nobody's
+    return bool(keys & set(data))

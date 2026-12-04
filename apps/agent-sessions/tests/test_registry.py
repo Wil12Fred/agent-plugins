@@ -127,3 +127,26 @@ def test_the_contract_fails_when_a_rule_is_broken() -> None:
             check_worker(worker, RAW, other={**RAW, "mode": "strict"}, invalid={**RAW, "mode": "?"})
     with pytest.raises(AssertionError):
         check_channel(Grabby())
+
+
+def test_a_plugin_under_the_group_name_before_the_rename_is_found_and_logged(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Rule: the groups were ``gateway.<port>``. A plugin still registered there is found for
+    one release and the log says what to rename, instead of vanishing from every listing."""
+    from types import SimpleNamespace
+
+    from agent_sessions import registry
+
+    new, old, other = (SimpleNamespace(name=n) for n in ("new", "old", "other"))
+    groups = {ENGINES: [new], "gateway.engines": [old], CHANNELS: [other]}
+    monkeypatch.setattr(registry, "entry_points", lambda group: groups.get(group, []))
+    with caplog.at_level(logging.WARNING):
+        assert list(registry.installed_points(ENGINES)) == [new, old]
+    assert "'old'" in caplog.text and "'gateway.engines'" in caplog.text
+    assert repr(ENGINES) in caplog.text
+    # Control: a group with nothing under its old name finds only its own, and logs nothing.
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        assert list(registry.installed_points(CHANNELS)) == [other]
+    assert caplog.text == ""
