@@ -1,4 +1,4 @@
-"""Slash commands, modals and the home tab, as thin callers of the gateway's sessions."""
+"""Slash commands, modals and the home tab, as thin callers of the session manager's sessions."""
 
 from __future__ import annotations
 
@@ -7,8 +7,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from agent_sessions.testing import FakeEngine
 from conftest import CONTROL, HUMAN, SID, STRANGER, TS, Bridge, FakeSlack
-from gateway.testing import FakeEngine
 
 from slackbridge.listeners import commands, views
 from slackbridge.ui import stream_dispatch
@@ -203,7 +203,7 @@ def test_what_the_wait_left_running_keeps_its_message_up_to_date(
     bridge: Bridge, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Rule: the modal's message is edited with each progress; the answer is a new one."""
-    from gateway.ports import Turn
+    from agent_sessions.ports import Turn
 
     turns = [Turn("t0", False, "vieja"), Turn("t1", True, "uno"), Turn("t1", True, "dos")]
     turns.append(Turn("t1", False, "final"))

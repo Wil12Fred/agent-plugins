@@ -5,8 +5,8 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from agent_sessions import routes
 from conftest import ALERTS, CONTROL, HUMAN, Bridge, make_config
-from gateway import routes
 
 from slackbridge import mcp_server
 from slackbridge.mcp_server import Access, _editable_reply, _thread_parent
@@ -70,7 +70,7 @@ def test_tools_refuse_a_channel_no_route_watches(routed: Bridge, tool: str, chan
 
 
 def test_a_channel_of_another_channel_plugin_is_not_watched(routed: Bridge) -> None:
-    """Rule: the guard asks the gateway for Slack's routes, not for anybody's."""
+    """Rule: the guard asks the session manager for Slack's routes, not for anybody's."""
     routed.routes = routed.routes + 'via = "chat"\n'
     assert not access(routed.restart()).watched(ALERTS)
 

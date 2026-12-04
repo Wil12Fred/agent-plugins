@@ -55,7 +55,7 @@ How a terminal is typed into is configured in [`terminals`](../terminals).
 | `drive` | type into a live client, resume, start, wait for the answer |
 | `listing` | rows |
 | `sessions` | all of the above under one name |
-| `engine` | the plugin, under the `gateway.engines` entry point (and the previous group) |
+| `engine` | the plugin, under the `agent_sessions.engines` entry point (and the previous group) |
 
 A client that could be two sessions, or a session that could be two clients, is never typed
 into or ended: the pid would be a guess.

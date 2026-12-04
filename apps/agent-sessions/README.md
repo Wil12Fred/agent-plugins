@@ -1,0 +1,70 @@
+# agent-sessions
+
+Conversation channels, agent engines and worker sessions behind one policy. It names none of
+them: each is a plugin found by entry point, and the session manager starts, and says what is missing,
+with none installed.
+
+```bash
+agent-sessions plugins                       # what is installed, and why one is not in use
+agent-sessions serve --dry-run               # everything serve would check, without connecting
+agent-sessions serve --confirm-prod-write    # the service
+agent-sessions sessions list --live
+agent-sessions items set C0123ABC:1700000000.000100 --status done
+agent-sessions routes check --workers
+agent-sessions config show                   # every value and where it came from
+```
+
+## Plugins
+
+| Entry-point group | Port | What it is |
+|---|---|---|
+| `agent_sessions.engines` | `agent_sessions.ports.Engine` | an agent you can talk to |
+| `agent_sessions.workers` | `agent_sessions.ports.WorkerRuntime` | a named session kept alive to receive work |
+| `agent_sessions.channels` | `agent_sessions.ports.Channel` | a conversation service |
+
+A plugin is an **instance** and imports nothing from here. Run the contract in its own tests:
+
+```python
+from agent_sessions.testing import check_channel, check_engine, check_worker
+```
+
+One that fails to load is logged and skipped, and tried again on `Registry.reload()`.
+`engines`, `workers` and `channels` in the configuration enable plugins by entry-point name, in
+that order; empty means all installed.
+
+## What happens to a message
+
+`agent_sessions.conversation.handle` is the whole policy, and its docstring gives the order of the
+guards. A message in a channel a **route** claims belongs to the route; in the control channel a
+reply goes to its thread's session and a top-level message opens one. The differences between
+channels are data on `Message` (`kind`, `trusted`, `thread_owned`, `plain`, `email`), never a
+channel's name.
+
+What a plugin says is rendered in `language` (its own `texts`, by the code each sentence
+carries), and `[messages]` replaces any of them: `"engine.code" = "..."`. An agent's answer is
+never touched.
+
+An answer that takes longer than the wait is followed: the message that says so is edited with each
+thing the session says (`follow_seconds`, up to `follow_limit`), and the answer is a new message. It
+needs an engine with `turn`; what is followed is in memory, so a restart of the service ends it.
+
+A worker that waits for a person (a dialog left open) is announced in the control channel once
+per episode, saying what is queued, and again only when more queues, at growing intervals; the
+drainer delivers it when it clears. A conflict waits too, and is told. Only what a runtime *answers* as an error drops
+its queue: one that raises is asked again, at growing intervals. A state file that cannot be
+written is said once, and memory is the authority until it can.
+
+## Configuration
+
+Option, then environment, then `$XDG_CONFIG_HOME/agent-sessions/config.toml` (or `AGENT_SESSIONS_CONFIG`),
+then the default. `agent-sessions config example` prints every key. `[messages]` replaces any sentence
+in `agent_sessions.texts`. Names from before this package existed are aliases and `config show` says
+what replaces each; the ids they hold are the `slack` plugin's only (`plugin=id` says the same
+under the current names). With several worker runtimes installed, a route that names none uses
+`default_worker`, else the first by name, and `routes check` says so. The ledger, the queue and
+`routes.toml` are read where they always were.
+
+## Using it from another package
+
+`agent_sessions.core.build(options)` wires everything and starts nothing. `agent_sessions.service.serve(core)`
+runs it. A channel's own surface (buttons, slash commands) calls `core.sessions`.

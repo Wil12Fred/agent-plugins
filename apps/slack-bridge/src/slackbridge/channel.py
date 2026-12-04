@@ -1,4 +1,4 @@
-"""The plugin: Slack behind the gateway's channel port (``gateway.channels``)."""
+"""The plugin: Slack behind the session manager's channel port (``agent_sessions.channels``)."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from logging import getLogger
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, urlsplit
 
-from gateway.ports import Message
+from agent_sessions.ports import Message
 
 from slackbridge import access, files, inbound
 from slackbridge import config as config_mod
@@ -18,7 +18,7 @@ from slackbridge.blocks import NOTIFY_CAP, result_blocks
 from slackbridge.config import SlackConfig
 
 if TYPE_CHECKING:
-    from gateway.core import Core
+    from agent_sessions.core import Core
 
 WORKING = "Trabajando"
 WORKING_TAG = f"🛠 {WORKING} · "
@@ -27,7 +27,7 @@ PERMALINK = re.compile(r"/archives/([A-Z0-9]+)/p(\d{7,})")
 
 
 class SlackChannel:
-    """Slack. Holds no policy: the gateway decides what each message becomes."""
+    """Slack. Holds no policy: the session manager decides what each message becomes."""
 
     key = access.SLACK
     label = "Slack"
@@ -45,7 +45,7 @@ class SlackChannel:
     @property
     def core(self) -> Core:
         if self._core is None:
-            raise RuntimeError("the channel was not bound to a gateway core")
+            raise RuntimeError("the channel was not bound to a session manager core")
         return self._core
 
     @property

@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "codex-sessions"
 version = "0.1.0"
-description = "Find and drive Codex sessions, with an engine plugin for a conversation gateway."
+description = "Find and drive Codex sessions, with an engine plugin for a session manager."
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
@@ -14,7 +14,7 @@ dependencies = ["opscore", "terminals", "typer>=0.15", "rich>=13.9"]
 [project.scripts]
 codex-sessions = "codex_sessions.cli:main"
 
-[project.entry-points."gateway.engines"]
+[project.entry-points."agent_sessions.engines"]
 codex = "codex_sessions.engine:ENGINE"
 
 [dependency-groups]

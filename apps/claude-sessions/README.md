@@ -1,7 +1,7 @@
 # claude-sessions
 
 Find, drive and supervise [Claude Code](https://claude.com/claude-code) sessions: a CLI, a
-library, and two plugins for a conversation gateway. It needs no gateway to be useful.
+library, and two plugins for a session manager. It needs no session manager to be useful.
 
 ```bash
 claude-sessions list                                   # live and closed sessions
@@ -83,8 +83,8 @@ file `CLAUDE_SESSIONS_CONFIG` names) → default. Each key's variable is
 | Module | Does |
 |---|---|
 | `sessions` | one name for `paths`, `transcripts`, `live`, `archive`, `delivery`, `listing` |
-| `runtime` | `RUNTIME`: deliver / ensure / inspect / restart / doctor (`gateway.workers`) |
-| `engine` | `ENGINE`: an agent a gateway can talk to (`gateway.engines`) |
+| `runtime` | `RUNTIME`: deliver / ensure / inspect / restart / doctor (`agent_sessions.workers`) |
+| `engine` | `ENGINE`: an agent a session manager can talk to (`agent_sessions.engines`) |
 | `workerspec`, `worker`, `tmuxworker`, `restart`, `cleanenv`, `doctor` | what `RUNTIME` is made of |
 | `scratch` | the guards of `scratch-clean`: own session id, inside its scratchpad, links never followed |
 | `backend` | which model/provider a worker runs on |

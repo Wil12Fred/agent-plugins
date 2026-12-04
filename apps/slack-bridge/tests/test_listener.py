@@ -1,4 +1,5 @@
-"""A Slack event in, through the real gateway policy, and what reaches the engine and Slack."""
+"""A Slack event in, through the real session manager's policy, and what reaches the engine
+and Slack."""
 
 from __future__ import annotations
 
@@ -6,6 +7,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from agent_sessions.ports import Outcome
+from agent_sessions.testing import FakeEngine
 from conftest import (
     ALERTS,
     BOT_USER,
@@ -24,8 +27,6 @@ from conftest import (
     reply,
     route,
 )
-from gateway.ports import Outcome
-from gateway.testing import FakeEngine
 
 ALERT = "🚨 Ticket crítico\n*Ticket:* ABC-123\n*Motivo:* no carga"
 TOOL = {"bot_id": "B0U", "app_id": "A0U"}

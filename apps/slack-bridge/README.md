@@ -3,8 +3,8 @@
 Drive agent sessions from a private Slack channel. You reply in a thread; the agent answers in
 that thread. Sessions survive, so you can pick one up from your phone and keep going.
 
-This package is Slack alone: a **channel plugin** of [`gateway`](../gateway) (entry point
-`gateway.channels`: `slack`) and the `slackbridge` command. It imports `opscore` and `gateway`
+This package is Slack alone: a **channel plugin** of [`agent-sessions`](../agent-sessions) (entry point
+`agent_sessions.channels`: `slack`) and the `slackbridge` command. It imports `opscore` and `agent-sessions`
 and names no agent: Claude Code and Codex are engine plugins of their own.
 
 ```bash
@@ -20,7 +20,7 @@ Without the extra it installs and checks itself, and `serve` says what is missin
 | | |
 |---|---|
 | tokens, the app, buttons, commands, modals, home, files, MCP tools | here |
-| who may drive what, threads, routes, queue, ledger, notices, watchdog | `gateway` |
+| who may drive what, threads, routes, queue, ledger, notices, watchdog | `agent-sessions` |
 | sessions, workers, Remote Control, what each needs from the machine | `claude-sessions`, `codex-sessions` |
 | typing into a terminal | `terminals` |
 
@@ -49,7 +49,7 @@ reads.
 
 Option, then environment (or a `.env` the CLI loads at startup), then a file, then the default.
 Slack's own values are in `$XDG_CONFIG_HOME/slack-channel/config.toml` (or
-`SLACK_CHANNEL_CONFIG`) and keep their `SLACK_*` names. What belongs to the gateway
+`SLACK_CHANNEL_CONFIG`) and keep their `SLACK_*` names. What belongs to the session manager
 (`SLACK_CHANNEL_ID`, `SLACK_ALLOWED_USER_IDS`, `SLACK_PRIVATE_USER_ID`, `NEW_SESSION_*`,
 `SLACK_WATCHDOG_SECONDS`, `SLACK_ALERTS_*`, `SLACKBRIDGE_*`) is still read under those names;
 `config show` says what replaces each.
@@ -96,7 +96,7 @@ worker someone Shift+Tab'd into `manual` stops on prompts nobody sees.
 
 Routes live in `$XDG_CONFIG_HOME/slackbridge/routes.toml` (or `SLACKBRIDGE_ROUTES_FILE`).
 [`routes.example.toml`](routes.example.toml) is the commented template for a Claude worker;
-`slackbridge routes example` prints the gateway's, with the keys of the installed runtimes. Per
+`slackbridge routes example` prints the session manager's, with the keys of the installed runtimes. Per
 route:
 
 | key | | |
@@ -212,7 +212,7 @@ error cannot start: tmux not installed
 | one engine's programs (`claude` and `tmux`, or `codex`) | required | there is nothing to drive without one |
 | `qdbus` (`qdbus6`) | optional | finding sessions in a KDE terminal window. Without it only tmux sessions are discoverable — it starts and says so |
 
-Each engine lists its own (`gateway engines`).
+Each engine lists its own (`agent-sessions engines`).
 
 The required/optional split is the point. Before this check existed the bridge
 connected to Slack, reported itself healthy, and failed on the *first dispatch* —

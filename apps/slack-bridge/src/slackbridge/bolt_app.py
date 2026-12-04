@@ -19,7 +19,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
-from gateway.ports import Message
+from agent_sessions.ports import Message
 from slack_bolt import App
 from slack_bolt.adapter.socket_mode import SocketModeHandler
 

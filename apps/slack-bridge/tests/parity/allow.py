@@ -199,9 +199,7 @@ def refusal(old: list[Any], new: list[Any]) -> bool:
 
 ROUTE = r'no injection route for pid 900101[^"]*'
 AMBIGUOUS = r"El id '\w+' corresponde a 2 sesiones de (Claude|Codex); escribe más de él: [0-9a-f-]+, [0-9a-f-]+"
-GATEWAYS_WORDS = (
-    "the gateway says it, so it names neither Slack nor its command; same error, same exit code"
-)
+GATEWAYS_WORDS = "the session manager says it, so it names neither Slack nor its command; same error, same exit code"
 NO_TERMINALS = "a channel does not know which kinds of terminal or worker there are"
 
 RULES: tuple[Rule, ...] = (

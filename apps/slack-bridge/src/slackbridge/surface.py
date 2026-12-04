@@ -1,13 +1,13 @@
-"""What Slack's own surface (buttons, commands, modals, home) needs from the gateway."""
+"""What Slack's own surface (buttons, commands, modals, home) needs from the session manager."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Any
 
-from gateway.core import Core
-from gateway.ports import Engine
-from gateway.sessions import Sessions
+from agent_sessions.core import Core
+from agent_sessions.ports import Engine
+from agent_sessions.sessions import Sessions
 
 from slackbridge import access
 from slackbridge.config import SlackConfig
@@ -15,7 +15,7 @@ from slackbridge.config import SlackConfig
 
 @dataclass(frozen=True)
 class Surface:
-    """The gateway's sessions, as a listener sees them."""
+    """The session manager's sessions, as a listener sees them."""
 
     core: Core
     config: SlackConfig

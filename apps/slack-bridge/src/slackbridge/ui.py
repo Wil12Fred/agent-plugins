@@ -5,7 +5,7 @@ daemon is alive), then — for a live session — polls the transcript read-only
 message as the answer grows. When the authoritative dispatch returns, the final answer is
 posted as a NEW thread reply and the temporary message is deleted, so Slack raises a fresh
 notification instead of silently editing an old one. What the dispatch left running is followed
-(:mod:`gateway.following`): the same message is edited until the answer comes.
+(:mod:`agent_sessions.following`): the same message is edited until the answer comes.
 
 **Concurrency**: the poll thread and the final write both touch the same message. A
 ``Lock`` plus ``stop_flag`` guarantee the final write wins — the poller only updates while

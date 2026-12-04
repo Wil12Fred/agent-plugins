@@ -18,7 +18,7 @@ ROOT = APPS.parent
 BEFORE = "a321c4e"
 """The commit whose behaviour is the reference: one package holding all of it."""
 OLD_PACKAGES = ("opscore", "terminals", "claude-sessions", "codex-sessions", "slack-bridge")
-NEW_PACKAGES = (*OLD_PACKAGES, "gateway")
+NEW_PACKAGES = (*OLD_PACKAGES, "agent-sessions")
 
 
 @dataclass(frozen=True)

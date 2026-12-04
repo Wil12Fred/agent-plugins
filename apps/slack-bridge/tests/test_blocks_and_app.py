@@ -8,8 +8,8 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from agent_sessions.testing import FakeEngine
 from conftest import CONTROL, HUMAN, Bridge, FakeSlack
-from gateway.testing import FakeEngine
 
 from slackbridge import purge
 from slackbridge.blocks import result_blocks, session_card, sessions_blocks

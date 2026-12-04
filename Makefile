@@ -5,11 +5,11 @@ UV ?= uv
 # `opscore` through the uv workspace; the plugin does not, because a Claude Code
 # plugin is installed by copying its directory and has to carry its own.
 APPS    := apps/opscore apps/cloudprobe apps/gpull apps/jiractl \
-           apps/terminals apps/claude-sessions apps/codex-sessions apps/gateway apps/slack-bridge \
+           apps/terminals apps/claude-sessions apps/codex-sessions apps/agent-sessions apps/slack-bridge \
            apps/transbank-sandbox apps/mcp-hub
 # Every package with tests marked `integration`.
 INTEGRATION := apps/jiractl apps/terminals apps/claude-sessions apps/codex-sessions \
-               apps/gateway apps/slack-bridge \
+               apps/agent-sessions apps/slack-bridge \
                apps/transbank-sandbox apps/mcp-hub
 PLUGINS := plugins/agent-toolkit
 ALL     := $(APPS) $(PLUGINS)

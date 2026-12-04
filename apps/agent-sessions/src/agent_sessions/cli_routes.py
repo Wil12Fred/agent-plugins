@@ -1,0 +1,184 @@
+"""``agent-sessions routes`` and ``workers``: where alerts go, and who receives them."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Annotated, Any
+
+import typer
+from opscore.errors import ValidationError
+from opscore.guard import Consequence
+from opscore.output import get_output
+
+from agent_sessions import cli_common, core
+from agent_sessions import routes as routes_mod
+from agent_sessions import settings as settings_mod
+from agent_sessions.cli_common import ConfirmOption, DryRunOption, JsonOption, json_after, permitted
+from agent_sessions.ports import Outcome, WorkerRuntime
+from agent_sessions.queue import AlertStore
+from agent_sessions.routes import Route, Routes
+from agent_sessions.routesexample import example
+from agent_sessions.settings import Settings
+
+routes_app = cli_common.group("routes", "Alert routes: validate them, print a template.")
+workers_app = cli_common.group("workers", "Routes' workers: their state, restart, diagnosis.")
+
+
+def _workers(settings: Settings) -> dict[str, WorkerRuntime]:
+    return core.registry(settings, cli_common.current()).workers()
+
+
+def _loaded() -> tuple[Settings, Routes]:
+    settings = settings_mod.load()
+    return settings, routes_mod.load(settings, _workers(settings))
+
+
+def _store(settings: Settings, routes: Routes) -> AlertStore:
+    return core.store(settings, routes, cli_common.current())
+
+
+def inspect(route: Route, store: AlertStore) -> dict[str, Any]:
+    """What the next hand-over would do to a worker. Reads, never writes."""
+    record = store.worker_record(route.session)
+    try:
+        step = route.runtime.inspect(route.spec, record)
+    except Exception as exc:  # noqa: BLE001 - one worker that cannot be read is a row too
+        step = Outcome("error", f"worker failed: {exc}")
+    row = {**record, "next": step.action, "reason": step.reason}
+    return {**row, "advice": step.advice} if step.advice else row
+
+
+@routes_app.command("check")
+def check(
+    file: Annotated[
+        Path | None, typer.Option("--file", help="Validate this file instead of the one in use.")
+    ] = None,
+    workers: Annotated[
+        bool, typer.Option("--workers", help="Also what the next hand-over would do to each.")
+    ] = False,
+    json_mode: JsonOption = False,
+) -> None:
+    """Validate the alert routes exactly as ``serve`` would, and show what they resolve to."""
+    json_after(json_mode)
+    settings = settings_mod.load()
+    runtimes = _workers(settings)
+    if file is not None:
+        loaded = routes_mod.load_file(
+            file.expanduser(), runtimes, settings.environ, settings["default_worker"]
+        )
+    else:
+        loaded = routes_mod.load(settings, runtimes)
+    for warning in loaded.warnings:
+        get_output().warn(warning)
+    rows = [route.summary() for route in loaded.routes]
+    if workers:
+        store = _store(settings, loaded)
+        for row, route in zip(rows, loaded.routes, strict=True):
+            # ``worker`` named the runtime; the hand-over's answer takes its place, as always.
+            row["runtime"], row["worker"] = row["worker"], inspect(route, store)
+    get_output().result(
+        {"source": loaded.source or None, "routes": rows, "warnings": list(loaded.warnings)}
+    )
+
+
+@routes_app.command("example")
+def routes_example() -> None:
+    """Print a commented ``routes.toml`` template, with the keys of every installed runtime."""
+    text = example(_workers(settings_mod.load()))
+    if get_output().json_mode:
+        get_output().result({"example": text})
+        return
+    typer.echo(text, nl=False)
+
+
+@workers_app.command("status")
+def status(json_mode: JsonOption = False) -> None:
+    """One row per worker: what the next hand-over would do to it, and why."""
+    json_after(json_mode)
+    settings, routes = _loaded()
+    store = _store(settings, routes)
+    rows = [
+        {
+            "worker": name,
+            "runtime": route.runtime.key,
+            "pending": len(store.pending(name)),
+            **inspect(route, store),
+        }
+        for name, route in sorted(routes.workers().items())
+    ]
+    get_output().table(rows, title="workers")
+
+
+@workers_app.command("restart")
+def restart(
+    session: Annotated[
+        str | None, typer.Option("--session", help="Worker name. Default: the only one.")
+    ] = None,
+    wait: Annotated[
+        float, typer.Option("--wait", help="Seconds to wait for the worker to be idle.")
+    ] = 0.0,
+    fresh: Annotated[
+        bool, typer.Option("--fresh", help="Start an empty conversation instead.")
+    ] = False,
+    dry_run: DryRunOption = False,
+    confirm: ConfirmOption = False,
+    json_mode: JsonOption = False,
+) -> None:
+    """Restart a worker on its recorded session: the conversation continues, unless --fresh."""
+    json_after(json_mode)
+    settings, routes = _loaded()
+    known = routes.workers()
+    if session is None and len(known) != 1:
+        raise ValidationError(f"pass --session: workers are {sorted(known)}")
+    name = session or next(iter(known))
+    route = known.get(name)
+    if route is None:
+        raise ValidationError(f"{name!r} is not a worker; known: {sorted(known)}")
+    if fresh and not getattr(route.runtime, "restarts_fresh", False):
+        raise ValidationError(f"worker {name!r} cannot be restarted with --fresh")
+    record = _store(settings, routes).worker_record(name)
+    if not permitted(
+        Consequence.LOCAL_PROCESS,
+        "restart the worker",
+        name,
+        {"session": name, "record": record},
+        dry_run=dry_run,
+        confirm=confirm,
+    ):
+        return
+    how = {"fresh": True} if fresh else {}
+    outcome = route.runtime.restart(route.spec, record, wait=wait, **how)
+    if outcome.record is not None:
+        # Read again: the listener may have queued something while the worker restarted.
+        _store(settings, routes).remember_worker(name, outcome.record)
+    shown = {
+        "session": name,
+        **dict(outcome.record or record),
+        "ok": outcome.ok,
+        "action": outcome.action,
+        "reason": outcome.reason,
+        "advice": outcome.advice,
+        "steps": list(outcome.steps),
+    }
+    get_output().result(shown, ok=outcome.ok, message=None if outcome.ok else outcome.reason)
+    if not outcome.ok:
+        raise SystemExit(1)
+
+
+@workers_app.command("doctor")
+def doctor(json_mode: JsonOption = False) -> None:
+    """Every runtime's own diagnosis of its workers. Changes nothing; exits 1 when one fails."""
+    json_after(json_mode)
+    routes = _loaded()[1]
+    specs: dict[str, list[Any]] = {}
+    runtimes: dict[str, WorkerRuntime] = {}
+    for route in routes.workers().values():
+        runtimes[route.runtime.key] = route.runtime
+        specs.setdefault(route.runtime.key, []).append(route.spec)
+    reports = {key: runtimes[key].doctor(found) for key, found in sorted(specs.items())}
+    ok = all(bool(r.get("ok")) for r in reports.values())
+    get_output().result({"ok": ok, "runtimes": reports}, ok=ok)
+    if not ok:
+        # The runner calls the app with standalone_mode=False, where typer.Exit(1) only
+        # becomes a return value nobody reads. SystemExit gets through.
+        raise SystemExit(1)

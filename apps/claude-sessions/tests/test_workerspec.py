@@ -192,7 +192,7 @@ def test_the_configured_model_is_a_launch_option(
 
 
 def test_keys_are_the_ones_the_parser_reads(project: Path) -> None:
-    """Contract: a gateway splits its own keys from these, so the set must be exact."""
+    """Contract: a session manager splits its own keys from these, so the set must be exact."""
     assert RUNTIME.keys() == {
         "session",
         "cwd",

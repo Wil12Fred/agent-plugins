@@ -58,10 +58,11 @@ def ran(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
 
 
 def test_the_engine_is_found_by_entry_point() -> None:
-    """Rule: one group, the gateway's; the previous one is gone with the code that read it."""
-    assert [p.load() for p in entry_points(group="gateway.engines") if p.name == "codex"] == [
-        ENGINE
-    ]
+    """Rule: one group, the session manager's; the previous one is gone with the code that
+    read it."""
+    assert [
+        p.load() for p in entry_points(group="agent_sessions.engines") if p.name == "codex"
+    ] == [ENGINE]
     assert not list(entry_points(group="slackbridge.engines"))
 
 
@@ -124,7 +125,8 @@ def test_the_engine_says_what_it_needs(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_a_row_carries_the_engine_key_whatever_the_binary_is(
     home: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Rule: the engine column was the binary's path, so a gateway did not know its engine."""
+    """Rule: the engine column was the binary's path, so a session manager did not know its
+    engine."""
     monkeypatch.setenv("CODEX_BIN", "/opt/codex-1.2/bin/codex")
     rows = ENGINE.rows(project=None, all_projects=True, limit=5, include_closed=True)
     assert [r["engine"] for r in rows] == ["codex"]
@@ -277,7 +279,7 @@ def test_no_source_names_a_channel_or_another_agent() -> None:
     # CLOCK_TOLERANCE is a tolerance, not a service
     bodies = [text.replace("clock_slack", "") for text in sources.values()]
     assert any("codex" in b for b in bodies)
-    assert not [b for b in bodies if "slack" in b or "claude" in b or "import gateway" in b]
+    assert not [b for b in bodies if "slack" in b or "claude" in b or "import agent_sessions" in b]
 
 
 def test_a_host_listed_as_available_satisfies_the_degraded_requirement(

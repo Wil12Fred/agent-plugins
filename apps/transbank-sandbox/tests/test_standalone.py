@@ -18,7 +18,7 @@ pytestmark = pytest.mark.integration
 
 APPS = Path(__file__).parents[2]
 NAME = "transbank-sandbox"
-MODULES = ("gateway", "slackbridge", "transbank_sandbox")
+MODULES = ("agent_sessions", "slackbridge", "transbank_sandbox")
 
 
 def answer(path: str) -> Any:
@@ -82,7 +82,7 @@ def test_nothing_else_of_ours_is_installed(venv: Path) -> None:
     """Rule: the product stands alone. Control: the package itself is importable."""
     probe = "import sys, importlib.util as u; print([n for n in sys.argv[1:] if u.find_spec(n)])"
     found = subprocess.run(
-        [str(venv / "bin" / "python"), "-c", probe, *MODULES, "terminals", "gateway"],
+        [str(venv / "bin" / "python"), "-c", probe, *MODULES, "terminals", "agent_sessions"],
         capture_output=True,
         text=True,
         check=True,

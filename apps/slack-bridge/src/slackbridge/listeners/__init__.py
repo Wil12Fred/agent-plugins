@@ -1,7 +1,7 @@
 """Bolt listener registration: buttons, slash commands, modals and the home tab.
 
 ``register(app, surface)`` is pure wiring: it attaches handlers and starts nothing. Messages
-are not here: :func:`slackbridge.bolt_app.build_app` hands each one to the gateway.
+are not here: :func:`slackbridge.bolt_app.build_app` hands each one to the session manager.
 """
 
 from __future__ import annotations

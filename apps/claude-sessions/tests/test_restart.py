@@ -116,7 +116,7 @@ class World:
 
 @dataclass(frozen=True)
 class Spec:
-    """The least a worker needs to be supervised: no gateway involved."""
+    """The least a worker needs to be supervised: no session manager involved."""
 
     cwd: Path
     session: str = NAME

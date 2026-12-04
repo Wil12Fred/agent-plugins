@@ -141,7 +141,8 @@ def _noop_ack(*_args: Any, **_kwargs: Any) -> None:
 
 
 def register(app: App, surface: Surface) -> None:
-    """Register every ``sess_*`` button handler: each is a thin caller of the gateway's sessions."""
+    """Register every ``sess_*`` button handler: each is a thin caller of the session
+    manager's sessions."""
     menu: dict[str, Callable[..., None]] = {}
 
     def menu_item(key: str) -> Callable[[Callable[..., None]], Callable[..., None]]:

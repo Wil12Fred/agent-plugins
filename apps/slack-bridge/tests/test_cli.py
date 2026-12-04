@@ -8,11 +8,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from agent_sessions import cli_common as manager_common
+from agent_sessions.core import Seams
+from agent_sessions.ports import Outcome
+from agent_sessions.testing import FakeEngine, FakeWorker, points
 from conftest import ALERTS, CONTROL, ENV, HUMAN, OURS, PARENT_TS, SID, TS, FakeSlack, route
-from gateway import cli_common as gateway_common
-from gateway.core import Seams
-from gateway.ports import Outcome
-from gateway.testing import FakeEngine, FakeWorker, points
 from opscore.cli import run
 
 from slackbridge import cli
@@ -61,7 +61,7 @@ def world(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Callable[..., None
 
     def install(engines: Sequence[Any] = (), workers: Sequence[Any] = (), routes: str = "") -> None:
         found = points(engines, workers, [SlackChannel()])
-        monkeypatch.setattr(gateway_common, "seams", Seams(points=found))
+        monkeypatch.setattr(manager_common, "seams", Seams(points=found))
         if routes:
             (tmp_path / "routes.toml").write_text(routes)
             monkeypatch.setenv("SLACKBRIDGE_ROUTES_FILE", str(tmp_path / "routes.toml"))
@@ -74,7 +74,7 @@ def world(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Callable[..., None
 @pytest.mark.parametrize(
     ("argv", "says"),
     [
-        (("serve", "--dry-run"), "gateway.engines"),
+        (("serve", "--dry-run"), "agent_sessions.engines"),
         (("sessions", "new", "hola", "--confirm-prod-write"), "no agent engine"),
         (("remote-control", "check", "--all"), "Remote Control"),
         (("worker", "doctor"), "no worker runtime"),
@@ -87,7 +87,7 @@ def test_without_the_plugin_a_delegated_command_says_so(
     world()
     code, out = invoke(*argv)
     assert code == 2 and out["error"] == "ConfigError" and says in out["message"]
-    assert "install" in out["detail"] or "gateway plugins" in out["detail"]
+    assert "install" in out["detail"] or "agent-sessions plugins" in out["detail"]
 
 
 @pytest.mark.parametrize(
@@ -182,7 +182,7 @@ def test_the_doctor_is_the_runtimes_own_report(
 def test_routes_check_keeps_its_envelope(
     invoke: Invoke, world: Callable[..., None], tmp_path: Path
 ) -> None:
-    """Rule: keys the gateway added to a route's summary are not in this command's."""
+    """Rule: keys the session manager added to a route's summary are not in this command's."""
     world([], [Restartable()], route(tmp_path))
     [row] = invoke("routes", "check")[1]["data"]["routes"]
     assert "worker" not in row and "via" not in row and row["session"] == "support-worker"
@@ -196,7 +196,7 @@ def test_the_routes_template_is_valid_here(
     with pytest.raises(SystemExit):
         run(cli.app, ["routes", "example"])
     text = capsys.readouterr().out
-    assert "slackbridge routes check" in text and "gateway routes" not in text
+    assert "slackbridge routes check" in text and "agent-sessions routes" not in text
     (tmp_path / "mine.toml").write_text(text.replace("/path/to/project", str(tmp_path)))
     assert invoke("routes", "check", "--file", str(tmp_path / "mine.toml"))[0] == 0
 
@@ -239,13 +239,13 @@ def test_serve_runs_the_gateway_over_slack_alone(
     world: Callable[..., None], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Rule: other channel plugins installed beside it are not served by this command."""
-    from gateway import service
-    from gateway.testing import FakeChannel
+    from agent_sessions import service
+    from agent_sessions.testing import FakeChannel
 
     served: list[Any] = []
     monkeypatch.setattr(service, "serve", served.append)
     both = points([Remote("agent", sid=SID)], [], [FakeChannel("chat"), SlackChannel()])
-    monkeypatch.setattr(gateway_common, "seams", Seams(points=both))
+    monkeypatch.setattr(manager_common, "seams", Seams(points=both))
     with pytest.raises(SystemExit):
         run(cli.app, ["--quiet", "serve", "--confirm-prod-write"])
     [core] = served
@@ -354,9 +354,9 @@ def test_slacks_own_names_are_primary_and_the_gateways_are_aliases(
         row = rows[("slack-channel", key)]
         assert row["source"].startswith("env SLACK_") and "deprecated" not in row
     assert "xoxb-test-token" not in json.dumps(list(rows.values()), default=str)
-    moved = rows[("gateway", "control_channels")]
+    moved = rows[("agent-sessions", "control_channels")]
     assert moved["source"] == "env SLACK_CHANNEL_ID"
-    assert moved["deprecated"] == "use GATEWAY_CONTROL_CHANNELS"
+    assert moved["deprecated"] == "use AGENT_SESSIONS_CONTROL_CHANNELS"
 
 
 def test_the_configuration_file_is_below_the_environment(
@@ -403,13 +403,13 @@ def test_serve_refuses_with_no_engine_even_when_a_worker_is_there(
     with none would look healthy and answer nothing. Control: with one it goes on."""
     world([], [Restartable()], route(tmp_path))
     code, out = invoke("serve", "--dry-run")
-    assert code == 2 and "gateway.engines" in out["message"]
+    assert code == 2 and "agent_sessions.engines" in out["message"]
     assert "uv sync --all-packages" in out["detail"]
     world([Remote("agent", sid=SID)], [Restartable()], route(tmp_path))
     assert invoke("serve", "--dry-run")[0] == 0
 
 
-@pytest.mark.parametrize("missing", ["gateway", "gateway.core", "opscore.said"])
+@pytest.mark.parametrize("missing", ["agent_sessions", "agent_sessions.core", "opscore.said"])
 def test_a_package_that_is_not_there_yet_is_a_message(
     missing: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:

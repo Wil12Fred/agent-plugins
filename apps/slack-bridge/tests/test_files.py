@@ -7,10 +7,10 @@ from typing import Any
 from urllib.request import Request
 
 import pytest
+from agent_sessions import threads
+from agent_sessions.texts import Texts
+from agent_sessions.threads import Instruction
 from conftest import PARENT_TS, make_config, reply
-from gateway import threads
-from gateway.texts import Texts
-from gateway.threads import Instruction
 
 from slackbridge import files, inbound
 from slackbridge.config import SlackConfig

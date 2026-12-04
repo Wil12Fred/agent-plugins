@@ -13,7 +13,7 @@ import pytest
 pytestmark = pytest.mark.integration
 
 APPS = Path(__file__).parents[2]
-SIBLINGS = ("claude_sessions", "codex_sessions", "slackbridge", "gateway")
+SIBLINGS = ("claude_sessions", "codex_sessions", "slackbridge", "agent_sessions")
 
 
 @pytest.fixture(scope="module")

@@ -5,10 +5,10 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from agent_sessions import access as manager_access
+from agent_sessions import settings as manager_settings
+from agent_sessions.ports import PERSON, SELF, SYSTEM, TOOL
 from conftest import BOT_USER, HUMAN, PARENT_TS, SID, STRANGER, Bridge, event, make_config, reply
-from gateway import access as gateway_access
-from gateway import settings as gateway_settings
-from gateway.ports import PERSON, SELF, SYSTEM, TOOL
 
 from slackbridge import access, inbound
 
@@ -19,7 +19,7 @@ def kind(**more: Any) -> str:
 
 # --- who may press a button ---------------------------------------------------------------
 def allowed(user: str | None, allowlist: str = HUMAN) -> bool:
-    settings = gateway_settings.load({"allowed_users": allowlist}, {})
+    settings = manager_settings.load({"allowed_users": allowlist}, {})
     return access.is_allowed(settings, BOT_USER, user)
 
 
@@ -34,7 +34,7 @@ class TestIsAllowed:
         assert not allowed(BOT_USER, f"{HUMAN},{BOT_USER}")
 
     def test_empty_allowlist_is_open(self) -> None:
-        settings = gateway_settings.load({}, {})
+        settings = manager_settings.load({}, {})
         assert access.is_allowed(settings, BOT_USER, STRANGER)
 
     def test_missing_user_is_refused(self) -> None:
@@ -102,7 +102,7 @@ def user_token_post(**more: Any) -> dict[str, Any]:
 def is_instruction(bridge: Bridge, raw: dict[str, Any], *, owned: bool) -> bool:
     found = bridge.core.sessions.find_token
     allowed_users = bridge.core.settings.allowed("slack")
-    return gateway_access.is_instruction(bridge.message(raw), allowed_users, found, owned=owned)
+    return manager_access.is_instruction(bridge.message(raw), allowed_users, found, owned=owned)
 
 
 def test_human_user_token_post_opening_with_a_session_id_counts(bridge: Bridge) -> None:
@@ -137,7 +137,7 @@ def test_only_a_bridge_thread_admits_it_into_the_instruction(bridge: Bridge) -> 
 
 def test_keeps_order_drops_duplicates_and_bots(bridge: Bridge) -> None:
     raw = [event("uno"), event("dos", bot_id="B1"), event("uno"), event("tres"), event(" ")]
-    texts = gateway_access.instruction_texts(
+    texts = manager_access.instruction_texts(
         [bridge.message(r) for r in raw],
         bridge.core.settings.allowed("slack"),
         lambda _: None,
