@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import shlex
+import subprocess
 from dataclasses import dataclass
 from typing import Any
 
@@ -12,6 +14,9 @@ from slackbridge.api import SlackAPI
 from slackbridge.config import SlackConfig
 
 _TS = re.compile(r"\d{10}(\.\d{1,6})?")
+KINDS = ("answer", "ask", "escalate")
+MAX_REPLY_CHARS = 3500
+CHECK_SECONDS = 120
 
 TOOLS: tuple[dict[str, Any], ...] = (
     {
@@ -50,14 +55,23 @@ TOOLS: tuple[dict[str, Any], ...] = (
     {
         "name": "slack_reply",
         "description": (
-            "Post a reply in a thread of a watched Slack channel as the configured user."
+            "Post a reply in a thread of a watched Slack channel as the configured user. "
+            "kind=answer (the default) states facts and must pass the configured grounding "
+            "check (SLACK_REPLY_CHECK) with its sources; ask (requesting missing data) and "
+            "escalate (a ticket or hand-off) are not checked. sources are checked, never posted."
         ),
         "schema": {
             "type": "object",
             "properties": {
                 "channel": {"type": "string"},
                 "thread_ts": {"type": "string"},
-                "text": {"type": "string"},
+                "text": {"type": "string", "maxLength": MAX_REPLY_CHARS},
+                "kind": {"type": "string", "enum": list(KINDS), "default": "answer"},
+                "sources": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Internal references the check verifies; not posted.",
+                },
             },
             "required": ["channel", "thread_ts", "text"],
         },
@@ -106,6 +120,39 @@ def _top_level(message: dict[str, Any]) -> bool:
     if message.get("thread_ts") not in (None, message.get("ts")):
         return False
     return message.get("subtype") in (None, "file_share", "bot_message")
+
+
+def _grounded(command: str | None, text: str, sources: list[str]) -> None:
+    """Refuse an answer the configured check does not call grounded (or cannot judge)."""
+    if command is None:
+        from opscore.errors import ConfigError
+
+        raise ConfigError(
+            "an answer needs a grounding check: set SLACK_REPLY_CHECK (or `off`)",
+            detail="post it as kind=ask or kind=escalate if it states no fact",
+        )
+    if command == "off":
+        return
+    body = text if not sources else text + "\n\nsources: " + " ".join(sources)
+    try:
+        done = subprocess.run(
+            [*shlex.split(command), "--kind", "answer"],
+            input=body,
+            capture_output=True,
+            text=True,
+            timeout=CHECK_SECONDS,
+            check=False,
+        )
+        verdict = json.loads(done.stdout.strip().splitlines()[-1])
+    except (OSError, subprocess.TimeoutExpired, ValueError, IndexError) as exc:
+        raise ValueError(f"the grounding check did not run, not posted: {exc}") from exc
+    data = verdict.get("data") if isinstance(verdict.get("data"), dict) else verdict
+    if done.returncode != 0 or not data.get("grounded"):
+        reason = data.get("reason") or verdict.get("message") or "not grounded"
+        raise ValueError(
+            f"ungrounded answer, not posted: {reason}. Cite a verified source, or post it "
+            "as kind=ask / kind=escalate if it states no fact"
+        )
 
 
 def _thread_parent(api: SlackAPI, channel: str, ts: str) -> dict[str, Any]:
@@ -164,11 +211,23 @@ def _call(name: str, arguments: dict[str, Any], allowed: Access) -> dict[str, An
             "has_more": more,
         }
     if name == "slack_reply":
+        kind = str(arguments.get("kind") or "answer")
+        if kind not in KINDS:
+            raise ValueError(f"kind must be one of {', '.join(KINDS)}, not {kind!r}")
+        text = str(arguments.get("text") or "").strip()
+        if not text:
+            raise ValueError("empty reply")
+        if len(text) > MAX_REPLY_CHARS:
+            raise ValueError(f"reply is {len(text)} chars; keep it under {MAX_REPLY_CHARS}")
+        sources = [str(s) for s in arguments.get("sources") or [] if str(s).strip()]
+        if kind == "answer":
+            # Before Slack is touched: a refused answer costs no call.
+            _grounded(allowed.config["reply_check"], text, sources)
         api = SlackAPI.user(allowed.config)
         thread_ts = str(arguments["thread_ts"])
         _thread_parent(api, channel, thread_ts)
-        ts = api.post(channel, str(arguments["text"]), thread_ts=thread_ts)
-        return {"channel": channel, "thread_ts": thread_ts, "ts": ts}
+        ts = api.post(channel, text, thread_ts=thread_ts)
+        return {"channel": channel, "thread_ts": thread_ts, "kind": kind, "ts": ts}
     if name == "slack_edit":
         api = SlackAPI.user(allowed.config)
         message_ts = str(arguments["message_ts"])

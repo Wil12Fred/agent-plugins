@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from conftest import ALERTS, CONTROL, HUMAN, Bridge
+from conftest import ALERTS, CONTROL, HUMAN, Bridge, make_config
 from gateway import routes
 
 from slackbridge import mcp_server
@@ -29,7 +29,7 @@ def test_the_tools_and_their_schemas_are_a_contract() -> None:
     assert {t["name"]: sorted(t["schema"]["properties"]) for t in mcp_server.TOOLS} == {
         "slack_read_thread": ["channel", "limit", "thread_ts"],
         "slack_read_channel": ["channel", "limit", "oldest"],
-        "slack_reply": ["channel", "text", "thread_ts"],
+        "slack_reply": ["channel", "kind", "sources", "text", "thread_ts"],
         "slack_edit": ["channel", "message_ts", "text"],
     }
 
@@ -80,7 +80,7 @@ def test_a_watched_channel_is_served_as_the_operator(routed: Bridge) -> None:
     allowed = access(routed)
     read = mcp_server._call("slack_read_thread", {"channel": ALERTS, "thread_ts": "1.1"}, allowed)
     assert read["parent"]["text"] == "hola"
-    args: dict[str, Any] = {"channel": ALERTS, "thread_ts": "1.1", "text": "va"}
+    args: dict[str, Any] = {"channel": ALERTS, "thread_ts": "1.1", "text": "va", "kind": "ask"}
     assert mcp_server._call("slack_reply", args, allowed)["ts"]
     assert {identity for _, identity, _ in routed.slack.calls} == {"xoxp"}
 
@@ -175,3 +175,92 @@ def test_read_channel_accepts_an_unset_or_whole_second_oldest(
     )
     assert read["messages"] == [] and read["has_more"] is False
     assert routed.slack.calls[-1][2]["limit"] == 20
+
+
+def _checker(tmp_path: Any, verdict: dict[str, Any], code: int = 0) -> str:
+    """A grounding check that records its stdin and answers ``verdict``."""
+    import sys
+
+    seen = tmp_path / "seen.txt"
+    script = tmp_path / "check.py"
+    script.write_text(
+        "import json, sys\n"
+        f"open({str(seen)!r}, 'w').write(' '.join(sys.argv[1:]) + '|' + sys.stdin.read())\n"
+        f"print(json.dumps({verdict!r}))\n"
+        f"sys.exit({code})\n"
+    )
+    return f"{sys.executable} {script}"
+
+
+def _reply(routed: Bridge, check: str | None, **more: Any) -> dict[str, Any]:
+    routed.slack.threads = {"1.1": [{"ts": "1.1", "user": HUMAN, "text": "pregunta"}]}
+    allowed = Access(make_config(SLACK_REPLY_CHECK=check), access(routed).channels)
+    args = {"channel": ALERTS, "thread_ts": "1.1", "text": "la respuesta"} | more
+    return mcp_server._call("slack_reply", args, allowed)
+
+
+def _posts(routed: Bridge) -> list[dict[str, Any]]:
+    return [sent for method, _, sent in routed.slack.calls if method == "chat.postMessage"]
+
+
+def test_an_answer_without_a_configured_check_is_refused(routed: Bridge) -> None:
+    """Rule: unset is not "no check" — an answer with nothing to verify it is not posted."""
+    from opscore.errors import ConfigError
+
+    with pytest.raises(ConfigError, match="SLACK_REPLY_CHECK"):
+        _reply(routed, None)
+    assert routed.slack.calls == []
+
+
+def test_an_ungrounded_answer_is_refused_before_slack(routed: Bridge, tmp_path: Any) -> None:
+    """Rule: the check's verdict decides, and a refusal costs no Slack call."""
+    check = _checker(tmp_path, {"ok": True, "data": {"grounded": False, "reason": "no source"}})
+    with pytest.raises(ValueError, match="no source"):
+        _reply(routed, check)
+    assert routed.slack.calls == []
+
+
+def test_a_check_that_fails_to_run_refuses(routed: Bridge, tmp_path: Any) -> None:
+    """Rule: a check that cannot judge is a refusal, not a pass."""
+    with pytest.raises(ValueError, match="did not run"):
+        _reply(routed, str(tmp_path / "missing-check"))
+    assert routed.slack.calls == []
+
+
+def test_a_grounded_answer_is_posted_and_its_sources_are_not(routed: Bridge, tmp_path: Any) -> None:
+    """Control: grounded passes; sources reach the check, never Slack."""
+    check = _checker(tmp_path, {"ok": True, "data": {"grounded": True}})
+    done = _reply(routed, check, sources=["specs/X-1/README.md"])
+    assert done["kind"] == "answer"
+    seen = (tmp_path / "seen.txt").read_text()
+    assert seen.startswith("--kind answer|") and "specs/X-1/README.md" in seen
+    assert [p["text"] for p in _posts(routed)] == ["la respuesta"]
+
+
+@pytest.mark.parametrize("kind", ["ask", "escalate"])
+def test_ask_and_escalate_are_not_checked(routed: Bridge, tmp_path: Any, kind: str) -> None:
+    """Rule: asking for data or handing off states no fact, so nothing is verified."""
+    _reply(routed, None, kind=kind)
+    assert len(_posts(routed)) == 1
+
+
+def test_off_posts_answers_unchecked(routed: Bridge) -> None:
+    """Rule: three states — `off` is a deliberate choice, unlike unset."""
+    _reply(routed, "off")
+    assert len(_posts(routed)) == 1
+
+
+@pytest.mark.parametrize(
+    ("more", "message"),
+    [
+        ({"kind": "rumor"}, "kind must be"),
+        ({"text": "  "}, "empty"),
+        ({"text": "x" * 3501}, "3501"),
+    ],
+)
+def test_a_malformed_reply_is_refused_before_slack(
+    routed: Bridge, more: dict[str, Any], message: str
+) -> None:
+    with pytest.raises(ValueError, match=message):
+        _reply(routed, "off", **more)
+    assert routed.slack.calls == []
