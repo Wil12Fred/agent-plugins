@@ -363,7 +363,8 @@ a USB webcam per-device when one will not start, why KDE stops opening Slack
 notifications after a Slack update (and a user service that rescues the clicks
 Slack itself swallows), what breaks when the monitor cable moves from
 one GPU to the other, and where a sound setting actually lives when the machine
-keeps forgetting it, and converting an Arch derivative running XFCE to plain Arch.
+keeps forgetting it, converting an Arch derivative running XFCE to plain Arch, and opening a web page
+as its own desktop application with its own icon, profile and user agent.
 
 It is here rather than in a work repository because it is about the machine, not
 the employer. A colleague cloning a company repo should not inherit skills for a

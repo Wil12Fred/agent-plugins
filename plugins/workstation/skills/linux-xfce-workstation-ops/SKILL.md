@@ -1,6 +1,6 @@
 ---
 name: linux-xfce-workstation-ops
-description: Use for operational issues on an Arch Linux machine running XFCE with LightDM — converting an Arch derivative (EndeavourOS and similar) to plain Arch in place, replacing dracut with mkinitcpio under systemd-boot without losing a bootable entry, a keyring that asks for a password after autologin, two terminal entries in the menu, and finding what the derivative left behind (labels, keys, skeleton files, orphans). Local-environment ops, not product/application code. Do not use for a KDE Plasma machine — Wi-Fi, webcams, KDE Wallet and kernel modules are `linux-workstation-ops`, sound is `linux-pipewire-audio-ops`.
+description: Use for operational issues on an Arch Linux machine running XFCE with LightDM — converting an Arch derivative (EndeavourOS and similar) to plain Arch in place, replacing dracut with mkinitcpio under systemd-boot without losing a bootable entry, a keyring that asks for a password after autologin, two terminal entries in the menu, finding what the derivative left behind (labels, keys, skeleton files, orphans), and opening a web page as its own application (menu entry, task-list and window-switcher icon, own profile and user agent) with `scripts/webapp_launch.py`. Local-environment ops, not product/application code. Do not use for a KDE Plasma machine — Wi-Fi, webcams, KDE Wallet and kernel modules are `linux-workstation-ops`, sound is `linux-pipewire-audio-ops`.
 ---
 
 # Arch + XFCE workstation operations
@@ -111,3 +111,32 @@ Real launcher litter: autostart entries whose `Exec` no longer exists.
 - **Orphans:** `pacman -Qdtq`, including build dependencies you added yourself.
 
 Leave shell history, bookmarks and application logs alone: they are the user's data.
+
+## 6. A web page as its own application
+
+Goal: one menu entry that opens a page in its own window, with its own icon in the
+task list and the window switcher, a user agent of your choosing, and nothing a
+browser update can rewrite. [`scripts/webapp_launch.py`](scripts/webapp_launch.py)
+does it from one TOML file per app; its reference is
+[`scripts/webapp_launch.md`](scripts/webapp_launch.md).
+
+What was measured on the way, with a Chromium-family browser on X11:
+
+| Finding | What it looked like |
+|---|---|
+| A second launch on a running profile keeps nothing of its own flags | the new window kept the browser's generic `WM_CLASS`; `--class` and `--user-agent` of that launch were ignored. Give every app its **own** `--user-data-dir`. |
+| `--class` sets the window class of an `--app` window | `WM_CLASS = "<host>__<path>", "<class>"`; a kiosk window keeps the browser's class |
+| An `--app` window's icon is the 16x16 favicon | blurry in the window switcher; set `_NET_WM_ICON` yourself |
+| `xprop -set` cannot set an icon | "Maximum number of elements reached (64). List truncated." An icon is thousands of values; write it through Xlib |
+| A shortcut the browser makes itself is the browser's file | its `chrome-*.desktop` is rewritten on update; write your own entry under another name |
+| `--load-extension` no longer loads an unpacked extension | measured headless only, on a branded build; do not design around it |
+
+- `StartupWMClass` in the entry must equal the class passed to the browser, or the
+  task list files the window under the browser's icon.
+- Keep a page running when another window covers it with
+  `--disable-backgrounding-occluded-windows`, `--disable-renderer-backgrounding`
+  and `--disable-background-timer-throttling`. Minimising is not covered by
+  these; it was not measured.
+- A site that serves a TV layout to a TV's user agent and redirects everyone else
+  decides in the page's script: `curl` with either agent gets the same `200`. Check
+  the rendered page (`--headless=new --dump-dom`) instead.
