@@ -40,6 +40,7 @@ list property to 64 elements and an icon is thousands.
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import ctypes.util
 import fcntl
@@ -163,6 +164,14 @@ def parse_config(app_id: str, raw: dict[str, object], source: Path) -> App:
             raise ConfigError(f"{source}: `{key}` must be an absolute path or start with ~")
         return path
 
+    def command(key: str) -> str:
+        """A bare name is looked up on PATH; anything with a slash or a ~ must
+        be absolute, or the menu and a terminal would resolve different files."""
+        value = required(key)
+        if "/" in value or value.startswith("~"):
+            return str(absolute(key, value))
+        return value
+
     def optional_str(key: str) -> str | None:
         value = raw.get(key)
         if value is None:
@@ -204,7 +213,7 @@ def parse_config(app_id: str, raw: dict[str, object], source: Path) -> App:
         app_id=app_id,
         title=title,
         url=url,
-        browser=required("browser"),
+        browser=command("browser"),
         profile=absolute("profile", profile) if profile else data_dir(app_id) / "profile",
         icon=absolute("icon", icon) if icon else None,
         user_agent=optional_str("user_agent"),
@@ -314,15 +323,25 @@ def read_window_icon(path: Path) -> list[int]:
 def _magick() -> str:
     found = shutil.which("magick")
     if not found:
-        raise ConfigError("`install` needs ImageMagick's `magick` on PATH to scale the icon")
+        raise ConfigError("`install` needs the `magick` command on PATH to scale the icon")
     return found
 
 
-def scale_icon_argv(magick: str, source: Path, size: int, target: Path) -> list[str]:
+def largest_frame(identify_output: str) -> int:
+    """Index of the widest frame in `magick identify -format "%p %w\\n"` output.
+    A multi-frame source (a favicon file holds several sizes) made `magick`
+    write one file per frame, none at the expected path."""
+    frames = [line.split() for line in identify_output.splitlines() if line.strip()]
+    if not frames:
+        raise ValueError("the icon has no readable frame")
+    return int(max(frames, key=lambda f: int(f[1]))[0])
+
+
+def scale_icon_argv(magick: str, source: str, size: int, target: Path) -> list[str]:
     """`-background` and `-density` are read-time settings: before the input
     they keep an SVG transparent and sharp; after it, the SVG is already a
-    white-backed 96 dpi raster."""
-    return [magick, "-background", "none", "-density", "384", str(source),
+    white-backed 96 dpi raster. `source` names one frame (`file[n]`)."""
+    return [magick, "-background", "none", "-density", "384", source,
             "-resize", f"{size}x{size}", "-gravity", "center",
             "-extent", f"{size}x{size}", f"PNG32:{target}"]
 
@@ -351,9 +370,14 @@ def install(app: App, script: Path) -> list[Path]:
 
     copy = installed_script()
     try:
+        identify = subprocess.run(
+            [magick, "identify", "-format", "%p %w\n", str(app.icon)],
+            check=True, capture_output=True,
+        ).stdout.decode(errors="replace")
+        source = f"{app.icon}[{largest_frame(identify)}]"
         for size in ICON_SIZES:
             subprocess.run(
-                scale_icon_argv(magick, app.icon, size, stage(icon_path(app.app_id, size))),
+                scale_icon_argv(magick, source, size, stage(icon_path(app.app_id, size))),
                 check=True, capture_output=True,
             )
         cardinals: list[int] = []
@@ -383,7 +407,26 @@ def install(app: App, script: Path) -> list[Path]:
     finally:
         for tmp in staged.values():
             tmp.unlink(missing_ok=True)
+    refresh_caches()
     return list(staged)
+
+
+def cache_refresh_commands() -> list[list[str]]:
+    """Commands that make the menu see new icons and entries at once. An
+    existing hicolor icon-theme.cache otherwise keeps serving the old icon."""
+    share = _xdg("XDG_DATA_HOME", ".local/share")
+    commands = []
+    if shutil.which("gtk-update-icon-cache"):
+        commands.append(["gtk-update-icon-cache", "-f", "-t", "-q", str(share / "icons/hicolor")])
+    if shutil.which("update-desktop-database"):
+        commands.append(["update-desktop-database", "-q", str(share / "applications")])
+    return commands
+
+
+def refresh_caches() -> None:
+    """Best effort: a missing or failing cache tool does not undo the install."""
+    for argv in cache_refresh_commands():
+        subprocess.run(argv, check=False, capture_output=True)
 
 
 def uninstall(app_id: str) -> list[Path]:
@@ -393,6 +436,13 @@ def uninstall(app_id: str) -> list[Path]:
         if path.exists():
             path.unlink()
             removed.append(path)
+    lock = data_dir(app_id) / "watch.lock"
+    if lock.exists():
+        lock.unlink()
+        removed.append(lock)
+    with contextlib.suppress(OSError):  # not empty: the default profile lives here
+        data_dir(app_id).rmdir()
+    refresh_caches()
     return removed
 
 
@@ -556,12 +606,20 @@ def run(app: App) -> None:
         raise ConfigError(f"{config_path(app.app_id)}: `browser` {app.browser!r} is not on PATH")
     app.profile.mkdir(parents=True, exist_ok=True)
     if window_icon_path(app.app_id).is_file() and os.environ.get("DISPLAY"):
-        subprocess.Popen(
-            [sys.executable, "-I", str(Path(__file__).resolve()), "_watch-icon", app.app_id],
+        # Through a shell that backgrounds it and exits at once (waited for
+        # here), so the watcher is adopted by init: a direct child would stay a
+        # zombie of the browser this process becomes, which never waits for it.
+        subprocess.run(
+            watcher_argv(Path(__file__).resolve(), app.app_id),
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            start_new_session=True,
+            start_new_session=True, check=False,
         )
     os.execvp(argv[0], argv)
+
+
+def watcher_argv(script: Path, app_id: str) -> list[str]:
+    return ["sh", "-c", '"$@" &', "sh",
+            sys.executable, "-I", str(script), "_watch-icon", app_id]
 
 
 def main(argv: list[str]) -> int:
@@ -596,7 +654,7 @@ def main(argv: list[str]) -> int:
         print(f"webapp_launch: {shlex.join(map(str, exc.cmd))} failed with exit "
               f"{exc.returncode}" + (f": {detail[-1]}" if detail else ""), file=sys.stderr)
         return 1
-    except OSError as exc:
+    except (OSError, ValueError) as exc:
         print(f"webapp_launch: {exc}", file=sys.stderr)
         return 1
     return 0

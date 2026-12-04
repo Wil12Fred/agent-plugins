@@ -203,8 +203,8 @@ def test_icon_read_settings_come_before_the_input() -> None:
     """ImageMagick applies -background and -density when it reads the file. Put
     after the input, an SVG icon came out with a white square behind it and
     blurry at 256 px."""
-    argv = wl.scale_icon_argv("magick", Path("/i/logo.svg"), 64, Path("/o/x.png"))
-    src = argv.index("/i/logo.svg")
+    argv = wl.scale_icon_argv("magick", "/i/logo.svg[0]", 64, Path("/o/x.png"))
+    src = argv.index("/i/logo.svg[0]")
     assert argv.index("-background") < src and argv.index("-density") < src
     assert argv[argv.index("-background") + 1] == "none"
     assert argv[-1] == "PNG32:/o/x.png"
@@ -283,6 +283,10 @@ def test_install_points_the_entry_at_a_stable_copy(
     icon.write_bytes(b"png")
 
     def fake_run(argv: list[str], **_: object) -> object:
+        if argv[1:2] == ["identify"]:
+            return subprocess.CompletedProcess(argv, 0, b"0 256\n")
+        if argv[0] != "magick":
+            return subprocess.CompletedProcess(argv, 0, b"")
         out = argv[-1]
         if out.startswith("PNG32:"):
             Path(out[6:]).write_bytes(b"png")
@@ -296,7 +300,7 @@ def test_install_points_the_entry_at_a_stable_copy(
     entry = wl.desktop_path("sample").read_text()
     copy = wl.installed_script()
     assert copy.read_bytes() == SCRIPT.read_bytes()
-    assert f"Exec={copy} run sample\n" in entry
+    assert f"Exec={wl._desktop_escape(str(copy))} run sample\n" in entry
     assert str(SCRIPT) not in entry
 
 
@@ -310,6 +314,10 @@ def test_a_failed_install_leaves_nothing_behind(
     calls = []
 
     def fake_run(argv: list[str], **_: object) -> object:
+        if argv[1:2] == ["identify"]:
+            return subprocess.CompletedProcess(argv, 0, b"0 256\n")
+        if argv[0] != "magick":
+            return subprocess.CompletedProcess(argv, 0, b"")
         calls.append(argv)
         if len(calls) == 3:
             raise subprocess.CalledProcessError(1, argv, b"", b"improper image header")
@@ -357,6 +365,10 @@ def _fake_magick(fail_at: int | None = None) -> object:
     calls: list[list[str]] = []
 
     def run(argv: list[str], **_: object) -> object:
+        if argv[1:2] == ["identify"]:
+            return subprocess.CompletedProcess(argv, 0, b"0 256\n")
+        if argv[0] != "magick":  # cache refresh tools
+            return subprocess.CompletedProcess(argv, 0, b"")
         calls.append(argv)
         if fail_at is not None and len(calls) == fail_at:
             raise subprocess.CalledProcessError(1, argv, b"", b"improper image header")
@@ -583,3 +595,107 @@ def test_an_absolute_xdg_directory_is_used_control(
     """Control: an absolute value is honoured."""
     monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "d"))
     assert wl.installed_script() == tmp_path / "d" / "webapp-launch" / "webapp_launch.py"
+
+
+# ── fifth review round ───────────────────────────────────────────────────────
+
+
+def test_the_widest_frame_of_a_multi_frame_icon_is_chosen() -> None:
+    """A favicon file holds several sizes; given whole, `magick` wrote one file
+    per frame and none at the expected path, so install failed."""
+    assert wl.largest_frame("0 16\n1 48\n2 32\n") == 1
+
+
+def test_a_single_frame_icon_uses_frame_zero_control() -> None:
+    """Control: a PNG or SVG has one frame, index 0."""
+    assert wl.largest_frame("0 512\n") == 0
+
+
+def test_an_icon_without_frames_is_refused() -> None:
+    """Empty identify output must not silently pick a frame."""
+    with pytest.raises(ValueError):
+        wl.largest_frame("")
+
+
+def test_install_scales_one_frame_and_refreshes_caches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every scaling call names one frame, and after the files are in place the
+    icon cache and desktop database are refreshed: an existing hicolor cache
+    otherwise kept serving the old icon."""
+    icon = tmp_path / "icon.ico"
+    icon.write_bytes(b"ico")
+    seen: list[list[str]] = []
+    inner = _fake_magick()
+
+    def spy(argv: list[str], **kw: object) -> object:
+        seen.append(argv)
+        return inner(argv, **kw)  # type: ignore[operator]
+
+    monkeypatch.setattr(wl, "_magick", lambda: "magick")
+    monkeypatch.setattr(wl.subprocess, "run", spy)
+    monkeypatch.setattr(wl.shutil, "which", lambda name: f"/usr/bin/{name}")
+    wl.install(_parse(icon=str(icon)), SCRIPT)
+    scaling = [a for a in seen if a[-1].startswith("PNG32:")]
+    assert scaling and all(f"{icon}[0]" in a for a in scaling)
+    tools = [a[0] for a in seen]
+    assert "gtk-update-icon-cache" in tools and "update-desktop-database" in tools
+    assert tools.index("gtk-update-icon-cache") > max(i for i, a in enumerate(seen)
+                                                      if a[-1].startswith("PNG32:"))
+
+
+def test_no_cache_tool_is_run_when_none_is_installed_control(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Control: refreshing is best effort; with no tool on PATH nothing runs."""
+    monkeypatch.setattr(wl.shutil, "which", lambda name: None)
+    assert wl.cache_refresh_commands() == []
+
+
+@pytest.mark.parametrize("value", ["bin/browser", "./browser"])
+def test_a_relative_browser_path_is_refused(value: str) -> None:
+    """A browser path relative to the working directory resolves differently
+    from the menu and from a terminal."""
+    with pytest.raises(wl.ConfigError, match="`browser`"):
+        _parse(browser=value)
+
+
+def test_a_home_browser_path_is_expanded_and_a_bare_name_kept_control() -> None:
+    """Control: ~ expands to an absolute path; a bare command name stays as is
+    for the PATH lookup."""
+    assert _parse(browser="~/apps/browser").browser.startswith("/")
+    assert _parse(browser="browser-cmd").browser == "browser-cmd"
+
+
+def test_a_value_error_during_install_is_a_message(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A size mismatch from the converter raised ValueError as a traceback."""
+
+    def bad(_app: object, _script: Path) -> list[Path]:
+        raise ValueError("expected 16384 bytes of RGBA, got 12")
+
+    _write_config(b'title = "T"\nurl = "https://example.com/"\nbrowser = "b"\n')
+    monkeypatch.setattr(wl, "install", bad)
+    assert wl.main(["install", "sample"]) == 1
+    assert "16384" in capsys.readouterr().err
+
+
+def test_uninstall_removes_the_lock_and_an_empty_data_directory() -> None:
+    """With a custom profile, uninstall left the watcher lock and an empty
+    per-app directory behind."""
+    lock = wl.data_dir("sample") / "watch.lock"
+    lock.parent.mkdir(parents=True)
+    lock.write_text("")
+    removed = wl.uninstall("sample")
+    assert lock in removed
+    assert not wl.data_dir("sample").exists()
+
+
+def test_the_watcher_is_started_through_a_shell_that_exits_control_and_rule() -> None:
+    """The watcher started as a direct child became a zombie of the browser
+    that `run` turns into. A shell that backgrounds it and exits hands it to
+    init; the shell itself is waited for."""
+    argv = wl.watcher_argv(Path("/x/w.py"), "sample")
+    assert argv[:4] == ["sh", "-c", '"$@" &', "sh"]
+    assert argv[-2:] == ["_watch-icon", "sample"]

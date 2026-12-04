@@ -17,7 +17,7 @@ letters, digits, `-`):
 ```toml
 title      = "Example TV"                 # required
 url        = "https://example.com/tv"     # required, http(s) only
-browser    = "<command on PATH>"          # required, no default
+browser    = "<command on PATH>"          # required, no default; a path must be absolute or ~
 icon       = "~/Pictures/example.png"     # required for install
 user_agent = "Mozilla/5.0 (...)"          # optional
 fullscreen = true                         # optional: --start-fullscreen
@@ -48,6 +48,9 @@ webapp_launch.py uninstall <id>   # remove what install wrote; the profile stays
 ```
 
 An SVG icon is rasterised at 384 dpi on a transparent background before scaling.
+A file with several sizes (a favicon file) is read at its widest frame. After
+`install` and `uninstall`, the icon cache and desktop database are refreshed when
+`gtk-update-icon-cache` and `update-desktop-database` are on PATH.
 
 Exit codes: `0` done, `1` a step failed (the message names it), `2` configuration
 or usage.
@@ -60,10 +63,12 @@ or usage.
 | `~/.local/share/icons/hicolor/<n>x<n>/apps/webapp-<id>.png` | the icon, 32 to 256 px |
 | `~/.local/share/webapp-launch/<id>/window-icon` | the icon as `_NET_WM_ICON` values (64 and 32 px) |
 | `~/.local/share/webapp-launch/<id>/profile/` | the browser profile, unless `profile` is set |
+| `~/.local/share/webapp-launch/<id>/watch.lock` | held by the running icon watcher |
 | `~/.local/share/webapp-launch/webapp_launch.py` | a copy of this script; every entry's `Exec` points here |
 
-`uninstall` never deletes the profile: it holds the sign-in. It leaves the script
-copy too, since other apps may use it.
+`uninstall` never deletes the profile: it holds the sign-in. It removes the lock and
+the app's data directory when nothing else is in it, and leaves the script copy,
+since other apps may use it.
 
 The copy exists because `install` may run from a directory that is later replaced
 (an installed plugin lives in a versioned cache that an update deletes). Run
@@ -77,7 +82,9 @@ leave some files new and some old; running `install` again repairs it.
 
 ## How it works
 
-- **`run`** starts a detached watcher, then replaces itself with the browser. The
+- **`run`** starts the watcher through a shell that backgrounds it and exits, so
+  init adopts it (a direct child would be a zombie of the browser), then replaces
+  itself with the browser. The
   browser gets its own profile and `--class=webapp-<id>`. A second launch on a
   profile that is already running is handed to that process and loses its flags,
   so a profile shared with an ordinary browser window breaks both the class and
