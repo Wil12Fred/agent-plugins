@@ -215,7 +215,9 @@ def open_terminal_session(
         # A new session is often launched from inside Claude Code. Use the same clean
         # tmux environment as managed workers so CLAUDECODE/session variables from the
         # parent do not turn it into a child session or suppress project customizations.
-        ok, where = cleanenv.worker_tmux().launch(title, str(cwd), shlex.split(command))
+        ok, where = cleanenv.worker_tmux(
+            extra_environment=cleanenv.forwarded_environment()
+        ).launch(title, str(cwd), shlex.split(command))
     else:
         ok, where = terminals.open_terminal(command, cwd, name=title, terminal=terminal)
     return (sid if ok else None), where

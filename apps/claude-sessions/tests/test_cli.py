@@ -196,7 +196,9 @@ def test_new_accepts_tmux_as_the_terminal(call: Any, monkeypatch: pytest.MonkeyP
             opened.append((" ".join(argv), name))
             return True, "ok"
 
-    monkeypatch.setattr(delivery.cleanenv, "worker_tmux", lambda: FakeWorkerTmux())
+    monkeypatch.setattr(
+        delivery.cleanenv, "worker_tmux", lambda **_: FakeWorkerTmux()
+    )
     code, _ = call(
         "new",
         "hola",
@@ -222,7 +224,9 @@ def test_new_without_a_prompt_starts_an_interactive_session(
             opened.append(" ".join(argv))
             return True, "ok"
 
-    monkeypatch.setattr(delivery.cleanenv, "worker_tmux", lambda: FakeWorkerTmux())
+    monkeypatch.setattr(
+        delivery.cleanenv, "worker_tmux", lambda **_: FakeWorkerTmux()
+    )
     assert (
         call("new", "--name", "empty-worker", "--terminal", "tmux", "--confirm-prod-write")[0] == OK
     )
