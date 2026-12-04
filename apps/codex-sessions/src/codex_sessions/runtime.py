@@ -50,6 +50,9 @@ PRIVATE_VARS = ("CODEX_THREAD_ID", "CODEX_SANDBOX", "CODEX_SANDBOX_NETWORK_DISAB
 start out believing it is inside another session's sandbox."""
 WORKING = "esc to interrupt"
 """What Codex shows while a turn runs (0.174.0)."""
+RESUMING = "Resuming session"
+"""What Codex shows, composer and all, while it opens a thread it may yet fail to open
+(measured: an unknown id is drawn ready, then quits with "No saved session found")."""
 RULE = "─"
 THREAD_WAIT = 5.0
 """Seconds to wait, after typing a worker's first prompt, for its new thread to be known."""
@@ -82,8 +85,9 @@ class Outcome:
 # --- seams (tests replace them) ----------------------------------------------
 def tmux_ops() -> Tmux:
     """The tmux operations in use."""
-    home = config.current().home
-    given = {"CODEX_HOME": str(home)} if home != Path(config.DEFAULT_HOME).expanduser() else {}
+    # Always passed: a tmux server started elsewhere may carry another CODEX_HOME, and a worker
+    # writing there would be invisible here (no thread adopted, nothing to resume).
+    given = {"CODEX_HOME": str(config.current().home)}
     return Tmux(
         environment=lambda: given,
         private=lambda name: name in PRIVATE_VARS,
@@ -136,8 +140,9 @@ def turn_since(sid: str, since: float | None) -> bool:
     try:
         when = datetime.fromisoformat(found.at.replace("Z", "+00:00")).timestamp()
     except ValueError:
-        return since is None
-    return since is None or when >= since
+        return False
+    # Unknown start: the screen decides; an open turn from a previous process must not.
+    return since is not None and when >= since
 
 
 def type_into(pid: int, prompt: str) -> tuple[bool, str]:
@@ -179,6 +184,16 @@ def _is_codex(argv: Sequence[str]) -> bool:
     return bool(argv) and Path(argv[0]).name in names
 
 
+def launcher(argv: Sequence[str]) -> bool:
+    """Codex's ``node`` launcher, before it execs (or starts) Codex itself."""
+    binary = Path(config.current().binary).name
+    return (
+        len(argv) > 1
+        and Path(argv[0]).name.startswith("node")
+        and Path(argv[1]).name in {binary, f"{binary}.js"}
+    )
+
+
 def codex_in(pane: int | None) -> int | None:
     """The Codex process of a pane: the pane's own, or its launcher's child (an install whose
     launcher does not exec)."""
@@ -194,14 +209,35 @@ def _rule(line: str) -> bool:
     return bool(stripped) and set(stripped) == {RULE}
 
 
-def ready(screen: str) -> bool:
-    """True when the composer, framed by two rules, is the last ``›`` line on screen."""
-    lines = [line for line in screen.splitlines() if line.strip()]
+def _composer(lines: Sequence[str]) -> int | None:
     marked = [i for i, line in enumerate(lines) if line.lstrip().startswith(drive.COMPOSER)]
     if not marked:
-        return False
+        return None
     i = marked[-1]
-    return 0 < i < len(lines) - 1 and _rule(lines[i - 1]) and _rule(lines[i + 1])
+    framed = 0 < i < len(lines) - 1 and _rule(lines[i - 1]) and _rule(lines[i + 1])
+    return i if framed else None
+
+
+def working(screen: str) -> bool:
+    """True when the status line just above the composer says a turn runs. Only there: an
+    answer on screen may quote the words."""
+    lines = [line for line in screen.splitlines() if line.strip()]
+    i = _composer(lines)
+    status = lines[max(0, i - 3) : i - 1] if i is not None else lines[-4:]
+    return any(WORKING in line for line in status)
+
+
+def picker(screen: str) -> bool:
+    """Rows marked ``›`` with no composer: Codex's session picker."""
+    lines = [line for line in screen.splitlines() if line.strip()]
+    return _composer(lines) is None and any(
+        line.lstrip().startswith(drive.COMPOSER) for line in lines
+    )
+
+
+def ready(screen: str) -> bool:
+    """True when the composer, framed by two rules, is the last ``›`` line on screen."""
+    return _composer([line for line in screen.splitlines() if line.strip()]) is not None
 
 
 # --- the decision ------------------------------------------------------------
@@ -249,19 +285,20 @@ def plan(spec: CodexWorker, record: Record, *, recent: bool) -> Plan:
         return _held(live, recorded, None) or Plan(
             "launch", f"tmux session {spec.session!r} is not running: launch {how}", sid=recorded
         )
-    pid = codex_in(tmux.pane_pid(spec.session))
+    pane = tmux.pane_pid(spec.session)
+    pid = codex_in(pane)
     if pid is None:
-        if recent:
+        if recent or (pane and launcher(command_line(pane))):
             return Plan("busy", "Codex is still starting", sid=recorded)
         return _held(live, recorded, None) or Plan(
             "relaunch", f"tmux session {spec.session!r} has no Codex in it", sid=recorded, dead=True
         )
     sid = next((s for s, owner in live.items() if owner == pid), None) or recorded
     screen = tmux.capture(spec.session)
-    if WORKING in screen or (sid and turn_since(sid, started_at(pid))):
+    if working(screen) or (sid and turn_since(sid, started_at(pid))):
         return Plan("busy", f"Codex is in the middle of a turn (thread {sid})", pid, sid)
-    if not ready(screen):
-        if recent:
+    if not ready(screen) or RESUMING in screen:
+        if recent or RESUMING in screen:
             return Plan("busy", "Codex is still starting", pid, sid)
         return Plan(
             "busy",
@@ -364,6 +401,8 @@ class Started:
     state: str
     info: str
     pid: int | None = None
+    unresumable: bool = False
+    """The thread it was asked to resume cannot be: Codex quit on it, or showed its picker."""
 
 
 def _start(spec: CodexWorker, resume: str | None, *, replace: bool) -> Started:
@@ -382,11 +421,18 @@ def _start(spec: CodexWorker, resume: str | None, *, replace: bool) -> Started:
     deadline = clock() + config.current().worker_ready_wait
     while True:
         if not tmux.exists(spec.session):
-            return Started("gone", f"Codex exited right after the launch ({what})")
+            return Started(
+                "gone", f"Codex exited right after the launch ({what})", unresumable=bool(resume)
+            )
         pid = codex_in(tmux.pane_pid(spec.session))
-        if pid and ready(tmux.capture(spec.session)):
+        screen = tmux.capture(spec.session)
+        if pid and ready(screen) and RESUMING not in screen:
             return Started("ready", what, pid)
         if clock() >= deadline:
+            if resume and pid and picker(screen):
+                # Measured: a thread Codex cannot open shows the session picker instead.
+                tmux.kill(spec.session)
+                return Started("gone", f"Codex could not open thread {resume}", unresumable=True)
             return Started("starting", f"{what}; Codex shows no composer yet", pid)
         pause(0.25)
 
@@ -397,8 +443,9 @@ def _launch(spec: CodexWorker, record: Record, decided: Plan, prompt: str | None
     if started.state == "gone":
         warnings: tuple[str, ...] = ()
         new: Record | None = None
-        if decided.sid:
-            # A thread that cannot be resumed would be retried, and fail, at every prompt.
+        if decided.sid and started.unresumable:
+            # A thread that cannot be resumed would be retried, and fail, at every prompt. Any
+            # other failure (tmux, an old Codex that will not exit) says nothing about it.
             new = _changed({"tmux": spec.session}, record)
             warnings = (
                 f"worker {spec.session!r}: thread {decided.sid} could not be resumed; "
@@ -523,7 +570,7 @@ class CodexRuntime:
                     return _failed(spec, f"not restarted: {decided.reason}")
                 pause(min(2.0, max(0.1, deadline - clock())))
                 decided = plan(spec, record, recent=False)
-            if decided.action == "conflict":
+            if decided.action == "conflict" and not fresh:
                 return _failed(spec, decided.reason, action="conflict")
             sid = None if fresh else decided.sid
             again = Plan("relaunch", "restarted", decided.pid, sid)

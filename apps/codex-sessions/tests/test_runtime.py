@@ -30,6 +30,7 @@ class FakeTmux:
     killed: list[str] = field(default_factory=list)
     next_pid: int = 500
     exits: bool = False
+    refuses: bool = False
     """Codex quits right after every launch."""
     started: list[str] = field(default_factory=list)
     """The command line each launch leaves in its pane."""
@@ -49,6 +50,8 @@ class FakeTmux:
 
     def launch(self, name: str, cwd: str, argv: list[str]) -> tuple[bool, str]:
         self.launched.append((name, cwd, argv))
+        if self.refuses:
+            return False, "no server running"
         if not self.exits:
             self.sessions[name] = self.next_pid
             self.started = argv
@@ -212,6 +215,8 @@ def test_the_launcher_of_a_worker_just_started_is_not_a_dead_pane(
     """Failure (measured): for ~0.3s after the launch the pane runs ``node …/codex``, and the
     first hand-over relaunched a healthy worker. Within the grace it is starting."""
     running_worker(machine, spec, argv=["node", "/usr/bin/codex"])
+    assert runtime.plan(spec, {}, recent=True).action == "busy"
+    running_worker(machine, spec, argv=["bash"])
     assert runtime.plan(spec, {}, recent=True).action == "busy"
     late = runtime.plan(spec, {}, recent=False)
     assert (late.action, late.dead) == ("relaunch", True)
@@ -435,3 +440,74 @@ def test_a_relaunch_waits_for_the_old_codex_to_exit(machine: Machine, spec: Code
     running_worker(machine, spec, argv=["codex", "--ask-for-approval", "on-request"])
     done = RUNTIME.deliver(spec, {"tmux": "worker", "sid": THREAD}, "hello", recent=False)
     assert done.action == "relaunch" and machine.terminated == []
+
+
+def test_a_failure_that_says_nothing_about_the_thread_keeps_it(
+    machine: Machine, spec: CodexWorker
+) -> None:
+    """Failure (review): any failed launch dropped the thread, so a tmux hiccup or an old Codex
+    slow to exit cost the worker its whole conversation."""
+    machine.tmux.refuses = True
+    done = RUNTIME.deliver(spec, {"tmux": "worker", "sid": THREAD}, "hello", recent=False)
+    assert done.action == "error" and done.record is None and done.warnings == ()
+
+
+def test_a_thread_that_opens_the_picker_is_dropped(machine: Machine, spec: CodexWorker) -> None:
+    """Failure (review, measured): a thread Codex cannot open shows the session picker; the
+    worker then waited on it for good. It is closed and the thread dropped."""
+    machine.tmux.screen = "  › 9s ago   Run sleep\n    20m ago  Reply X\n enter resume"
+    done = RUNTIME.deliver(spec, {"tmux": "worker", "sid": THREAD}, "hello", recent=False)
+    assert done.action == "error" and done.record == {"tmux": "worker"}
+    assert machine.tmux.killed == ["worker"] and machine.typed == []
+
+
+def test_a_fresh_restart_is_not_held_back_by_the_thread_it_drops(
+    machine: Machine, spec: CodexWorker
+) -> None:
+    """Failure (review): the command meant to clear a worker was refused over the old thread."""
+    machine.live[THREAD] = 999
+    record = {"tmux": "worker", "sid": THREAD}
+    assert RUNTIME.restart(spec, record, wait=0).action == "conflict"
+    done = RUNTIME.restart(spec, record, wait=0, fresh=True)
+    assert done.action == "relaunch" and "resume" not in machine.tmux.launched[-1][2]
+
+
+def test_only_the_status_line_says_a_turn_runs() -> None:
+    """Failure (review): an answer quoting the words kept the worker busy until it scrolled."""
+    quoted = f"• Press esc to interrupt a turn.\n  more text\n  and more\n{COMPOSER}"
+    assert not runtime.working(quoted)
+    assert runtime.working(f"• Working (3s • esc to interrupt)\n{COMPOSER}")
+
+
+def test_a_worker_always_gets_this_codex_home(tmp_path: Path) -> None:
+    """Failure (review): with the default home nothing was passed, and a tmux server started
+    elsewhere handed the worker another one, where none of its threads could be seen."""
+    given = dict(runtime.tmux_ops().environment())
+    assert given == {"CODEX_HOME": str(tmp_path / "home" / ".codex")}
+
+
+def test_the_launcher_is_starting_even_after_the_grace(machine: Machine, spec: CodexWorker) -> None:
+    """Rule: a pane running Codex's launcher is about to hold Codex; it is never replaced."""
+    running_worker(machine, spec, argv=["node", "/usr/bin/codex"])
+    assert runtime.plan(spec, {}, recent=False).action == "busy"
+    running_worker(machine, spec, argv=["bash"])
+    assert runtime.plan(spec, {}, recent=False).action == "relaunch"
+
+
+def test_an_open_turn_is_not_counted_when_the_start_is_unknown(tmp_path: Path) -> None:
+    """Rule: without the process start the screen decides; an open turn from a previous
+    process kept the worker busy for good."""
+    day = tmp_path / "home" / ".codex" / "sessions" / "2026" / "12" / "04"
+    day.mkdir(parents=True)
+    started = '{"timestamp":"2026-12-04T10:00:00.000Z","type":"event_msg",'
+    started += '"payload":{"type":"task_started","turn_id":"t1"}}'
+    (day / f"rollout-2026-12-04T10-00-00-{THREAD}.jsonl").write_text(started + "\n")
+    assert not runtime.turn_since(THREAD, None)
+
+
+def test_a_thread_still_opening_is_not_ready(machine: Machine, spec: CodexWorker) -> None:
+    """Failure (measured): Codex draws its composer under "Resuming session…" and only then
+    quits on a thread it cannot open; the prompt was typed into it and reported delivered."""
+    machine.tmux.screen = f"  Resuming session…\n{COMPOSER}"
+    done = RUNTIME.deliver(spec, {"tmux": "worker", "sid": THREAD}, "hello", recent=False)
+    assert done.action == "busy" and machine.typed == []
