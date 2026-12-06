@@ -27,6 +27,7 @@ Configuration, read from the environment:
 
 from __future__ import annotations
 
+import math
 import os
 import signal
 import socket
@@ -84,6 +85,8 @@ def _positive(env: dict[str, str], key: str, default: float, allow_zero: bool = 
         value = float(raw)
     except ValueError:
         raise ConfigError(f"{key} must be a number of seconds, got {raw!r}") from None
+    if not math.isfinite(value):
+        raise ConfigError(f"{key} must be a finite number of seconds, got {raw!r}")
     if value < 0 or (value == 0 and not allow_zero):
         bound = "zero or more" if allow_zero else "greater than zero"
         raise ConfigError(f"{key} must be {bound}, got {raw!r}")
@@ -302,11 +305,13 @@ class Connection:
 
     def name_owner(self, name: str) -> str:
         """Unique bus name that owns `name`; BusError when nobody does."""
-        return parse_string(
-            self.call(
-                BUS_SERVICE, "/org/freedesktop/DBus", BUS_SERVICE, "GetNameOwner", "s", (name,)
-            )
+        body = self.call(
+            BUS_SERVICE, "/org/freedesktop/DBus", BUS_SERVICE, "GetNameOwner", "s", (name,)
         )
+        try:
+            return parse_string(body)
+        except (struct.error, UnicodeDecodeError) as exc:
+            raise BusError(f"GetNameOwner: malformed reply: {exc}") from exc
 
     def _readline(self) -> bytes:
         data = b""
@@ -341,8 +346,11 @@ class Connection:
         self.sock.sendall(marshal_call(self.serial, dest, path, iface, member, signature, body))
         while True:
             head = self._recv_exact(16)
-            msg = head + self._recv_exact(message_length(head) - 16)
-            mtype, fields, reply = parse_header(msg)
+            try:
+                msg = head + self._recv_exact(message_length(head) - 16)
+                mtype, fields, reply = parse_header(msg)
+            except (struct.error, IndexError, UnicodeDecodeError) as exc:
+                raise BusError(f"{member}: malformed message from the bus: {exc}") from exc
             if fields.get(_HDR_REPLY_SERIAL) != self.serial:
                 continue
             if mtype == _TYPE_ERROR:

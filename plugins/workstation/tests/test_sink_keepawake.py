@@ -170,6 +170,7 @@ class FakeBus:
     def __init__(self, path: str, fail_member: str = "") -> None:
         self.calls: list[tuple[str, bytes]] = []
         self.owner = ":1.10"  # PowerDevil's unique name; a test changes it to fake a restart
+        self.owner_body_missing = False  # reply to GetNameOwner without its string
         self.closed = threading.Event()
         self.fail_member = fail_member
         self.server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -201,6 +202,8 @@ class FakeBus:
                 self.calls.append((member, body))
                 if member == self.fail_member:
                     conn.sendall(_reply(serial, 3, "org.example.Error.Denied"))
+                elif member == "GetNameOwner" and self.owner_body_missing:
+                    conn.sendall(_reply(serial))
                 elif member == "GetNameOwner":
                     conn.sendall(_reply(serial, text=self.owner))
                 else:
@@ -392,3 +395,27 @@ def test_failed_handshake_closes_the_socket(bus_path: str) -> None:
         ka.socket.socket = real
     assert opened and opened[0].fileno() == -1, "the socket must be closed"
     server.close()
+
+
+def test_non_finite_numbers_refuse() -> None:
+    """Rule: nan and inf are refused (exit 2). nan as the minimum never inhibits
+    and looks like "nothing is playing"; inf as the interval never polls again."""
+    for key in ("KEEPAWAKE_INTERVAL", "KEEPAWAKE_MIN_SECONDS"):
+        for raw in ("nan", "inf", "-inf"):
+            with pytest.raises(ka.ConfigError, match=key):
+                ka.read_config({"KEEPAWAKE_SINK": SINK, key: raw})
+
+
+def test_malformed_reply_is_a_bus_error(bus_path: str) -> None:
+    """Rule: a reply the parser cannot read is a BusError, which the loop retries,
+    never a struct.error that ends the service. Control: the same call with a
+    well-formed reply succeeds (test_still_held_follows_powerdevils_owner)."""
+    bus = FakeBus(bus_path)
+    inh = ka.Inhibitor(bus_path, "r")
+    inh.acquire()
+    bus.owner_body_missing = True
+    assert inh.still_held() is False
+    with pytest.raises(ka.BusError, match="malformed"):
+        assert inh.conn is not None
+        inh.conn.name_owner(ka.POLICY_SERVICE)
+    inh.release()

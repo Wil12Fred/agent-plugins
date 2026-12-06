@@ -40,6 +40,23 @@ It is KDE-only: it talks to PowerDevil's own D-Bus interface.
 
 The inhibition shows in the Power applet under the name `sink-keepawake`.
 
+## Verified state
+
+```yaml
+verified_at: 2026-12-05          # measured on the author's machine, not edited
+measured:
+  - claim: the inhibition is listed in ActiveInhibitions while the sink plays
+    result: listed as "sink-keepawake", policy "idle", mode "block"
+  - claim: killing the process releases it
+    result: gone within 2 s
+  - claim: kde-inhibit --screenSaver goes through org.freedesktop.ScreenSaver.Inhibit
+    result: bus trace shows ScreenSaver.Inhibit, then the locker's AddInhibition(4)
+not_measured:
+  - the session still locks while the inhibition is held
+  - reacquiring after a real PowerDevil restart (fake bus only)
+components: { plasma: "6.8.3", powerdevil: "6.8.3", pipewire: "1.6.12", wireplumber: "0.5.19" }
+```
+
 ## Why not `kde-inhibit --screenSaver`
 
 A trace of the session bus while `kde-inhibit --screenSaver` ran showed what
@@ -59,6 +76,7 @@ suspend.
 | `KEEPAWAKE_INTERVAL` | 5 | seconds between polls |
 | `KEEPAWAKE_MIN_SECONDS` | 5 | continuous playback needed before inhibiting |
 
+A missing env file reaches the script, whose refusal names `KEEPAWAKE_SINK`.
 A configuration error exits with status 2, and the unit's
 `RestartPreventExitStatus=2` leaves it failed rather than restarting it in a
 loop. A `pactl` that hangs or is missing counts as "not playing" for that poll.
@@ -97,6 +115,8 @@ made right after starting the service can show nothing yet and still be fine.
   the inhibition again when it changed. So the gap is at most one interval.
 - **It follows one sink, not the default.** If the speakers move to another
   output, set `KEEPAWAKE_SINK` again.
-- **Polling, not events.** Up to `KEEPAWAKE_INTERVAL` + `KEEPAWAKE_MIN_SECONDS`
-  passes between playback starting and the screen being held. That is far below
+- **Polling, not events.** The state is sampled once per poll, so the minimum
+  wait is rounded up to whole intervals. Up to
+  `INTERVAL + ceil(MIN_SECONDS / INTERVAL) × INTERVAL` can pass between playback
+  starting and the screen being held: 10 s with the defaults. That is far below
   any screen-off timeout.
