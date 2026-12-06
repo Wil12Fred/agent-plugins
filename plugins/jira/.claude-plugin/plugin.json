@@ -1,0 +1,17 @@
+{
+  "name": "jira",
+  "displayName": "JIRA Cloud API",
+  "description": "How the JIRA Cloud REST API behaves, from Atlassian's public documentation only: ADF comments, mentions, attachments, JQL search and workflow transitions. Companion to the jiractl CLI and MCP server. Every claim cites a public page and the day it was read. No project knowledge.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Wil12Fred",
+    "url": "https://github.com/Wil12Fred"
+  },
+  "license": "MIT",
+  "keywords": [
+    "jira",
+    "adf",
+    "jql",
+    "atlassian"
+  ]
+}
