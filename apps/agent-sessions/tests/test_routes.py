@@ -308,6 +308,24 @@ def test_a_profile_is_declared_once_and_every_route_naming_it_gets_it(project: P
     assert loaded.routes[0].summary()["profile"] == "support-worker"
 
 
+def test_rule_the_old_alert_variables_do_not_drop_the_profiles(
+    tmp_path: Path, project: Path
+) -> None:
+    """Rule: a routes file read beside the old `SLACK_ALERTS_*` variables keeps its profiles.
+
+    The warning about the ignored variables rebuilt the routes without them, so on a
+    machine whose environment still carried one, `workers start --profile` answered
+    "is not a profile; declared: []" and every session started by name from a profile
+    was listed as unusable. The control: the same file without the variables.
+    """
+    file = tmp_path / "routes.toml"
+    file.write_text(profiled(project))
+    with_old = load({"SLACKBRIDGE_ROUTES_FILE": str(file), "SLACK_ALERTS_CHANNEL_ID": "C0ENV"})
+    assert any("SLACK_ALERTS_CHANNEL_ID" in w for w in with_old.warnings)
+    assert set(with_old.profiles) == {"support-worker"}
+    assert set(load({"SLACKBRIDGE_ROUTES_FILE": str(file)}).profiles) == {"support-worker"}
+
+
 def test_a_route_without_a_profile_is_a_profile_of_one(project: Path) -> None:
     """Control: the form before profiles still holds, named after its session."""
     [route] = parse(route_toml(project)).routes
