@@ -10,8 +10,8 @@ that; only a hook can refuse it.
 Reading through another integration is allowed: it changes nothing. On a server or tool whose
 name mentions Slack and that is not the bridge's, only a tool whose verb — the first word of its
 name after any `slack` — is a read (read, get, list, search, …; camelCase split) passes;
-everything else is denied. The bridge's server is recognised by exact name (`slackbridge`, `slack-bridge`, `slack_bridge`, mcp-hub's `slack`, or
-the plugin form `plugin_slack-bridge_*`).
+everything else is denied. The bridge's server is recognised by exact name (`slackbridge`,
+`slack-bridge`, `slack_bridge`, mcp-hub's `slack`, or the plugin form `plugin_slack-bridge_*`).
 
 Limits, on purpose: only MCP tools are seen (a `curl` to Slack's API is a deployment's own
 sanctioned path and is not judged here), and a Slack server named without "slack" is not
