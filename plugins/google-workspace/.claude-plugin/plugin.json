@@ -1,0 +1,18 @@
+{
+  "name": "google-workspace",
+  "displayName": "Google Workspace",
+  "description": "How Google Workspace APIs behave for read-only access, from Google's public documentation only: OAuth scope classes and the desktop flow, Gmail attachment bytes, Drive export and Sheets values. Every claim cites a public page and the day it was read. No project knowledge.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Wil12Fred",
+    "url": "https://github.com/Wil12Fred"
+  },
+  "license": "MIT",
+  "keywords": [
+    "google",
+    "oauth",
+    "gmail",
+    "drive",
+    "sheets"
+  ]
+}
