@@ -74,10 +74,12 @@ apps/            services and CLIs, sharing `opscore` through a uv workspace
 ├── ARCHITECTURE.md  the products, the ports that join them, what each may import
 └── tests/       what reads the whole stack as text (`make layers`): no package of its own
 
-plugins/         Claude Code plugins, installed by copying their directory
+plugins/         Claude Code plugins (two also Codex), installed by copying their directory
 ├── agent-toolkit/  8 skills, 3 subagents, the `agentctl` CLI + MCP server
 ├── workstation/    5 skills about Arch machines (KDE and XFCE)
-└── integrations/   6 skills about third-party services, from public docs only
+├── integrations/   6 skills about third-party services, from public docs only
+├── agent-sessions/ 1 skill for a session the session manager started (Claude Code and Codex)
+└── slack-bridge/   1 skill for a session working a handed-over Slack thread (Claude Code and Codex)
 
 tools/           things that are not packages
 ├── vscode-terminal-bridge/  a VS Code extension
