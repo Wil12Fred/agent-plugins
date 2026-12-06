@@ -24,15 +24,6 @@
       }
     },
     {
-      "name": "integrations",
-      "source": "./plugins/integrations",
-      "description": "Six skills about how third-party services behave (payments, e-invoicing, tracking, fitness partners), from public documentation only, each fact dated and cited.",
-      "version": "0.1.0",
-      "author": {
-        "name": "Wil12Fred"
-      }
-    },
-    {
       "name": "agent-sessions",
       "source": "./plugins/agent-sessions",
       "description": "For a session started by the session manager: what an item is and what to record about it. Names no channel and no engine.",
@@ -45,6 +36,42 @@
       "name": "slack-bridge",
       "source": "./plugins/slack-bridge",
       "description": "For a session working a Slack thread handed to it: the bridge's own tools, reply kinds and the grounding check.",
+      "version": "0.1.0",
+      "author": {
+        "name": "Wil12Fred"
+      }
+    },
+    {
+      "name": "payments",
+      "source": "./plugins/payments",
+      "description": "How payment gateways behave, from their public documentation only: Stripe Connect money flow, Transbank Oneclick Mall and Mercado Pago Bricks. Every claim cites a public page and the day it was read. No project knowledge.",
+      "version": "0.1.0",
+      "author": {
+        "name": "Wil12Fred"
+      }
+    },
+    {
+      "name": "booking-partners",
+      "source": "./plugins/booking-partners",
+      "description": "How class-booking aggregators' partner APIs behave, from their public documentation only: the TotalPass partner API. Every claim cites a public page and the day it was read. No project knowledge.",
+      "version": "0.1.0",
+      "author": {
+        "name": "Wil12Fred"
+      }
+    },
+    {
+      "name": "e-invoicing",
+      "source": "./plugins/e-invoicing",
+      "description": "How electronic invoicing rules behave, from the tax authority's public documentation only: Peruvian electronic receipts. Every claim cites a public page and the day it was read. No project knowledge.",
+      "version": "0.1.0",
+      "author": {
+        "name": "Wil12Fred"
+      }
+    },
+    {
+      "name": "web-analytics",
+      "source": "./plugins/web-analytics",
+      "description": "How web tracking behaves, from the vendor's public documentation only: Meta Pixel events. Every claim cites a public page and the day it was read. No project knowledge.",
       "version": "0.1.0",
       "author": {
         "name": "Wil12Fred"

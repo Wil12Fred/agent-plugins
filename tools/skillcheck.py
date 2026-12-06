@@ -5,8 +5,8 @@
 broken link, a description with no boundary or an uncited vendor fact passes it.
 
 Every skill: the frontmatter `name` is its directory, the `description` says when
-not to use it, and each relative link resolves. Skills of the `integrations`
-plugin also need a *Sources* section, with a date and an https link, in every
+not to use it, and each relative link resolves. Skills of a vendor plugin
+(`CITED_PLUGINS`) also need a *Sources* section, with a date and an https link, in every
 reference, and every reference must be linked from its SKILL.md.
 
 Stdlib only, like namegate: it runs before anything is installed.
@@ -18,7 +18,8 @@ import re
 import sys
 from pathlib import Path
 
-CITED_PLUGINS = frozenset({"integrations"})
+CITED_PLUGINS = frozenset({"payments", "booking-partners", "e-invoicing", "web-analytics"})
+"""Plugins about a third-party service or technology: every fact cites a dated public page."""
 LINK = re.compile(r"\]\(([^)#\s]+)(?:#[^)]*)?\)")
 SOURCES = re.compile(r"^## Sources \(read on \d{4}-\d{2}-\d{2}\)$", re.M)
 BOUNDARY = re.compile(r"\b(do not use|not for)\b", re.I)

@@ -1,0 +1,17 @@
+{
+  "name": "booking-partners",
+  "displayName": "Booking partners",
+  "description": "How class-booking aggregators' partner APIs behave, from their public documentation only: the TotalPass partner API. Every claim cites a public page and the day it was read. No project knowledge.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Wil12Fred",
+    "url": "https://github.com/Wil12Fred"
+  },
+  "license": "MIT",
+  "keywords": [
+    "booking",
+    "fitness",
+    "partner-api",
+    "totalpass"
+  ]
+}
