@@ -671,9 +671,7 @@ def load_file(
         warning = (
             f"routes file {path} is present: the env alert vars are ignored ({', '.join(ignored)})"
         )
-        return Routes(
-            loaded.routes, loaded.source, loaded.workspace_url, (*loaded.warnings, warning)
-        )
+        return replace(loaded, warnings=(*loaded.warnings, warning))
     return loaded
 
 
