@@ -110,6 +110,7 @@ route:
 | `permission_mode` | `auto` | `acceptEdits`, `auto`, `bypassPermissions`, `manual`, `dontAsk`, `plan` |
 | `permission_prompts` | `none` under `dontAsk` | `host` or `none` → `--permission-prompts` |
 | `settings` | | absolute path of an existing file → `--settings` |
+| `plugin_dirs` | | Claude Code: list of absolute plugin directories → one `--plugin-dir` each, for this worker only. Load `plugins/agent-sessions` and `plugins/slack-bridge` here rather than user-wide (the latter's hook would deny the user's own Slack connector). Codex has no per-launch plugin: its plugins are per user |
 | `setting_sources` | | `user`/`project`/`local`, list or `"a,b"` → `--setting-sources`. Allow-lists **merge** across sources, so a user-level `Bash(*)` reaches the worker unless `user` is left out |
 | `follow_thread_days`, `backfill_hours`, `seed_state` | `5`, `24`, — | thread follow window, catch-up window on start (0 = off), read-only seed of tracked threads |
 

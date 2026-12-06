@@ -202,7 +202,47 @@ def test_keys_are_the_ones_the_parser_reads(project: Path) -> None:
         "settings",
         "instructions_file",
         "mcp_config",
+        "plugin_dirs",
         "setting_sources",
         "remote_control",
         "bare",
     }
+
+
+def _plugin(root: Path, name: str) -> Path:
+    path = root / name
+    (path / ".claude-plugin").mkdir(parents=True)
+    (path / ".claude-plugin" / "plugin.json").write_text(f'{{"name": "{name}"}}')
+    return path
+
+
+def test_rule_plugin_dirs_load_each_plugin_for_this_worker_only(project: Path) -> None:
+    """Rule: a worker gets its channel's and session manager's plugins without a user-wide
+    install — one ``--plugin-dir`` per directory, in order."""
+    one, two = _plugin(project.parent, "a"), _plugin(project.parent, "b")
+    flags = parse(project, plugin_dirs=[str(one), str(two)]).launch_flags()
+    i = flags.index("--plugin-dir")
+    assert flags[i : i + 4] == ["--plugin-dir", str(one), "--plugin-dir", str(two)]
+    assert "--plugin-dir" not in parse(project).launch_flags()
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [
+        ("not-a-list", "list of absolute"),
+        (["relative/dir"], "absolute"),
+        (["/nonexistent"], "not a plugin"),
+    ],
+)
+def test_a_plugin_dir_that_is_not_a_plugin_is_refused(
+    project: Path, value: Any, expected: str
+) -> None:
+    """Rule: a worker silently started without its plugin would answer without its rules."""
+    with pytest.raises(ConfigError, match=expected):
+        parse(project, plugin_dirs=value)
+
+
+def test_declarations_with_different_plugins_are_different_workers(project: Path) -> None:
+    """Rule: same as the mode — two declarations that load different plugins disagree."""
+    one = _plugin(project.parent, "a")
+    assert not RUNTIME.same(parse(project), parse(project, plugin_dirs=[str(one)]))
