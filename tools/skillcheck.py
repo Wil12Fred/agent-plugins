@@ -18,7 +18,15 @@ import re
 import sys
 from pathlib import Path
 
-CITED_PLUGINS = frozenset({"payments", "booking-partners", "e-invoicing", "web-analytics"})
+CITED_PLUGINS = frozenset(
+    {
+        "payments",
+        "booking-partners",
+        "e-invoicing",
+        "web-analytics",
+        "cloudflare",
+    }
+)
 """Plugins about a third-party service or technology: every fact cites a dated public page."""
 LINK = re.compile(r"\]\(([^)#\s]+)(?:#[^)]*)?\)")
 SOURCES = re.compile(r"^## Sources \(read on \d{4}-\d{2}-\d{2}\)$", re.M)

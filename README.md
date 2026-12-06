@@ -27,6 +27,7 @@ plugins/e-invoicing/       Claude Code and Codex: 1 skill — electronic receipt
 plugins/web-analytics/     Claude Code and Codex: 1 skill — web tracking events
 plugins/agent-sessions/    Claude Code and Codex: 1 skill — for a session the session manager started
 plugins/slack-bridge/      Claude Code and Codex: 1 skill — for a session working a handed-over Slack thread
+plugins/cloudflare/        Claude Code and Codex: 3 skills — Cloudflare, from public docs
 
 apps/                      services and CLIs, sharing `opscore`
 ├── opscore/               errors, output, secrets, env, guard, http, sql guard
