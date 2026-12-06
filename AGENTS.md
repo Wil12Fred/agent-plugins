@@ -83,7 +83,7 @@ apps/            services and CLIs, sharing `opscore` through a uv workspace
 ├── ARCHITECTURE.md  the products, the ports that join them, what each may import
 └── tests/       what reads the whole stack as text (`make layers`): no package of its own
 
-plugins/         Claude Code plugins (two also Codex), installed by copying their directory
+plugins/         Claude Code and Codex plugins, installed by copying their directory
 ├── agent-toolkit/  8 skills, 3 subagents, the `agentctl` CLI + MCP server
 ├── workstation/    5 skills about Arch machines (KDE and XFCE)
 ├── payments/       3 skills about payment gateways, from public docs only

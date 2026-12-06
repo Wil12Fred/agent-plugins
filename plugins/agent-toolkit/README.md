@@ -29,21 +29,23 @@ claude plugin marketplace add https://<host>/<user>/agent-plugins.git
 claude plugin install agent-toolkit@agent-plugins      # user scope: every project
 ```
 
-**Codex CLI and Gemini CLI** — symlink the skills; both read `~/.agents/skills/`,
-so one link covers both:
+**Codex** — the same plugin, through `.codex-plugin/plugin.json`; Codex reads this
+repository's `.claude-plugin/marketplace.json`:
 
 ```bash
-mkdir -p ~/.agents/skills
-for s in skills/*/; do ln -sfn "$PWD/$s" ~/.agents/skills/"$(basename "$s")"; done
+codex plugin marketplace add https://<host>/<user>/agent-plugins.git
+codex plugin add agent-toolkit@agent-plugins            # Codex installs per user only
 ```
 
-Codex also reads `~/.codex/skills/` if you prefer to keep them separate, and
-accepts an optional `agents/openai.yaml` inside a skill folder for its own UI
-metadata. None is required — the skills work without one.
+It carries the eight skills and the `agentctl` MCP server (`.codex-mcp.json`: Codex does
+not expand `${VAR:-default}`, so the URL is written out). Codex asks before each MCP call,
+and `codex exec` cancels the call because it cannot ask.
 
-**What does not port:** the three subagents. `permissionMode`, `tools` and
-`isolation` are Claude Code frontmatter, and Codex has its own agent mechanism
-with its own format. The skills are the portable half; the subagents are not.
+**Gemini CLI** — symlink the skills into `~/.agents/skills/` (`make install-agents`).
+
+**What does not port to Codex:** the three subagents (Codex does not load agents from a
+plugin; its own format is `.codex/agents/*.toml` per project) and the SessionStart hook (it
+uses `${CLAUDE_PLUGIN_ROOT}`, and a Codex plugin hook only runs once trusted in `/hooks`).
 
 ## The MCP server
 
