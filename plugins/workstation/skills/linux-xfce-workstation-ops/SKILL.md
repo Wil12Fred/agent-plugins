@@ -1,6 +1,6 @@
 ---
 name: linux-xfce-workstation-ops
-description: Use for operational issues on an Arch Linux machine running XFCE with LightDM — converting an Arch derivative (EndeavourOS and similar) to plain Arch in place, replacing dracut with mkinitcpio under systemd-boot without losing a bootable entry, a keyring that asks for a password after autologin, two terminal entries in the menu, finding what the derivative left behind (labels, keys, skeleton files, orphans), and opening a web page as its own application (menu entry, task-list and window-switcher icon, own profile and user agent) with `scripts/webapp_launch.py`, and shutting it down over SSH without a password while its desktop session is open. Local-environment ops, not product/application code. Do not use for a KDE Plasma machine — Wi-Fi, webcams, KDE Wallet and kernel modules are `linux-workstation-ops`, sound is `linux-pipewire-audio-ops`.
+description: Use for operational issues on an Arch Linux machine running XFCE with LightDM — converting an Arch derivative (EndeavourOS and similar) to plain Arch in place, replacing dracut with mkinitcpio under systemd-boot without losing a bootable entry, a keyring that asks for a password after autologin, two terminal entries in the menu, finding what the derivative left behind (labels, keys, skeleton files, orphans), and opening a web page as its own application (menu entry, task-list and window-switcher icon, own profile and user agent) with `scripts/webapp_launch.py`, and shutting it down over SSH without a password while its desktop session is open (rebooting the same way is documented but unmeasured). Local-environment ops, not product/application code. Do not use for a KDE Plasma machine — Wi-Fi, webcams, KDE Wallet and kernel modules are `linux-workstation-ops`, sound is `linux-pipewire-audio-ops`.
 ---
 
 # Arch + XFCE workstation operations
@@ -174,20 +174,25 @@ ssh <user>@<host> '
   was accepted. Wait about 30 s, then check that the host stops answering
   `ping` and port 22 is closed.
 
-```yaml
-# verified state of this section
-verified_at: 2026-12-05          # measured, once, against one machine
-measured:
-  - claim: org.xfce.Session.Manager.Shutdown over SSH powers off with a session open
-    result: host stopped answering ping and port 22 within 30 s
-  - claim: sudo / systemctl poweroff / xfce4-session-logout over SSH do not
-    result: password required / polkit "interactive authentication" / no effect
-not_measured: [Restart, the same with no graphical session open]
-components: { os: Arch Linux, desktop: XFCE, display_manager: LightDM }
-```
+The measurements behind this section are in *Verified state* at the end.
+
 
 Finding the machine first: when its address is not in `~/.ssh/config`, look for
 local neighbours with port 22 open (`ip neigh`, then a TCP connect to `:22`) and
 identify each with
 `ssh -o BatchMode=yes <user>@<ip> 'grep PRETTY /etc/os-release; pgrep -a xfce4-session; who'`.
 The entries in `known_hosts` can be stale: DHCP leases move.
+
+## Verified state
+
+```yaml
+verified_at: 2026-12-05          # §7 only, measured once against one machine
+doc: { commit: "ba9f607" }
+measured:
+  - claim: org.xfce.Session.Manager.Shutdown over SSH powers off with a session open
+    result: host stopped answering ping and port 22 within 30 s
+  - claim: sudo / systemctl poweroff / xfce4-session-logout over SSH do not
+    result: password required / polkit "interactive authentication" / no effect
+not_measured: [Restart, the same with no graphical session open]
+components: { os: Arch Linux, desktop: XFCE, display_manager: LightDM }  # versions not recorded at the time
+```

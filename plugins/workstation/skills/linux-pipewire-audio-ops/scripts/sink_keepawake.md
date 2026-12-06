@@ -44,6 +44,7 @@ The inhibition shows in the Power applet under the name `sink-keepawake`.
 
 ```yaml
 verified_at: 2026-12-05          # measured on the author's machine, not edited
+script: { commit: "a71efac" }   # sink_keepawake.py as measured; later commits are review fixes
 measured:
   - claim: the inhibition is listed in ActiveInhibitions while the sink plays
     result: listed as "sink-keepawake", policy "idle", mode "block"
@@ -118,5 +119,6 @@ made right after starting the service can show nothing yet and still be fine.
 - **Polling, not events.** The state is sampled once per poll, so the minimum
   wait is rounded up to whole intervals. Up to
   `INTERVAL + ceil(MIN_SECONDS / INTERVAL) × INTERVAL` can pass between playback
-  starting and the screen being held: 10 s with the defaults. That is far below
+  starting and the screen being held: 10 s with the defaults, plus the time
+  each poll's `pactl` call takes (normally milliseconds, at most its 10 s timeout). That is far below
   any screen-off timeout.

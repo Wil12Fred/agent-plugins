@@ -373,7 +373,8 @@ class Inhibitor:
         return self.conn is not None
 
     def still_held(self) -> bool:
-        """False when the bus connection died or PowerDevil restarted since acquire.
+        """False when the bus connection died, PowerDevil restarted since acquire,
+        or its answer could not be read.
 
         A restarted PowerDevil has a new unique name and has forgotten the
         inhibition, while this side's connection is still open and looks fine.
@@ -425,7 +426,7 @@ def run(
         want = decider.update(read_state(sink), clock())
         if want and inhibitor.held and not inhibitor.still_held():
             inhibitor.release()
-            log("inhibition lost (bus or PowerDevil restarted): taking it again")
+            log("inhibition lost (bus error or PowerDevil restarted): taking it again")
         if want and not inhibitor.held:
             try:
                 inhibitor.acquire()
