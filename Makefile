@@ -133,6 +133,7 @@ install-claude: ## Install the plugins into Claude Code (run from your own termi
 	cd "$(HOME)" && claude plugin install web-analytics@agent-plugins --scope user
 	cd "$(HOME)" && claude plugin install agent-sessions@agent-plugins --scope user
 	cd "$(HOME)" && claude plugin install slack-bridge@agent-plugins --scope user
+	cd "$(HOME)" && claude plugin install cloudflare@agent-plugins --scope user
 
 install-agents: ## Link the skills for Codex and Gemini, which have no plugin system
 	@# Both read ~/.agents/skills, so one set of links covers them.

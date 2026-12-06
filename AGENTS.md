@@ -69,6 +69,7 @@ apps/            services and CLIs, sharing `opscore` through a uv workspace
 ├── claude-sessions/  Claude Code sessions, engine and worker plugin; knows no channel
 ├── codex-sessions/   Codex sessions, engine and worker plugin; knows no channel
 ├── agent-sessions/  the session manager: routes, queue, ledger, dispatch; finds every plugin by entry point
+├── cloudflare/     3 skills — Cloudflare, from public docs
 ├── slack-bridge/  Slack as a channel plugin of the session manager, and the `slackbridge` command
 ├── transbank-sandbox/  Transbank integration environment
 ├── ARCHITECTURE.md  the products, the ports that join them, what each may import
