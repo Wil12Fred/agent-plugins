@@ -1,0 +1,19 @@
+{
+  "name": "mobile-release",
+  "displayName": "Mobile release",
+  "description": "How mobile releases work, from public documentation only: the App Store Connect API and TestFlight, building and uploading an iOS app, the Google Play Developer API edits workflow and app signing, the APNs key that Firebase Cloud Messaging needs, and pinning a Flutter SDK. Every claim cites a public page and the day it was read. No project knowledge.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Wil12Fred",
+    "url": "https://github.com/Wil12Fred"
+  },
+  "license": "MIT",
+  "keywords": [
+    "app-store-connect",
+    "testflight",
+    "google-play",
+    "fastlane",
+    "flutter",
+    "apns"
+  ]
+}
