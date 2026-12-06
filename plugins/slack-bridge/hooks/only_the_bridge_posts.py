@@ -8,9 +8,9 @@ posts as someone else, often with a footer saying so, and skips the check. A ski
 that; only a hook can refuse it.
 
 Reading through another integration is allowed: it changes nothing. On a server or tool whose
-name mentions Slack and that is not the bridge's, only a tool whose name has a read word (read,
-get, list, search, …; camelCase split) passes; everything else is denied. The bridge's server is
-recognised by exact name (`slackbridge`, `slack-bridge`, `slack_bridge`, mcp-hub's `slack`, or
+name mentions Slack and that is not the bridge's, only a tool whose verb — the first word of its
+name after any `slack` — is a read (read, get, list, search, …; camelCase split) passes;
+everything else is denied. The bridge's server is recognised by exact name (`slackbridge`, `slack-bridge`, `slack_bridge`, mcp-hub's `slack`, or
 the plugin form `plugin_slack-bridge_*`).
 
 Limits, on purpose: only MCP tools are seen (a `curl` to Slack's API is a deployment's own
@@ -32,17 +32,18 @@ from typing import Any
 BRIDGE_SERVERS = frozenset({"slackbridge", "slack-bridge", "slack_bridge", "slack"})
 """The bridge's own server names: its command's, the plugin's, and mcp-hub's (``/slack/mcp``)."""
 SLACK = re.compile(r"slack", re.IGNORECASE)
-READ = frozenset(
-    {"read", "get", "list", "search", "view", "find", "lookup", "fetch", "describe", "info"}
-    | {"history", "replies", "members", "profile", "whoami", "status"}
-)
-"""Words that make a tool a read. Anything else on a Slack server that is not the bridge is a
-write: a list of every verb that changes something (post, pin, invite, archive…) misses one."""
+READ = frozenset({"read", "get", "list", "search", "view", "find", "lookup", "fetch", "describe"})
+"""Verbs that make a tool a read. Only the verb counts — the first word after any leading
+``slack`` — so `update_list_record` or `set_status` is not a read because "list" or "status"
+appears in it. Anything else on a Slack server that is not the bridge is a write."""
 
 
-def _words(name: str) -> set[str]:
+def _verb(name: str) -> str:
     spaced = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name)
-    return {w.lower() for w in re.split(r"[_\W]+", spaced) if w}
+    words = [w.lower() for w in re.split(r"[_\W]+", spaced) if w]
+    while words and words[0] == "slack":
+        words.pop(0)
+    return words[0] if words else ""
 
 
 def _is_bridge(server: str) -> bool:
@@ -56,7 +57,7 @@ def decide(tool_name: str) -> str | None:
     server, _, tool = tool_name[len("mcp__") :].partition("__")
     if _is_bridge(server):
         return None
-    if READ & _words(tool):
+    if _verb(tool) in READ:
         return None
     return (
         f"{tool_name} writes to Slack outside the bridge. Answer through the bridge's own "

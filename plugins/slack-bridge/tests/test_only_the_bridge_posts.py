@@ -30,6 +30,10 @@ _spec.loader.exec_module(hook)
         "mcp__claude_ai_Slack__slack_pin_message",
         "mcp__claude_ai_Slack__slack_invite_to_channel",
         "mcp__slackbridge-fork__slack_reply",
+        "mcp__claude_ai_Slack__slack_update_list_record",
+        "mcp__claude_ai_Slack__slack_add_list_comment",
+        "mcp__other-slack__set_status",
+        "mcp__other-slack__invite_members",
     ],
 )
 def test_rule_a_slack_write_outside_the_bridge_is_denied(tool: str) -> None:
