@@ -7,10 +7,16 @@ Slack integration available to the session — an account connector, another plu
 posts as someone else, often with a footer saying so, and skips the check. A skill can ask for
 that; only a hook can refuse it.
 
-Reading through another integration is allowed: it changes nothing. A tool is a *Slack write*
-when its server or name mentions Slack and a word of its name says it changes something
-(send, post, schedule, reply, edit, update, create, delete, add, upload, react, draft). The
-bridge's own server is recognised by name (`slackbridge`, `slack-bridge`, `slack_bridge`).
+Reading through another integration is allowed: it changes nothing. On a server or tool whose
+name mentions Slack and that is not the bridge's, only a tool whose name has a read word (read,
+get, list, search, …; camelCase split) passes; everything else is denied. The bridge's server is
+recognised by exact name (`slackbridge`, `slack-bridge`, `slack_bridge`, mcp-hub's `slack`, or
+the plugin form `plugin_slack-bridge_*`).
+
+Limits, on purpose: only MCP tools are seen (a `curl` to Slack's API is a deployment's own
+sanctioned path and is not judged here), and a Slack server named without "slack" is not
+recognised. Load this plugin in the sessions the bridge hands threads to (`--plugin-dir`), not
+user-wide: in an ordinary session it would deny the user's own connector.
 
 Reads the hook payload on stdin; prints a deny decision, or nothing. Never fails closed on a
 malformed payload: a broken hook must not stop every tool call.
@@ -23,13 +29,24 @@ import re
 import sys
 from typing import Any
 
-BRIDGE = re.compile(r"slack[-_]?bridge", re.IGNORECASE)
+BRIDGE_SERVERS = frozenset({"slackbridge", "slack-bridge", "slack_bridge", "slack"})
+"""The bridge's own server names: its command's, the plugin's, and mcp-hub's (``/slack/mcp``)."""
 SLACK = re.compile(r"slack", re.IGNORECASE)
-WRITE = frozenset(
-    {"send", "post", "schedule", "reply", "edit", "update", "create", "delete", "remove"}
-    | {"add", "upload", "react", "draft", "complete"}
+READ = frozenset(
+    {"read", "get", "list", "search", "view", "find", "lookup", "fetch", "describe", "info"}
+    | {"history", "replies", "members", "profile", "whoami", "status"}
 )
-"""Whole words of a tool name that mean it changes something; `get_reactions` only reads."""
+"""Words that make a tool a read. Anything else on a Slack server that is not the bridge is a
+write: a list of every verb that changes something (post, pin, invite, archive…) misses one."""
+
+
+def _words(name: str) -> set[str]:
+    spaced = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", name)
+    return {w.lower() for w in re.split(r"[_\W]+", spaced) if w}
+
+
+def _is_bridge(server: str) -> bool:
+    return server in BRIDGE_SERVERS or server.startswith("plugin_slack-bridge_")
 
 
 def decide(tool_name: str) -> str | None:
@@ -37,9 +54,9 @@ def decide(tool_name: str) -> str | None:
     if not tool_name.startswith("mcp__") or not SLACK.search(tool_name):
         return None
     server, _, tool = tool_name[len("mcp__") :].partition("__")
-    if BRIDGE.search(server):
+    if _is_bridge(server):
         return None
-    if not WRITE & {w.lower() for w in re.split(r"[_\W]+", tool)}:
+    if READ & _words(tool):
         return None
     return (
         f"{tool_name} writes to Slack outside the bridge. Answer through the bridge's own "

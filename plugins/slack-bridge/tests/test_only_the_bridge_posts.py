@@ -25,6 +25,11 @@ _spec.loader.exec_module(hook)
         "mcp__claude_ai_Slack__slack_send_message_draft",
         "mcp__claude_ai_Slack__slack_add_reaction",
         "mcp__other-slack__post_message",
+        "mcp__slack-tools__chat_postMessage",
+        "mcp__x__sendSlackMessage",
+        "mcp__claude_ai_Slack__slack_pin_message",
+        "mcp__claude_ai_Slack__slack_invite_to_channel",
+        "mcp__slackbridge-fork__slack_reply",
     ],
 )
 def test_rule_a_slack_write_outside_the_bridge_is_denied(tool: str) -> None:
@@ -38,6 +43,8 @@ def test_rule_a_slack_write_outside_the_bridge_is_denied(tool: str) -> None:
     [
         "mcp__slackbridge__slack_reply",
         "mcp__slackbridge__slack_edit",
+        "mcp__slack__slack_reply",
+        "mcp__slack_bridge__slack_edit",
         "mcp__plugin_slack-bridge_slack__slack_reply",
         "mcp__claude_ai_Slack__slack_read_thread",
         "mcp__claude_ai_Slack__slack_search_public",
