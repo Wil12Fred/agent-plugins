@@ -29,6 +29,9 @@ CITED_PLUGINS = frozenset(
         "cloud-ops",
         "gitlab",
         "jira",
+        "mobile-release",
+        "browser-automation",
+        "google-workspace",
     }
 )
 """Plugins about a third-party service or technology: every fact cites a dated public page."""

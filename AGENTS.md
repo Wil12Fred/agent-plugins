@@ -74,6 +74,9 @@ apps/            services and CLIs, sharing `opscore` through a uv workspace
 ├── cloud-ops/      6 skills — Cloud operations, from public docs
 ├── gitlab/         2 skills — GitLab API, from public docs
 ├── jira/           2 skills — JIRA Cloud API, from public docs
+├── mobile-release/ 5 skills — Mobile release, from public docs
+├── browser-automation/3 skills — Browser automation, from public docs
+├── google-workspace/3 skills — Google Workspace, from public docs
 ├── slack-bridge/  Slack as a channel plugin of the session manager, and the `slackbridge` command
 ├── transbank-sandbox/  Transbank integration environment
 ├── ARCHITECTURE.md  the products, the ports that join them, what each may import
