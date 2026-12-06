@@ -1,0 +1,18 @@
+{
+  "name": "sdlc",
+  "displayName": "Delivery method (SDLC)",
+  "description": "The delivery method for projects that work through tickets and merge requests: intaking a ticket, sizing spec-driven artifacts to it, reviewing a merge request by the repository's own law and by the origin of each finding, reconstructing an incident, and the ISO/IEC 25010 and 25012 quality characteristics as a checklist. Published practice cites its public source; the plugin's own method is marked [ours]. No project knowledge.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Wil12Fred",
+    "url": "https://github.com/Wil12Fred"
+  },
+  "license": "MIT",
+  "keywords": [
+    "code-review",
+    "merge-request",
+    "spec-driven-development",
+    "postmortem",
+    "iso-25010"
+  ]
+}
