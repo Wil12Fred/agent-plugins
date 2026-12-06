@@ -1,8 +1,8 @@
 """Google credentials — two scopes, two completely different stories.
 
 **Drive (`drive.readonly`) is restricted in Google's scope table, but `gcloud`
-has a flag for it.** It can be added to the user's ordinary `gcloud` login, so `gcloud auth print-access-token` is enough
-once the consent has happened. One time per workstation::
+has a flag for it.** It can be added to the user's ordinary `gcloud` login, so
+`gcloud auth print-access-token` is enough once the consent has happened. One time per workstation::
 
     gcloud auth login --enable-gdrive-access --update-adc
 
