@@ -30,8 +30,8 @@ verification path. The ones a reader meets:
 - **Every Gmail read scope is restricted**, `gmail.metadata` included. There is no
   sensitive way to read mail.
 - **`drive.readonly` is restricted** in both the Drive and the Sheets scope tables, and so is
-  `drive.metadata.readonly`. [ours] `gpull`'s README calls it sensitive; trust Google's
-  table. If all you need is a Sheet's values, `spreadsheets.readonly` (sensitive) is the
+  `drive.metadata.readonly`. A tool or page that calls it sensitive is out of date; trust
+  Google's table. If all you need is a Sheet's values, `spreadsheets.readonly` (sensitive) is the
   lighter scope.
 - Restricted scopes need restricted-scope verification for a public app, and a security
   assessment if the data is stored on or passes through a server.
