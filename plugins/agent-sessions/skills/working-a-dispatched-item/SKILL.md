@@ -23,7 +23,11 @@ A handed-over message ends with a line like:
 Item: C0123ABCD:1700000000.123456. Al empezar: <start command>. Al terminar: <update command>
 ```
 
-The wording follows the deployment's language; the two commands are exact. **Run them as
+The wording follows the deployment's language; the two commands are exact.
+
+**When this plugin's MCP tools are available, use them instead**: `item_set` with the key and
+the status (`in-progress` to take it, the outcome to finish), `item_get` to read the item. They
+apply the same rules as the command and need no path. Without the tools, **run the commands as
 given** — the path and options are the deployment's, not something to rebuild.
 
 | When | Record | Why |
@@ -43,11 +47,12 @@ Skipping the first command is the usual cause of an item arriving twice.
   deployment adds. A closed item's thread is no longer routed to you: replies in it stop
   arriving. Close it only when nothing more is expected from you.
 
-`--note "<text>"` keeps a short explanation with the status: why skipped, which ticket, who took it.
+`note` (`--note "<text>"`) keeps a short explanation with the status: why skipped, which ticket, who took it.
 
 ## A sub-agent as handler
 
-When you delegate the item to a sub-agent, record it: `items set <key> --handler <id>`. Later
+When you delegate the item to a sub-agent, record it: `item_set` with `handler`, or
+`items set <key> --handler <id>`. Later
 replies in the same thread arrive with the same `Item:` line, and the handler says who has the
 context to answer them.
 

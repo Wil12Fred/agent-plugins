@@ -15,9 +15,15 @@ dependencies = [
     "rich>=13.9",
 ]
 
+[project.optional-dependencies]
+mcp = ["mcp>=2.0"]
+
 [project.scripts]
 agent-sessions = "agent_sessions.cli:main"
 gateway = "agent_sessions.cli:main"  # the old name, for one release
+
+[project.entry-points."agent_plugins.mcp"]
+items = "agent_sessions.mcp_server:hosted"
 
 [dependency-groups]
 dev = ["pytest>=8", "ruff>=0.9", "mypy>=1.14"]

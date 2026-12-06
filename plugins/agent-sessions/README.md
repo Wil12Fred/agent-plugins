@@ -17,5 +17,11 @@ The same `skills/` directory serves both: `.claude-plugin/plugin.json` for Claud
 `.codex-plugin/plugin.json` for Codex, listed once in this repository's
 `.claude-plugin/marketplace.json`, which Codex reads too.
 
-Not shipped yet: an MCP tool to record an item's status, replacing the `items set` command line the
-handed-over message carries today, and a hook that tells the session its route and item at start.
+## MCP
+
+`.mcp.json` connects the session to `item_get` and `item_set` at `http://127.0.0.1:8766/items/mcp`,
+served by `mcp-hub` from the `agent-sessions` package (entry point `items`; `agent-sessions mcp`
+serves the same over stdio). Both Claude Code and Codex read it; the URL is written out because
+Codex does not expand `${VAR:-default}`. The tools apply the rule `items set` applies.
+
+Not shipped yet: a hook that tells the session its route and item at start.

@@ -123,6 +123,13 @@ under the current names). With several worker runtimes installed, a route that n
 `default_worker`, else the first by name, and `routes check` says so. The ledger, the queue and
 `routes.toml` are read where they always were.
 
+## The item tools (MCP)
+
+`agent-sessions mcp` serves `item_get` and `item_set` over stdio (extra `mcp`), and `mcp-hub`
+serves them at `/items/mcp` (entry point `items`). They apply the same rule as `items set`
+(`agent_sessions.items.record`), so a session handed an item does not need the command's
+absolute path. The [`agent-sessions` plugin](../../plugins/agent-sessions) connects to them.
+
 ## Using it from another package
 
 `agent_sessions.core.build(options)` wires everything and starts nothing. `agent_sessions.service.serve(core)`

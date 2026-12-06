@@ -80,23 +80,13 @@ def set_(
     forwarded to it. Not guarded: it is how a worker keeps its own record, many times a day.
     """
     json_after(json_mode)
-    if status is None and note is None and handler is None:
-        raise ValidationError("nothing to set: pass --status, --note and/or --handler")
     ledger, parsed = _open(key)
-    entry = ledger.get(parsed)
-    if entry is None:
-        raise NotFoundError(
-            f"no item {parsed} in the ledger",
-            detail=f"`items list` shows what is there ({ledger.path})",
-        )
-    value = None if status is None else items.validate_status(str(entry.get("kind") or ""), status)
-    if handler is not None and not handler.strip():
-        raise ValidationError("empty --handler")
-    updated = ledger.set_status(
+    updated = items.record(
+        ledger,
         parsed,
-        value,
+        status=status,
         note=note,
-        handler=handler.strip() if handler else None,
+        handler=handler,
         by=by or os.environ.get("USER", ""),
     )
     get_output().result(updated, human=f"{parsed} → {updated.get('status')}")

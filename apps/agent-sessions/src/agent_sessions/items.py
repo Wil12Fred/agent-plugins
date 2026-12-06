@@ -132,6 +132,36 @@ def validate_status(kind: str, status: str) -> str:
     return value
 
 
+def record(
+    ledger: ItemLedger,
+    key: str,
+    *,
+    status: str | None = None,
+    note: str | None = None,
+    handler: str | None = None,
+    by: str = "",
+) -> dict[str, Any]:
+    """What a session records about ``key``: the one rule shared by ``items set`` and the MCP tool.
+
+    At least one field; the status validated against the item's kind; an empty handler refused;
+    an unknown key refused rather than created.
+    """
+    if status is None and note is None and handler is None:
+        raise ValidationError("nothing to set: give a status, a note and/or a handler")
+    entry = ledger.get(key)
+    if entry is None:
+        raise NotFoundError(
+            f"no item {key} in the ledger",
+            detail=f"`items list` shows what is there ({ledger.path})",
+        )
+    value = None if status is None else validate_status(str(entry.get("kind") or ""), status)
+    if handler is not None and not handler.strip():
+        raise ValidationError("empty handler")
+    return ledger.set_status(
+        key, value, note=note, handler=handler.strip() if handler else None, by=by
+    )
+
+
 def update_command(command: str, key: str, kind: str, alert_status: str) -> str:
     """The exact line a session runs to record what it did with ``key``."""
     status = alert_status if kind == "alert" else "in-progress|done|skipped"
