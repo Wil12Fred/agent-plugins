@@ -31,6 +31,24 @@
       "author": {
         "name": "Wil12Fred"
       }
+    },
+    {
+      "name": "agent-sessions",
+      "source": "./plugins/agent-sessions",
+      "description": "For a session started by the session manager: what an item is and what to record about it. Names no channel and no engine.",
+      "version": "0.1.0",
+      "author": {
+        "name": "Wil12Fred"
+      }
+    },
+    {
+      "name": "slack-bridge",
+      "source": "./plugins/slack-bridge",
+      "description": "For a session working a Slack thread handed to it: the bridge's own tools, reply kinds and the grounding check.",
+      "version": "0.1.0",
+      "author": {
+        "name": "Wil12Fred"
+      }
     }
   ]
 }
