@@ -448,7 +448,7 @@ def plan(
             proc=verified,
         )
     actual_plugins = process_plugin_dirs(pid) if pid else None
-    if actual_plugins is not None and actual_plugins != tuple(route.plugin_dirs):
+    if actual_plugins is not None and actual_plugins != worker.normalised(route.plugin_dirs):
         if busy:
             return Plan(
                 "busy", "plugin directories differ, mid-turn", pid, session=adopted, proc=verified

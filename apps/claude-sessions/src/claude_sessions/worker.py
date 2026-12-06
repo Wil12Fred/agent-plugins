@@ -153,6 +153,11 @@ def saved_flags(worker: Worker, home: Path | None = None) -> dict[str, str] | No
     return out
 
 
+def normalised(dirs: tuple[Path, ...] | list[Path]) -> tuple[Path, ...]:
+    """Resolved, without repeats, sorted: the one form both sides of a comparison take."""
+    return tuple(sorted({Path(d).resolve() for d in dirs}))
+
+
 def plugin_dirs_in(args: list[str]) -> tuple[Path, ...]:
     """Every ``--plugin-dir`` value of a command line, resolved and sorted like the spec's."""
     found = [Path(args[i + 1]).resolve() for i, a in enumerate(args[:-1]) if a == "--plugin-dir"]
@@ -243,7 +248,7 @@ def plan(
             if saved.get(flag) != want.get(flag):
                 wrong.append(f"{flag} {saved.get(flag)} != {want.get(flag)}")
         plugins = (plugins_of or saved_plugin_dirs)(worker)
-        if plugins is not None and plugins != tuple(route.plugin_dirs):
+        if plugins is not None and plugins != normalised(route.plugin_dirs):
             wrong.append(
                 f"--plugin-dir {[str(p) for p in plugins]} != {[str(p) for p in route.plugin_dirs]}"
             )
