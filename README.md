@@ -27,6 +27,7 @@ plugins/e-invoicing/       Claude Code and Codex: 1 skill — electronic receipt
 plugins/web-analytics/     Claude Code and Codex: 1 skill — web tracking events
 plugins/agent-sessions/    Claude Code and Codex: 1 skill — for a session the session manager started
 plugins/slack-bridge/      Claude Code and Codex: 1 skill — for a session working a handed-over Slack thread
+plugins/sdlc/              Claude Code and Codex: 5 skills — Delivery method (SDLC), from public docs
 plugins/google-workspace/  Claude Code and Codex: 3 skills — Google Workspace, from public docs
 plugins/browser-automation/Claude Code and Codex: 3 skills — Browser automation, from public docs
 plugins/mobile-release/    Claude Code and Codex: 5 skills — Mobile release, from public docs
