@@ -9,6 +9,8 @@ After=graphical-session.target pipewire-pulse.service
 EnvironmentFile=%h/.config/sink-keepawake.env
 ExecStart=%h/.local/bin/sink-keepawake
 Restart=on-failure
+# exit 2 is a configuration error: restarting cannot fix it
+RestartPreventExitStatus=2
 RestartSec=5
 
 [Install]

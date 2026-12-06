@@ -59,6 +59,10 @@ suspend.
 | `KEEPAWAKE_INTERVAL` | 5 | seconds between polls |
 | `KEEPAWAKE_MIN_SECONDS` | 5 | continuous playback needed before inhibiting |
 
+A configuration error exits with status 2, and the unit's
+`RestartPreventExitStatus=2` leaves it failed rather than restarting it in a
+loop. A `pactl` that hangs or is missing counts as "not playing" for that poll.
+
 There is no default sink. With none set, the service would watch nothing, and
 that would look exactly like "nothing is playing".
 
@@ -88,8 +92,9 @@ made right after starting the service can show nothing yet and still be fine.
 
 ## Limits
 
-- **A PowerDevil restart drops the inhibition**, and the script does not notice
-  until the sink stops and starts again. It reacquires on the next playback.
+- **A PowerDevil restart drops the inhibition.** While holding, every poll
+  compares PowerDevil's unique bus name with the one seen at acquire, and takes
+  the inhibition again when it changed. So the gap is at most one interval.
 - **It follows one sink, not the default.** If the speakers move to another
   output, set `KEEPAWAKE_SINK` again.
 - **Polling, not events.** Up to `KEEPAWAKE_INTERVAL` + `KEEPAWAKE_MIN_SECONDS`

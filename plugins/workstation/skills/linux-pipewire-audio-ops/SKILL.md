@@ -396,8 +396,8 @@ can be checked in one call each:
 
 The monitor mutes its speakers when it sleeps, while the sink stays `RUNNING`.
 That is the monitor's behaviour, reported for many models, and nothing on the
-host can unmute it. Music players do not help either. Spotify registers no
-inhibition at all, and players that do use one ask only that the machine not
+host can unmute it. Music players do not help either. A common streaming client
+registers no inhibition at all, and players that do use one ask only that the machine not
 suspend (open upstream: KDE bugs 335729, 434012). The remedy is to keep the
 screen on while that output plays.
 
@@ -439,6 +439,9 @@ timers whenever a phone is reachable, and it silently invalidates the result.
    A setting that survives a restart is not yet proven to survive a boot if it
    lives in the ALSA layer — that needs `alsactl store` as well. The same
    restart is how a Bluetooth reconnect guard is proven to fire at all (§5).
+5. The screen wakes a second after turning off, or music through the monitor
+   stops with it: `pactl list sinks short` for a monitor sink that is IDLE
+   rather than SUSPENDED, and `ActiveInhibitions` for other holders. §6.
 
 ## Safety rules
 

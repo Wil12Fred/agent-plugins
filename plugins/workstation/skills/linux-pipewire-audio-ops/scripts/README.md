@@ -15,5 +15,5 @@ ln -sfn "$PWD/<script>" ~/.local/bin/<name>
 
 | File | Does | Doc |
 |---|---|---|
-| [`sink_keepawake.py`](sink_keepawake.py) | User service: while sound plays through one chosen output, keep the screen on. The session still locks. | [`sink_keepawake.md`](sink_keepawake.md) |
+| [`sink_keepawake.py`](sink_keepawake.py) | User service: while sound plays through one chosen output, keep the screen on. Meant not to block locking (not yet measured). | [`sink_keepawake.md`](sink_keepawake.md) |
 | [`sink-keepawake.service`](sink-keepawake.service) | The systemd `--user` unit that runs it with the graphical session. | same |

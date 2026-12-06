@@ -147,16 +147,21 @@ def test_bus_path_comes_from_the_address_or_runtime_dir() -> None:
 # ── against a fake bus ───────────────────────────────────────────────────────
 
 
-def _reply(reply_serial: int, mtype: int = 2, error: str = "") -> bytes:
-    """A minimal reply: REPLY_SERIAL (and ERROR_NAME for errors), empty body."""
+def _reply(reply_serial: int, mtype: int = 2, error: str = "", text: str | None = None) -> bytes:
+    """A minimal reply: REPLY_SERIAL, ERROR_NAME for errors, and an optional `s` body."""
     arr = bytearray()
     arr += bytes([5, 1]) + b"u\0" + struct.pack("<I", reply_serial)
     if error:
         arr += b"\0" * (-len(arr) % 8)
         e = error.encode()
         arr += bytes([4, 1]) + b"s\0" + struct.pack("<I", len(e)) + e + b"\0"
-    msg = struct.pack("<BBBBIII", ord("l"), mtype, 0, 1, 0, 99, len(arr)) + arr
-    return msg + b"\0" * (-len(msg) % 8)
+    body = b""
+    if text is not None:
+        arr += b"\0" * (-len(arr) % 8)
+        arr += bytes([8, 1]) + b"g\0" + b"\x01s\0"
+        body = struct.pack("<I", len(text.encode())) + text.encode() + b"\0"
+    msg = struct.pack("<BBBBIII", ord("l"), mtype, 0, 1, len(body), 99, len(arr)) + arr
+    return msg + b"\0" * (-len(msg) % 8) + body
 
 
 class FakeBus:
@@ -164,6 +169,7 @@ class FakeBus:
 
     def __init__(self, path: str, fail_member: str = "") -> None:
         self.calls: list[tuple[str, bytes]] = []
+        self.owner = ":1.10"  # PowerDevil's unique name; a test changes it to fake a restart
         self.closed = threading.Event()
         self.fail_member = fail_member
         self.server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -195,6 +201,8 @@ class FakeBus:
                 self.calls.append((member, body))
                 if member == self.fail_member:
                     conn.sendall(_reply(serial, 3, "org.example.Error.Denied"))
+                elif member == "GetNameOwner":
+                    conn.sendall(_reply(serial, text=self.owner))
                 else:
                     conn.sendall(_reply(serial + 1000, 4) + _reply(serial))  # a signal first
 
@@ -214,8 +222,8 @@ def test_acquire_asks_for_screen_settings_only(bus_path: str) -> None:
     inh = ka.Inhibitor(bus_path, "reason text")
     inh.acquire()
     assert inh.held
-    assert [m for m, _ in bus.calls] == ["Hello", "AddInhibition"]
-    body = bus.calls[1][1]
+    assert [m for m, _ in bus.calls] == ["Hello", "GetNameOwner", "AddInhibition"]
+    body = bus.calls[2][1]
     assert struct.unpack_from("<I", body, 0) == (4,)
     assert b"sink-keepawake" in body and b"reason text" in body
     inh.release()
@@ -238,10 +246,16 @@ def test_refused_inhibition_is_an_error_and_holds_nothing(bus_path: str) -> None
 
 
 class FakeInhibitor:
-    def __init__(self, fail_first: int = 0) -> None:
+    def __init__(self, fail_first: int = 0, lost_at: int = -1) -> None:
         self.held = False
         self.events: list[str] = []
         self.fail_first = fail_first
+        self.lost_at = lost_at  # the n-th still_held() check reports the inhibition gone
+        self.checks = 0
+
+    def still_held(self) -> bool:
+        self.checks += 1
+        return self.held and self.checks != self.lost_at
 
     def acquire(self) -> None:
         if self.fail_first:
@@ -297,3 +311,84 @@ def test_failed_acquire_is_retried_not_fatal() -> None:
     inh = FakeInhibitor(fail_first=1)
     _drive(["RUNNING", "RUNNING", "RUNNING"], inh)
     assert inh.events == ["fail", "acquire", "release"]
+
+
+def test_lost_inhibition_is_taken_again_while_playing() -> None:
+    """Rule: if PowerDevil restarts mid-playback the inhibition is gone while this
+    side still believes it holds it; the loop must notice and acquire again."""
+    inh = FakeInhibitor(lost_at=2)
+    _drive(["RUNNING", "RUNNING", "RUNNING", "RUNNING"], inh)
+    assert inh.events == ["acquire", "release", "acquire", "release"]
+
+
+def test_held_inhibition_is_kept_while_it_is_still_there() -> None:
+    """Control: a healthy inhibition is not dropped and retaken on every poll."""
+    inh = FakeInhibitor()
+    _drive(["RUNNING", "RUNNING", "RUNNING", "RUNNING"], inh)
+    assert inh.events == ["acquire", "release"]
+
+
+def test_still_held_follows_powerdevils_owner(bus_path: str) -> None:
+    """Rule: the check compares PowerDevil's unique bus name with the one seen at
+    acquire; a new name means a restart, which forgot the inhibition."""
+    bus = FakeBus(bus_path)
+    inh = ka.Inhibitor(bus_path, "r")
+    inh.acquire()
+    assert inh.still_held() is True
+    bus.owner = ":1.99"
+    assert inh.still_held() is False
+    inh.release()
+
+
+def test_unreadable_sound_server_reads_as_not_playing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Rule: a hung or missing `pactl` is "not playing" for that poll, never an
+    exception that ends the service (and with it the inhibition)."""
+
+    def hang(*_a: object, **_k: object) -> None:
+        raise ka.subprocess.TimeoutExpired(cmd="pactl", timeout=10)
+
+    def missing(*_a: object, **_k: object) -> None:
+        raise FileNotFoundError("pactl")
+
+    for fake in (hang, missing):
+        monkeypatch.setattr(ka.subprocess, "run", fake)
+        assert ka.read_sink_state(SINK) is None
+
+
+def test_negative_minimum_names_the_accepted_bound() -> None:
+    """Rule: the message for KEEPAWAKE_MIN_SECONDS says zero is allowed, since it is."""
+    with pytest.raises(ka.ConfigError, match="zero or more"):
+        ka.read_config({"KEEPAWAKE_SINK": SINK, "KEEPAWAKE_MIN_SECONDS": "-1"})
+    with pytest.raises(ka.ConfigError, match="greater than zero"):
+        ka.read_config({"KEEPAWAKE_SINK": SINK, "KEEPAWAKE_INTERVAL": "-1"})
+
+
+def test_failed_handshake_closes_the_socket(bus_path: str) -> None:
+    """Rule: a refused handshake closes its socket, or every retry at login leaks one."""
+    server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    server.bind(bus_path)
+    server.listen(1)
+
+    def refuse() -> None:
+        conn, _ = server.accept()
+        with conn:
+            conn.recv(256)
+            conn.sendall(b"REJECTED EXTERNAL\r\n")
+
+    threading.Thread(target=refuse, daemon=True).start()
+    opened: list[socket.socket] = []
+    real = socket.socket
+
+    def tracking(*a: Any, **k: Any) -> socket.socket:
+        s = real(*a, **k)
+        opened.append(s)
+        return s
+
+    ka.socket.socket = tracking
+    try:
+        with pytest.raises(ka.BusError, match="refused"):
+            ka.Connection(bus_path)
+    finally:
+        ka.socket.socket = real
+    assert opened and opened[0].fileno() == -1, "the socket must be closed"
+    server.close()

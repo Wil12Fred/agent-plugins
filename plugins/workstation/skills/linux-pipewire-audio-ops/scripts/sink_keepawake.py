@@ -48,6 +48,7 @@ CHANGE_SCREEN_SETTINGS = 4  # PolicyAgent type: dim and turn off the screen; not
 APP_NAME = "sink-keepawake"
 
 RUNNING = "RUNNING"
+BUS_SERVICE = "org.freedesktop.DBus"
 
 
 class ConfigError(Exception):
@@ -84,7 +85,8 @@ def _positive(env: dict[str, str], key: str, default: float, allow_zero: bool = 
     except ValueError:
         raise ConfigError(f"{key} must be a number of seconds, got {raw!r}") from None
     if value < 0 or (value == 0 and not allow_zero):
-        raise ConfigError(f"{key} must be greater than zero, got {raw!r}")
+        bound = "zero or more" if allow_zero else "greater than zero"
+        raise ConfigError(f"{key} must be {bound}, got {raw!r}")
     return value
 
 
@@ -104,9 +106,18 @@ def parse_sink_state(listing: str, sink: str) -> str | None:
 
 
 def read_sink_state(sink: str) -> str | None:
-    out = subprocess.run(
-        ["pactl", "list", "sinks", "short"], capture_output=True, text=True, check=False, timeout=10
-    )
+    """None when the sound server cannot be read: a slow or restarting server
+    counts as "not playing" for that poll instead of ending the service."""
+    try:
+        out = subprocess.run(
+            ["pactl", "list", "sinks", "short"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
     if out.returncode != 0:
         return None
     return parse_sink_state(out.stdout, sink)
@@ -244,6 +255,12 @@ def parse_header(msg: bytes) -> tuple[int, dict[int, int | str], bytes]:
     return mtype, fields, msg[body_start : body_start + body_len]
 
 
+def parse_string(body: bytes) -> str:
+    """The single `s` argument of a reply body."""
+    (n,) = struct.unpack_from("<I", body, 0)
+    return body[4 : 4 + int(n)].decode()
+
+
 def message_length(head: bytes) -> int:
     """Total length of a message from its first 16 bytes."""
     body_len, _serial, arr_len = struct.unpack_from("<III", head, 4)
@@ -269,14 +286,27 @@ class Connection:
 
     def __init__(self, path: str) -> None:
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self.sock.settimeout(10)
-        self.sock.connect(path)
         self.serial = 0
-        self.sock.sendall(b"\0AUTH EXTERNAL " + str(os.getuid()).encode().hex().encode() + b"\r\n")
-        if not self._readline().startswith(b"OK "):
-            raise BusError("session bus refused EXTERNAL authentication")
-        self.sock.sendall(b"BEGIN\r\n")
-        self.call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "Hello")
+        try:
+            self.sock.settimeout(10)
+            self.sock.connect(path)
+            uid = str(os.getuid()).encode().hex().encode()
+            self.sock.sendall(b"\0AUTH EXTERNAL " + uid + b"\r\n")
+            if not self._readline().startswith(b"OK "):
+                raise BusError("session bus refused EXTERNAL authentication")
+            self.sock.sendall(b"BEGIN\r\n")
+            self.call(BUS_SERVICE, "/org/freedesktop/DBus", BUS_SERVICE, "Hello")
+        except BaseException:
+            self.sock.close()
+            raise
+
+    def name_owner(self, name: str) -> str:
+        """Unique bus name that owns `name`; BusError when nobody does."""
+        return parse_string(
+            self.call(
+                BUS_SERVICE, "/org/freedesktop/DBus", BUS_SERVICE, "GetNameOwner", "s", (name,)
+            )
+        )
 
     def _readline(self) -> bytes:
         data = b""
@@ -328,14 +358,29 @@ class Inhibitor:
         self.bus_path = bus_path
         self.reason = reason
         self.conn: Connection | None = None
+        self.owner = ""  # PowerDevil's unique bus name when the inhibition was taken
 
     @property
     def held(self) -> bool:
         return self.conn is not None
 
+    def still_held(self) -> bool:
+        """False when the bus connection died or PowerDevil restarted since acquire.
+
+        A restarted PowerDevil has a new unique name and has forgotten the
+        inhibition, while this side's connection is still open and looks fine.
+        """
+        if self.conn is None:
+            return False
+        try:
+            return self.conn.name_owner(POLICY_SERVICE) == self.owner
+        except (OSError, BusError):
+            return False
+
     def acquire(self) -> None:
         conn = Connection(self.bus_path)
         try:
+            self.owner = conn.name_owner(POLICY_SERVICE)
             conn.call(
                 POLICY_SERVICE,
                 POLICY_PATH,
@@ -370,6 +415,9 @@ def run(
 ) -> None:
     while keep_going():
         want = decider.update(read_state(sink), clock())
+        if want and inhibitor.held and not inhibitor.still_held():
+            inhibitor.release()
+            log("inhibition lost (bus or PowerDevil restarted): taking it again")
         if want and not inhibitor.held:
             try:
                 inhibitor.acquire()
