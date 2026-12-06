@@ -122,6 +122,7 @@ class Spec:
     session: str = NAME
     permission_mode: str = "dontAsk"
     settings: Path | None = None
+    plugin_dirs: tuple[Path, ...] = ()
 
     def launch_options(self) -> dict[str, str]:
         return {"--permission-mode": self.permission_mode}

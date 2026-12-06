@@ -220,9 +220,14 @@ def test_rule_plugin_dirs_load_each_plugin_for_this_worker_only(project: Path) -
     """Rule: a worker gets its channel's and session manager's plugins without a user-wide
     install — one ``--plugin-dir`` per directory, in order."""
     one, two = _plugin(project.parent, "a"), _plugin(project.parent, "b")
-    flags = parse(project, plugin_dirs=[str(one), str(two)]).launch_flags()
+    flags = parse(project, plugin_dirs=[str(two), str(one)]).launch_flags()
     i = flags.index("--plugin-dir")
-    assert flags[i : i + 4] == ["--plugin-dir", str(one), "--plugin-dir", str(two)]
+    assert flags[i : i + 4] == [
+        "--plugin-dir",
+        str(one.resolve()),
+        "--plugin-dir",
+        str(two.resolve()),
+    ]
     assert "--plugin-dir" not in parse(project).launch_flags()
 
 
@@ -246,3 +251,17 @@ def test_declarations_with_different_plugins_are_different_workers(project: Path
     """Rule: same as the mode — two declarations that load different plugins disagree."""
     one = _plugin(project.parent, "a")
     assert not RUNTIME.same(parse(project), parse(project, plugin_dirs=[str(one)]))
+
+
+def test_a_plugin_without_a_manifest_but_with_a_component_is_accepted(project: Path) -> None:
+    """Claude Code finds a plugin's parts in their default folders; the manifest is optional."""
+    hooks_only = project.parent / "hooks-only"
+    (hooks_only / "hooks").mkdir(parents=True)
+    assert parse(project, plugin_dirs=[str(hooks_only)]).plugin_dirs == (hooks_only.resolve(),)
+
+
+def test_bare_with_plugins_warns_that_their_hooks_will_not_run(project: Path) -> None:
+    """Rule: claude --bare skips plugin hooks; a hook that enforces something would silently not."""
+    one = _plugin(project.parent, "a")
+    raw = {"session": "w", "cwd": str(project), "bare": True, "plugin_dirs": [str(one)]}
+    assert any("skips the hooks" in w for w in RUNTIME.parse(raw, "here")[1])

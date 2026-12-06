@@ -717,6 +717,7 @@ class Background:
         self.run: list[tuple[list[str], str | None]] = []
         self.mode: str | None = "auto"
         self.flags: dict[str, str] | None = None
+        self.plugins: tuple[Path, ...] | None = None
         self.agents: list[dict[str, Any]] = []
         self.rc, self.boom = 0, False
         self.spec = ClaudeWorker(session=NAME, cwd=cwd, terminal="background")
@@ -739,6 +740,7 @@ def bg(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Background:
     monkeypatch.setattr(worker, "transcript", lambda w, projects=None: None)
     monkeypatch.setattr(worker, "last_mode", lambda path: b.mode)
     monkeypatch.setattr(worker, "saved_flags", lambda w, home=None: b.flags)
+    monkeypatch.setattr(worker, "saved_plugin_dirs", lambda w, home=None: b.plugins)
 
     def run(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
         b.run.append((command, kwargs.get("cwd")))
@@ -1029,3 +1031,48 @@ def test_a_process_is_told_from_another_with_its_pid() -> None:
     parent = tmuxworker.process_id(os.getppid())
     assert parent != mine
     assert tmuxworker.process_id(None) is None and tmuxworker.process_id(2**22 + 1) is None
+
+
+def _plugin(root: Path, name: str) -> Path:
+    path = root / name
+    (path / "skills").mkdir(parents=True)
+    return path.resolve()
+
+
+def test_rule_a_background_worker_missing_its_plugins_is_relaunched(
+    bg: Background, tmp_path: Path
+) -> None:
+    """Rule: plugins added to a route reach a running worker; it is not woken without them.
+    Control: the same plugins wake it."""
+    plugin = _plugin(tmp_path, "slack-bridge")
+    bg.spec = replace(bg.spec, plugin_dirs=(plugin,))
+    bg.agents, bg.mode, bg.flags = [IDLE], "auto", {"--permission-mode": "auto"}
+    bg.plugins = ()
+    assert bg.deliver().action == "relaunch"
+    assert ["--plugin-dir", str(plugin)] == [
+        a for a in bg.run[-1][0] if a in ("--plugin-dir", str(plugin))
+    ]
+    bg.run.clear()
+    bg.plugins = (plugin,)
+    assert bg.deliver().action == "wake"
+
+
+def test_rule_a_tmux_worker_missing_its_plugins_is_relaunched(
+    world: World, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Rule: the live process's --plugin-dir values are compared with the route's.
+    Control: matching plugins inject."""
+    plugin = _plugin(tmp_path, "agent-sessions")
+    world.spec = replace(world.spec, plugin_dirs=(plugin,))
+    world.ours("dontAsk")
+    monkeypatch.setattr(tmuxworker, "process_plugin_dirs", lambda pid: (plugin,))
+    assert world.deliver().action == "inject"
+    monkeypatch.setattr(tmuxworker, "process_plugin_dirs", lambda pid: ())
+    assert world.deliver().action == "relaunch"
+
+
+def test_plugin_dirs_are_read_back_from_a_command_line(tmp_path: Path) -> None:
+    """Every repeated --plugin-dir counts, resolved and unordered, like the spec's."""
+    a, b = _plugin(tmp_path, "a"), _plugin(tmp_path, "b")
+    args = ["claude", "--plugin-dir", str(b), "--name", "x", "--plugin-dir", str(a)]
+    assert worker.plugin_dirs_in(args) == (a, b)

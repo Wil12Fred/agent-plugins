@@ -132,14 +132,27 @@ def normalise(mode: str | None) -> str | None:
     return TRANSCRIPT_ALIASES.get(mode, mode) if mode else None
 
 
-def process_model(pid: int) -> str | None:
-    """Read the model flag from the live Claude process command line."""
+def process_args(pid: int) -> list[str] | None:
+    """The live Claude process command line, or ``None`` when it cannot be read."""
     try:
         with open(f"/proc/{pid}/cmdline", "rb") as handle:
             raw = handle.read().split(b"\0")
     except OSError:
         return None
-    args = [part.decode(errors="replace") for part in raw if part]
+    return [part.decode(errors="replace") for part in raw if part]
+
+
+def process_plugin_dirs(pid: int) -> tuple[Path, ...] | None:
+    """The ``--plugin-dir`` values the live process was started with."""
+    args = process_args(pid)
+    return None if args is None else worker.plugin_dirs_in(args)
+
+
+def process_model(pid: int) -> str | None:
+    """Read the model flag from the live Claude process command line."""
+    args = process_args(pid)
+    if args is None:
+        return None
     try:
         index = args.index("--model")
     except ValueError:
@@ -428,6 +441,22 @@ def plan(
         return Plan(
             "relaunch",
             f"model {actual_model or 'default'} != {expected_model or 'default'}",
+            pid,
+            resume=recorded,
+            namesakes=namesakes,
+            session=adopted,
+            proc=verified,
+        )
+    actual_plugins = process_plugin_dirs(pid) if pid else None
+    if actual_plugins is not None and actual_plugins != tuple(route.plugin_dirs):
+        if busy:
+            return Plan(
+                "busy", "plugin directories differ, mid-turn", pid, session=adopted, proc=verified
+            )
+        return Plan(
+            "relaunch",
+            f"--plugin-dir {[str(p) for p in actual_plugins]} != "
+            f"{[str(p) for p in route.plugin_dirs]}",
             pid,
             resume=recorded,
             namesakes=namesakes,
