@@ -84,6 +84,8 @@ tools/           things that are not packages
 ├── namegate.py  the name-leak gate: stdlib only, its denylist is SHA-256 digests
 └── skillcheck.py  every skill routes and links; an integration skill cites dated sources
 
+specs/           analyses and designs before they become code, one folder each
+
 .github/         CI (`ci` job), CODEOWNERS, the pull-request template
 ```
 
