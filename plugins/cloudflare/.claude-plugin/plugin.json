@@ -1,0 +1,18 @@
+{
+  "name": "cloudflare",
+  "displayName": "Cloudflare",
+  "description": "How Cloudflare behaves, from its public documentation only: Pages deployments, the edge in front of an origin (DNS, Authenticated Origin Pulls, WAF, Tunnel) and the logs and analytics behind an incident. Every claim cites a public page and the day it was read. No project knowledge.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Wil12Fred",
+    "url": "https://github.com/Wil12Fred"
+  },
+  "license": "MIT",
+  "keywords": [
+    "cloudflare",
+    "pages",
+    "dns",
+    "waf",
+    "analytics"
+  ]
+}
