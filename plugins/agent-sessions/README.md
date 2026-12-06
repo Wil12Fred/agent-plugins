@@ -19,9 +19,12 @@ The same `skills/` directory serves both: `.claude-plugin/plugin.json` for Claud
 
 ## MCP
 
-`.mcp.json` connects the session to `item_get` and `item_set` at `http://127.0.0.1:8766/items/mcp`,
-served by `mcp-hub` from the `agent-sessions` package (entry point `items`; `agent-sessions mcp`
-serves the same over stdio). Both Claude Code and Codex read it; the URL is written out because
-Codex does not expand `${VAR:-default}`. The tools apply the rule `items set` applies.
+The plugin connects the session to `item_get` and `item_set`, served by `mcp-hub` from the
+`agent-sessions` package (entry point `items`, at `/items/mcp`; `agent-sessions mcp` serves the
+same over stdio). The tools apply the rule `items set` applies.
+
+- Claude Code reads `.mcp.json`: `AGENT_SESSIONS_MCP_URL`, default `http://127.0.0.1:8766/items/mcp`.
+- Codex reads `.codex-mcp.json`, with the URL written out: Codex does not expand `${VAR:-default}`.
+  Another hub address means editing that file, or `codex --config mcp_servers.agent-sessions.url=…`.
 
 Not shipped yet: a hook that tells the session its route and item at start.

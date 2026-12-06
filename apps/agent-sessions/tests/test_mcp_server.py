@@ -42,7 +42,7 @@ def test_rule_an_unknown_or_malformed_key_is_refused_never_created(ledger: ItemL
     """Rule: only the session manager creates items; a typo cannot invent one."""
     with pytest.raises(NotFoundError):
         mcp_server.call("item_set", {"key": f"{QA}:1.2", "status": "done"}, ledger, "w")
-    with pytest.raises(ValueError, match="CHANNEL:MESSAGE"):
+    with pytest.raises(ValidationError, match="not an item key"):
         mcp_server.call("item_get", {"key": "https://chat.example.com/x"}, ledger, "w")
     assert [e for e in json.loads(ledger.path.read_text())["items"]] == [KEY]
 
@@ -62,3 +62,20 @@ def test_item_get_returns_the_entry(ledger: ItemLedger) -> None:
 def test_the_tools_are_listed_with_the_names_the_skill_uses() -> None:
     """The plugin's skill names item_get and item_set; renaming one breaks it silently."""
     assert [t["name"] for t in mcp_server.TOOLS] == ["item_get", "item_set"]
+
+
+def test_rule_a_key_the_ledger_holds_is_accepted_whatever_its_shape(tmp_path: Path) -> None:
+    """Rule: a channel whose ids are not `UPPER:digits.digits` still works, as `items set` does."""
+    led = ItemLedger(tmp_path / "items.json")
+    led.admit(channel="room-7", ts="abc123", kind="question", ticket=None, permalink="")
+    out = mcp_server.call("item_set", {"key": "room-7:abc123", "status": "done"}, led, "w")
+    assert out["status"] == "done"
+
+
+def test_rule_the_caller_can_name_itself_in_the_history(ledger: ItemLedger) -> None:
+    """Rule: through a shared hub, the history still says which session recorded what."""
+    mcp_server.call(
+        "item_set", {"key": KEY, "status": "in-progress", "by": "worker-b"}, ledger, "hub"
+    )
+    entry = ledger.get(KEY)
+    assert entry is not None and entry["history"][-1]["by"] == "worker-b"

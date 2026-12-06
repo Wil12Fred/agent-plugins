@@ -1,6 +1,6 @@
 {
   "agent-sessions": {
     "type": "http",
-    "url": "http://127.0.0.1:8766/items/mcp"
+    "url": "${AGENT_SESSIONS_MCP_URL:-http://127.0.0.1:8766/items/mcp}"
   }
 }

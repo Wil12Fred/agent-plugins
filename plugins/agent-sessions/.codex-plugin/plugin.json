@@ -26,5 +26,5 @@
       "Write"
     ]
   },
-  "mcpServers": "./.mcp.json"
+  "mcpServers": "./.codex-mcp.json"
 }

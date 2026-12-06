@@ -17,6 +17,8 @@ import os
 from collections.abc import Callable
 from typing import Any
 
+from opscore.errors import BridgeError, ConfigError, NotFoundError
+
 from agent_sessions import core, items
 from agent_sessions import settings as settings_mod
 from agent_sessions.items import ItemLedger
@@ -49,6 +51,10 @@ TOOLS: tuple[dict[str, Any], ...] = (
                 "status": {"type": "string"},
                 "note": {"type": "string", "description": "Short reason kept with the status."},
                 "handler": {"type": "string", "description": "Id of the sub-agent handling it."},
+                "by": {
+                    "type": "string",
+                    "description": "Who records it, for the history: this session's name.",
+                },
             },
             "required": ["key"],
         },
@@ -65,22 +71,20 @@ def _text(arguments: dict[str, Any], name: str) -> str | None:
     return value
 
 
-def _key(arguments: dict[str, Any]) -> str:
-    key = (_text(arguments, "key") or "").strip()
-    if not items.KEY_RE.match(key):
-        raise ValueError(
-            f"key must be CHANNEL:MESSAGE as the handed-over message gives it, not {key!r}"
-        )
-    return key
-
-
 def call(name: str, arguments: dict[str, Any], ledger: ItemLedger, by: str) -> dict[str, Any]:
-    """One tool call, transport-free: what the tests drive."""
-    key = _key(arguments)
+    """One tool call, transport-free: what the tests drive.
+
+    The key is read as ``items get``/``items set`` read it — ``CHANNEL:MESSAGE``, or any key the
+    ledger already holds (a channel whose ids look different) — without parsing links.
+    """
+    key = items.parse_key(_text(arguments, "key") or "", ledger)
     if name == "item_get":
         entry = ledger.get(key)
         if entry is None:
-            raise ValueError(f"no item {key} in the ledger")
+            raise NotFoundError(
+                f"no item {key} in the ledger",
+                detail=f"the key is the Item line of the handed-over message ({ledger.path})",
+            )
         return {"key": key, **entry}
     if name == "item_set":
         return items.record(
@@ -89,13 +93,24 @@ def call(name: str, arguments: dict[str, Any], ledger: ItemLedger, by: str) -> d
             status=_text(arguments, "status"),
             note=_text(arguments, "note"),
             handler=_text(arguments, "handler"),
-            by=by,
+            by=(_text(arguments, "by") or "").strip() or by,
         )
     raise ValueError(f"unknown MCP tool: {name}")
 
 
+def _require_mcp() -> None:
+    try:
+        import mcp  # noqa: F401
+    except ImportError as exc:
+        raise ConfigError(
+            "the MCP server needs the `mcp` package",
+            detail="install agent-sessions with its extra: agent-sessions[mcp]",
+        ) from exc
+
+
 def build_server(ledger: Callable[[], ItemLedger], by: str) -> Any:
     """The MCP server for any transport. ``ledger`` is opened per call: settings may change."""
+    _require_mcp()
     import mcp.types as types
     from mcp.server import Server
 
@@ -111,15 +126,15 @@ def build_server(ledger: Callable[[], ItemLedger], by: str) -> Any:
 
     async def handle_call_tool(_ctx: Any, params: Any) -> Any:
         try:
-            payload = await asyncio.to_thread(
-                call, params.name, params.arguments or {}, ledger(), by
-            )
+            arguments = params.arguments or {}
+            payload = await asyncio.to_thread(lambda: call(params.name, arguments, ledger(), by))
             content = types.TextContent(type="text", text=json.dumps(payload, ensure_ascii=False))
             return types.CallToolResult(content=[content])
         except Exception as exc:  # MCP must return an actionable tool error.
+            body = exc.as_dict() if isinstance(exc, BridgeError) else {"error": str(exc)}
             return types.CallToolResult(
                 is_error=True,
-                content=[types.TextContent(type="text", text=json.dumps({"error": str(exc)}))],
+                content=[types.TextContent(type="text", text=json.dumps(body, ensure_ascii=False))],
             )
 
     server.add_request_handler("tools/list", types.PaginatedRequestParams, handle_list_tools)
@@ -133,11 +148,12 @@ def _ledger() -> ItemLedger:
 
 def hosted() -> Any:
     """What ``mcp-hub`` serves at ``/items/mcp``."""
-    return build_server(_ledger, "mcp")
+    return build_server(_ledger, f"mcp:{os.environ.get('USER', '')}".rstrip(":"))
 
 
 def serve() -> None:
     """Serve the item tools over MCP stdio until the client disconnects."""
+    _require_mcp()
     from mcp.server.stdio import stdio_server
 
     server = build_server(_ledger, os.environ.get("USER", "") or "mcp")
