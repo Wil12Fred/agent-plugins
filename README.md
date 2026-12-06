@@ -10,7 +10,7 @@ tools/vscode-terminal-bridge/   a VS Code extension: type into one *specific* te
 tools/namegate.py               the name-leak and secret-shape gate, stdlib only
 tools/skillcheck.py             every skill routes, links and, for vendor plugins, cites
 
-plugins/agent-toolkit/     a Claude Code plugin
+plugins/agent-toolkit/     Claude Code and Codex (Codex: skills and MCP, not the subagents or hook)
 ├── src/agentctl/          the CLI and the MCP server
 ├── skills/                8 skills — SKILL.md, so Claude Code, Codex, Gemini and Cursor all read them
 ├── agents/                3 subagents — Claude Code only
@@ -18,7 +18,7 @@ plugins/agent-toolkit/     a Claude Code plugin
 ├── examples/              an agent registry for a fictitious project
 └── tests/                 274 tests
 
-plugins/workstation/       a Claude Code plugin
+plugins/workstation/       Claude Code and Codex
 └── skills/                5 skills — Arch machines' own operations (KDE and XFCE)
 
 plugins/payments/          Claude Code and Codex: 3 skills — payment gateways, from public docs, dated
@@ -29,7 +29,7 @@ plugins/agent-sessions/    Claude Code and Codex: 1 skill — for a session the 
 plugins/slack-bridge/      Claude Code and Codex: 1 skill — for a session working a handed-over Slack thread
 plugins/sdlc/              Claude Code and Codex: 5 skills — Delivery method (SDLC), from public docs
 plugins/google-workspace/  Claude Code and Codex: 3 skills — Google Workspace, from public docs
-plugins/browser-automation/Claude Code and Codex: 3 skills — Browser automation, from public docs
+plugins/browser-automation/ Claude Code and Codex: 3 skills — Browser automation, from public docs
 plugins/mobile-release/    Claude Code and Codex: 5 skills — Mobile release, from public docs
 plugins/jira/              Claude Code and Codex: 2 skills — JIRA Cloud API, from public docs
 plugins/gitlab/            Claude Code and Codex: 2 skills — GitLab API, from public docs

@@ -143,8 +143,8 @@ install-claude: ## Install the plugins into Claude Code (run from your own termi
 	cd "$(HOME)" && claude plugin install datastores@agent-plugins --scope user
 	cd "$(HOME)" && claude plugin install cloudflare@agent-plugins --scope user
 
-install-agents: ## Link the skills for Codex and Gemini, which have no plugin system
-	@# Both read ~/.agents/skills, so one set of links covers them.
+install-agents: ## Link the skills for Gemini, which has no plugin system (Codex installs the plugins)
+	@# Gemini reads ~/.agents/skills. Codex reads it too: prefer `codex plugin add` there.
 	mkdir -p $(HOME)/.agents/skills
 	@set -e; for s in $(CURDIR)/plugins/*/skills/*/; do \
 	  ln -sfn "$$s" "$(HOME)/.agents/skills/$$(basename $$s)"; done
