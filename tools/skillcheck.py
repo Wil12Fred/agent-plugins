@@ -32,6 +32,7 @@ CITED_PLUGINS = frozenset(
         "mobile-release",
         "browser-automation",
         "google-workspace",
+        "sdlc",
     }
 )
 """Plugins about a third-party service or technology: every fact cites a dated public page."""
