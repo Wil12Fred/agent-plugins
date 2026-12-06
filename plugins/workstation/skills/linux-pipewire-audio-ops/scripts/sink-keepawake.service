@@ -1,0 +1,18 @@
+[Unit]
+Description=Keep the screen on while sound plays through one chosen output
+Documentation=file://%h/.local/bin/sink-keepawake
+PartOf=graphical-session.target
+After=graphical-session.target pipewire-pulse.service
+
+[Service]
+# KEEPAWAKE_SINK is required: the script refuses to start without it.
+# "-": a missing file must reach the script, whose refusal names KEEPAWAKE_SINK
+EnvironmentFile=-%h/.config/sink-keepawake.env
+ExecStart=%h/.local/bin/sink-keepawake
+Restart=on-failure
+# exit 2 is a configuration error: restarting cannot fix it
+RestartPreventExitStatus=2
+RestartSec=5
+
+[Install]
+WantedBy=graphical-session.target

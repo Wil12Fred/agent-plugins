@@ -1,6 +1,6 @@
 ---
 name: linux-xfce-workstation-ops
-description: Use for operational issues on an Arch Linux machine running XFCE with LightDM — converting an Arch derivative (EndeavourOS and similar) to plain Arch in place, replacing dracut with mkinitcpio under systemd-boot without losing a bootable entry, a keyring that asks for a password after autologin, two terminal entries in the menu, finding what the derivative left behind (labels, keys, skeleton files, orphans), and opening a web page as its own application (menu entry, task-list and window-switcher icon, own profile and user agent) with `scripts/webapp_launch.py`. Local-environment ops, not product/application code. Do not use for a KDE Plasma machine — Wi-Fi, webcams, KDE Wallet and kernel modules are `linux-workstation-ops`, sound is `linux-pipewire-audio-ops`.
+description: Use for operational issues on an Arch Linux machine running XFCE with LightDM — converting an Arch derivative (EndeavourOS and similar) to plain Arch in place, replacing dracut with mkinitcpio under systemd-boot without losing a bootable entry, a keyring that asks for a password after autologin, two terminal entries in the menu, finding what the derivative left behind (labels, keys, skeleton files, orphans), and opening a web page as its own application (menu entry, task-list and window-switcher icon, own profile and user agent) with `scripts/webapp_launch.py`, and shutting it down over SSH without a password while its desktop session is open (rebooting the same way is documented but unmeasured). Local-environment ops, not product/application code. Do not use for a KDE Plasma machine — Wi-Fi, webcams, KDE Wallet and kernel modules are `linux-workstation-ops`, sound is `linux-pipewire-audio-ops`.
 ---
 
 # Arch + XFCE workstation operations
@@ -140,3 +140,59 @@ What was measured on the way, with a Chromium-family browser on X11:
 - A site that serves a TV layout to a TV's user agent and redirects everyone else
   decides in the page's script: `curl` with either agent gets the same `200`. Check
   the rendered page (`--headless=new --dump-dom`) instead.
+
+## 7. Powering it off from another machine
+
+Goal: shut the machine down over SSH, as the desktop user, with no password to
+type. **Go straight to the last row of the table.** The first three are what was
+tried first, and each one failed.
+
+| Attempt over SSH | Result | Why |
+|---|---|---|
+| `sudo systemctl poweroff` | `sudo: a password is required` | no password can be typed in a non-interactive SSH command |
+| `systemctl poweroff` | `Access denied … requires interactive authentication` | polkit lets an **active local** session power off; an SSH session is neither |
+| `DISPLAY=:0 xfce4-session-logout --halt` | returned nothing, machine stayed up | not diagnosed; do not spend time on it |
+| `dbus-send … org.xfce.Session.Manager.Shutdown boolean:true` | **powered off** | the session manager runs inside the active local session, so polkit allows it |
+
+It only works while the user's XFCE session is open on the machine's own seat
+(`who` shows a `tty7`/`:0` login). With no graphical session, the only route is
+an interactive `ssh -t <host> sudo systemctl poweroff`, which asks for a password.
+
+```bash
+ssh <user>@<host> '
+  export DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus
+  dbus-send --session --print-reply --dest=org.xfce.SessionManager \
+    /org/xfce/SessionManager org.xfce.Session.Manager.Shutdown boolean:true'
+```
+
+- The boolean is `allow_save`: whether the session is saved for the next login.
+  It does not force anything. `CanShutdown` answers `boolean true` when the call
+  is allowed; ask it first if unsure.
+- `Restart` takes the same argument and should reboot the same way. That was not
+  measured.
+- Confirm from outside, not from the reply. The reply only means the request
+  was accepted. Wait about 30 s, then check that the host stops answering
+  `ping` and port 22 is closed.
+
+The measurements behind this section are in *Verified state* at the end.
+
+
+Finding the machine first: when its address is not in `~/.ssh/config`, look for
+local neighbours with port 22 open (`ip neigh`, then a TCP connect to `:22`) and
+identify each with
+`ssh -o BatchMode=yes <user>@<ip> 'grep PRETTY /etc/os-release; pgrep -a xfce4-session; who'`.
+The entries in `known_hosts` can be stale: DHCP leases move.
+
+## Verified state
+
+```yaml
+verified_at: 2026-12-05          # §7 only, measured once against one machine
+doc: { commit: "ba9f607" }
+measured:
+  - claim: org.xfce.Session.Manager.Shutdown over SSH powers off with a session open
+    result: host stopped answering ping and port 22 within 30 s
+  - claim: sudo / systemctl poweroff / xfce4-session-logout over SSH do not
+    result: password required / polkit "interactive authentication" / no effect
+not_measured: [Restart, the same with no graphical session open]
+components: { os: Arch Linux, desktop: XFCE, display_manager: LightDM }  # versions not recorded at the time
+```

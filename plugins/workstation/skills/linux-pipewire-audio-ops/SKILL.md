@@ -1,13 +1,13 @@
 ---
 name: linux-pipewire-audio-ops
-description: Use when audio on this Arch/KDE machine loses a device, forgets a setting between reboots, pauses on its own, or records silence — choosing between automatic card profiling and raw PCM nodes, finding which of three layers actually holds a setting, and a Bluetooth speaker that connects without any audio endpoint, or that connects and never becomes the default output — including how to keep those from recurring. Do not use when the monitor's sound moved because the display cable changed GPU (that is `linux-gpu-output-switch`), nor when a capture device returns I/O errors at the driver level with no samples at all (that is the wedged-device section of `linux-workstation-ops`).
+description: Use when audio on this Arch/KDE machine loses a device, forgets a setting between reboots, pauses on its own, or records silence — choosing between automatic card profiling and raw PCM nodes, finding which of three layers actually holds a setting, and a Bluetooth speaker that connects without any audio endpoint, or that connects and never becomes the default output — including how to keep those from recurring — and a screen that will not turn off because an HDMI/DP sink never suspends, or music through a monitor's speakers that stops when the screen sleeps (keep the screen on, not the lock, with `scripts/sink_keepawake.py`). Do not use when the monitor's sound moved because the display cable changed GPU (that is `linux-gpu-output-switch`), nor when a capture device returns I/O errors at the driver level with no samples at all (that is the wedged-device section of `linux-workstation-ops`).
 ---
 
 # Sound server operations
 
 ## Overview
 
-Four faults account for nearly everything that goes wrong with audio here, and
+Five faults account for nearly everything that goes wrong with audio here, and
 each has a different owner:
 
 | Symptom | Owner | Section |
@@ -16,6 +16,7 @@ each has a different owner:
 | a device is present but never selected | node priority, not the device | 5 |
 | a setting is forgotten on every boot | the wrong layer holds it | 2, 3 |
 | the microphone records silence | the mixer route, not the sound server | 4 |
+| the screen never turns off, or music stops when it does | a sink that never suspends; the monitor's own speakers | 6 |
 
 The recurring mistake is fixing the wrong layer. A profile chosen in the GUI and
 a level set with the sound server's tools live in different places, persist by
@@ -345,7 +346,85 @@ Related: `bluetooth.autoswitch-to-headset-profile` trades stereo quality for a
 microphone when something records. If music degrades the moment a call starts,
 that is this setting working as designed, not a fault.
 
-## 6. Order to work in
+## 6. The screen will not turn off, or the music stops when it does
+
+Two complaints with one root: **Plasma counts only keyboard and pointer input as
+activity**, and a monitor with built-in speakers mutes them when it sleeps.
+Measured on Plasma 6.8 with a DisplayPort monitor.
+
+### The screen turns off and wakes up a second later
+
+The screen-off timer fires, the monitor drops off the bus, and it reconnects
+about a second later. The lock screen and other apps do not cause this. **An HDMI/DP sink that never suspends keeps sending
+silence down the cable, and the monitor wakes up for it**, even when the sound
+is going to another device. It looks like "the screen never turns off".
+
+```bash
+# the screen off and its wake, as the display stack logs them
+journalctl --user -b | grep -E 'DDCA_EVENT_DISPLAY_(DIS)?CONNECTED|no outputs - creating'
+# a monitor sink that is IDLE (not SUSPENDED) while nothing plays through it
+pactl list sinks short
+pw-dump | grep -o '"session.suspend-timeout-seconds": [0-9]*'
+```
+
+The usual culprit is `session.suspend-timeout-seconds = 0` on the monitor's
+sink. It is often written on purpose, against clicks or a cut first syllable
+on HDMI. The stock value is 5, from `suspend-node.lua` in WirePlumber. Test
+before changing it:
+
+```bash
+pactl suspend-sink <monitor sink> 1    # reverts on the next sound-server restart
+```
+
+If the screen now stays off, set the timeout back to 5. A restart of the sound
+server applies it. It can also drop a connected Bluetooth speaker's card: see §5.
+
+Rule out the cheap suspects first. Both were measured innocent here, and both
+can be checked in one call each:
+
+- **an application inhibiting**: `busctl --user get-property
+  org.kde.Solid.PowerManagement /org/kde/Solid/PowerManagement/PolicyAgent
+  org.kde.Solid.PowerManagement.PolicyAgent ActiveInhibitions`. PowerDevil
+  applies an inhibition a few seconds after the request. Query again before
+  concluding there is none.
+- **a Bluetooth speaker's remote-control input device** (`<name> (AVRCP)` in
+  `/proc/bus/input/devices`) sending events. Read it as root for a minute with
+  `cat /dev/input/eventN > file`, then check the file size. Do not use `od` with
+  `timeout`: its buffer is lost when it is killed, and it reads 0 regardless.
+
+### The music stops when the screen turns off
+
+The monitor mutes its speakers when it sleeps, while the sink stays `RUNNING`.
+That is the monitor's behaviour, reported for many models, and nothing on the
+host can unmute it. Music players do not help either. A common streaming client
+registers no inhibition at all, and players that do use one ask only that the machine not
+suspend (open upstream: KDE bugs 335729, 434012). The remedy is to keep the
+screen on while that output plays.
+
+**Locking and screen-off are separate timers** in Plasma: kscreenlocker
+(`Autolock`, `Timeout`, default 5 min) and PowerDevil (`TurnOffDisplayIdle…`,
+with a shorter `…WhenLockedSec` once locked). So the screen can be kept on
+without stopping the lock:
+
+- `kde-inhibit --screenSaver` is the wrong tool. A bus trace shows it calls
+  `org.freedesktop.ScreenSaver.Inhibit`, which blocks locking too.
+- `PolicyAgent.AddInhibition(4, …)` is the right call. Type 4 is
+  ChangeScreenSettings, and it is released when the caller's connection closes.
+  [`scripts/sink_keepawake.py`](scripts/sink_keepawake.py) holds it while one
+  named sink plays. Its reference is
+  [`scripts/sink_keepawake.md`](scripts/sink_keepawake.md).
+
+Not yet measured: that the session still locks while that inhibition is held.
+The one test so far was confounded, because a phone-companion app connected
+mid-test and registered its own lock-blocking inhibition. Repeat it with
+`ActiveInhibitions` showing only the helper before writing "the session still
+locks".
+
+**Check `ActiveInhibitions` before every idle test.** Another holder, such as
+KDE Connect's *screensaver inhibit* plugin (off unless enabled), blocks both
+timers whenever a phone is reachable, and it silently invalidates the result.
+
+## 7. Order to work in
 
 1. `wpctl status` — is the device listed at all? If not: §1 (profile) or §5
    (Bluetooth). For Bluetooth, do not stop at `Connected: yes` — grep the
@@ -360,6 +439,9 @@ that is this setting working as designed, not a fault.
    A setting that survives a restart is not yet proven to survive a boot if it
    lives in the ALSA layer — that needs `alsactl store` as well. The same
    restart is how a Bluetooth reconnect guard is proven to fire at all (§5).
+5. The screen wakes a second after turning off, or music through the monitor
+   stops with it: `pactl list sinks short` for a monitor sink that is IDLE
+   rather than SUSPENDED, and `ActiveInhibitions` for other holders. §6.
 
 ## Safety rules
 
