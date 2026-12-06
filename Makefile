@@ -101,8 +101,9 @@ layers: ## What each package of the stack may import and must never name
 # to no package; their tests live beside the plugin and run without one. Only the
 # scripts listed here are gated; older ones join when they get tests.
 SCRIPTS := plugins/workstation/skills/linux-xfce-workstation-ops/scripts/webapp_launch.py \
-           plugins/workstation/skills/linux-pipewire-audio-ops/scripts/sink_keepawake.py
-SCRIPT_TESTS := plugins/workstation/tests
+           plugins/workstation/skills/linux-pipewire-audio-ops/scripts/sink_keepawake.py \
+           plugins/slack-bridge/hooks/only_the_bridge_posts.py
+SCRIPT_TESTS := plugins/workstation/tests plugins/slack-bridge/tests
 scripts: ## Lint, type-check and test the skill scripts listed in SCRIPTS
 	@printf "%-26s " "skill scripts lint"; \
 		out=$$($(UV) run --quiet --no-project --with ruff \
@@ -124,6 +125,8 @@ check: lint typecheck test validate layers namegate scripts ## Everything CI run
 	@echo "check: all packages clean"
 
 install-claude: ## Install the plugins into Claude Code (run from your own terminal)
+	@# Not agent-sessions or slack-bridge: they are loaded per worker (claude --plugin-dir);
+	@# user-wide, slack-bridge's hook would deny the user's own Slack connector.
 	cd "$(HOME)" && claude plugin marketplace add "$(CURDIR)"
 	cd "$(HOME)" && claude plugin install agent-toolkit@agent-plugins --scope user
 	cd "$(HOME)" && claude plugin install workstation@agent-plugins --scope user
@@ -131,8 +134,6 @@ install-claude: ## Install the plugins into Claude Code (run from your own termi
 	cd "$(HOME)" && claude plugin install booking-partners@agent-plugins --scope user
 	cd "$(HOME)" && claude plugin install e-invoicing@agent-plugins --scope user
 	cd "$(HOME)" && claude plugin install web-analytics@agent-plugins --scope user
-	cd "$(HOME)" && claude plugin install agent-sessions@agent-plugins --scope user
-	cd "$(HOME)" && claude plugin install slack-bridge@agent-plugins --scope user
 	cd "$(HOME)" && claude plugin install sdlc@agent-plugins --scope user
 	cd "$(HOME)" && claude plugin install google-workspace@agent-plugins --scope user
 	cd "$(HOME)" && claude plugin install browser-automation@agent-plugins --scope user
