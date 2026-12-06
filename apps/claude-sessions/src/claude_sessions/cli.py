@@ -202,8 +202,7 @@ def new(
         str, typer.Option("--permission-mode", help="Default: the configured mode.")
     ] = "",
     permission_prompts: Annotated[
-        str,
-        typer.Option("--permission-prompts", help="host | none. Default: Claude Code.")
+        str, typer.Option("--permission-prompts", help="host | none. Default: Claude Code.")
     ] = "",
     headless: Annotated[
         bool, typer.Option("--headless", help="Run `claude -p`: one answer, no terminal.")
@@ -261,9 +260,7 @@ def new(
         sources = [source.strip() for source in setting_sources.split(",") if source.strip()]
         invalid = [source for source in sources if source not in {"user", "project", "local"}]
         if not sources or invalid:
-            raise ValidationError(
-                "--setting-sources must contain only: user, project, local"
-            )
+            raise ValidationError("--setting-sources must contain only: user, project, local")
         setting_sources = ",".join(dict.fromkeys(sources))
     if permission_prompts not in {"", "host", "none"}:
         raise ValidationError("--permission-prompts must be host or none")

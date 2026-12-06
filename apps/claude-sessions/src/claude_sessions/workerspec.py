@@ -45,6 +45,7 @@ KEYS = frozenset(
         "settings",
         "instructions_file",
         "mcp_config",
+        "plugin_dirs",
         "setting_sources",
         "remote_control",
         "bare",
@@ -64,6 +65,9 @@ class ClaudeWorker:
     settings: Path | None = None
     instructions_file: Path | None = None
     mcp_config: Path | None = None
+    plugin_dirs: tuple[Path, ...] = ()
+    """Plugins loaded for this session only (``--plugin-dir``, one per directory): what the
+    worker needs from its channel and session manager, without installing them user-wide."""
     setting_sources: tuple[str, ...] = ()
     remote_control: bool = False
     """Launch the worker with ``--remote-control <session>``: it must be reachable from
@@ -101,12 +105,18 @@ class ClaudeWorker:
         return options
 
     def launch_flags(self) -> list[str]:
-        """``--name <session>`` plus :meth:`launch_options`, as ``claude`` arguments."""
+        """``claude`` arguments: ``--name <session>``, ``--bare``, :meth:`launch_options`, one
+        ``--plugin-dir`` per plugin, ``--strict-mcp-config``, ``--remote-control``.
+
+        The relaunch checks compare :meth:`launch_options` and :attr:`plugin_dirs`; a flag
+        added here and in neither is one a running worker never catches up with."""
         flags = ["--name", self.session]
         if self.bare:
             flags.append("--bare")
         for flag, value in self.launch_options().items():
             flags += [flag, value]
+        for directory in self.plugin_dirs:
+            flags += ["--plugin-dir", str(directory)]
         if self.mcp_config:
             # "Explicit MCP servers" means only those: without this a logged-in worker also
             # loads every connector of the operator's account.
@@ -123,14 +133,16 @@ class ClaudeWorker:
             "launch": self.launch_flags(),
             "instructions_file": str(self.instructions_file) if self.instructions_file else None,
             "mcp_config": str(self.mcp_config) if self.mcp_config else None,
+            "plugin_dirs": [str(d) for d in self.plugin_dirs],
         }
 
     def same(self, other: ClaudeWorker) -> bool:
         """One worker has one mode: two declarations of it must launch it the same way."""
-        return (self.cwd, self.terminal, self.bare, self.launch_options()) == (
+        return (self.cwd, self.terminal, self.bare, self.plugin_dirs, self.launch_options()) == (
             other.cwd,
             other.terminal,
             other.bare,
+            other.plugin_dirs,
             other.launch_options(),
         )
 
@@ -190,6 +202,28 @@ def parse_setting_sources(value: Any, where: str) -> tuple[str, ...]:
     return tuple(dict.fromkeys(parts))
 
 
+PLUGIN_PARTS = (".claude-plugin/plugin.json", "skills", "agents", "commands", "hooks", ".mcp.json")
+"""What makes a directory a plugin: the manifest is optional, a component is not."""
+
+
+def parse_plugin_dirs(value: Any, where: str) -> tuple[Path, ...]:
+    """Absolute plugin directories, resolved, without repeats; the order does not matter."""
+    if not isinstance(value, list) or not all(isinstance(p, str) for p in value):
+        raise ConfigError(f"{where}: key 'plugin_dirs' must be a list of absolute paths")
+    dirs: list[Path] = []
+    for raw in value:
+        path = _absolute(raw, where, "plugin_dirs").resolve()
+        if not path.is_dir() or not any((path / part).exists() for part in PLUGIN_PARTS):
+            raise ConfigError(
+                f"{where}: key 'plugin_dirs' — {path} is not a plugin",
+                detail="expected a directory with .claude-plugin/plugin.json or a plugin "
+                "component (skills, agents, commands, hooks, .mcp.json); the worker would "
+                "start without it",
+            )
+        dirs.append(path)
+    return tuple(sorted(set(dirs)))
+
+
 def _one_of(value: Any, key: str, where: str, allowed: tuple[str, ...]) -> str:
     if value not in allowed:
         raise ConfigError(
@@ -236,6 +270,12 @@ def parse(raw: Mapping[str, Any], where: str) -> tuple[ClaudeWorker, list[str]]:
                 f"{where}: key 'terminal' is 'tmux' but tmux is not installed",
                 detail='install tmux, or set terminal = "background" (a claude --bg worker)',
             )
+    plugins = parse_plugin_dirs(raw["plugin_dirs"], where) if "plugin_dirs" in raw else ()
+    if plugins and _flag(raw, "bare", where):
+        warnings.append(
+            f"{where}: 'bare' skips the hooks of the plugins in 'plugin_dirs' "
+            "(claude --bare): their skills load, their hooks do not run"
+        )
     spec = ClaudeWorker(
         session=session,
         cwd=cwd,
@@ -245,6 +285,7 @@ def parse(raw: Mapping[str, Any], where: str) -> tuple[ClaudeWorker, list[str]]:
         settings=settings,
         instructions_file=instructions,
         mcp_config=mcp,
+        plugin_dirs=plugins,
         setting_sources=sources,
         remote_control=_flag(raw, "remote_control", where),
         bare=_flag(raw, "bare", where),

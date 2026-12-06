@@ -153,6 +153,30 @@ def saved_flags(worker: Worker, home: Path | None = None) -> dict[str, str] | No
     return out
 
 
+def normalised(dirs: tuple[Path, ...] | list[Path]) -> tuple[Path, ...]:
+    """Resolved, without repeats, sorted: the one form both sides of a comparison take."""
+    return tuple(sorted({Path(d).resolve() for d in dirs}))
+
+
+def plugin_dirs_in(args: list[str]) -> tuple[Path, ...]:
+    """Every ``--plugin-dir`` value of a command line, resolved and sorted like the spec's."""
+    found = [Path(args[i + 1]).resolve() for i, a in enumerate(args[:-1]) if a == "--plugin-dir"]
+    return tuple(sorted(set(found)))
+
+
+def saved_plugin_dirs(worker: Worker, home: Path | None = None) -> tuple[Path, ...] | None:
+    """The plugin directories the worker was launched with, from its ``respawnFlags``."""
+    base = home if home is not None else claude.CLAUDE_HOME
+    try:
+        data = json.loads((base / "jobs" / worker.id / "state.json").read_text("utf-8"))
+    except (OSError, ValueError):
+        return None
+    flags = data.get("respawnFlags") if isinstance(data, dict) else None
+    if not isinstance(flags, list):
+        return None
+    return plugin_dirs_in([str(f) for f in flags])
+
+
 def _started(agent: dict[str, Any]) -> float:
     try:
         return float(agent.get("startedAt") or 0)
@@ -190,8 +214,9 @@ def plan(
     just_launched: bool = False,
     mode_of: Callable[[Worker], str | None] | None = None,
     flags_of: Callable[[Worker], dict[str, str] | None] | None = None,
+    plugins_of: Callable[[Worker], tuple[Path, ...] | None] | None = None,
 ) -> Plan:
-    """Decide how a prompt reaches ``route``'s worker. Pure apart from the two readers.
+    """Decide how a prompt reaches ``route``'s worker. Pure apart from the three readers.
 
     ``remembered`` is the last worker session id the supervisor saw, used when ``claude agents``
     no longer lists one (a copy keeps the conversation). ``just_launched`` covers the
@@ -222,6 +247,11 @@ def plan(
         for flag in COMPARED_FLAGS[1:]:
             if saved.get(flag) != want.get(flag):
                 wrong.append(f"{flag} {saved.get(flag)} != {want.get(flag)}")
+        plugins = (plugins_of or saved_plugin_dirs)(worker)
+        if plugins is not None and plugins != normalised(route.plugin_dirs):
+            wrong.append(
+                f"--plugin-dir {[str(p) for p in plugins]} != {[str(p) for p in route.plugin_dirs]}"
+            )
     if wrong:
         return Plan(
             "relaunch",

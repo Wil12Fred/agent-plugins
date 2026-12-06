@@ -181,9 +181,7 @@ def context_environment(
     values = os.environ if environ is None else environ
     if not model.lower().startswith("qwen"):
         return {}
-    base_url = str(
-        values.get("ANTHROPIC_BASE_URL") or config.get("ollama_url", values)
-    ).strip()
+    base_url = str(values.get("ANTHROPIC_BASE_URL") or config.get("ollama_url", values)).strip()
     context_length = _running_context_length(model, base_url)
     if context_length is None and _preload_model(model, base_url):
         context_length = _running_context_length(model, base_url)
