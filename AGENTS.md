@@ -21,7 +21,7 @@ in [`CONTRIBUTING.md`](CONTRIBUTING.md). A `grep` for names you know still
 catches more than the denylist does. Run both.
 
 **One exception, and it is narrow.** A package whose subject *is* a third-party service
-(`plugins/integrations/`, a provider's own app) may name that service, its public hosts and
+(the vendor plugins `payments`, `booking-partners`, `e-invoicing`, `web-analytics`; a provider's own app) may name that service, its public hosts and
 its published documentation — see *Integrations: public behaviour only* in
 [`CONTRIBUTING.md`](CONTRIBUTING.md). Who uses it, through which account, and anything learned
 behind a login or under partner terms stay out, and it never becomes a default elsewhere.
@@ -77,7 +77,10 @@ apps/            services and CLIs, sharing `opscore` through a uv workspace
 plugins/         Claude Code plugins (two also Codex), installed by copying their directory
 ├── agent-toolkit/  8 skills, 3 subagents, the `agentctl` CLI + MCP server
 ├── workstation/    5 skills about Arch machines (KDE and XFCE)
-├── integrations/   6 skills about third-party services, from public docs only
+├── payments/       3 skills about payment gateways, from public docs only
+├── booking-partners/ 1 skill about a booking aggregator's partner API, from public docs only
+├── e-invoicing/    1 skill about electronic receipts, from the tax authority's public rules
+├── web-analytics/  1 skill about web tracking, from public docs only
 ├── agent-sessions/ 1 skill for a session the session manager started (Claude Code and Codex)
 └── slack-bridge/   1 skill for a session working a handed-over Slack thread (Claude Code and Codex)
 

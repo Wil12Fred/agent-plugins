@@ -1,0 +1,17 @@
+{
+  "name": "e-invoicing",
+  "displayName": "Electronic invoicing",
+  "description": "How electronic invoicing rules behave, from the tax authority's public documentation only: Peruvian electronic receipts. Every claim cites a public page and the day it was read. No project knowledge.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Wil12Fred",
+    "url": "https://github.com/Wil12Fred"
+  },
+  "license": "MIT",
+  "keywords": [
+    "e-invoicing",
+    "sunat",
+    "peru",
+    "receipts"
+  ]
+}

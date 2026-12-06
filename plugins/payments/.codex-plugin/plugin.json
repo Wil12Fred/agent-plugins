@@ -1,0 +1,28 @@
+{
+  "name": "payments",
+  "version": "0.1.0",
+  "description": "How payment gateways behave, from their public documentation only: Stripe Connect money flow, Transbank Oneclick Mall and Mercado Pago Bricks. Every claim cites a public page and the day it was read. No project knowledge.",
+  "author": {
+    "name": "Wil12Fred",
+    "url": "https://github.com/Wil12Fred"
+  },
+  "repository": "https://github.com/Wil12Fred/agent-plugins/tree/main/plugins/payments",
+  "license": "MIT",
+  "keywords": [
+    "payments",
+    "stripe",
+    "transbank",
+    "mercadopago"
+  ],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Payment gateways",
+    "shortDescription": "Payment gateways from public docs",
+    "longDescription": "Who is debited by a refund or a dispute, inscription and charge lifecycles, sandbox cards and webhook signatures.",
+    "developerName": "Wil12Fred",
+    "category": "Coding",
+    "capabilities": [
+      "Read"
+    ]
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "name": "web-analytics",
+  "version": "0.1.0",
+  "description": "How web tracking behaves, from the vendor's public documentation only: Meta Pixel events. Every claim cites a public page and the day it was read. No project knowledge.",
+  "author": {
+    "name": "Wil12Fred",
+    "url": "https://github.com/Wil12Fred"
+  },
+  "repository": "https://github.com/Wil12Fred/agent-plugins/tree/main/plugins/web-analytics",
+  "license": "MIT",
+  "keywords": [
+    "analytics",
+    "tracking",
+    "meta-pixel"
+  ],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Web analytics and tracking",
+    "shortDescription": "Web tracking from public docs",
+    "longDescription": "Standard events, the Purchase contract, consent, deduplication and safe verification.",
+    "developerName": "Wil12Fred",
+    "category": "Coding",
+    "capabilities": [
+      "Read"
+    ]
+  }
+}

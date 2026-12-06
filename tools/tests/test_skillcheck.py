@@ -32,7 +32,7 @@ def build(root: Path, plugin: str, *, skill: str = GOOD, facts: str | None = FAC
 
 def test_a_complete_cited_skill_passes(tmp_path: Path) -> None:
     """Control: the gate is not one that always refuses."""
-    build(tmp_path, "integrations")
+    build(tmp_path, "payments")
     assert skillcheck.check_tree(tmp_path) == (1, [])
 
 
@@ -50,12 +50,12 @@ def test_a_complete_cited_skill_passes(tmp_path: Path) -> None:
 )
 def test_each_rule_refuses(tmp_path: Path, skill: str, facts: str | None, expected: str) -> None:
     """An uncited or unreachable vendor fact must fail the gate, not merely look odd."""
-    build(tmp_path, "integrations", skill=skill, facts=facts)
+    build(tmp_path, "payments", skill=skill, facts=facts)
     _, problems = skillcheck.check_tree(tmp_path)
     assert any(expected in problem for problem in problems), problems
 
 
-def test_citations_are_only_demanded_of_the_integrations_plugin(tmp_path: Path) -> None:
+def test_citations_are_only_demanded_of_vendor_plugins(tmp_path: Path) -> None:
     """A skill about the machine has no vendor page to cite."""
     build(tmp_path, "elsewhere", facts="# Facts\n")
     assert skillcheck.check_tree(tmp_path) == (1, [])
@@ -69,5 +69,5 @@ def test_a_directory_without_a_skill_is_a_finding(tmp_path: Path) -> None:
 
 def test_links_inside_code_blocks_are_not_links(tmp_path: Path) -> None:
     """An example of markdown is not a reference to a file."""
-    build(tmp_path, "integrations", skill=GOOD + "\n```\n[x](nowhere.md)\n```\n")
+    build(tmp_path, "payments", skill=GOOD + "\n```\n[x](nowhere.md)\n```\n")
     assert skillcheck.check_tree(tmp_path)[1] == []

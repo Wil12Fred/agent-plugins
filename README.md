@@ -8,7 +8,7 @@ product, no host names, no ticket numbers.
 ```
 tools/vscode-terminal-bridge/   a VS Code extension: type into one *specific* terminal
 tools/namegate.py               the name-leak and secret-shape gate, stdlib only
-tools/skillcheck.py             every skill routes, links and, for integrations, cites
+tools/skillcheck.py             every skill routes, links and, for vendor plugins, cites
 
 plugins/agent-toolkit/     a Claude Code plugin
 ├── src/agentctl/          the CLI and the MCP server
@@ -21,8 +21,12 @@ plugins/agent-toolkit/     a Claude Code plugin
 plugins/workstation/       a Claude Code plugin
 └── skills/                5 skills — Arch machines' own operations (KDE and XFCE)
 
-plugins/integrations/      a Claude Code plugin
-└── skills/                6 skills — how third-party services behave, from public docs, dated
+plugins/payments/          Claude Code and Codex: 3 skills — payment gateways, from public docs, dated
+plugins/booking-partners/  Claude Code and Codex: 1 skill — a booking aggregator's partner API
+plugins/e-invoicing/       Claude Code and Codex: 1 skill — electronic receipts, from public rules
+plugins/web-analytics/     Claude Code and Codex: 1 skill — web tracking events
+plugins/agent-sessions/    Claude Code and Codex: 1 skill — for a session the session manager started
+plugins/slack-bridge/      Claude Code and Codex: 1 skill — for a session working a handed-over Slack thread
 
 apps/                      services and CLIs, sharing `opscore`
 ├── opscore/               errors, output, secrets, env, guard, http, sql guard
@@ -344,14 +348,17 @@ Codex CLI, Gemini CLI and Cursor.
 
 ## Third-party integrations
 
-[`plugins/integrations`](plugins/integrations) holds six skills about services a
-project uses and does not control: Stripe Connect, Transbank Oneclick Mall,
-Mercado Pago Bricks, Peruvian electronic receipts, Meta Pixel and TotalPass. Only
-public documentation, rewritten, each reference dated and cited; `make validate`
-refuses one that is not.
+Six skills about services a project uses and does not control, in four plugins so a project
+switches on only what it uses: [`payments`](plugins/payments) (Stripe Connect, Transbank
+Oneclick Mall, Mercado Pago Bricks), [`booking-partners`](plugins/booking-partners) (TotalPass),
+[`e-invoicing`](plugins/e-invoicing) (Peruvian electronic receipts) and
+[`web-analytics`](plugins/web-analytics) (Meta Pixel). Only public documentation, rewritten,
+each reference dated and cited; `make validate` refuses one that is not. Each carries a Claude
+Code and a Codex manifest.
 
 ```bash
-claude plugin install integrations@agent-plugins
+claude plugin install payments@agent-plugins        # or booking-partners, e-invoicing, web-analytics
+codex plugin add payments@agent-plugins
 ```
 
 ## This workstation
