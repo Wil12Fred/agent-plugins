@@ -118,6 +118,17 @@ def serve(
     service.serve(built)
 
 
+@app.command("mcp")
+def mcp() -> None:
+    """Serve the item tools (item_get, item_set) over MCP stdio, for the session handed an item.
+
+    Needs the ``mcp`` extra. ``mcp-hub`` serves the same tools at ``/items/mcp``.
+    """
+    from agent_sessions import mcp_server
+
+    mcp_server.serve()
+
+
 @config_app.command("show")
 def config_show() -> None:
     """Every value in use and where it came from."""
