@@ -25,6 +25,10 @@ CITED_PLUGINS = frozenset(
         "e-invoicing",
         "web-analytics",
         "cloudflare",
+        "datastores",
+        "cloud-ops",
+        "gitlab",
+        "jira",
     }
 )
 """Plugins about a third-party service or technology: every fact cites a dated public page."""

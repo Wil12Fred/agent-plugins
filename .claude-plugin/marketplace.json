@@ -85,6 +85,42 @@
       "author": {
         "name": "Wil12Fred"
       }
+    },
+    {
+      "name": "datastores",
+      "source": "./plugins/datastores",
+      "description": "How datastores and messaging libraries behave, from their public documentation only: gating a MySQL query, InnoDB online schema change, Redis work queues and ZeroMQ request-reply. Every claim cites a public page and the day it was read. No project knowledge.",
+      "version": "0.1.0",
+      "author": {
+        "name": "Wil12Fred"
+      }
+    },
+    {
+      "name": "cloud-ops",
+      "source": "./plugins/cloud-ops",
+      "description": "How GKE, Cloud Logging, Helm, kubectl and an S3 + CloudFront static site behave, from their public documentation only: scheduling and autoscaling, Ingress and the load balancer, log queries, render verification, cluster access and static-site deploys. Every claim cites a public page and the day it was read. No project knowledge.",
+      "version": "0.1.0",
+      "author": {
+        "name": "Wil12Fred"
+      }
+    },
+    {
+      "name": "gitlab",
+      "source": "./plugins/gitlab",
+      "description": "How the GitLab REST API and glab behave, from GitLab's public documentation only: tokens and where each goes, project paths, leaked-token responses, and reading, commenting on and approving a merge request. Every claim cites a public page and the day it was read. No project knowledge.",
+      "version": "0.1.0",
+      "author": {
+        "name": "Wil12Fred"
+      }
+    },
+    {
+      "name": "jira",
+      "source": "./plugins/jira",
+      "description": "How the JIRA Cloud REST API behaves, from Atlassian's public documentation only: ADF comments, mentions, attachments, JQL search and workflow transitions. Companion to the jiractl CLI and MCP server. Every claim cites a public page and the day it was read. No project knowledge.",
+      "version": "0.1.0",
+      "author": {
+        "name": "Wil12Fred"
+      }
     }
   ]
 }
