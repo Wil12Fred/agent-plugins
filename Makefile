@@ -101,8 +101,9 @@ layers: ## What each package of the stack may import and must never name
 # to no package; their tests live beside the plugin and run without one. Only the
 # scripts listed here are gated; older ones join when they get tests.
 SCRIPTS := plugins/workstation/skills/linux-xfce-workstation-ops/scripts/webapp_launch.py \
-           plugins/workstation/skills/linux-pipewire-audio-ops/scripts/sink_keepawake.py
-SCRIPT_TESTS := plugins/workstation/tests
+           plugins/workstation/skills/linux-pipewire-audio-ops/scripts/sink_keepawake.py \
+           plugins/slack-bridge/hooks/only_the_bridge_posts.py
+SCRIPT_TESTS := plugins/workstation/tests plugins/slack-bridge/tests
 scripts: ## Lint, type-check and test the skill scripts listed in SCRIPTS
 	@printf "%-26s " "skill scripts lint"; \
 		out=$$($(UV) run --quiet --no-project --with ruff \
