@@ -26,10 +26,12 @@ neither hands you the **bytes**, and neither exports a Sheet. So the moment your
 data lives in a private spreadsheet or an emailed file, you are stuck — and
 `gcloud`'s shared OAuth client cannot rescue you:
 
-- **`drive.readonly` is a *sensitive* scope.** It can be added to an existing
-  `gcloud` login with `--enable-gdrive-access`, and after that tokens mint
-  indefinitely with no further prompts.
-- **`gmail.readonly` is a *restricted* scope**, and the same trick is refused.
+- **`drive.readonly`** — a *restricted* scope in Google's own table — has a
+  dedicated `gcloud` flag: it can be added to an existing login with
+  `--enable-gdrive-access`, and after that tokens mint indefinitely with no
+  further prompts.
+- **`gmail.readonly`**, restricted too, has no such flag, and the shared client
+  is refused for it.
   It needs a Desktop OAuth client in a project of your own, with the consent
   screen set to `User Type = Internal`.
 

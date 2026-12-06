@@ -121,6 +121,33 @@
       "author": {
         "name": "Wil12Fred"
       }
+    },
+    {
+      "name": "mobile-release",
+      "source": "./plugins/mobile-release",
+      "description": "How mobile releases work, from public documentation only: the App Store Connect API and TestFlight, building and uploading an iOS app, the Google Play Developer API edits workflow and app signing, the APNs key that Firebase Cloud Messaging needs, and pinning a Flutter SDK. Every claim cites a public page and the day it was read. No project knowledge.",
+      "version": "0.1.0",
+      "author": {
+        "name": "Wil12Fred"
+      }
+    },
+    {
+      "name": "browser-automation",
+      "source": "./plugins/browser-automation",
+      "description": "Driving and measuring a Chromium browser from public documentation only: the DevTools Protocol primitives (debugging port, targets, Page, Runtime, Network, Emulation), measuring one page or one action without a fixed sleep, and treating a CAPTCHA or bot check in an automated test as a blocked result rather than an obstacle. Every claim cites a public page and the day it was read. No project knowledge.",
+      "version": "0.1.0",
+      "author": {
+        "name": "Wil12Fred"
+      }
+    },
+    {
+      "name": "google-workspace",
+      "source": "./plugins/google-workspace",
+      "description": "How Google Workspace APIs behave for read-only access, from Google's public documentation only: OAuth scope classes and the desktop flow, Gmail attachment bytes, Drive export and Sheets values. Every claim cites a public page and the day it was read. No project knowledge.",
+      "version": "0.1.0",
+      "author": {
+        "name": "Wil12Fred"
+      }
     }
   ]
 }

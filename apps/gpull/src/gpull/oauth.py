@@ -1,8 +1,8 @@
 """Google credentials — two scopes, two completely different stories.
 
-**Drive (`drive.readonly`) is a *sensitive* scope.** It can be added to the
-user's ordinary `gcloud` login, so `gcloud auth print-access-token` is enough
-once the consent has happened. One time per workstation::
+**Drive (`drive.readonly`) is restricted in Google's scope table, but `gcloud`
+has a flag for it.** It can be added to the user's ordinary `gcloud` login, so
+`gcloud auth print-access-token` is enough once the consent has happened. One time per workstation::
 
     gcloud auth login --enable-gdrive-access --update-adc
 
@@ -12,8 +12,8 @@ cannot be added non-interactively: ``gcloud auth print-access-token
 --scopes=…drive.readonly`` fails with "Invalid scopes value" because it may only
 *narrow* to already-granted scopes, never grant a new one.
 
-**Gmail (`gmail.readonly`) is a *restricted* scope, and the same trick does not
-work.** Google refuses the shared `gcloud` OAuth client for restricted scopes —
+**Gmail (`gmail.readonly`), restricted as well, has no such flag, and the same
+trick does not work.** Google refuses the shared `gcloud` OAuth client for it —
 confirmed on a Workspace domain, where ``gcloud auth application-default login
 --scopes=…gmail.readonly`` returns *acceso bloqueado*. So ADC can never carry a
 Gmail scope here, no matter how it is invoked.

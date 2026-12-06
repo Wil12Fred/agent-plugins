@@ -1,0 +1,29 @@
+{
+  "name": "google-workspace",
+  "version": "0.1.0",
+  "description": "How Google Workspace APIs behave for read-only access, from Google's public documentation only: OAuth scope classes and the desktop flow, Gmail attachment bytes, Drive export and Sheets values. Every claim cites a public page and the day it was read. No project knowledge.",
+  "author": {
+    "name": "Wil12Fred",
+    "url": "https://github.com/Wil12Fred"
+  },
+  "repository": "https://github.com/Wil12Fred/agent-plugins/tree/main/plugins/google-workspace",
+  "license": "MIT",
+  "keywords": [
+    "google",
+    "oauth",
+    "gmail",
+    "drive",
+    "sheets"
+  ],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "Google Workspace",
+    "shortDescription": "Google Workspace reads from public docs",
+    "longDescription": "Sensitive against restricted OAuth scopes, the Testing status and its 7-day tokens, the desktop loopback flow, Gmail MIME parts and attachment downloads, Drive export formats and the 10 MB export limit, shared drives, and reading one Sheets tab with values.get.",
+    "developerName": "Wil12Fred",
+    "category": "Coding",
+    "capabilities": [
+      "Read"
+    ]
+  }
+}

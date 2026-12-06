@@ -1,0 +1,18 @@
+{
+  "name": "browser-automation",
+  "displayName": "Browser automation",
+  "description": "Driving and measuring a Chromium browser from public documentation only: the DevTools Protocol primitives (debugging port, targets, Page, Runtime, Network, Emulation), measuring one page or one action without a fixed sleep, and treating a CAPTCHA or bot check in an automated test as a blocked result rather than an obstacle. Every claim cites a public page and the day it was read. No project knowledge.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Wil12Fred",
+    "url": "https://github.com/Wil12Fred"
+  },
+  "license": "MIT",
+  "keywords": [
+    "chrome",
+    "devtools-protocol",
+    "playwright",
+    "selenium",
+    "recaptcha"
+  ]
+}

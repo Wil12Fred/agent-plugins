@@ -133,6 +133,9 @@ install-claude: ## Install the plugins into Claude Code (run from your own termi
 	cd "$(HOME)" && claude plugin install web-analytics@agent-plugins --scope user
 	cd "$(HOME)" && claude plugin install agent-sessions@agent-plugins --scope user
 	cd "$(HOME)" && claude plugin install slack-bridge@agent-plugins --scope user
+	cd "$(HOME)" && claude plugin install google-workspace@agent-plugins --scope user
+	cd "$(HOME)" && claude plugin install browser-automation@agent-plugins --scope user
+	cd "$(HOME)" && claude plugin install mobile-release@agent-plugins --scope user
 	cd "$(HOME)" && claude plugin install jira@agent-plugins --scope user
 	cd "$(HOME)" && claude plugin install gitlab@agent-plugins --scope user
 	cd "$(HOME)" && claude plugin install cloud-ops@agent-plugins --scope user
