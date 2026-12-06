@@ -27,6 +27,10 @@ plugins/e-invoicing/       Claude Code and Codex: 1 skill — electronic receipt
 plugins/web-analytics/     Claude Code and Codex: 1 skill — web tracking events
 plugins/agent-sessions/    Claude Code and Codex: 1 skill — for a session the session manager started
 plugins/slack-bridge/      Claude Code and Codex: 1 skill — for a session working a handed-over Slack thread
+plugins/jira/              Claude Code and Codex: 2 skills — JIRA Cloud API, from public docs
+plugins/gitlab/            Claude Code and Codex: 2 skills — GitLab API, from public docs
+plugins/cloud-ops/         Claude Code and Codex: 6 skills — Cloud operations, from public docs
+plugins/datastores/        Claude Code and Codex: 4 skills — Datastores and messaging, from public docs
 plugins/cloudflare/        Claude Code and Codex: 3 skills — Cloudflare, from public docs
 
 apps/                      services and CLIs, sharing `opscore`
