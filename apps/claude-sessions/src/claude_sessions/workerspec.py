@@ -55,6 +55,9 @@ KEYS = frozenset(
         "mcp_servers",
     }
 )
+AGENT_SETTINGS = "settings.json"
+"""Permission rules an agent profile keeps in its folder: Claude Code takes allow/deny rules only
+from a settings file, never from the agent itself."""
 CLAUDE_AGENT_KEYS = frozenset({"model", "effort", "tools", "disallowed_tools", "hooks"})
 """What this engine translates from an agent profile's ``[claude]`` table."""
 
@@ -296,10 +299,14 @@ def parse(raw: Mapping[str, Any], where: str) -> tuple[ClaudeWorker, list[str]]:
         )
     agent_name, agent_json = None, None
     if "agent" in raw:
-        agent_name, agent_json, more = agent_launch(
-            _absolute(raw["agent"], where, "agent"), raw.get("mcp_servers", {}), where
-        )
+        folder = _absolute(raw["agent"], where, "agent")
+        agent_name, agent_json, more = agent_launch(folder, raw.get("mcp_servers", {}), where)
         warnings += more
+        # The agent's own permission rules sit beside it (an agent file cannot carry them);
+        # a worker's explicit `settings` still wins.
+        own = (folder.parent if folder.name == "agent.toml" else folder) / AGENT_SETTINGS
+        if settings is None and own.is_file():
+            settings = own
     elif "mcp_servers" in raw:
         warnings.append(f"{where}: 'mcp_servers' maps an agent's capabilities; no 'agent' is set")
     spec = ClaudeWorker(

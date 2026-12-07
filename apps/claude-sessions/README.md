@@ -54,6 +54,8 @@ claude-sessions new --name my-worker --cwd /path/to/project --terminal tmux \
 `agent = "<absolute folder>"` runs the worker as that agent profile (`opscore.agentprofile`):
 it is passed as `claude --agents '<JSON>' --agent <name>`, nothing is written into
 `.claude/agents`. `mcp_servers = { <capability> = <url> }` maps the profile's capabilities.
+A `settings.json` in the agent's folder is passed as `--settings` (the agent's permission
+rules) unless the worker names its own `settings`.
 Measured on 2.1.337: the session applies the profile's prompt, inline MCP servers (kept under
 `--strict-mcp-config`), hooks and tools, and **ignores its permission mode** — the worker's
 `permission_mode` is always the one passed. An edited profile relaunches the worker.
