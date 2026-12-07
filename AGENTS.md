@@ -96,7 +96,7 @@ plugins/         Claude Code and Codex plugins, installed by copying their direc
 tools/           things that are not packages
 ├── vscode-terminal-bridge/  a VS Code extension
 ├── namegate.py  the name-leak gate: stdlib only, its denylist is SHA-256 digests
-└── skillcheck.py  every skill routes and links; an integration skill cites dated sources
+└── skillcheck.py  both vendors' manifest rules and skill limits; skills route, link and cite
 
 specs/           analyses and designs before they become code, one folder each
 

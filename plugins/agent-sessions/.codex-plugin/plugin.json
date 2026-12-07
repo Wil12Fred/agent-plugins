@@ -6,7 +6,7 @@
     "name": "Wil12Fred",
     "url": "https://github.com/Wil12Fred"
   },
-  "repository": "https://github.com/Wil12Fred/agent-plugins/tree/main/plugins/agent-sessions",
+  "repository": "https://github.com/Wil12Fred/agent-plugins",
   "license": "MIT",
   "keywords": [
     "agent-sessions",
@@ -28,5 +28,6 @@
     "composerIcon": "./assets/icon.png",
     "logo": "./assets/icon.png"
   },
-  "mcpServers": "./.codex-mcp.json"
+  "mcpServers": "./.codex-mcp.json",
+  "homepage": "https://github.com/Wil12Fred/agent-plugins/tree/main/plugins/agent-sessions"
 }

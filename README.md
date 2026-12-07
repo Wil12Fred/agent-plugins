@@ -8,7 +8,7 @@ product, no host names, no ticket numbers.
 ```
 tools/vscode-terminal-bridge/   a VS Code extension: type into one *specific* terminal
 tools/namegate.py               the name-leak and secret-shape gate, stdlib only
-tools/skillcheck.py             every skill routes, links and, for vendor plugins, cites
+tools/skillcheck.py             both vendors' plugin rules; skills route, link and cite
 
 plugins/agent-toolkit/     Claude Code and Codex (Codex: skills and MCP, not the subagents or hook)
 ├── src/agentctl/          the CLI and the MCP server

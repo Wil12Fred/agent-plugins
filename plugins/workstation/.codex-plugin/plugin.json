@@ -6,7 +6,7 @@
     "name": "Wil12Fred",
     "url": "https://github.com/Wil12Fred"
   },
-  "repository": "https://github.com/Wil12Fred/agent-plugins/tree/main/plugins/workstation",
+  "repository": "https://github.com/Wil12Fred/agent-plugins",
   "keywords": [
     "arch",
     "kde",
@@ -27,5 +27,6 @@
     "composerIcon": "./assets/icon.png",
     "logo": "./assets/icon.png"
   },
-  "license": "MIT"
+  "license": "MIT",
+  "homepage": "https://github.com/Wil12Fred/agent-plugins/tree/main/plugins/workstation"
 }
