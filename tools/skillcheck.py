@@ -182,7 +182,8 @@ def check_marketplace(root: Path) -> list[str]:
     assert isinstance(entries, list)
     if problems:
         return problems
-    return [f"{path}: {e.get('name')} repeats a version" for e in entries if "version" in e]
+    repeated = [e for e in entries if isinstance(e, dict) and "version" in e]
+    return [f"{path}: {e.get('name')} repeats a version" for e in repeated]
 
 
 def check_tree(root: Path) -> tuple[int, list[str]]:
