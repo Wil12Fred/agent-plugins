@@ -130,9 +130,10 @@ class ClaudeWorker:
             flags += [flag, value]
         for directory in self.plugin_dirs:
             flags += ["--plugin-dir", str(directory)]
-        if self.mcp_config:
+        if self.mcp_config or self.agent:
             # "Explicit MCP servers" means only those: without this a logged-in worker also
-            # loads every connector of the operator's account.
+            # loads every connector of the operator's account. An agent's own servers are kept
+            # under it (measured, 2.1.337): only what the profile and mcp_config name remains.
             flags.append("--strict-mcp-config")
         if self.remote_control:
             flags += ["--remote-control", self.session]
@@ -143,7 +144,10 @@ class ClaudeWorker:
             "session": self.session,
             "cwd": str(self.cwd),
             "terminal": self.terminal,
-            "launch": self.launch_flags(),
+            "launch": [
+                f"<agent {self.agent}>" if flag == self.agent_json else flag
+                for flag in self.launch_flags()
+            ],
             "instructions_file": str(self.instructions_file) if self.instructions_file else None,
             "mcp_config": str(self.mcp_config) if self.mcp_config else None,
             "plugin_dirs": [str(d) for d in self.plugin_dirs],

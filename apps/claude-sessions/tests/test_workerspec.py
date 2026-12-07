@@ -387,3 +387,20 @@ def test_a_changed_profile_is_a_different_launch(project: Path) -> None:
     (folder / "prompt.md").write_text("You review, carefully.")
     after, _ = workerspec.parse(raw, "w")
     assert not before.same(after)
+
+
+def test_rule_an_agent_worker_runs_with_strict_mcp_and_a_short_summary(project: Path) -> None:
+    """Rule: an agent worker loads only the servers its profile and mcp_config name
+    (`--strict-mcp-config`), and its summary shows the agent, not the whole prompt."""
+    spec, _ = workerspec.parse(
+        {
+            "session": "r",
+            "cwd": str(project),
+            "agent": str(_profile(project)),
+            "mcp_servers": {"tracker": "http://t/mcp"},
+        },
+        "w",
+    )
+    assert "--strict-mcp-config" in spec.launch_flags()
+    launch = spec.summary()["launch"]
+    assert "<agent reviewer>" in launch and not any("You review" in f for f in launch)

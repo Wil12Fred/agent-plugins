@@ -648,3 +648,33 @@ def test_agent_keys_inside_one_engine_table_are_refused(project: Path, tmp_path:
     )
     with pytest.raises(ConfigError, match="belongs to the profile"):
         routes.parse(text, "routes.toml", {"eng": AgentWorker("eng")}, "eng")
+
+
+@pytest.mark.parametrize("agent", ["..", "Reviewer", "a/b"])
+def test_an_agent_name_cannot_leave_agents_dir(project: Path, tmp_path: Path, agent: str) -> None:
+    """Rule: a name is looked up under agents_dir and is a name — `..` cannot reach a parent."""
+    text = (
+        f'agents_dir = "{_agents(tmp_path)}"\n[profile.r]\ncwd = "{project}"\nagent = "{agent}"\n'
+        + _route("r")
+    )
+    with pytest.raises(ConfigError):
+        routes.parse(text, "routes.toml", {"worker": AgentWorker()}, "worker")
+
+
+def test_a_path_to_agent_toml_is_accepted(project: Path, tmp_path: Path) -> None:
+    folder = _agents(tmp_path) / "reviewer"
+    engine = AgentWorker()
+    text = f'[profile.r]\ncwd = "{project}"\nagent = "{folder}/agent.toml"\n' + _route("r")
+    routes.parse(text, "routes.toml", {"worker": engine}, "worker")
+    assert engine.seen[-1]["agent"] == str(folder)
+
+
+def test_rule_an_agent_on_a_route_is_refused_naming_profiles(project: Path) -> None:
+    """Rule: agent keys are a profile's; on a route they would skip agents_dir and the
+    deployment's server map."""
+    text = (
+        f'[[route]]\nname = "r"\nchannels = ["{QA}"]\ntrigger = "*"\nsession = "s"\n'
+        f'cwd = "{project}"\ninstructions = "x"\nagent = "/a"\n'
+    )
+    with pytest.raises(ConfigError, match="belongs to a profile"):
+        routes.parse(text, "routes.toml", {"worker": AgentWorker()}, "worker")

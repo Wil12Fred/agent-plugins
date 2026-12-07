@@ -1110,3 +1110,15 @@ def test_rule_a_background_worker_with_another_agent_profile_is_relaunched(
     assert bg.deliver().action == "wake"
     bg.flags = {"--permission-mode": "auto", "--agent": "reviewer", "--agents": "{}"}
     assert bg.deliver().action == "relaunch"
+
+
+def test_a_background_state_that_records_no_agent_flags_is_not_relaunched_forever(
+    bg: Background,
+) -> None:
+    """A saved state with neither agent flag cannot say which agent it ran; compared, it would
+    relaunch the worker on every delivery."""
+    profile = '{"reviewer": {"description": "d", "prompt": "p"}}'
+    bg.spec = replace(bg.spec, agent="reviewer", agent_json=profile)
+    bg.agents, bg.mode, bg.plugins = [IDLE], "auto", ()
+    bg.flags = {"--permission-mode": "auto"}
+    assert bg.deliver().action == "wake"

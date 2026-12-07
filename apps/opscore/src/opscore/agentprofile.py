@@ -43,6 +43,9 @@ from opscore.errors import ConfigError
 FILE = "agent.toml"
 DEFAULT_PROMPT = "prompt.md"
 NAME = re.compile(r"^[a-z][a-z0-9-]*$")
+SERVER_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_-]*$")
+"""A server name becomes a tool prefix (``mcp__<name>__``) and a dotted config key in Codex
+(``mcp_servers.<name>.url``): a dot or a space would split it."""
 """Both engines take an agent name as a flag value and a key: lowercase, digits and ``-``."""
 ENGINES = frozenset({"claude", "codex"})
 KEYS = frozenset({"name", "description", "prompt", "skills", "mcp_servers", "mcp_servers_inline"})
@@ -55,11 +58,22 @@ class McpServer:
     url: str | None = None
     command: str | None = None
     args: tuple[str, ...] = ()
+    env: Mapping[str, str] = field(default_factory=dict)
+    """Environment of a command server: a token it needs must reach it, or it answers empty."""
+    headers: Mapping[str, str] = field(default_factory=dict)
+    """Headers of an HTTP server."""
 
     def as_dict(self) -> dict[str, Any]:
+        """The server as Claude Code's ``.mcp.json`` writes it."""
         if self.url:
-            return {"type": "http", "url": self.url}
-        return {"type": "stdio", "command": self.command, "args": list(self.args)}
+            out: dict[str, Any] = {"type": "http", "url": self.url}
+            if self.headers:
+                out["headers"] = dict(self.headers)
+            return out
+        out = {"type": "stdio", "command": self.command, "args": list(self.args)}
+        if self.env:
+            out["env"] = dict(self.env)
+        return out
 
 
 @dataclass(frozen=True)
@@ -96,33 +110,67 @@ class AgentProfile:
         return servers
 
 
+SERVER_KEYS = frozenset({"url", "headers", "command", "args", "env"})
+
+
+def _pairs(value: Any, where: str, key: str) -> dict[str, str]:
+    if not isinstance(value, Mapping) or not all(
+        isinstance(k, str) and isinstance(v, str) for k, v in value.items()
+    ):
+        raise ConfigError(f"{where}: {key!r} must be a table of strings")
+    return dict(value)
+
+
 def server(value: Any, where: str) -> McpServer:
-    """A server from ``"http://…"``, ``{url = …}`` or ``{command = …, args = […]}``."""
+    """A server from ``"http://…"``, ``{url, headers}`` or ``{command, args, env}``. A key it
+    does not know is refused: dropping one (a token in ``env``) starts a server that answers
+    empty, which reads like evidence."""
     if isinstance(value, str) and value.strip():
         return McpServer(url=value.strip())
     if isinstance(value, Mapping):
+        if extra := sorted(set(value) - SERVER_KEYS):
+            raise ConfigError(
+                f"{where}: unknown MCP server key {extra[0]!r}",
+                detail="a server takes url and headers, or command, args and env",
+            )
         url, command, args = value.get("url"), value.get("command"), value.get("args", [])
-        if isinstance(url, str) and url.strip() and command is None:
-            return McpServer(url=url.strip())
+        if isinstance(url, str) and url.strip() and command is None and "env" not in value:
+            return McpServer(
+                url=url.strip(), headers=_pairs(value.get("headers", {}), where, "headers")
+            )
         if (
             isinstance(command, str)
             and command.strip()
             and url is None
+            and "headers" not in value
             and isinstance(args, list)
             and all(isinstance(a, str) for a in args)
         ):
-            return McpServer(command=command.strip(), args=tuple(args))
+            return McpServer(
+                command=command.strip(),
+                args=tuple(args),
+                env=_pairs(value.get("env", {}), where, "env"),
+            )
     raise ConfigError(
         f"{where}: an MCP server is a URL, {{url = …}} or {{command = …, args = […]}}",
         detail=f"got {value!r}",
     )
 
 
+def server_name(name: Any, where: str) -> str:
+    if not isinstance(name, str) or not SERVER_NAME.match(name):
+        raise ConfigError(
+            f"{where}: MCP server name {name!r} must be letters, digits, '_' and '-'",
+            detail="it becomes the tool prefix mcp__<name>__ and a Codex config key",
+        )
+    return name
+
+
 def servers(value: Any, where: str) -> dict[str, McpServer]:
     """A table of servers by name, as a worker maps capabilities."""
     if not isinstance(value, Mapping):
         raise ConfigError(f"{where}: must be a table of name = server")
-    return {str(k): server(v, f"{where}.{k}") for k, v in value.items()}
+    return {server_name(k, where): server(v, f"{where}.{k}") for k, v in value.items()}
 
 
 def _strings(value: Any, where: str) -> tuple[str, ...]:
@@ -176,8 +224,13 @@ def load(path: Path) -> tuple[AgentProfile, list[str]]:
         prompt=prompt,
         folder=folder,
         skills=_strings(raw["skills"], f"{where}: 'skills'") if "skills" in raw else (),
-        capabilities=(
-            _strings(raw["mcp_servers"], f"{where}: 'mcp_servers'") if "mcp_servers" in raw else ()
+        capabilities=tuple(
+            server_name(c, f"{where}: 'mcp_servers'")
+            for c in (
+                _strings(raw["mcp_servers"], f"{where}: 'mcp_servers'")
+                if "mcp_servers" in raw
+                else ()
+            )
         ),
         inline_servers=servers(inline, f"{where}: mcp_servers_inline") if inline else {},
         engines=engines,

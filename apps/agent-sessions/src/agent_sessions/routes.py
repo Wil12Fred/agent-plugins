@@ -35,6 +35,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
+from opscore import agentprofile
 from opscore.errors import ConfigError
 
 from agent_sessions import legacy
@@ -327,7 +328,8 @@ def from_table(
                 f"{where}: missing required key {key!r}",
                 detail="required: " + ", ".join(REQUIRED_KEYS),
             )
-    stray = sorted({"instances", "enabled"} & set(raw)) if "worker_profile" not in raw else []
+    profile_only = {"instances", "enabled", *AGENT_KEYS}
+    stray = sorted(profile_only & set(raw)) if "worker_profile" not in raw else []
     if stray:
         raise ConfigError(
             f"{where}: key {stray[0]!r} belongs to a profile",
@@ -484,11 +486,18 @@ class Agents:
         text = values.text(value, where, "agent")
         if "/" in text:
             path = values.absolute(text, where, "agent")
+            if path.name == "agent.toml":
+                path = path.parent
         elif self.folder is None:
             raise ConfigError(
                 f"{where}: agent {text!r} is a name, and the routes file sets no 'agents_dir'",
                 detail="set agents_dir = <absolute folder of agent profiles>, or give the "
                 "agent's absolute path",
+            )
+        elif not agentprofile.NAME.match(text):
+            raise ConfigError(
+                f"{where}: agent {text!r} is not an agent name",
+                detail="lowercase letters, digits and '-', looked up under agents_dir",
             )
         else:
             path = self.folder / text

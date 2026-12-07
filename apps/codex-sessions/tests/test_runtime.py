@@ -665,3 +665,14 @@ def test_an_edited_prompt_is_a_different_launch(tmp_path: Path) -> None:
     )
     assert not after.started_with(["codex", *before.launch_flags()])
     assert after.started_with(["codex", *after.launch_flags()])
+
+
+def test_a_servers_env_reaches_codex_and_the_summary_hides_the_prompt(tmp_path: Path) -> None:
+    """Rule: a command server's env becomes `mcp_servers.<n>.env.*`; the summary names the
+    prompt instead of printing it."""
+    spec, _ = _agent_worker(
+        tmp_path, mcp_servers={"tracker": {"command": "srv", "args": ["mcp"], "env": {"T": "x"}}}
+    )
+    flags = spec.launch_flags()
+    assert 'mcp_servers.tracker.env."T"="x"' in flags
+    assert "developer_instructions=<agent prompt>" in spec.summary()["launch"]

@@ -246,7 +246,12 @@ def plan(
     if mode != route.permission_mode:
         wrong.append(f"mode {mode or 'unknown'} != {route.permission_mode}")
     if saved is not None:
+        # A saved state with neither agent flag cannot say which agent it ran (an older Claude
+        # Code may not record them): compared, it would relaunch on every delivery.
+        agentless = not ({"--agent", "--agents"} & set(saved))
         for flag in COMPARED_FLAGS[1:]:
+            if agentless and flag in ("--agent", "--agents"):
+                continue
             if saved.get(flag) != want.get(flag):
                 wrong.append(f"{flag} {saved.get(flag)} != {want.get(flag)}")
         plugins = (plugins_of or saved_plugin_dirs)(worker)

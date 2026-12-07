@@ -95,3 +95,22 @@ def test_server_forms() -> None:
     }
     with pytest.raises(ConfigError):
         agentprofile.server({"url": "http://x", "command": "c"}, "w")
+
+
+def test_rule_a_servers_env_and_headers_reach_it_and_unknown_keys_are_refused() -> None:
+    """Rule: a token in `env` or a header must reach the server — dropping it starts a server
+    that answers empty. A key the format does not know is refused, not dropped."""
+    stdio = agentprofile.server({"command": "c", "env": {"TOKEN": "t"}}, "w").as_dict()
+    http = agentprofile.server({"url": "http://x", "headers": {"A": "b"}}, "w").as_dict()
+    assert stdio["env"] == {"TOKEN": "t"} and http["headers"] == {"A": "b"}
+    with pytest.raises(ConfigError, match="unknown MCP server key"):
+        agentprofile.server({"url": "http://x", "timeout": 3}, "w")
+
+
+@pytest.mark.parametrize("name", ["code.search", "two words", "1st"])
+def test_rule_a_server_name_that_would_split_a_key_is_refused(name: str) -> None:
+    """Rule: the name becomes `mcp__<name>__` and Codex's `mcp_servers.<name>.url`; a dot or a
+    space would make it another server. Control: `code_search` is accepted."""
+    with pytest.raises(ConfigError, match="MCP server name"):
+        agentprofile.servers({name: "http://x"}, "w")
+    assert list(agentprofile.servers({"code_search": "http://x"}, "w")) == ["code_search"]

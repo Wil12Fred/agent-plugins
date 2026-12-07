@@ -89,7 +89,12 @@ class CodexWorker:
             "session": self.session,
             "cwd": str(self.cwd),
             "terminal": "tmux",
-            "launch": self.launch_flags(),
+            "launch": [
+                "developer_instructions=<agent prompt>"
+                if flag.startswith("developer_instructions=")
+                else flag
+                for flag in self.launch_flags()
+            ],
         }
 
     def same(self, other: CodexWorker) -> bool:
@@ -224,9 +229,13 @@ def agent_overrides(folder: Path, deployment: Any, where: str) -> tuple[AgentLau
     for name, server in sorted(servers.items()):
         if server.url:
             config.append(f"mcp_servers.{name}.url={_toml(server.url)}")
+            for key, value in sorted(server.headers.items()):
+                config.append(f"mcp_servers.{name}.http_headers.{json.dumps(key)}={_toml(value)}")
         else:
             config.append(f"mcp_servers.{name}.command={_toml(server.command or '')}")
             config.append(f"mcp_servers.{name}.args={json.dumps(list(server.args))}")
+            for key, value in sorted(server.env.items()):
+                config.append(f"mcp_servers.{name}.env.{json.dumps(key)}={_toml(value)}")
     table = profile.engine("codex")
     if "reasoning_effort" in table:
         effort = _text(table["reasoning_effort"], f"{where}: agent [codex]", "reasoning_effort")
