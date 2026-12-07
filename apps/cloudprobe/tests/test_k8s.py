@@ -3,6 +3,7 @@ read from one chart's own conventions."""
 
 from __future__ import annotations
 
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -168,7 +169,8 @@ def test_the_environment_is_read_when_the_command_runs(
 def test_the_diagram_command_needs_an_explicit_output(manifests: Path) -> None:
     """Rule: no default path into some project's docs tree — `--out` is required."""
     result = CliRunner().invoke(app, ["k8s-diagram", "--manifests", str(manifests)])
-    assert result.exit_code != 0 and "--out" in result.output
+    plain = re.sub(r"\x1b\[[0-9;]*m", "", result.output)  # CI renders the help in colour
+    assert result.exit_code == 2 and "--out" in plain
 
 
 @pytest.mark.skipif(shutil.which("helm") is None, reason="helm is not installed")
