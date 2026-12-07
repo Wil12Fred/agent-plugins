@@ -86,6 +86,15 @@ conflict that keeps the prompt queued. A turn cut short stays open in the transc
 written by the running process counts. `restart` waits for a turn to end and resumes the thread
 (`fresh`: a new one); a dialog is not waited for, since nothing in it ends by itself.
 
+## Running a worker as an agent
+
+`agent = "<absolute folder>"` runs the worker as that agent profile (`opscore.agentprofile`),
+passed as `--config` overrides: the prompt as `developer_instructions`, the servers as
+`mcp_servers.*`, and the `[codex]` table's `model`, `sandbox` and `reasoning_effort`. The
+worker's own `model`, `sandbox` and `config` win, so a deployment can correct a profile.
+Codex takes no per-session skill list (it reads `.agents/skills`): a profile's skills are
+reported as a warning. `mcp_servers = { <capability> = <url> }` maps the capabilities.
+
 ## Library
 
 | Module | Does |

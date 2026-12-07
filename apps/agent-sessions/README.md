@@ -123,6 +123,14 @@ under the current names). With several worker runtimes installed, a route that n
 `default_worker`, else the first by name, and `routes check` says so. The ledger, the queue and
 `routes.toml` are read where they always were.
 
+## Profiles that run an agent
+
+A `[profile.<name>]` with `agent = "<name or absolute folder>"` runs that agent profile on
+whichever engine starts it; a name is looked up under the routes file's `agents_dir`. The
+routes file's `[mcp_servers]` maps capabilities to servers for every profile, and a profile's
+own `mcp_servers` table overrides entries. An engine that takes no agent refuses the profile
+rather than starting it as a plain session. Design: `specs/agents-and-workers/README.md`.
+
 ## The item tools (MCP)
 
 `agent-sessions mcp` serves `item_get` and `item_set` over stdio (extra `mcp`), and `mcp-hub`

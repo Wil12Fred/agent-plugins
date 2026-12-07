@@ -6,9 +6,11 @@ import os
 import shlex
 import shutil
 import subprocess
+import tempfile
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 
 from opscore.said import said
 
@@ -202,6 +204,29 @@ def _under_systemd() -> bool:
     return bool(os.environ.get("INVOCATION_ID")) and shutil.which("systemd-run") is not None
 
 
+COMMAND_LIMIT = 12_000
+"""Bytes of command a launch passes to tmux as arguments. tmux refuses a command longer than
+about 16 KB ("command too long": 15 KB passed, 17 KB refused, measured with tmux 3.5); the
+margin covers the session options added around it."""
+
+
+def _short(argv: list[str], name: str) -> list[str]:
+    """``argv`` unchanged when it fits; otherwise a script that removes itself and ``exec``\s it.
+
+    A long argument (an agent profile passed at launch) must not stop a worker from starting.
+    The script is the user's alone (0700), and ``exec`` keeps the pane's process the program
+    itself, so what reads its command line later still sees every argument."""
+    if len(shlex.join(argv).encode()) <= COMMAND_LIMIT:
+        return argv
+    folder = Path(os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir()) / "terminals"
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    handle, path = tempfile.mkstemp(prefix=f"{name}-", suffix=".sh", dir=folder)
+    with os.fdopen(handle, "w", encoding="utf-8") as script:
+        script.write(f'#!/bin/sh\nrm -f -- "$0"\nexec {shlex.join(argv)}\n')
+    os.chmod(path, 0o700)
+    return ["/bin/sh", path]
+
+
 def launch_argv(
     name: str,
     cwd: str,
@@ -232,7 +257,7 @@ def launch_argv(
         tmux += ["-e", f"{key}={value}"]
     # ``env`` execs the command, so the pane's process is still the program itself.
     without = ["env", *[arg for name_ in unset for arg in ("-u", name_)]] if unset else []
-    tmux += ["-c", cwd, *without, *argv]
+    tmux += ["-c", cwd, *_short([*without, *argv], name)]
     if not scoped:
         return tmux
     # A transient user scope inherits the user manager's environment, not the

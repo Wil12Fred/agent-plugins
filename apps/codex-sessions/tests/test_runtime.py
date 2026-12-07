@@ -565,3 +565,114 @@ def test_with_the_prompt_scrolled_off_only_the_status_lines_count() -> None:
     answer = "• Working (3s • esc to interrupt) is what it says.\n" + "  more\n" * 5
     assert not runtime.working(answer + COMPOSER)
     assert runtime.working("  text\n• Working (3s • esc to interrupt)\n" + COMPOSER)
+
+
+# --- launching as an agent profile -------------------------------------------------------------
+
+
+def _profile(root: Path, extra: str = "") -> Path:
+    folder = root / "agents" / "reviewer"
+    folder.mkdir(parents=True)
+    (folder / "agent.toml").write_text(
+        'name = "reviewer"\ndescription = "Reviews changes."\nmcp_servers = ["tracker"]\n'
+        '[codex]\nmodel = "m-1"\nsandbox = "read-only"\nreasoning_effort = "high"\n' + extra
+    )
+    (folder / "prompt.md").write_text('You review "merge requests".\nNever merge.')
+    return folder
+
+
+def _agent_worker(tmp_path: Path, **keys: Any) -> tuple[CodexWorker, list[str]]:
+    raw = {
+        "session": "reviewer-1",
+        "cwd": str(tmp_path),
+        "agent": str(_profile(tmp_path)),
+        "mcp_servers": {"tracker": "http://127.0.0.1:1/mcp"},
+        **keys,
+    }
+    return workerspec.parse(raw, "w")
+
+
+def test_rule_an_agent_worker_is_launched_with_its_profile_as_overrides(tmp_path: Path) -> None:
+    """Rule: the profile reaches Codex as `--config` overrides at launch; nothing is written
+    into $CODEX_HOME. The prompt is developer instructions (measured to reach the model)."""
+    spec, _ = _agent_worker(tmp_path)
+    flags = spec.launch_flags()
+    configs = [flags[i + 1] for i, f in enumerate(flags) if f == "--config"]
+    assert configs[0] == 'developer_instructions="You review \\"merge requests\\".\\nNever merge."'
+    assert 'mcp_servers.tracker.url="http://127.0.0.1:1/mcp"' in configs
+    assert 'model_reasoning_effort="high"' in configs
+    assert flags[flags.index("--model") + 1] == "m-1"
+    assert flags[flags.index("--sandbox") + 1] == "read-only"
+    assert not (tmp_path / ".codex").exists()
+
+
+def test_rule_the_workers_own_keys_win_over_the_profile(tmp_path: Path) -> None:
+    """Rule: a deployment can correct a profile — its model, sandbox and overrides apply last.
+    Control: without them, the profile's are used (previous test)."""
+    spec, _ = _agent_worker(
+        tmp_path, model="m-2", sandbox="workspace-write", config=["model_reasoning_effort=low"]
+    )
+    flags = spec.launch_flags()
+    configs = [flags[i + 1] for i, f in enumerate(flags) if f == "--config"]
+    assert flags[flags.index("--model") + 1] == "m-2"
+    assert flags[flags.index("--sandbox") + 1] == "workspace-write"
+    assert configs[-1] == "model_reasoning_effort=low"
+
+
+def test_rule_an_unmapped_capability_refuses_to_start(tmp_path: Path) -> None:
+    """Rule: the capability the profile names must be mapped, or the worker does not start."""
+    with pytest.raises(ConfigError, match="tracker"):
+        workerspec.parse(
+            {"session": "r", "cwd": str(tmp_path), "agent": str(_profile(tmp_path))}, "w"
+        )
+
+
+def test_skills_and_unknown_codex_keys_are_reported(tmp_path: Path) -> None:
+    """Codex takes no per-session skill list; a profile's skills and an untranslated key are
+    warnings, never a silent drop."""
+    folder = _profile(tmp_path, extra='tools = ["Read"]\n')
+    toml = (
+        (folder / "agent.toml")
+        .read_text()
+        .replace('mcp_servers = ["tracker"]', 'mcp_servers = ["tracker"]\nskills = ["review"]')
+    )
+    (folder / "agent.toml").write_text(toml)
+    _, warnings = workerspec.parse(
+        {
+            "session": "r",
+            "cwd": str(tmp_path),
+            "agent": str(folder),
+            "mcp_servers": {"tracker": "http://t/mcp"},
+        },
+        "w",
+    )
+    assert any("skills" in w for w in warnings) and any("'tools'" in w for w in warnings)
+
+
+def test_an_edited_prompt_is_a_different_launch(tmp_path: Path) -> None:
+    """`started_with` compares the launch flags, so a running worker on the old profile is
+    told apart and relaunched."""
+    before, _ = _agent_worker(tmp_path)
+    (tmp_path / "agents" / "reviewer" / "prompt.md").write_text("You review, carefully.")
+    after, _ = workerspec.parse(
+        {
+            "session": "reviewer-1",
+            "cwd": str(tmp_path),
+            "agent": str(tmp_path / "agents" / "reviewer"),
+            "mcp_servers": {"tracker": "http://127.0.0.1:1/mcp"},
+        },
+        "w",
+    )
+    assert not after.started_with(["codex", *before.launch_flags()])
+    assert after.started_with(["codex", *after.launch_flags()])
+
+
+def test_a_servers_env_reaches_codex_and_the_summary_hides_the_prompt(tmp_path: Path) -> None:
+    """Rule: a command server's env becomes `mcp_servers.<n>.env.*`; the summary names the
+    prompt instead of printing it."""
+    spec, _ = _agent_worker(
+        tmp_path, mcp_servers={"tracker": {"command": "srv", "args": ["mcp"], "env": {"T": "x"}}}
+    )
+    flags = spec.launch_flags()
+    assert 'mcp_servers.tracker.env."T"="x"' in flags
+    assert "developer_instructions=<agent prompt>" in spec.summary()["launch"]

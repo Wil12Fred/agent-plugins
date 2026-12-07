@@ -1076,3 +1076,47 @@ def test_plugin_dirs_are_read_back_from_a_command_line(tmp_path: Path) -> None:
     a, b = _plugin(tmp_path, "a"), _plugin(tmp_path, "b")
     args = ["claude", "--plugin-dir", str(b), "--name", "x", "--plugin-dir", str(a)]
     assert worker.plugin_dirs_in(args) == (a, b)
+
+
+def test_rule_a_tmux_worker_with_another_agent_profile_is_relaunched(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule: an edited profile (same agent, different --agents JSON) reaches the running
+    worker by a relaunch; it is not injected into a session running the old profile.
+    Control: the same profile injects."""
+    profile = '{"reviewer": {"description": "d", "prompt": "p"}}'
+    world.spec = replace(world.spec, agent="reviewer", agent_json=profile)
+    world.ours("dontAsk")
+    monkeypatch.setattr(tmuxworker, "process_plugin_dirs", lambda pid: ())
+    monkeypatch.setattr(tmuxworker, "process_agent", lambda pid: ("reviewer", profile))
+    assert world.deliver().action == "inject"
+    monkeypatch.setattr(
+        tmuxworker, "process_agent", lambda pid: ("reviewer", profile.replace('"p"', '"old"'))
+    )
+    plan = world.deliver()
+    assert plan.action == "relaunch"
+
+
+def test_rule_a_background_worker_with_another_agent_profile_is_relaunched(
+    bg: Background,
+) -> None:
+    """Rule: the saved --agents of a background worker is compared like its other flags.
+    Control: the same profile wakes it."""
+    profile = '{"reviewer": {"description": "d", "prompt": "p"}}'
+    bg.spec = replace(bg.spec, agent="reviewer", agent_json=profile)
+    bg.agents, bg.mode = [IDLE], "auto"
+    bg.flags = {"--permission-mode": "auto", "--agent": "reviewer", "--agents": profile}
+    bg.plugins = ()
+    assert bg.deliver().action == "wake"
+    bg.flags = {"--permission-mode": "auto", "--agent": "reviewer", "--agents": "{}"}
+    assert bg.deliver().action == "relaunch"
+
+
+def test_rule_a_background_worker_launched_without_its_agent_is_relaunched(bg: Background) -> None:
+    """Rule: respawnFlags records the launch flags, so a state with no --agent ran without the
+    profile; a route that now names one relaunches it rather than waking a plain session."""
+    profile = '{"reviewer": {"description": "d", "prompt": "p"}}'
+    bg.spec = replace(bg.spec, agent="reviewer", agent_json=profile)
+    bg.agents, bg.mode, bg.plugins = [IDLE], "auto", ()
+    bg.flags = {"--permission-mode": "auto"}
+    assert bg.deliver().action == "relaunch"

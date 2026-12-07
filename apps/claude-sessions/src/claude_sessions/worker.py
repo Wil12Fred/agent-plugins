@@ -60,6 +60,8 @@ COMPARED_FLAGS = (
     "--append-system-prompt-file",
     "--mcp-config",
     "--model",
+    "--agent",
+    "--agents",
 )
 """Launch options whose saved value must match the route's (``--name`` is how it is found)."""
 
@@ -244,6 +246,9 @@ def plan(
     if mode != route.permission_mode:
         wrong.append(f"mode {mode or 'unknown'} != {route.permission_mode}")
     if saved is not None:
+        # respawnFlags holds the flags the job was launched with (measured in real states:
+        # --mcp-config, --settings, --strict-mcp-config, --setting-sources, --name), so a state
+        # with no --agent was launched without one, and an agent route relaunches it.
         for flag in COMPARED_FLAGS[1:]:
             if saved.get(flag) != want.get(flag):
                 wrong.append(f"{flag} {saved.get(flag)} != {want.get(flag)}")

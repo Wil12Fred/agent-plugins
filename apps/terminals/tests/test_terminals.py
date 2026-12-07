@@ -152,3 +152,20 @@ def test_a_scoped_launch_leaves_the_callers_cgroup_with_its_environment() -> Non
     assert scoped[:3] == ["systemd-run", "--user", "--scope"] and "--setenv=A=1" in scoped
     assert scoped[scoped.index("tmux") :][:4] == ["tmux", "new-session", "-d", "-s"]
     assert tmux.launch_argv("w", "/srv", ["prog"], scoped=False)[0] == "tmux"
+
+
+def test_rule_a_command_tmux_would_refuse_goes_through_a_self_removing_script(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule: tmux refuses a command over ~16 KB, so a long launch (an agent profile passed as an
+    argument) is run from a 0700 script that deletes itself and execs the exact argv.
+    Control: a short launch is passed as it is."""
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    short = tmux.launch_argv("w", "/", ["prog", "--x", "1"], scoped=False)
+    assert short[-3:] == ["prog", "--x", "1"]
+    long = ["prog", "--agents", "y" * 20_000]
+    built = tmux.launch_argv("w", "/", long, scoped=False)
+    script = Path(built[-1])
+    assert built[-2] == "/bin/sh" and oct(script.stat().st_mode)[-3:] == "700"
+    body = script.read_text()
+    assert 'rm -f -- "$0"' in body and f"exec prog --agents {'y' * 20_000}" in body

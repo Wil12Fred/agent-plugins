@@ -553,3 +553,128 @@ def test_a_session_on_an_engine_its_profile_lost_does_not_stop_the_listing(
     loaded = parse(profiled(project) + spare)
     workers = loaded.workers({"tech-T-1": "tech", "tech-T-2": "tech"}, {"tech-T-1": "gone"})
     assert "tech-T-1" not in workers and "tech-T-2" in workers
+
+
+# --- a profile that runs an agent ------------------------------------------------------------
+class AgentWorker(FakeWorker):
+    """A fake engine that, like the real ones, takes an agent profile and records its keys."""
+
+    def __init__(self, key: str = "worker") -> None:
+        super().__init__(key)
+        self.seen: list[dict[str, Any]] = []
+
+    def keys(self) -> frozenset[str]:
+        return frozenset({"mode", "agent", "mcp_servers"})
+
+    def parse(self, raw: Any, where: str) -> Any:
+        self.seen.append(dict(raw))
+        return super().parse(raw, where)
+
+
+def _route(profile: str) -> str:
+    return (
+        f'\n[[route]]\nname = "r"\nchannels = ["{QA}"]\ntrigger = "*"\n'
+        f'worker_profile = "{profile}"\ninstructions = "Do it."\n'
+    )
+
+
+def _agents(root: Path) -> Path:
+    folder = root / "agents" / "reviewer"
+    folder.mkdir(parents=True)
+    (folder / "agent.toml").write_text('name = "reviewer"\ndescription = "d"\n')
+    (folder / "prompt.md").write_text("p")
+    return root / "agents"
+
+
+def test_rule_a_profile_names_its_agent_once_for_every_engine(
+    project: Path, tmp_path: Path
+) -> None:
+    """Rule: the agent and the server map are the profile's, given to each engine it runs on;
+    the deployment's map is the base and the profile's own entries win."""
+    agents_dir = _agents(tmp_path)
+    one, two = AgentWorker("one"), AgentWorker("two")
+    text = f"""
+agents_dir = "{agents_dir}"
+[mcp_servers]
+tracker = "http://shared/mcp"
+slack = "http://shared/slack"
+[profile.reviewer]
+cwd = "{project}"
+engine = "one"
+agent = "reviewer"
+mcp_servers = {{ tracker = "http://mine/mcp" }}
+[profile.reviewer.two]
+mode = "strict"
+""" + _route("reviewer")
+    routes.parse(text, "routes.toml", {"one": one, "two": two}, "one")
+    for engine in (one, two):
+        keys = engine.seen[-1]
+        assert keys["agent"] == str(agents_dir / "reviewer")
+        assert keys["mcp_servers"] == {"tracker": "http://mine/mcp", "slack": "http://shared/slack"}
+
+
+@pytest.mark.parametrize(
+    ("profile", "said"),
+    [
+        ('agent = "reviewer"', "sets no 'agents_dir'"),
+        ('agent = "/nowhere/reviewer"', "no agent.toml"),
+        ('mcp_servers = { a = "http://x" }', "no 'agent' is set"),
+    ],
+)
+def test_an_agent_that_cannot_be_found_is_refused(project: Path, profile: str, said: str) -> None:
+    text = f'[profile.r]\ncwd = "{project}"\n{profile}\n' + _route("r")
+    with pytest.raises(ConfigError, match=said):
+        routes.parse(text, "routes.toml", {"worker": AgentWorker()}, "worker")
+
+
+def test_rule_an_engine_that_takes_no_agent_is_refused_not_started_bare(
+    project: Path, tmp_path: Path
+) -> None:
+    """Rule: an engine without an 'agent' key would start the profile without its agent, as a
+    plain session — refused, naming the engine. Control: the same profile on an agent engine
+    parses (previous test)."""
+    text = (
+        f'agents_dir = "{_agents(tmp_path)}"\n[profile.r]\ncwd = "{project}"\nagent = "reviewer"\n'
+        + _route("r")
+    )
+    with pytest.raises(ConfigError, match="cannot run an agent profile"):
+        routes.parse(text, "routes.toml", {"worker": FakeWorker()}, "worker")
+
+
+def test_agent_keys_inside_one_engine_table_are_refused(project: Path, tmp_path: Path) -> None:
+    text = (
+        f'agents_dir = "{_agents(tmp_path)}"\n[profile.r]\ncwd = "{project}"\n'
+        '[profile.r.eng]\nagent = "reviewer"\n' + _route("r")
+    )
+    with pytest.raises(ConfigError, match="belongs to the profile"):
+        routes.parse(text, "routes.toml", {"eng": AgentWorker("eng")}, "eng")
+
+
+@pytest.mark.parametrize("agent", ["..", "Reviewer", "a/b"])
+def test_an_agent_name_cannot_leave_agents_dir(project: Path, tmp_path: Path, agent: str) -> None:
+    """Rule: a name is looked up under agents_dir and is a name — `..` cannot reach a parent."""
+    text = (
+        f'agents_dir = "{_agents(tmp_path)}"\n[profile.r]\ncwd = "{project}"\nagent = "{agent}"\n'
+        + _route("r")
+    )
+    with pytest.raises(ConfigError):
+        routes.parse(text, "routes.toml", {"worker": AgentWorker()}, "worker")
+
+
+def test_a_path_to_agent_toml_is_accepted(project: Path, tmp_path: Path) -> None:
+    folder = _agents(tmp_path) / "reviewer"
+    engine = AgentWorker()
+    text = f'[profile.r]\ncwd = "{project}"\nagent = "{folder}/agent.toml"\n' + _route("r")
+    routes.parse(text, "routes.toml", {"worker": engine}, "worker")
+    assert engine.seen[-1]["agent"] == str(folder)
+
+
+def test_rule_an_agent_on_a_route_is_refused_naming_profiles(project: Path) -> None:
+    """Rule: agent keys are a profile's; on a route they would skip agents_dir and the
+    deployment's server map."""
+    text = (
+        f'[[route]]\nname = "r"\nchannels = ["{QA}"]\ntrigger = "*"\nsession = "s"\n'
+        f'cwd = "{project}"\ninstructions = "x"\nagent = "/a"\n'
+    )
+    with pytest.raises(ConfigError, match="belongs to a profile"):
+        routes.parse(text, "routes.toml", {"worker": AgentWorker()}, "worker")

@@ -10,6 +10,7 @@ unnoticed either.
 
 from __future__ import annotations
 
+import json
 import re
 import shutil
 from collections.abc import Mapping, Sequence
@@ -17,6 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from opscore import agentprofile
 from opscore.errors import ConfigError
 
 SANDBOXES = ("read-only", "workspace-write", "danger-full-access")
@@ -30,7 +32,11 @@ TMUX_NAME = re.compile(r"^[A-Za-z0-9_-]+$")
 """The worker's name doubles as its tmux session name: ``.`` and ``:`` are tmux targets."""
 
 REQUIRED_KEYS = ("session", "cwd")
-KEYS = frozenset({*REQUIRED_KEYS, "model", "sandbox", "approval", "profile", "config"})
+KEYS = frozenset(
+    {*REQUIRED_KEYS, "model", "sandbox", "approval", "profile", "config", "agent", "mcp_servers"}
+)
+CODEX_AGENT_KEYS = frozenset({"model", "sandbox", "reasoning_effort"})
+"""What this engine translates from an agent profile's ``[codex]`` table."""
 
 
 @dataclass(frozen=True)
@@ -83,7 +89,12 @@ class CodexWorker:
             "session": self.session,
             "cwd": str(self.cwd),
             "terminal": "tmux",
-            "launch": self.launch_flags(),
+            "launch": [
+                "developer_instructions=<agent prompt>"
+                if flag.startswith("developer_instructions=")
+                else flag
+                for flag in self.launch_flags()
+            ],
         }
 
     def same(self, other: CodexWorker) -> bool:
@@ -150,13 +161,90 @@ def parse(raw: Mapping[str, Any], where: str) -> tuple[CodexWorker, list[str]]:
             f"{where}: a Codex worker runs in tmux, and tmux is not installed",
             detail="install tmux",
         )
+    model = _text(raw["model"], where, "model") if "model" in raw else None
+    sandbox = _one_of(raw, "sandbox", where, SANDBOXES)
+    overrides = _overrides(raw["config"], where) if "config" in raw else ()
+    if "agent" in raw:
+        folder = Path(_text(raw["agent"], where, "agent")).expanduser()
+        if not folder.is_absolute():
+            raise ConfigError(f"{where}: key 'agent' must be an absolute path to a profile folder")
+        agent, more = agent_overrides(folder, raw.get("mcp_servers", {}), where)
+        warnings += more
+        model = model or agent.model
+        sandbox = sandbox or agent.sandbox
+        # The worker's own overrides come last, so a deployment can still correct the profile.
+        overrides = (*agent.config, *overrides)
+    elif "mcp_servers" in raw:
+        warnings.append(f"{where}: 'mcp_servers' maps an agent's capabilities; no 'agent' is set")
     spec = CodexWorker(
         session=session,
         cwd=cwd,
         approval=_one_of(raw, "approval", where, APPROVALS) or DEFAULT_APPROVAL,
-        sandbox=_one_of(raw, "sandbox", where, SANDBOXES),
-        model=_text(raw["model"], where, "model") if "model" in raw else None,
+        sandbox=sandbox,
+        model=model,
         profile=_text(raw["profile"], where, "profile") if "profile" in raw else None,
-        config=_overrides(raw["config"], where) if "config" in raw else (),
+        config=overrides,
     )
     return spec, warnings
+
+
+@dataclass(frozen=True)
+class AgentLaunch:
+    """What an agent profile becomes in a Codex launch."""
+
+    name: str
+    config: tuple[str, ...]
+    model: str | None = None
+    sandbox: str | None = None
+
+
+def _toml(value: str) -> str:
+    """A TOML basic string: JSON's escapes are all valid TOML ones."""
+    return json.dumps(value, ensure_ascii=False)
+
+
+def agent_overrides(folder: Path, deployment: Any, where: str) -> tuple[AgentLaunch, list[str]]:
+    """An agent profile as ``codex --config`` overrides, and what could not be applied.
+
+    Measured (0.174.0, ``codex exec``): ``developer_instructions`` reaches the model;
+    ``experimental_instructions_file`` is no longer read. The prompt goes in as developer
+    instructions, added to Codex's own rather than replacing them. Codex has no per-session
+    skill list (it reads ``.agents/skills``), so a profile's skills are reported, not dropped
+    silently.
+    """
+    profile, warnings = agentprofile.load(folder)
+    warnings = [f"{where}: {w}" for w in warnings]
+    warnings += [
+        f"{where}: {w}" for w in agentprofile.unknown_keys(profile, "codex", CODEX_AGENT_KEYS)
+    ]
+    if profile.skills:
+        warnings.append(
+            f"{where}: agent {profile.name!r} skills {', '.join(profile.skills)} are not passed "
+            "to Codex per session; it loads skills from the project's .agents/skills"
+        )
+    servers = profile.mcp_servers(
+        agentprofile.servers(deployment, f"{where}: mcp_servers") if deployment else {}
+    )
+    config = [f"developer_instructions={_toml(profile.prompt)}"]
+    for name, server in sorted(servers.items()):
+        if server.url:
+            config.append(f"mcp_servers.{name}.url={_toml(server.url)}")
+            for key, value in sorted(server.headers.items()):
+                config.append(f"mcp_servers.{name}.http_headers.{json.dumps(key)}={_toml(value)}")
+        else:
+            config.append(f"mcp_servers.{name}.command={_toml(server.command or '')}")
+            config.append(f"mcp_servers.{name}.args={json.dumps(list(server.args))}")
+            for key, value in sorted(server.env.items()):
+                config.append(f"mcp_servers.{name}.env.{json.dumps(key)}={_toml(value)}")
+    table = profile.engine("codex")
+    if "reasoning_effort" in table:
+        effort = _text(table["reasoning_effort"], f"{where}: agent [codex]", "reasoning_effort")
+        config.append(f"model_reasoning_effort={_toml(effort)}")
+    sandbox = table.get("sandbox")
+    if sandbox is not None and sandbox not in SANDBOXES:
+        raise ConfigError(
+            f"{where}: agent [codex] sandbox is {sandbox!r}",
+            detail="expected one of: " + ", ".join(SANDBOXES),
+        )
+    model = _text(table["model"], f"{where}: agent [codex]", "model") if "model" in table else None
+    return AgentLaunch(profile.name, tuple(config), model, sandbox), warnings
