@@ -1112,13 +1112,11 @@ def test_rule_a_background_worker_with_another_agent_profile_is_relaunched(
     assert bg.deliver().action == "relaunch"
 
 
-def test_a_background_state_that_records_no_agent_flags_is_not_relaunched_forever(
-    bg: Background,
-) -> None:
-    """A saved state with neither agent flag cannot say which agent it ran; compared, it would
-    relaunch the worker on every delivery."""
+def test_rule_a_background_worker_launched_without_its_agent_is_relaunched(bg: Background) -> None:
+    """Rule: respawnFlags records the launch flags, so a state with no --agent ran without the
+    profile; a route that now names one relaunches it rather than waking a plain session."""
     profile = '{"reviewer": {"description": "d", "prompt": "p"}}'
     bg.spec = replace(bg.spec, agent="reviewer", agent_json=profile)
     bg.agents, bg.mode, bg.plugins = [IDLE], "auto", ()
     bg.flags = {"--permission-mode": "auto"}
-    assert bg.deliver().action == "wake"
+    assert bg.deliver().action == "relaunch"

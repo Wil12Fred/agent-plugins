@@ -43,10 +43,10 @@ from opscore.errors import ConfigError
 FILE = "agent.toml"
 DEFAULT_PROMPT = "prompt.md"
 NAME = re.compile(r"^[a-z][a-z0-9-]*$")
+"""Both engines take an agent name as a flag value and a key: lowercase, digits and ``-``."""
 SERVER_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_-]*$")
 """A server name becomes a tool prefix (``mcp__<name>__``) and a dotted config key in Codex
 (``mcp_servers.<name>.url``): a dot or a space would split it."""
-"""Both engines take an agent name as a flag value and a key: lowercase, digits and ``-``."""
 ENGINES = frozenset({"claude", "codex"})
 KEYS = frozenset({"name", "description", "prompt", "skills", "mcp_servers", "mcp_servers_inline"})
 
