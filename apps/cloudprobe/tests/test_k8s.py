@@ -4,10 +4,11 @@ read from one chart's own conventions."""
 from __future__ import annotations
 
 import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
-from opscore.errors import ConfigError, NotFoundError
+from opscore.errors import ConfigError, NotFoundError, ValidationError
 from typer.testing import CliRunner
 
 from cloudprobe import k8s
@@ -185,3 +186,90 @@ def test_a_real_chart_is_rendered_with_helm_and_its_values_files(tmp_path: Path)
     assert list(k8s.load(chart, ["values-other.yaml"]).hosts) == ["b.example.com"]
     with pytest.raises(NotFoundError):
         k8s.load(chart, ["missing.yaml"])
+
+
+def test_a_workload_behind_a_differently_named_service_is_routed(tmp_path: Path) -> None:
+    """Rule: an ingress reaches a workload through its Service's selector, so `web` behind
+    `web-svc` is public — never listed as reachable only from inside the cluster."""
+    (tmp_path / "m.yaml").write_text(
+        "kind: Deployment\nmetadata: {name: web}\nspec:\n  template:\n"
+        "    metadata: {labels: {app: web, tier: front}}\n---\n"
+        "kind: Service\nmetadata: {name: web-svc}\nspec: {selector: {app: web}}\n---\n"
+        "kind: Deployment\nmetadata: {name: worker}\nspec:\n  template:\n"
+        "    metadata: {labels: {app: worker}}\n---\n"
+        "kind: Ingress\nmetadata: {name: i}\nspec:\n  rules:\n    - http:\n        paths:\n"
+        "          - path: /\n            backend: {service: {name: web-svc}}\n"
+    )
+    inv = k8s.load(manifests=tmp_path / "m.yaml")
+    assert inv.backends == {"web-svc": ["web"]}
+    rendered = k8s.render(inv, source="m", stamp=None)
+    internal = rendered.split("## Workloads with no public ingress")[1]
+    assert "`worker`" in internal and "`web`" not in internal
+
+
+def test_odd_hosts_and_labels_still_make_valid_mermaid(tmp_path: Path) -> None:
+    """Rule: a rule with no host (`*`), a wildcard host or a quote in an edge must not
+    produce an id or label Mermaid rejects, and two odd names must not share an id."""
+    assert k8s._node_id("*") != k8s._node_id("?")
+    for name in ("*", "*.example.com", "?"):
+        assert all(c.isalnum() or c == "_" for c in k8s._node_id(name))
+    rendered = k8s.render(k8s.Inventory(), source="x", stamp=None, edges=['Edge "CDN"'])
+    assert 'EDGE0["Edge #quot;CDN#quot;"]' in rendered
+
+
+def test_invalid_yaml_is_a_clear_error_not_a_traceback(tmp_path: Path) -> None:
+    """A chart's templates/ passed as --manifests is not YAML; say so and point at --chart."""
+    (tmp_path / "t.yaml").write_text("name: {{ .Values.x }}\n  bad: [\n")
+    with pytest.raises(ValidationError, match="not valid YAML"):
+        k8s.load(manifests=tmp_path)
+
+
+def test_manifests_with_chart_or_values_is_refused(manifests: Path) -> None:
+    """Rule: two sources are refused, not one silently ignored."""
+    result = CliRunner().invoke(
+        app, ["k8s-chart", "--manifests", str(manifests), "--values", "prod.yaml"]
+    )
+    assert result.exit_code != 0
+
+
+def test_a_tracked_manifest_file_gets_its_commit(tmp_path: Path) -> None:
+    """Rule: `--manifests FILE` is stamped like a chart folder (git -C needs a folder)."""
+    (tmp_path / "r.yaml").write_text("kind: Deployment\nmetadata: {name: a}\n")
+    for command in (
+        ["git", "init", "-q"],
+        ["git", "add", "-A"],
+        [
+            "git",
+            "-c",
+            "user.email=t@example.invalid",
+            "-c",
+            "user.name=t",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-qm",
+            "m",
+        ],
+    ):
+        subprocess.run(command, cwd=tmp_path, check=True, capture_output=True)
+    assert k8s.chart_commit(tmp_path / "r.yaml") is not None
+
+
+@pytest.mark.skipif(shutil.which("helm") is None, reason="helm is not installed")
+def test_release_name_and_values_resolve_like_helm(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule: `{{ .Release.Name }}` expands to the release (default: the chart folder), and a
+    values path is found from the working directory first, as `helm -f` finds it."""
+    chart = tmp_path / "shop"
+    (chart / "templates").mkdir(parents=True)
+    (chart / "Chart.yaml").write_text("apiVersion: v2\nname: shop\nversion: 0.1.0\n")
+    (chart / "values.yaml").write_text("n: 1\n")
+    (chart / "templates" / "d.yaml").write_text(
+        "kind: Deployment\napiVersion: apps/v1\nmetadata: {name: '{{ .Release.Name }}-api'}\n"
+    )
+    (tmp_path / "envs").mkdir()
+    (tmp_path / "envs" / "prod.yaml").write_text("n: 2\n")
+    monkeypatch.chdir(tmp_path)
+    assert k8s.load(chart, ["envs/prod.yaml"]).workloads == ["shop-api"]
+    assert k8s.load(chart, release="live").workloads == ["live-api"]

@@ -156,8 +156,22 @@ ManifestsOption = Annotated[
 ]
 
 
-def _source(chart: Path | None, manifests: Path | None) -> Path:
-    return manifests if manifests is not None else k8s.resolve_chart(chart)
+ReleaseOption = Annotated[
+    str | None,
+    typer.Option("--release", help="Release name for {{ .Release.Name }} (default: chart folder)."),
+]
+
+
+def _source(chart: Path | None, values: list[str] | None, manifests: Path | None) -> Path:
+    """What is read. --manifests excludes --chart and --values rather than ignoring them."""
+    if manifests is not None:
+        if chart is not None or values:
+            raise ValidationError(
+                "--manifests cannot be combined with --chart or --values",
+                detail="rendered manifests already carry their values; pass one source",
+            )
+        return manifests
+    return k8s.resolve_chart(chart)
 
 
 @app.command("k8s-diagram")
@@ -166,6 +180,7 @@ def k8s_diagram(
     chart: ChartOption = None,
     values: ValuesOption = None,
     manifests: ManifestsOption = None,
+    release: ReleaseOption = None,
     edge: Annotated[
         list[str] | None,
         typer.Option(
@@ -182,8 +197,8 @@ def k8s_diagram(
     The chart is rendered with `helm template` (nothing is contacted), or `--manifests` gives
     them already rendered. Only standard Kubernetes objects are read; only secret NAMES.
     """
-    source = _source(chart, manifests)
-    parsed = k8s.load(chart, values or (), manifests=manifests)
+    source = _source(chart, values, manifests)
+    parsed = k8s.load(source, values or (), manifests=manifests, release=release)
     label = source.name + (
         "" if manifests is not None else "".join(f" -f {v}" for v in values or ())
     )
@@ -218,9 +233,13 @@ def k8s_chart(
     chart: ChartOption = None,
     values: ValuesOption = None,
     manifests: ManifestsOption = None,
+    release: ReleaseOption = None,
 ) -> None:
     """Report what the manifests would run: ingress routes, workloads, secret names."""
-    get_output().result(k8s.load(chart, values or (), manifests=manifests).as_dict())
+    source = _source(chart, values, manifests)
+    get_output().result(
+        k8s.load(source, values or (), manifests=manifests, release=release).as_dict()
+    )
 
 
 @gke_app.command("metrics")

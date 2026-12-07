@@ -19,7 +19,9 @@ assumed: the caller names it with ``--edge``.
 
 from __future__ import annotations
 
+import hashlib
 import os
+import re
 import shutil
 import subprocess
 from collections.abc import Iterable
@@ -28,7 +30,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml  # type: ignore[import-untyped]
-from opscore.errors import ConfigError, NotFoundError
+from opscore.errors import ConfigError, NotFoundError, ValidationError
 
 CHART_VAR = "CLOUDPROBE_CHART"
 """Where the Helm chart lives. There is no default: the original was an absolute
@@ -69,30 +71,59 @@ class Inventory:
     hosts: dict[str, list[tuple[str, str]]] = field(default_factory=dict)
     """host → [(path, backend service)]"""
     secrets: list[str] = field(default_factory=list)
+    backends: dict[str, list[str]] = field(default_factory=dict)
+    """Service → the workloads its selector picks (from the Services in the manifests)."""
+
+    def routed(self) -> set[str]:
+        """Workloads an ingress path reaches: through a Service's selector, or named directly
+        (a Service defined elsewhere that shares the workload's name)."""
+        reached: set[str] = set()
+        for routes in self.hosts.values():
+            for _, service in routes:
+                reached.add(service)
+                reached.update(self.backends.get(service, ()))
+        return reached
 
     def as_dict(self) -> dict[str, Any]:
         return {
             "workloads": self.workloads,
+            "backends": self.backends,
             "hosts": {h: [{"path": p, "service": s} for p, s in r] for h, r in self.hosts.items()},
             "secrets": self.secrets,
         }
 
 
-def render_chart(chart_dir: Path, values: Iterable[str] = ()) -> str:
-    """``helm template`` of the chart: the manifests it would install. Nothing is contacted."""
+def _values_file(chart_dir: Path, name: str) -> Path:
+    """A values file as `helm -f` finds it (from the working directory), else inside the chart."""
+    for candidate in (Path(name), chart_dir / name):
+        if candidate.is_file():
+            return candidate
+    raise NotFoundError(f"values file not found: {name} (nor {chart_dir / name})")
+
+
+def render_chart(chart_dir: Path, values: Iterable[str] = (), release: str | None = None) -> str:
+    """``helm template`` of the chart: the manifests it would install. Nothing is contacted.
+
+    ``release`` is the release name the chart's ``{{ .Release.Name }}`` expands to; it defaults
+    to the chart folder's name, the usual install name, so derived names match what runs."""
     helm = shutil.which("helm")
     if helm is None:
         raise ConfigError(
             "helm is not on PATH",
             detail="install helm, or render the manifests yourself and pass --manifests",
         )
-    command = [helm, "template", "cloudprobe", str(chart_dir)]
+    command = [helm, "template", release or chart_dir.resolve().name, str(chart_dir)]
     for name in values:
-        file = chart_dir / name
-        if not file.is_file():
-            raise NotFoundError(f"values file not found: {file}")
-        command += ["-f", str(file)]
-    result = subprocess.run(command, capture_output=True, text=True, timeout=120, check=False)
+        command += ["-f", str(_values_file(chart_dir, name))]
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, timeout=120, check=False)
+    except subprocess.TimeoutExpired as exc:
+        raise ConfigError(
+            "helm template did not finish in 120s",
+            detail="render the manifests yourself and pass --manifests",
+        ) from exc
+    except OSError as exc:
+        raise ConfigError(f"helm could not be run: {exc}") from exc
     if result.returncode != 0:
         raise ConfigError("helm template failed", detail=result.stderr.strip()[-2000:])
     return result.stdout
@@ -108,19 +139,45 @@ def read_manifests(path: Path) -> str:
     raise NotFoundError(f"manifests not found: {path}")
 
 
-def inventory(text: str) -> Inventory:
+def _pod_labels(kind: str, spec: dict[str, Any]) -> dict[str, Any]:
+    """The labels of the pods a workload creates (a CronJob nests one template deeper)."""
+    template = spec.get("template")
+    if kind == "CronJob":
+        job = (spec.get("jobTemplate") or {}).get("spec") or {}
+        template = job.get("template") if isinstance(job, dict) else None
+    labels = (
+        ((template or {}).get("metadata") or {}).get("labels")
+        if isinstance(template, dict)
+        else None
+    )
+    return labels if isinstance(labels, dict) else {}
+
+
+def inventory(text: str, source: str = "the manifests") -> Inventory:
     """Routes, workloads and secret names from rendered manifests (standard kinds only)."""
-    documents = [d for d in yaml.safe_load_all(text) if isinstance(d, dict)]
+    try:
+        documents = [d for d in yaml.safe_load_all(text) if isinstance(d, dict)]
+    except yaml.YAMLError as exc:
+        raise ValidationError(
+            f"{source} is not valid YAML",
+            detail="pass rendered manifests (a chart's templates/ is not; use --chart for that): "
+            + str(exc).splitlines()[0],
+        ) from exc
     workloads: set[str] = set()
+    labels: dict[str, dict[str, Any]] = {}
+    selectors: dict[str, dict[str, Any]] = {}
     secrets: set[str] = set()
     hosts: dict[str, list[tuple[str, str]]] = {}
     for doc in documents:
-        kind = doc.get("kind")
+        kind = str(doc.get("kind") or "")
         name = str((doc.get("metadata") or {}).get("name") or "")
         raw_spec = doc.get("spec")
         spec: dict[str, Any] = raw_spec if isinstance(raw_spec, dict) else {}
         if kind in WORKLOAD_KINDS and name:
             workloads.add(name)
+            labels[name] = _pod_labels(kind, spec)
+        if kind == "Service" and name and isinstance(spec.get("selector"), dict):
+            selectors[name] = spec["selector"]
         if kind == "Secret" and name:
             secrets.add(name)
         target = spec.get("scaleTargetRef")
@@ -141,7 +198,14 @@ def inventory(text: str) -> Inventory:
                     hosts.setdefault(host, []).append(
                         (str(path_rule.get("path", "/")), str(service))
                     )
-    return Inventory(workloads=sorted(workloads), hosts=hosts, secrets=sorted(secrets))
+    backends: dict[str, list[str]] = {}
+    for service, selector in selectors.items():
+        backends[service] = sorted(
+            w for w, have in labels.items() if selector and selector.items() <= have.items()
+        )
+    return Inventory(
+        workloads=sorted(workloads), hosts=hosts, secrets=sorted(secrets), backends=backends
+    )
 
 
 def load(
@@ -149,16 +213,27 @@ def load(
     values: Iterable[str] = (),
     *,
     manifests: Path | None = None,
+    release: str | None = None,
 ) -> Inventory:
     """The inventory of rendered manifests, or of a chart rendered with ``helm template``."""
     if manifests is not None:
-        return inventory(read_manifests(manifests))
-    return inventory(render_chart(resolve_chart(chart_dir), values))
+        return inventory(read_manifests(manifests), str(manifests))
+    chart = resolve_chart(chart_dir)
+    return inventory(render_chart(chart, values, release), str(chart))
 
 
 def _node_id(name: str) -> str:
-    """Mermaid node ids cannot carry hyphens or dots."""
-    return name.replace("-", "_").replace(".", "_")
+    """A Mermaid node id: plain names keep a readable id; anything else (``*``, ``?``, a
+    wildcard host) gets a safe one with a short hash, so two odd names never collide."""
+    if re.fullmatch(r"[A-Za-z][A-Za-z0-9._-]*", name):
+        return re.sub(r"[.-]", "_", name)
+    digest = hashlib.sha1(name.encode()).hexdigest()[:6]
+    return "n_" + re.sub(r"[^A-Za-z0-9_]", "_", name) + "_" + digest
+
+
+def _label(text: str) -> str:
+    """Text inside a quoted Mermaid label: a double quote would end it."""
+    return text.replace('"', "#quot;")
 
 
 def chart_commit(chart_dir: Path | None) -> str | None:
@@ -175,9 +250,10 @@ def chart_commit(chart_dir: Path | None) -> str | None:
     """
     if chart_dir is None or not chart_dir.exists():
         return None
+    folder, spec = (chart_dir.parent, chart_dir.name) if chart_dir.is_file() else (chart_dir, ".")
     try:
         result = subprocess.run(
-            ["git", "-C", str(chart_dir), "log", "-1", "--format=%h %cs", "--", "."],
+            ["git", "-C", str(folder), "log", "-1", "--format=%h %cs", "--", spec],
             capture_output=True,
             text=True,
             timeout=10,
@@ -208,25 +284,25 @@ def render(
     previous = None
     for index, edge in enumerate(edge_list):
         node = f"EDGE{index}"
-        lines.append(f'  {node}["{edge}"]')
+        lines.append(f'  {node}["{_label(edge)}"]')
         if previous:
             lines.append(f"  {previous} --> {node}")
         previous = node
     for host, routes in inventory_.hosts.items():
         host_id = _node_id(host)
-        lines.append(f'  {host_id}["{host}"]')
+        lines.append(f'  {host_id}["{_label(host)}"]')
         if previous:
             lines.append(f"  {previous} --> {host_id}")
         for path, service in routes:
             service_id = _node_id(service)
-            lines.append(f'  {host_id} -- "{path}" --> {service_id}["{service}"]')
+            lines.append(f'  {host_id} -- "{_label(path)}" --> {service_id}["{_label(service)}"]')
 
-    routed = {service for routes in inventory_.hosts.values() for _, service in routes}
+    routed = inventory_.routed()
     unrouted = [w for w in inventory_.workloads if w not in routed]
     if unrouted:
         lines.append("  subgraph internal[No public ingress]")
         for workload in unrouted:
-            lines.append(f'    {_node_id(workload)}["{workload}"]')
+            lines.append(f'    {_node_id(workload)}["{_label(workload)}"]')
         lines.append("  end")
     lines += ["```", ""]
 
