@@ -6,7 +6,6 @@ from pathlib import Path
 from typing import Annotated
 
 import typer
-from opscore.env import project_root
 from opscore.errors import ConfigError, ValidationError
 from opscore.guard import Consequence, WriteIntent, check_write
 from opscore.output import get_output
@@ -144,67 +143,103 @@ def cf_sql(
     get_output().result(cloudflare.run(zone_id or cloudflare.resolve_zone_id(host), query))
 
 
+ChartOption = Annotated[
+    Path | None, typer.Option("--chart", help="Helm chart directory (or CLOUDPROBE_CHART).")
+]
+ValuesOption = Annotated[
+    list[str] | None,
+    typer.Option("--values", help="Values file inside the chart, as `helm -f`. Repeatable."),
+]
+ManifestsOption = Annotated[
+    Path | None,
+    typer.Option("--manifests", help="Rendered manifests (a file or folder) instead of a chart."),
+]
+
+
+ReleaseOption = Annotated[
+    str | None,
+    typer.Option("--release", help="Release name for {{ .Release.Name }} (default: chart folder)."),
+]
+
+
+def _source(chart: Path | None, values: list[str] | None, manifests: Path | None) -> Path:
+    """What is read. --manifests excludes --chart and --values rather than ignoring them."""
+    if manifests is not None:
+        if chart is not None or values:
+            raise ValidationError(
+                "--manifests cannot be combined with --chart or --values",
+                detail="rendered manifests already carry their values; pass one source",
+            )
+        return manifests
+    return k8s.resolve_chart(chart)
+
+
 @app.command("k8s-diagram")
 def k8s_diagram(
-    chart: Annotated[Path | None, typer.Option("--chart", help="Helm chart directory.")] = None,
-    values: Annotated[
-        str, typer.Option("--values", help="Values file inside the chart.")
-    ] = k8s.DEFAULT_VALUES,
-    out: Annotated[Path | None, typer.Option("--out", help="Where to write the diagram.")] = None,
+    out: Annotated[Path, typer.Option("--out", help="Where to write the diagram.")],
+    chart: ChartOption = None,
+    values: ValuesOption = None,
+    manifests: ManifestsOption = None,
+    release: ReleaseOption = None,
+    edge: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--edge", help="What sits in front of the cluster, in order (a CDN, a load balancer)."
+        ),
+    ] = None,
     dry_run: Annotated[bool, typer.Option("--dry-run", help="Render without writing.")] = False,
     confirm: Annotated[
         bool, typer.Option("--confirm-prod-write", help="Actually write the file.")
     ] = False,
 ) -> None:
-    """Regenerate the architecture diagram from the Helm chart.
+    """Regenerate the architecture diagram from rendered manifests.
 
-    Derived from the same values.yaml that decides what is deployed, so the
-    diagram cannot drift from reality — regenerating it is the only way it
-    changes. Only secret NAMES are read.
+    The chart is rendered with `helm template` (nothing is contacted), or `--manifests` gives
+    them already rendered. Only standard Kubernetes objects are read; only secret NAMES.
     """
-    # Resolve once and hand the SAME path to both. Passing the raw option to
-    # `render` meant a chart supplied through the environment was read
-    # correctly and then reported as `<chart>`.
-    resolved = k8s.resolve_chart(chart)
-    parsed = k8s.load(resolved, values)
-    document = k8s.render(parsed, chart_dir=resolved, values_name=values)
-
-    target = out or (project_root() / "docs/diagrams/k8s-architecture.md")
+    source = _source(chart, values, manifests)
+    parsed = k8s.load(source, values or (), manifests=manifests, release=release)
+    label = source.name + (
+        "" if manifests is not None else "".join(f" -f {v}" for v in values or ())
+    )
+    document = k8s.render(parsed, source=label, stamp=k8s.chart_commit(source), edges=edge or ())
     if not check_write(
         WriteIntent(
             consequence=Consequence.REPOSITORY,
             action="overwrite the architecture diagram",
-            target=str(target),
+            target=str(out),
         ),
         dry_run=dry_run,
         confirmed=confirm,
     ):
-        get_output().result({"target": str(target), "written": False, "diagram": document})
+        get_output().result({"target": str(out), "written": False, "diagram": document})
         return
 
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(document, encoding="utf-8")
-
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(document, encoding="utf-8")
     get_output().result(
         {
-            "written": str(target),
+            "written": str(out),
             "hosts": len(parsed.hosts),
             "routes": sum(len(r) for r in parsed.hosts.values()),
-            "deployments": len(parsed.deployments),
-            "secret_templates": len(parsed.secrets),
+            "workloads": len(parsed.workloads),
+            "secrets": len(parsed.secrets),
         }
     )
 
 
 @app.command("k8s-chart")
 def k8s_chart(
-    chart: Annotated[Path | None, typer.Option("--chart", help="Helm chart directory.")] = None,
-    values: Annotated[
-        str, typer.Option("--values", help="Values file inside the chart.")
-    ] = k8s.DEFAULT_VALUES,
+    chart: ChartOption = None,
+    values: ValuesOption = None,
+    manifests: ManifestsOption = None,
+    release: ReleaseOption = None,
 ) -> None:
-    """Report what the chart declares: ingress routes, deployments, secret names."""
-    get_output().result(k8s.load(chart, values).as_dict())
+    """Report what the manifests would run: ingress routes, workloads, secret names."""
+    source = _source(chart, values, manifests)
+    get_output().result(
+        k8s.load(source, values or (), manifests=manifests, release=release).as_dict()
+    )
 
 
 @gke_app.command("metrics")

@@ -15,7 +15,8 @@ uvx --from apps/cloudprobe cloudprobe --help
 | `cloudprobe trace-task` | every log line mentioning an id, across the three field names it can hide under |
 | `cloudprobe cloudflare requests` | edge requests for a host and path |
 | `cloudprobe cloudflare sql` | read-only SQL against the Log Explorer |
-| `cloudprobe k8s-diagram` / `k8s-chart` | the topology, from your Helm chart |
+| `cloudprobe k8s-chart` | what the manifests would run: ingress routes, workloads, secret names (JSON) |
+| `cloudprobe k8s-diagram --out FILE` | the same, as a Mermaid diagram written to `FILE` |
 | `cloudprobe watch` | is the deploy making anything worse: merges, error baselines, volume, platform-vs-control |
 
 Every command takes a global `--json` (before the subcommand) and answers with
@@ -28,7 +29,7 @@ one envelope. **Nothing writes.** There is no `--force` and no `--apply`.
 | `CLOUDPROBE_CLUSTER` | the GKE cluster to read |
 | `CLOUDPROBE_PROJECT` | the GCP project |
 | `CLOUDPROBE_HOST` | the host whose Cloudflare zone to query |
-| `CLOUDPROBE_CHART` | the Helm chart directory the topology is read from |
+| `CLOUDPROBE_CHART` | the Helm chart rendered with `helm template` (or `--chart`; `--manifests` reads rendered YAML instead) |
 | `CF_API_TOKEN` / `CF_ZONE_ID` | Cloudflare credentials, resolved through the keyring too |
 
 **None of them has a default, and that is the design.** A wrong cluster does not
@@ -46,6 +47,19 @@ exactly like 'there were no such logs'
 `metrics` keeps an explicit escape hatch: `cluster=""` queries across every
 cluster **on purpose**. Three states rather than two, because collapsing
 "unconfigured" into "everything" is how a deliberate opt-out becomes an accident.
+
+## The topology: standard objects only
+
+`k8s-chart` and `k8s-diagram` read what a cluster would run, never one chart's own conventions:
+
+- **Input:** `--chart DIR` (or `CLOUDPROBE_CHART`), rendered with `helm template` and as many
+  `--values FILE` as `helm -f` takes; or `--manifests FILE|DIR`, YAML already rendered (any
+  tool: Kustomize, plain manifests). Nothing is contacted.
+- **Read:** `Ingress` rules (host → path → service), `Deployment`/`StatefulSet`/`DaemonSet`/
+  `CronJob`/`Job`, workloads an autoscaler's `scaleTargetRef` names, and `Secret` **names**.
+- **Not assumed:** what sits in front of the cluster. `--edge "CDN" --edge "Load balancer"`
+  draws it, in order; without `--edge` nothing is drawn. `--out` is required: there is no
+  default path into anybody's docs.
 
 ## The two techniques worth stealing
 
