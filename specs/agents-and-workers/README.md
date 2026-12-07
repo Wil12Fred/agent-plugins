@@ -45,8 +45,8 @@ written into `.claude/` or `~/.codex/`.
 
 | Engine | Launch | Notes |
 |---|---|---|
-| Claude Code | `claude --agents '<JSON>' --agent <agent> --name <session> --permission-mode <mode> [--settings <file>] [--strict-mcp-config] [--plugin-dir <dir>]` | `--agents` takes the JSON inline in an interactive session; a **file** path is accepted only with `--print` |
-| Codex | `codex -c developer_instructions=… \| -c model_instructions_file=<path> -c mcp_servers.<name>.url=… [-c …]` | or a `--profile <name>` file the manager generates under `$CODEX_HOME` |
+| Claude Code | `claude --agents '<JSON>' --agent <agent> --name <session> --permission-mode <mode> [--settings <file>] [--strict-mcp-config] [--plugin-dir <dir>]` | `--agents` takes the JSON inline; per `claude --help`, a **file** path is accepted only with `--print` (not measured) |
+| Codex | `codex -c developer_instructions=… \| -c model_instructions_file=<path> -c mcp_servers.<name>.url=… [-c …]` | or a `--profile <name>` file the manager generates under `$CODEX_HOME`; the overrides were measured with `codex exec` only, not in an interactive session |
 
 ### What the engines apply from the agent — measured
 
@@ -76,8 +76,9 @@ Each row was run with a throwaway agent in a scratch repository, and checked by 
 ### What stays with the worker
 
 - the permission mode (Claude ignores the agent's);
-- fine-grained permission rules (`permissions.allow/deny` exist only in a settings file; an
-  agent's `disallowedTools: Bash(git push *)` removes **all** of `Bash`);
+- fine-grained permission rules: `permissions.allow/deny` exist only in a settings file, and
+  per the Subagents page an agent's `disallowedTools: Bash(git push *)` removes **all** of
+  `Bash` (documented, not measured here);
 - `--strict-mcp-config` and `--plugin-dir`, which have no agent field;
 - instances, naming, terminal and working directory.
 
@@ -97,6 +98,9 @@ must be rewritten when the implementation changes.
 4. A command that opens an agent by hand the same way, without the session manager.
 
 ## Open questions
+
+- The two unmeasured claims above: `--agents <file>` outside `--print`, and Codex `-c`
+  overrides in an interactive session.
 
 - Whether a Claude agent's `skills` field resolves plugin skills (`plugin:skill`) when the
   plugin is loaded with `--plugin-dir` in the same launch.
