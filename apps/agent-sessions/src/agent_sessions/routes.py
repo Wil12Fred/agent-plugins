@@ -46,7 +46,10 @@ ANY = "*"
 """A trigger meaning: every top-level human message is an alert (a Q&A channel)."""
 DEFAULT_FOLLOW_DAYS = 5.0
 DEFAULT_BACKFILL_HOURS = 24.0
-TOP_KEYS = frozenset({"workspace_url", "route", "profile"})
+TOP_KEYS = frozenset({"workspace_url", "route", "profile", "agents_dir", "mcp_servers"})
+AGENT_KEYS = frozenset({"agent", "mcp_servers"})
+"""A profile's agent and the servers its capabilities map to: given to every engine of the
+profile, since the same agent runs on whichever engine starts it."""
 PROFILE_KEYS = frozenset({"engine", "instances", "cwd", "enabled"})
 """A profile's own keys; the rest are its runtime's."""
 WORKER_KEYS = frozenset({"session", "cwd", "worker"})
@@ -469,12 +472,56 @@ def _enabled(value: Any, where: str) -> bool:
     return value
 
 
+@dataclass(frozen=True)
+class Agents:
+    """Where agent profiles live and what the deployment maps their capabilities to."""
+
+    folder: Path | None = None
+    servers: Mapping[str, Any] = field(default_factory=dict)
+
+    def resolve(self, value: Any, where: str) -> Path:
+        """An agent by name (under ``agents_dir``) or by absolute path, as a folder that exists."""
+        text = values.text(value, where, "agent")
+        if "/" in text:
+            path = values.absolute(text, where, "agent")
+        elif self.folder is None:
+            raise ConfigError(
+                f"{where}: agent {text!r} is a name, and the routes file sets no 'agents_dir'",
+                detail="set agents_dir = <absolute folder of agent profiles>, or give the "
+                "agent's absolute path",
+            )
+        else:
+            path = self.folder / text
+        if not (path / "agent.toml").is_file():
+            raise ConfigError(f"{where}: agent {text!r} — no agent.toml in {path}")
+        return path
+
+
+def _agent_keys(raw: Mapping[str, Any], where: str, agents: Agents) -> dict[str, Any]:
+    """``agent`` (resolved) and ``mcp_servers`` (the deployment's, then the profile's) for every
+    engine of a profile; empty when the profile runs no agent."""
+    if "agent" not in raw:
+        if "mcp_servers" in raw:
+            raise ConfigError(
+                f"{where}: 'mcp_servers' maps an agent's capabilities, and no 'agent' is set"
+            )
+        return {}
+    servers = raw.get("mcp_servers", {})
+    if not isinstance(servers, Mapping):
+        raise ConfigError(f"{where}: 'mcp_servers' must be a table of name = server")
+    return {
+        "agent": str(agents.resolve(raw["agent"], where)),
+        "mcp_servers": {**agents.servers, **servers},
+    }
+
+
 def _profile(
     name: Any,
     raw: Any,
     source: str,
     runtimes: Mapping[str, WorkerRuntime],
     default: str,
+    agents: Agents | None = None,
 ) -> tuple[Profile, list[str]]:
     """One ``[profile.<name>]``, validated as itself: every error names the profile, also when
     no route names it yet."""
@@ -492,6 +539,16 @@ def _profile(
         )
     if "cwd" not in raw:
         raise ConfigError(f"{where}: missing required key 'cwd'")
+    agent = _agent_keys(raw, where, agents or Agents())
+    raw = {k: v for k, v in raw.items() if k not in AGENT_KEYS}
+
+    def runs_agents(engine: WorkerRuntime) -> None:
+        if agent and not engine.keys() >= AGENT_KEYS:
+            raise ConfigError(
+                f"{where}: engine {engine.key!r} cannot run an agent profile",
+                detail="it takes no 'agent' key; the profile would start without its agent",
+            )
+
     runtime, warnings = _runtime(raw, where, runtimes, default, key="engine")
     # Only a table named after an installed engine is a section: any other table goes to the
     # runtime's parser, which refuses a launch key of the wrong shape as it always did.
@@ -518,6 +575,7 @@ def _profile(
     more: list[str] = []
     for key, section in sorted(sections.items()):
         engine = runtimes[key]
+        runs_agents(engine)
         label = f"{where} ({key})"
         mine = engine.keys() - ROUTE_KEYS
         if key == runtime.key and (twice := sorted(set(top) & set(section))):
@@ -525,13 +583,19 @@ def _profile(
                 f"{where}: key {twice[0]!r} is set both in the profile and in its [{key}]",
                 detail="keep each launch key in one place",
             )
+        if inside := sorted(set(section) & AGENT_KEYS):
+            raise ConfigError(
+                f"{label}: key {inside[0]!r} belongs to the profile, not to one engine",
+                detail="the same agent runs on whichever engine starts it",
+            )
         warnings += [f"{label}: unknown key {k!r} ignored" for k in sorted(set(section) - mine)]
-        own = {**(top if key == runtime.key else {}), **section, "cwd": raw["cwd"]}
+        own = {**(top if key == runtime.key else {}), **section, **agent, "cwd": raw["cwd"]}
         own = {k: v for k, v in own.items() if k in mine | {"cwd"}}
         _, said = engine.parse({**own, "session": name}, label)
         engines[key], more = (engine, own), [*more, *said]
     if runtime.key not in engines:
-        own = {**top, "cwd": raw["cwd"]}
+        runs_agents(runtime)
+        own = {**top, **agent, "cwd": raw["cwd"]}
         _, said = runtime.parse({**own, "session": name}, where)
         engines[runtime.key], more = (runtime, own), [*more, *said]
     enabled = _enabled(raw.get("enabled", True), where)
@@ -554,10 +618,18 @@ def _profiles(
     tables = data.get("profile", {})
     if not isinstance(tables, dict):
         raise ConfigError(f"routes file {source}: 'profile' must be tables: [profile.<name>]")
+    where = f"routes file {source}"
+    folder = (
+        values.absolute(data["agents_dir"], where, "agents_dir") if "agents_dir" in data else None
+    )
+    servers = data.get("mcp_servers", {})
+    if not isinstance(servers, Mapping):
+        raise ConfigError(f"{where}: 'mcp_servers' must be a table of name = server")
+    agents = Agents(folder, dict(servers))
     found: dict[str, Profile] = {}
     warnings: list[str] = []
     for name, raw in tables.items():
-        found[name], more = _profile(name, raw, source, runtimes, default)
+        found[name], more = _profile(name, raw, source, runtimes, default, agents)
         warnings += more
     return found, warnings
 

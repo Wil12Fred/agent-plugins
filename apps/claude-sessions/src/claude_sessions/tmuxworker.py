@@ -69,6 +69,22 @@ RULE = re.compile(r"^\s*─{3,}.*$")
 MODE_GLYPHS = ("⏵⏵", "⏸")
 
 
+def process_agent(pid: int) -> tuple[str | None, str | None] | None:
+    """The ``--agent`` and ``--agents`` the live process was started with; ``None`` when its
+    command line cannot be read."""
+    args = process_args(pid)
+    if args is None:
+        return None
+
+    def value(flag: str) -> str | None:
+        if flag not in args:
+            return None
+        index = args.index(flag)
+        return args[index + 1] if index + 1 < len(args) else None
+
+    return value("--agent"), value("--agents")
+
+
 @dataclass(frozen=True)
 class Screen:
     """The bottom of a pane: what its input box holds and what is under it."""
@@ -457,6 +473,24 @@ def plan(
             "relaunch",
             f"--plugin-dir {[str(p) for p in actual_plugins]} != "
             f"{[str(p) for p in route.plugin_dirs]}",
+            pid,
+            resume=recorded,
+            namesakes=namesakes,
+            session=adopted,
+            proc=verified,
+        )
+    actual_agent = process_agent(pid) if pid else None
+    options = route.launch_options()
+    wanted_agent = (options.get("--agent"), options.get("--agents"))
+    if actual_agent is not None and actual_agent != wanted_agent:
+        if busy:
+            return Plan(
+                "busy", "agent profile differs, mid-turn", pid, session=adopted, proc=verified
+            )
+        return Plan(
+            "relaunch",
+            f"agent {actual_agent[0] or 'none'} != {wanted_agent[0] or 'none'}"
+            + (" (profile changed)" if actual_agent[0] == wanted_agent[0] else ""),
             pid,
             resume=recorded,
             namesakes=namesakes,

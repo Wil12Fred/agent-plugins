@@ -60,6 +60,8 @@ COMPARED_FLAGS = (
     "--append-system-prompt-file",
     "--mcp-config",
     "--model",
+    "--agent",
+    "--agents",
 )
 """Launch options whose saved value must match the route's (``--name`` is how it is found)."""
 

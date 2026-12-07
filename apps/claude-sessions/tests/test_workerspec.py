@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -206,6 +207,8 @@ def test_keys_are_the_ones_the_parser_reads(project: Path) -> None:
         "setting_sources",
         "remote_control",
         "bare",
+        "agent",
+        "mcp_servers",
     }
 
 
@@ -265,3 +268,122 @@ def test_bare_with_plugins_warns_that_their_hooks_will_not_run(project: Path) ->
     one = _plugin(project.parent, "a")
     raw = {"session": "w", "cwd": str(project), "bare": True, "plugin_dirs": [str(one)]}
     assert any("skips the hooks" in w for w in RUNTIME.parse(raw, "here")[1])
+
+
+# --- launching as an agent profile -------------------------------------------------------------
+
+
+def _profile(root: Path, extra: str = "") -> Path:
+    folder = root / "agents" / "reviewer"
+    folder.mkdir(parents=True)
+    (folder / "agent.toml").write_text(
+        'name = "reviewer"\ndescription = "Reviews changes."\nskills = ["review"]\n'
+        'mcp_servers = ["tracker"]\n'
+        '[claude]\nmodel = "opus"\ntools = ["Read", "mcp__tracker__*"]\n'
+        'disallowed_tools = ["Edit"]\n' + extra
+    )
+    (folder / "prompt.md").write_text("You review merge requests.")
+    return folder
+
+
+def test_rule_an_agent_worker_is_launched_with_its_profile_not_written_files(
+    project: Path,
+) -> None:
+    """Rule: the profile reaches Claude Code as `--agents <JSON> --agent <name>`; nothing is
+    written into `.claude/agents`, so the project keeps one neutral definition."""
+    folder = _profile(project)
+    spec, warnings = workerspec.parse(
+        {
+            "session": "reviewer-1",
+            "cwd": str(project),
+            "agent": str(folder),
+            "mcp_servers": {"tracker": "http://127.0.0.1:1/mcp"},
+        },
+        "w",
+    )
+    flags = spec.launch_flags()
+    assert flags[flags.index("--agent") + 1] == "reviewer"
+    body = json.loads(flags[flags.index("--agents") + 1])["reviewer"]
+    assert body["prompt"] == "You review merge requests." and body["model"] == "opus"
+    assert body["tools"] == ["Read", "mcp__tracker__*"] and body["disallowedTools"] == ["Edit"]
+    assert body["skills"] == ["review"]
+    assert body["mcpServers"] == [{"tracker": {"type": "http", "url": "http://127.0.0.1:1/mcp"}}]
+    assert flags[flags.index("--name") + 1] == "reviewer-1" and warnings == []
+    assert not (project / ".claude" / "agents").exists()
+
+
+def test_rule_the_permission_mode_stays_the_workers(project: Path) -> None:
+    """Rule: Claude Code ignores an agent's permissionMode in the main session (measured on
+    2.1.337), so the worker's own mode is passed and the profile never carries one."""
+    spec, _ = workerspec.parse(
+        {
+            "session": "r",
+            "cwd": str(project),
+            "agent": str(_profile(project)),
+            "mcp_servers": {"tracker": "http://t/mcp"},
+            "permission_mode": "dontAsk",
+        },
+        "w",
+    )
+    flags = spec.launch_flags()
+    assert flags[flags.index("--permission-mode") + 1] == "dontAsk"
+    assert "permissionMode" not in flags[flags.index("--agents") + 1]
+
+
+def test_rule_an_unmapped_capability_refuses_to_start(project: Path) -> None:
+    """Rule: a worker started without the server its agent was written for would answer as if
+    that server were empty; the capability is named instead."""
+    with pytest.raises(ConfigError, match="tracker"):
+        workerspec.parse(
+            {"session": "r", "cwd": str(project), "agent": str(_profile(project))}, "w"
+        )
+
+
+def test_a_key_claude_does_not_translate_is_reported(project: Path) -> None:
+    """A `[claude]` key the engine does not apply is a warning, never a silent drop."""
+    folder = _profile(project, extra='sandbox = "read-only"\n')
+    _, warnings = workerspec.parse(
+        {
+            "session": "r",
+            "cwd": str(project),
+            "agent": str(folder),
+            "mcp_servers": {"tracker": "http://t/mcp"},
+        },
+        "w",
+    )
+    assert any("sandbox" in w for w in warnings)
+
+
+def test_hooks_come_from_a_json_file_in_the_profile(project: Path) -> None:
+    folder = _profile(project, extra='hooks = "hooks.json"\n')
+    (folder / "hooks.json").write_text(
+        '{"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", '
+        '"command": "true"}]}]}}'
+    )
+    spec, _ = workerspec.parse(
+        {
+            "session": "r",
+            "cwd": str(project),
+            "agent": str(folder),
+            "mcp_servers": {"tracker": "http://t/mcp"},
+        },
+        "w",
+    )
+    flags = spec.launch_flags()
+    body = json.loads(flags[flags.index("--agents") + 1])["reviewer"]
+    assert list(body["hooks"]) == ["PreToolUse"]
+
+
+def test_a_changed_profile_is_a_different_launch(project: Path) -> None:
+    """The relaunch check compares launch options, so an edited prompt is caught."""
+    folder = _profile(project)
+    raw = {
+        "session": "r",
+        "cwd": str(project),
+        "agent": str(folder),
+        "mcp_servers": {"tracker": "http://t/mcp"},
+    }
+    before, _ = workerspec.parse(raw, "w")
+    (folder / "prompt.md").write_text("You review, carefully.")
+    after, _ = workerspec.parse(raw, "w")
+    assert not before.same(after)

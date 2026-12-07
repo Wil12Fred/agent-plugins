@@ -8,6 +8,7 @@ take the caller down, but it must not go unnoticed either.
 
 from __future__ import annotations
 
+import json
 import re
 import shutil
 from collections.abc import Mapping
@@ -15,6 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from opscore import agentprofile
 from opscore.errors import ConfigError
 
 from claude_sessions import backend
@@ -49,8 +51,12 @@ KEYS = frozenset(
         "setting_sources",
         "remote_control",
         "bare",
+        "agent",
+        "mcp_servers",
     }
 )
+CLAUDE_AGENT_KEYS = frozenset({"model", "effort", "tools", "disallowed_tools", "hooks"})
+"""What this engine translates from an agent profile's ``[claude]`` table."""
 
 
 @dataclass(frozen=True)
@@ -74,6 +80,10 @@ class ClaudeWorker:
     claude.ai/mobile. A worker started with ``--setting-sources project`` never reads a
     user-level ``remoteControlAtStartup``, so the flag is the only way it gets it."""
     bare: bool = False
+    agent: str | None = None
+    """The agent profile's name: the session runs as it (``claude --agent``)."""
+    agent_json: str | None = None
+    """The profile as ``claude --agents`` takes it, built once when the worker is parsed."""
 
     @property
     def prompts(self) -> str | None:
@@ -99,6 +109,9 @@ class ClaudeWorker:
             options["--append-system-prompt-file"] = str(self.instructions_file)
         if self.mcp_config:
             options["--mcp-config"] = str(self.mcp_config)
+        if self.agent and self.agent_json:
+            options["--agents"] = self.agent_json
+            options["--agent"] = self.agent
         model = backend.current().model_option()
         if model:
             options[model[0]] = model[1]
@@ -134,6 +147,7 @@ class ClaudeWorker:
             "instructions_file": str(self.instructions_file) if self.instructions_file else None,
             "mcp_config": str(self.mcp_config) if self.mcp_config else None,
             "plugin_dirs": [str(d) for d in self.plugin_dirs],
+            "agent": self.agent,
         }
 
     def same(self, other: ClaudeWorker) -> bool:
@@ -276,6 +290,14 @@ def parse(raw: Mapping[str, Any], where: str) -> tuple[ClaudeWorker, list[str]]:
             f"{where}: 'bare' skips the hooks of the plugins in 'plugin_dirs' "
             "(claude --bare): their skills load, their hooks do not run"
         )
+    agent_name, agent_json = None, None
+    if "agent" in raw:
+        agent_name, agent_json, more = agent_launch(
+            _absolute(raw["agent"], where, "agent"), raw.get("mcp_servers", {}), where
+        )
+        warnings += more
+    elif "mcp_servers" in raw:
+        warnings.append(f"{where}: 'mcp_servers' maps an agent's capabilities; no 'agent' is set")
     spec = ClaudeWorker(
         session=session,
         cwd=cwd,
@@ -289,5 +311,63 @@ def parse(raw: Mapping[str, Any], where: str) -> tuple[ClaudeWorker, list[str]]:
         setting_sources=sources,
         remote_control=_flag(raw, "remote_control", where),
         bare=_flag(raw, "bare", where),
+        agent=agent_name,
+        agent_json=agent_json,
     )
     return spec, warnings
+
+
+def agent_launch(folder: Path, deployment: Any, where: str) -> tuple[str, str, list[str]]:
+    """``(name, --agents JSON, warnings)`` for an agent profile folder.
+
+    The profile is passed at launch, so nothing is written into ``.claude/agents``: the
+    project keeps one neutral definition, and Claude Code receives it as it would a subagent.
+    Measured (2.1.337): the main session applies the prompt, inline ``mcpServers`` (kept under
+    ``--strict-mcp-config``), ``hooks`` and ``tools``; it ignores ``permissionMode``, which is
+    why the worker's ``permission_mode`` is never taken from the profile.
+    """
+    profile, warnings = agentprofile.load(folder)
+    warnings = [f"{where}: {w}" for w in warnings]
+    warnings += [
+        f"{where}: {w}" for w in agentprofile.unknown_keys(profile, "claude", CLAUDE_AGENT_KEYS)
+    ]
+    servers = profile.mcp_servers(
+        agentprofile.servers(deployment, f"{where}: mcp_servers") if deployment else {}
+    )
+    table = profile.engine("claude")
+    body: dict[str, Any] = {"description": profile.description, "prompt": profile.prompt}
+    for key, flag in (("model", "model"), ("effort", "effort")):
+        if key in table:
+            body[flag] = _text(table[key], f"{where}: agent [claude]", key)
+    for key, flag in (("tools", "tools"), ("disallowed_tools", "disallowedTools")):
+        if key in table:
+            value = table[key]
+            if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+                raise ConfigError(f"{where}: agent [claude] {key!r} must be a list of strings")
+            body[flag] = value
+    if "hooks" in table:
+        body["hooks"] = _hooks(table["hooks"], profile.folder, where)
+    if profile.skills:
+        body["skills"] = list(profile.skills)
+    if servers:
+        body["mcpServers"] = [{name: s.as_dict()} for name, s in sorted(servers.items())]
+    text = json.dumps({profile.name: body}, sort_keys=True, ensure_ascii=False)
+    return profile.name, text, warnings
+
+
+def _hooks(value: Any, folder: Path, where: str) -> Any:
+    """Hooks as Claude Code's settings write them: a table, or a JSON file in the profile."""
+    if isinstance(value, str):
+        path = folder / value
+        if not path.is_file():
+            raise ConfigError(f"{where}: agent [claude] hooks file {path} does not exist")
+        try:
+            loaded = json.loads(path.read_text(encoding="utf-8"))
+        except ValueError as exc:
+            raise ConfigError(
+                f"{where}: agent hooks file {path} is not JSON", detail=str(exc)
+            ) from exc
+        value = loaded.get("hooks", loaded) if isinstance(loaded, dict) else loaded
+    if not isinstance(value, Mapping):
+        raise ConfigError(f"{where}: agent [claude] 'hooks' must be a table or a JSON file")
+    return dict(value)

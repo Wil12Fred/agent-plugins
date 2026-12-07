@@ -10,6 +10,7 @@ What every read-only operations tool in this repository needs, written once.
 | `env` | find the project root by walking up for a marker, and export a `.env` without letting it override a real environment variable |
 | `rest` | a third party's API as calls described before they are made: injected transport, timeouts, only reads repeated, no redirects, secrets out of errors, no floats |
 | `guard` | a confirmation gate that names what a write actually touches, because a wrong-but-scary warning teaches people to skim |
+| `agentprofile` | an agent profile written once (`agent.toml` + `prompt.md`) for every engine to translate at launch; a capability the deployment does not map is refused, never started empty |
 
 It exists because the alternative was three copies. Extracted from the Slack
 bridge, which had already trimmed it down to what a tool that does not own a
