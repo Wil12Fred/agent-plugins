@@ -223,10 +223,11 @@ def load(
 
 
 def _node_id(name: str) -> str:
-    """A Mermaid node id: plain names keep a readable id; anything else (``*``, ``?``, a
-    wildcard host) gets a safe one with a short hash, so two odd names never collide."""
-    if re.fullmatch(r"[A-Za-z][A-Za-z0-9._-]*", name):
-        return re.sub(r"[.-]", "_", name)
+    """A Mermaid node id. A name that is already a valid id is kept; any other gets its unsafe
+    characters replaced **and** a short hash of the original, so `api-web`, `api.web` and `*`
+    never share an id (their nodes would merge). The label still shows the real name."""
+    if re.fullmatch(r"[A-Za-z][A-Za-z0-9_]*", name):
+        return name
     digest = hashlib.sha1(name.encode()).hexdigest()[:6]
     return "n_" + re.sub(r"[^A-Za-z0-9_]", "_", name) + "_" + digest
 

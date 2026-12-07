@@ -109,12 +109,16 @@ def test_the_edges_the_caller_names_are_drawn_in_order(manifests: Path) -> None:
         k8s.load(manifests=manifests), source="x", stamp=None, edges=["CDN", "Load balancer"]
     )
     assert "Request flow: **CDN → Load balancer → cluster**" in rendered
-    assert "EDGE0 --> EDGE1" in rendered and "EDGE1 --> api_example_com" in rendered
+    assert "EDGE0 --> EDGE1" in rendered
+    assert f"EDGE1 --> {k8s._node_id('api.example.com')}" in rendered
 
 
-def test_mermaid_node_ids_drop_the_characters_mermaid_rejects() -> None:
-    assert k8s._node_id("api.example.com") == "api_example_com"
-    assert k8s._node_id("auth-service") == "auth_service"
+def test_mermaid_node_ids_are_safe_and_never_collide() -> None:
+    """Rule: `api-web`, `api.web` and `api_web` are three nodes, not one merged node."""
+    ids = {k8s._node_id(n) for n in ("api-web", "api.web", "api_web")}
+    assert len(ids) == 3
+    assert all(c.isalnum() or c == "_" for i in ids for c in i)
+    assert k8s._node_id("web") == "web"
 
 
 def test_the_output_is_marked_generated_and_stamped(manifests: Path) -> None:
