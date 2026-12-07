@@ -404,3 +404,28 @@ def test_rule_an_agent_worker_runs_with_strict_mcp_and_a_short_summary(project: 
     assert "--strict-mcp-config" in spec.launch_flags()
     launch = spec.summary()["launch"]
     assert "<agent reviewer>" in launch and not any("You review" in f for f in launch)
+
+
+def test_rule_an_agents_own_settings_file_is_used_unless_the_worker_names_one(
+    project: Path,
+) -> None:
+    """Rule: an agent's permission rules live in its folder (settings.json) and reach the
+    launch as --settings; a worker's explicit `settings` wins. Control: no file, no flag."""
+    folder = _profile(project)
+    raw = {
+        "session": "r",
+        "cwd": str(project),
+        "agent": str(folder),
+        "mcp_servers": {"tracker": "http://t/mcp"},
+    }
+    spec, _ = workerspec.parse(raw, "w")
+    assert "--settings" not in spec.launch_flags()
+    (folder / "settings.json").write_text("{}")
+    spec, _ = workerspec.parse(raw, "w")
+    flags = spec.launch_flags()
+    assert flags[flags.index("--settings") + 1] == str(folder / "settings.json")
+    other = project / "other.json"
+    other.write_text("{}")
+    spec, _ = workerspec.parse({**raw, "settings": str(other)}, "w")
+    flags = spec.launch_flags()
+    assert flags[flags.index("--settings") + 1] == str(other)

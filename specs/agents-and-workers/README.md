@@ -28,15 +28,20 @@ engine at launch. Writing it into `.claude/agents/` or `~/.codex/` would bind th
 engine's layout.
 
 ```
-agents/                    one folder per agent
+agents/                    one folder per agent — the only place an agent is written
   reviewer/
-    agent.toml             name, description, model, effort, tools, MCP servers, skills, hooks
+    agent.toml             name, description, MCP servers by capability, skills, one table per engine
     prompt.md              the prompt, as Markdown
-workers/
-  workers.toml             [worker.<name>] agent = "<agent>", engine, instances, name, …
+    settings.json          optional: permission rules (allow/deny), which an agent file cannot carry
+  routes.toml              the session manager's file: agents_dir, [mcp_servers], [profile.*] workers
 ```
 
-`agents/` sits beside `workers/`, not inside it, because an agent need not be a worker.
+**One folder, not two.** A worker is an agent with more restrictions, not another kind of
+thing: its restrictions (tools, permission rules, strict MCP servers) are the agent's, and
+what only the service adds — instances, engine, terminal, channel — is a few keys in the
+session manager's routes file, which names the agent. A project that runs no session manager
+has no routes file and loses nothing. Nothing is written into `.claude/` or `~/.codex/`, and
+nothing there is versioned: each engine's own folder is that machine's state.
 
 ## How a worker is launched
 
@@ -76,6 +81,8 @@ Each row was run with a throwaway agent in a scratch repository, and checked by 
 ### What stays with the worker
 
 - the permission mode (Claude ignores the agent's);
+- `settings.json` in the agent's folder is passed as `--settings` unless the worker names
+  another, so the agent keeps its own permission rules;
 - fine-grained permission rules: `permissions.allow/deny` exist only in a settings file, and
   per the Subagents page an agent's `disallowedTools: Bash(git push *)` removes **all** of
   `Bash` (documented, not measured here);
