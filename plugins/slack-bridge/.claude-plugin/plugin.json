@@ -2,11 +2,18 @@
   "name": "slack-bridge",
   "displayName": "Slack bridge for agent sessions",
   "description": "What an agent session needs to work a Slack thread the session manager handed it: read only watched threads, answer only through the bridge's own tools, and pass the grounding check with sources. About the channel, not about any project.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "author": {
     "name": "Wil12Fred",
     "url": "https://github.com/Wil12Fred"
   },
   "license": "MIT",
-  "keywords": ["slack", "agent-sessions", "worker", "mcp"]
+  "keywords": [
+    "slack",
+    "agent-sessions",
+    "worker",
+    "mcp"
+  ],
+  "homepage": "https://github.com/Wil12Fred/agent-plugins/tree/main/plugins/slack-bridge",
+  "repository": "https://github.com/Wil12Fred/agent-plugins"
 }

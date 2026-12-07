@@ -1,12 +1,12 @@
 {
   "name": "browser-automation",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Driving and measuring a Chromium browser from public documentation only: the DevTools Protocol primitives (debugging port, targets, Page, Runtime, Network, Emulation), measuring one page or one action without a fixed sleep, and treating a CAPTCHA or bot check in an automated test as a blocked result rather than an obstacle. Every claim cites a public page and the day it was read. No project knowledge.",
   "author": {
     "name": "Wil12Fred",
     "url": "https://github.com/Wil12Fred"
   },
-  "repository": "https://github.com/Wil12Fred/agent-plugins/tree/main/plugins/browser-automation",
+  "repository": "https://github.com/Wil12Fred/agent-plugins",
   "license": "MIT",
   "keywords": [
     "chrome",
@@ -18,12 +18,15 @@
   "skills": "./skills/",
   "interface": {
     "displayName": "Browser automation",
-    "shortDescription": "Chrome automation from public docs",
+    "shortDescription": "CDP, page checks, CAPTCHAs",
     "longDescription": "Starting Chrome with a debugging port and its own profile, the /json endpoints, attaching to a target, Page, Runtime, Network and Emulation commands, pairing requests with responses, waiting on a signal instead of a sleep, Selenium against Playwright against raw CDP, and reporting a CAPTCHA refusal as BLOCKED.",
     "developerName": "Wil12Fred",
     "category": "Coding",
     "capabilities": [
       "Read"
-    ]
-  }
+    ],
+    "composerIcon": "./assets/icon.png",
+    "logo": "./assets/icon.png"
+  },
+  "homepage": "https://github.com/Wil12Fred/agent-plugins/tree/main/plugins/browser-automation"
 }

@@ -1,6 +1,12 @@
 ---
 name: linux-xfce-workstation-ops
-description: Use for operational issues on an Arch Linux machine running XFCE with LightDM — converting an Arch derivative (EndeavourOS and similar) to plain Arch in place, replacing dracut with mkinitcpio under systemd-boot without losing a bootable entry, a keyring that asks for a password after autologin, two terminal entries in the menu, finding what the derivative left behind (labels, keys, skeleton files, orphans), and opening a web page as its own application (menu entry, task-list and window-switcher icon, own profile and user agent) with `scripts/webapp_launch.py`, and shutting it down over SSH without a password while its desktop session is open (rebooting the same way is documented but unmeasured). Local-environment ops, not product/application code. Do not use for a KDE Plasma machine — Wi-Fi, webcams, KDE Wallet and kernel modules are `linux-workstation-ops`, sound is `linux-pipewire-audio-ops`.
+description: >
+  Use for an Arch Linux machine running XFCE with LightDM: converting a derivative
+  (EndeavourOS and similar) to plain Arch in place, dracut to mkinitcpio under systemd-boot
+  keeping a bootable entry, a keyring prompt after autologin, duplicate menu entries, what
+  the derivative left behind, a web page as its own app (`scripts/webapp_launch.py`), and
+  shutting it down over SSH with the session open. Do not use for a KDE Plasma machine
+  (`linux-workstation-ops`) or for sound (`linux-pipewire-audio-ops`).
 ---
 
 # Arch + XFCE workstation operations

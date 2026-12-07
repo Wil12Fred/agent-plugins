@@ -1,16 +1,14 @@
 ---
 name: reviewing-a-merge-request
 description: >
-  Use when asked to review a merge request or pull request, or a branch against its base,
-  and to write the review note. First finds out whether the repository declares its own
-  review flow and defers to it; otherwise derives the repository's own law and applies a
-  default rubric. Decides severity by the origin of each finding (introduced, made worse,
-  pre-existing and untouched), walks the edge cases of the inputs the diff touches, and
-  writes a note with result, blockers, optional improvements and what is done well. Do not
-  use for reviewing structure against a design profile (that is the
-  `agent-toolkit:design-reviewer` subagent), for deciding when rounds of review have
-  converged (`agent-toolkit:closing-a-review-loop`), for judging whether one piece of
-  evidence proves anything (`agent-toolkit:verifying-a-claim`), or for merging.
+  Use when asked to review a merge request, pull request or branch and write the review
+  note. Defers to the repository's own review flow if it declares one; otherwise derives
+  the repository's law and applies a default rubric. Severity by the origin of each finding
+  (introduced, made worse, untouched), edge cases of the inputs the diff touches, and a
+  note with result, blockers, optional improvements and what is done well. Do not use for
+  structure against a design profile (`agent-toolkit:design-reviewer`), review convergence
+  (`agent-toolkit:closing-a-review-loop`), evidence quality
+  (`agent-toolkit:verifying-a-claim`), or merging.
 ---
 
 # Reviewing a merge request

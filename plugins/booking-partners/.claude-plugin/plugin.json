@@ -2,7 +2,7 @@
   "name": "booking-partners",
   "displayName": "Booking partners",
   "description": "How class-booking aggregators' partner APIs behave, from their public documentation only: the TotalPass partner API. Every claim cites a public page and the day it was read. No project knowledge.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "author": {
     "name": "Wil12Fred",
     "url": "https://github.com/Wil12Fred"
@@ -13,5 +13,7 @@
     "fitness",
     "partner-api",
     "totalpass"
-  ]
+  ],
+  "homepage": "https://github.com/Wil12Fred/agent-plugins/tree/main/plugins/booking-partners",
+  "repository": "https://github.com/Wil12Fred/agent-plugins"
 }

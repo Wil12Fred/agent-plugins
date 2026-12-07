@@ -1,12 +1,12 @@
 {
   "name": "sdlc",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "The delivery method for projects that work through tickets and merge requests: intaking a ticket, sizing spec-driven artifacts to it, reviewing a merge request by the repository's own law and by the origin of each finding, reconstructing an incident, and the ISO/IEC 25010 and 25012 quality characteristics as a checklist. Published practice cites its public source; the plugin's own method is marked [ours]. No project knowledge.",
   "author": {
     "name": "Wil12Fred",
     "url": "https://github.com/Wil12Fred"
   },
-  "repository": "https://github.com/Wil12Fred/agent-plugins/tree/main/plugins/sdlc",
+  "repository": "https://github.com/Wil12Fred/agent-plugins",
   "license": "MIT",
   "keywords": [
     "code-review",
@@ -18,12 +18,15 @@
   "skills": "./skills/",
   "interface": {
     "displayName": "Delivery method (SDLC)",
-    "shortDescription": "Tickets, merge requests and incidents, by method",
+    "shortDescription": "Tickets, specs, reviews",
     "longDescription": "Ticket intake without writing code, spec-driven artifacts sized by ticket type without installing a tool, merge request review that defers to the repository's own flow and blocks only on risk the change introduced, blameless incident reconstruction, and the ISO/IEC 25010:2023 and 25012 characteristics as a checklist.",
     "developerName": "Wil12Fred",
     "category": "Coding",
     "capabilities": [
       "Read"
-    ]
-  }
+    ],
+    "composerIcon": "./assets/icon.png",
+    "logo": "./assets/icon.png"
+  },
+  "homepage": "https://github.com/Wil12Fred/agent-plugins/tree/main/plugins/sdlc"
 }

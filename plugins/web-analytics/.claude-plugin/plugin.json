@@ -2,7 +2,7 @@
   "name": "web-analytics",
   "displayName": "Web analytics and tracking",
   "description": "How web tracking behaves, from the vendor's public documentation only: Meta Pixel events. Every claim cites a public page and the day it was read. No project knowledge.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "author": {
     "name": "Wil12Fred",
     "url": "https://github.com/Wil12Fred"
@@ -12,5 +12,7 @@
     "analytics",
     "tracking",
     "meta-pixel"
-  ]
+  ],
+  "homepage": "https://github.com/Wil12Fred/agent-plugins/tree/main/plugins/web-analytics",
+  "repository": "https://github.com/Wil12Fred/agent-plugins"
 }

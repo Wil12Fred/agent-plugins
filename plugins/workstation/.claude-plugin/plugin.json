@@ -2,7 +2,7 @@
   "name": "workstation",
   "displayName": "Linux workstation ops",
   "description": "Operating Arch workstations (KDE and XFCE) themselves: network recovery after a system update, pacman, and desktop notification plumbing. Nothing about any product — this is the machine, not the work.",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "author": {
     "name": "Wil12Fred",
     "url": "https://github.com/Wil12Fred"
@@ -13,5 +13,8 @@
     "xfce",
     "linux",
     "workstation"
-  ]
+  ],
+  "homepage": "https://github.com/Wil12Fred/agent-plugins/tree/main/plugins/workstation",
+  "repository": "https://github.com/Wil12Fred/agent-plugins",
+  "license": "MIT"
 }

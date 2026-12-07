@@ -2,7 +2,7 @@
   "name": "cloud-ops",
   "displayName": "Cloud operations",
   "description": "How GKE, Cloud Logging, Helm, kubectl and an S3 + CloudFront static site behave, from their public documentation only: scheduling and autoscaling, Ingress and the load balancer, log queries, render verification, cluster access and static-site deploys. Every claim cites a public page and the day it was read. No project knowledge.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "author": {
     "name": "Wil12Fred",
     "url": "https://github.com/Wil12Fred"
@@ -14,5 +14,7 @@
     "cloud-logging",
     "helm",
     "cloudfront"
-  ]
+  ],
+  "homepage": "https://github.com/Wil12Fred/agent-plugins/tree/main/plugins/cloud-ops",
+  "repository": "https://github.com/Wil12Fred/agent-plugins"
 }

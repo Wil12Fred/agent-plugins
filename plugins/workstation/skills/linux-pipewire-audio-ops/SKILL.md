@@ -1,6 +1,13 @@
 ---
 name: linux-pipewire-audio-ops
-description: Use when audio on this Arch/KDE machine loses a device, forgets a setting between reboots, pauses on its own, or records silence — choosing between automatic card profiling and raw PCM nodes, finding which of three layers actually holds a setting, and a Bluetooth speaker that connects without any audio endpoint, or that connects and never becomes the default output — including how to keep those from recurring — and a screen that will not turn off because an HDMI/DP sink never suspends, or music through a monitor's speakers that stops when the screen sleeps (keep the screen on, not the lock, with `scripts/sink_keepawake.py`). Do not use when the monitor's sound moved because the display cable changed GPU (that is `linux-gpu-output-switch`), nor when a capture device returns I/O errors at the driver level with no samples at all (that is the wedged-device section of `linux-workstation-ops`).
+description: >
+  Use when audio on this Arch/KDE machine loses a device, forgets a setting between
+  reboots, pauses on its own or records silence: card profiles vs raw PCM nodes, which of
+  three layers holds a setting, a Bluetooth speaker with no endpoint or never the default,
+  and an HDMI/DP sink that keeps the screen awake or stops when it sleeps
+  (`scripts/sink_keepawake.py`). Do not use when the monitor's sound moved because the
+  cable changed GPU (`linux-gpu-output-switch`), nor for a capture device failing at the
+  driver level (`linux-workstation-ops`).
 ---
 
 # Sound server operations

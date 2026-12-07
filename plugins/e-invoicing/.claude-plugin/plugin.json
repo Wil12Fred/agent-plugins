@@ -2,7 +2,7 @@
   "name": "e-invoicing",
   "displayName": "Electronic invoicing",
   "description": "How electronic invoicing rules behave, from the tax authority's public documentation only: Peruvian electronic receipts. Every claim cites a public page and the day it was read. No project knowledge.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "author": {
     "name": "Wil12Fred",
     "url": "https://github.com/Wil12Fred"
@@ -13,5 +13,7 @@
     "sunat",
     "peru",
     "receipts"
-  ]
+  ],
+  "homepage": "https://github.com/Wil12Fred/agent-plugins/tree/main/plugins/e-invoicing",
+  "repository": "https://github.com/Wil12Fred/agent-plugins"
 }
