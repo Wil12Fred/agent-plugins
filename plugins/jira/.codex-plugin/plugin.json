@@ -1,6 +1,6 @@
 {
   "name": "jira",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "How the JIRA Cloud REST API behaves, from Atlassian's public documentation only: ADF comments, mentions, attachments, JQL search and workflow transitions. Companion to the jiractl CLI and MCP server. Every claim cites a public page and the day it was read. No project knowledge.",
   "author": {
     "name": "Wil12Fred",
@@ -17,12 +17,14 @@
   "skills": "./skills/",
   "interface": {
     "displayName": "JIRA Cloud API",
-    "shortDescription": "JIRA Cloud REST API from public docs",
+    "shortDescription": "ADF, search and transitions",
     "longDescription": "Comments in ADF with mentions, tables and code, attachments shown inside a comment, JQL search with token pagination, and transitions with their required fields.",
     "developerName": "Wil12Fred",
     "category": "Coding",
     "capabilities": [
       "Read"
-    ]
+    ],
+    "composerIcon": "./assets/icon.png",
+    "logo": "./assets/icon.png"
   }
 }

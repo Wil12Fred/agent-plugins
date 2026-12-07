@@ -1,6 +1,6 @@
 {
   "name": "agent-toolkit",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "description": "Making an agent's claims checkable, and the utilities that keep coming up: fourteen ways a check proves nothing, authoring skills and subagents, vetting third-party tooling, a verified-state contract, the debt ratchet, integration patterns for parallel branches, design patterns at authoring time with a design reviewer — plus the `agentctl` CLI, its read-only MCP server, and a SessionStart hook that injects a project's declared agent registry when it has one. No project knowledge.",
   "author": {
     "name": "Wil12Fred",
@@ -21,12 +21,14 @@
   "mcpServers": "./.codex-mcp.json",
   "interface": {
     "displayName": "Agent toolkit",
-    "shortDescription": "Making an agent's claims checkable",
+    "shortDescription": "Checkable claims, good design",
     "longDescription": "Verification, skills and subagent authoring, vetting tooling, the verified-state contract, debt ratchets, integration and design patterns, plus the agentctl MCP server.",
     "developerName": "Wil12Fred",
     "category": "Coding",
     "capabilities": [
       "Read"
-    ]
+    ],
+    "composerIcon": "./assets/icon.png",
+    "logo": "./assets/icon.png"
   }
 }

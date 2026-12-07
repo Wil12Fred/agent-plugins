@@ -162,8 +162,10 @@ repository's [MIT licence](LICENSE).
 
 ## Releasing a plugin change
 
-Bump the plugin version — in its `.claude-plugin/plugin.json` **and** in the root
-`.claude-plugin/marketplace.json` — in any PR that changes what the plugin ships.
+Bump the plugin version — in its `.claude-plugin/plugin.json` **and** its
+`.codex-plugin/plugin.json`, never in the root `.claude-plugin/marketplace.json` (plugin.json wins
+over it, so a second copy only drifts; `make validate` refuses one) — in any PR that changes what
+the plugin ships.
 Claude Code re-copies an installed plugin only when its version changes;
 `claude plugin update` on an unchanged version reports "already at the latest
 version" and keeps the old files (measured: a merged hook and skill stayed

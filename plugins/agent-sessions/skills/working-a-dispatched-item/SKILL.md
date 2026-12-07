@@ -2,7 +2,7 @@
 name: working-a-dispatched-item
 description: >
   Use when the session manager handed this session an item — a message that carries an
-  `Item: <channel>:<message>` line with the commands to run when starting and when finishing —
+  `Item: CHANNEL:MESSAGE` line with the commands to run when starting and when finishing —
   or when deciding what status to record, whether a sub-agent should be named as handler, or
   why an item keeps being re-sent. Do not use for how to answer in the conversation itself
   (that is the channel's skill, e.g. `slack-bridge:replying-in-a-watched-slack-thread`), and

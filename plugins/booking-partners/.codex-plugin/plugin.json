@@ -1,6 +1,6 @@
 {
   "name": "booking-partners",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "How class-booking aggregators' partner APIs behave, from their public documentation only: the TotalPass partner API. Every claim cites a public page and the day it was read. No project knowledge.",
   "author": {
     "name": "Wil12Fred",
@@ -17,12 +17,14 @@
   "skills": "./skills/",
   "interface": {
     "displayName": "Booking partners",
-    "shortDescription": "Booking aggregators from public docs",
+    "shortDescription": "Class-booking partner APIs",
     "longDescription": "Authentication, events and occurrences, slot confirmation, cancellation windows and check-in webhooks.",
     "developerName": "Wil12Fred",
     "category": "Coding",
     "capabilities": [
       "Read"
-    ]
+    ],
+    "composerIcon": "./assets/icon.png",
+    "logo": "./assets/icon.png"
   }
 }

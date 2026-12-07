@@ -1,17 +1,14 @@
 ---
 name: design-patterns
 description: >
-  Use before writing or restructuring code — choosing a structure, adding a
-  module, class, client or CLI command, wrapping an external API, deciding
-  whether an abstraction, interface, factory or event is warranted, or where a
-  rule, a query or a retry should live. Applies the project's own design profile
-  if the repository declares one, else a recommended default (MUST / SHOULD /
-  AVOID with thresholds), and a catalog giving each pattern's signal, its
-  over-engineering signal, a minimal Python and TypeScript shape and its testing
-  consequence. Do not use for checking whether a claim or test result was
-  actually verified (that is `verifying-a-claim`), for debt metrics and
-  ratchets (`measuring-technical-debt`), or for reviewing a finished diff
-  against the profile — delegate that to `@agent-agent-toolkit:design-reviewer`.
+  Use before writing or restructuring code: choosing a structure, adding a module, class,
+  client or CLI command, wrapping an external API, deciding whether an abstraction, factory
+  or event is warranted, or where a rule, query or retry lives. Applies the repository's
+  design profile if it declares one, else a default (MUST / SHOULD / AVOID), and a catalog
+  of each pattern's signal, over-engineering signal, minimal shape and testing consequence.
+  Do not use for whether a check proved anything (`verifying-a-claim`), debt ratchets
+  (`measuring-technical-debt`), or reviewing a finished diff (delegate to
+  `@agent-agent-toolkit:design-reviewer`).
 ---
 
 # Design patterns at authoring time

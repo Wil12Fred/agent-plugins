@@ -9,7 +9,6 @@
       "name": "agent-toolkit",
       "source": "./plugins/agent-toolkit",
       "description": "Eight skills and three subagents about making an agent's claims checkable and its code well structured. No project knowledge of any kind.",
-      "version": "0.3.1",
       "author": {
         "name": "Wil12Fred"
       }
@@ -18,7 +17,6 @@
       "name": "workstation",
       "source": "./plugins/workstation",
       "description": "Operating Arch workstations (KDE and XFCE): network recovery after a system update, pacman, and desktop notification plumbing. About the machine, not about any product.",
-      "version": "0.3.1",
       "author": {
         "name": "Wil12Fred"
       }
@@ -27,7 +25,6 @@
       "name": "agent-sessions",
       "source": "./plugins/agent-sessions",
       "description": "For a session started by the session manager: what an item is and what to record about it. Names no channel and no engine.",
-      "version": "0.1.0",
       "author": {
         "name": "Wil12Fred"
       }
@@ -36,7 +33,6 @@
       "name": "slack-bridge",
       "source": "./plugins/slack-bridge",
       "description": "For a session working a Slack thread handed to it: the bridge's own tools, reply kinds and the grounding check.",
-      "version": "0.1.0",
       "author": {
         "name": "Wil12Fred"
       }
@@ -45,7 +41,6 @@
       "name": "payments",
       "source": "./plugins/payments",
       "description": "How payment gateways behave, from their public documentation only: Stripe Connect money flow, Transbank Oneclick Mall and Mercado Pago Bricks. Every claim cites a public page and the day it was read. No project knowledge.",
-      "version": "0.1.0",
       "author": {
         "name": "Wil12Fred"
       }
@@ -54,7 +49,6 @@
       "name": "booking-partners",
       "source": "./plugins/booking-partners",
       "description": "How class-booking aggregators' partner APIs behave, from their public documentation only: the TotalPass partner API. Every claim cites a public page and the day it was read. No project knowledge.",
-      "version": "0.1.0",
       "author": {
         "name": "Wil12Fred"
       }
@@ -63,7 +57,6 @@
       "name": "e-invoicing",
       "source": "./plugins/e-invoicing",
       "description": "How electronic invoicing rules behave, from the tax authority's public documentation only: Peruvian electronic receipts. Every claim cites a public page and the day it was read. No project knowledge.",
-      "version": "0.1.0",
       "author": {
         "name": "Wil12Fred"
       }
@@ -72,7 +65,6 @@
       "name": "web-analytics",
       "source": "./plugins/web-analytics",
       "description": "How web tracking behaves, from the vendor's public documentation only: Meta Pixel events. Every claim cites a public page and the day it was read. No project knowledge.",
-      "version": "0.1.0",
       "author": {
         "name": "Wil12Fred"
       }
@@ -81,7 +73,6 @@
       "name": "cloudflare",
       "source": "./plugins/cloudflare",
       "description": "How Cloudflare behaves, from its public documentation only: Pages deployments, the edge in front of an origin (DNS, Authenticated Origin Pulls, WAF, Tunnel) and the logs and analytics behind an incident. Every claim cites a public page and the day it was read. No project knowledge.",
-      "version": "0.1.0",
       "author": {
         "name": "Wil12Fred"
       }
@@ -90,7 +81,6 @@
       "name": "datastores",
       "source": "./plugins/datastores",
       "description": "How datastores and messaging libraries behave, from their public documentation only: gating a MySQL query, InnoDB online schema change, Redis work queues and ZeroMQ request-reply. Every claim cites a public page and the day it was read. No project knowledge.",
-      "version": "0.1.0",
       "author": {
         "name": "Wil12Fred"
       }
@@ -99,7 +89,6 @@
       "name": "cloud-ops",
       "source": "./plugins/cloud-ops",
       "description": "How GKE, Cloud Logging, Helm, kubectl and an S3 + CloudFront static site behave, from their public documentation only: scheduling and autoscaling, Ingress and the load balancer, log queries, render verification, cluster access and static-site deploys. Every claim cites a public page and the day it was read. No project knowledge.",
-      "version": "0.1.0",
       "author": {
         "name": "Wil12Fred"
       }
@@ -108,7 +97,6 @@
       "name": "gitlab",
       "source": "./plugins/gitlab",
       "description": "How the GitLab REST API and glab behave, from GitLab's public documentation only: tokens and where each goes, project paths, leaked-token responses, and reading, commenting on and approving a merge request. Every claim cites a public page and the day it was read. No project knowledge.",
-      "version": "0.1.0",
       "author": {
         "name": "Wil12Fred"
       }
@@ -117,7 +105,6 @@
       "name": "jira",
       "source": "./plugins/jira",
       "description": "How the JIRA Cloud REST API behaves, from Atlassian's public documentation only: ADF comments, mentions, attachments, JQL search and workflow transitions. Companion to the jiractl CLI and MCP server. Every claim cites a public page and the day it was read. No project knowledge.",
-      "version": "0.1.0",
       "author": {
         "name": "Wil12Fred"
       }
@@ -126,7 +113,6 @@
       "name": "mobile-release",
       "source": "./plugins/mobile-release",
       "description": "How mobile releases work, from public documentation only: the App Store Connect API and TestFlight, building and uploading an iOS app, the Google Play Developer API edits workflow and app signing, the APNs key that Firebase Cloud Messaging needs, and pinning a Flutter SDK. Every claim cites a public page and the day it was read. No project knowledge.",
-      "version": "0.1.0",
       "author": {
         "name": "Wil12Fred"
       }
@@ -135,7 +121,6 @@
       "name": "browser-automation",
       "source": "./plugins/browser-automation",
       "description": "Driving and measuring a Chromium browser from public documentation only: the DevTools Protocol primitives (debugging port, targets, Page, Runtime, Network, Emulation), measuring one page or one action without a fixed sleep, and treating a CAPTCHA or bot check in an automated test as a blocked result rather than an obstacle. Every claim cites a public page and the day it was read. No project knowledge.",
-      "version": "0.1.0",
       "author": {
         "name": "Wil12Fred"
       }
@@ -144,7 +129,6 @@
       "name": "google-workspace",
       "source": "./plugins/google-workspace",
       "description": "How Google Workspace APIs behave for read-only access, from Google's public documentation only: OAuth scope classes and the desktop flow, Gmail attachment bytes, Drive export and Sheets values. Every claim cites a public page and the day it was read. No project knowledge.",
-      "version": "0.1.0",
       "author": {
         "name": "Wil12Fred"
       }
@@ -153,7 +137,6 @@
       "name": "sdlc",
       "source": "./plugins/sdlc",
       "description": "The delivery method for projects that work through tickets and merge requests: intaking a ticket, sizing spec-driven artifacts to it, reviewing a merge request by the repository's own law and by the origin of each finding, reconstructing an incident, and the ISO/IEC 25010 and 25012 quality characteristics as a checklist. Published practice cites its public source; the plugin's own method is marked [ours]. No project knowledge.",
-      "version": "0.1.0",
       "author": {
         "name": "Wil12Fred"
       }

@@ -71,3 +71,70 @@ def test_links_inside_code_blocks_are_not_links(tmp_path: Path) -> None:
     """An example of markdown is not a reference to a file."""
     build(tmp_path, "payments", skill=GOOD + "\n```\n[x](nowhere.md)\n```\n")
     assert skillcheck.check_tree(tmp_path)[1] == []
+
+
+@pytest.mark.parametrize(
+    ("change", "expected"),
+    [
+        (lambda s: s.replace("name: sample", "name: Sample_Skill"), "kebab-case"),
+        (lambda s: s.replace("Use when sampling.", "Use when x " * 120), "max 1024"),
+        (lambda s: s.replace("Use when sampling.", "Use when x " * 70), "budget 700"),
+        (lambda s: s.replace("Use when sampling.", "Use when `<id>` arrives."), "< or >"),
+        (lambda s: s + "\nline" * 500, "under 500"),
+    ],
+)
+def test_the_vendors_skill_limits_are_enforced(
+    tmp_path: Path, change: object, expected: str
+) -> None:
+    """A skill Claude Code loads today can still fail Codex's validator or its context budget."""
+    skill = change(GOOD.replace("sample", "sample"))  # type: ignore[operator]
+    build(tmp_path, "elsewhere", skill=skill, facts="# Facts\n")
+    _, problems = skillcheck.check_tree(tmp_path)
+    assert any(expected in p for p in problems), problems
+
+
+def _plugin(root: Path, *, short: str = "Short", version: str = "1.0.0", icon: bool = True) -> Path:
+    import json
+
+    d = root / "plugins" / "kit"
+    (d / ".claude-plugin").mkdir(parents=True)
+    (d / ".codex-plugin").mkdir()
+    (d / ".claude-plugin/plugin.json").write_text(json.dumps({"name": "kit", "version": "1.0.0"}))
+    interface = {"displayName": "Kit", "shortDescription": short}
+    if icon:
+        (d / "assets").mkdir()
+        (d / "assets/icon.png").write_bytes(b"png")
+        interface |= {"composerIcon": "./assets/icon.png", "logo": "./assets/icon.png"}
+    codex = {"name": "kit", "version": version, "interface": interface}
+    (d / ".codex-plugin/plugin.json").write_text(json.dumps(codex))
+    return d
+
+
+def test_a_conforming_plugin_passes(tmp_path: Path) -> None:
+    """Control: both manifests, one version, short interface fields and an icon."""
+    assert skillcheck.check_plugin(_plugin(tmp_path)) == []
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "expected"),
+    [
+        ({"short": "x" * 31}, "shortDescription"),
+        ({"version": "2.0.0"}, "(Codex)"),
+        ({"icon": False}, "composerIcon"),
+    ],
+)
+def test_each_plugin_rule_refuses(tmp_path: Path, kwargs: dict[str, object], expected: str) -> None:
+    """Codex's listing limits and a version that drifted between the two manifests."""
+    problems = skillcheck.check_plugin(_plugin(tmp_path, **kwargs))  # type: ignore[arg-type]
+    assert any(expected in p for p in problems), problems
+
+
+def test_a_marketplace_entry_does_not_repeat_the_version(tmp_path: Path) -> None:
+    """plugin.json wins anyway; a second copy only drifts."""
+    (tmp_path / ".claude-plugin").mkdir()
+    (tmp_path / ".claude-plugin/marketplace.json").write_text(
+        '{"plugins": [{"name": "a", "version": "1"}, {"name": "b"}]}'
+    )
+    assert skillcheck.check_marketplace(tmp_path) == [
+        f"{tmp_path}/.claude-plugin/marketplace.json: a repeats a version"
+    ]

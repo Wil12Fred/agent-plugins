@@ -1,6 +1,13 @@
 ---
 name: linux-workstation-ops
-description: Use for local Arch Linux / KDE workstation operational issues on this machine — Wi-Fi/network recovery after a system update (MediaTek mt7925), a device whose DMA has wedged (no data, I/O errors, while the driver looks healthy), an out-of-tree kernel module missing after a kernel upgrade, enabling/disabling a USB webcam per-device (a camera that will not start, or one held open by Chrome, and the `camctl` tool), pasting into a terminal program, where a credential lives (project `.env` vs the KDE Wallet via `secret-tool`, and how to store, list and use a personal token such as a GitHub PAT), and the known gap where agent background-task notifications do not reach the Slack session system. Local-environment ops, not product/application code. Do not use for sound-server profiles, levels or Bluetooth audio (that is `linux-pipewire-audio-ops`), nor for a display cable moved between GPUs (that is `linux-gpu-output-switch`).
+description: >
+  Use for Arch Linux / KDE workstation operations on this machine: Wi-Fi recovery after an
+  update (mt7925), a device whose DMA wedged (I/O errors, driver looks healthy), an
+  out-of-tree kernel module lost after an upgrade, a USB webcam per device (`camctl`),
+  pasting into a terminal program, where a credential lives (`.env` vs KDE Wallet via
+  `secret-tool`, e.g. a GitHub PAT), and agent notifications not reaching Slack. Do not use
+  for sound or Bluetooth audio (`linux-pipewire-audio-ops`) or a display cable moved
+  between GPUs (`linux-gpu-output-switch`).
 ---
 
 # Linux Workstation Ops

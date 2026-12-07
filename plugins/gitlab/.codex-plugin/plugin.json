@@ -1,6 +1,6 @@
 {
   "name": "gitlab",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "How the GitLab REST API and glab behave, from GitLab's public documentation only: tokens and where each goes, project paths, leaked-token responses, and reading, commenting on and approving a merge request. Every claim cites a public page and the day it was read. No project knowledge.",
   "author": {
     "name": "Wil12Fred",
@@ -17,12 +17,14 @@
   "skills": "./skills/",
   "interface": {
     "displayName": "GitLab API",
-    "shortDescription": "GitLab REST API and glab from public docs",
+    "shortDescription": "Tokens, REST, merge requests",
     "longDescription": "Which token goes in which header, URL-encoded project paths, what happens to a leaked token, and the merge request calls a reviewer needs: diffs, discussions, diff notes, approvals.",
     "developerName": "Wil12Fred",
     "category": "Coding",
     "capabilities": [
       "Read"
-    ]
+    ],
+    "composerIcon": "./assets/icon.png",
+    "logo": "./assets/icon.png"
   }
 }

@@ -1,6 +1,6 @@
 {
   "name": "cloudflare",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "How Cloudflare behaves, from its public documentation only: Pages deployments, the edge in front of an origin (DNS, Authenticated Origin Pulls, WAF, Tunnel) and the logs and analytics behind an incident. Every claim cites a public page and the day it was read. No project knowledge.",
   "author": {
     "name": "Wil12Fred",
@@ -18,12 +18,14 @@
   "skills": "./skills/",
   "interface": {
     "displayName": "Cloudflare",
-    "shortDescription": "Cloudflare from public docs",
+    "shortDescription": "Pages, edge, logs, analytics",
     "longDescription": "Pages production and preview deploys, proxied DNS, Authenticated Origin Pulls, WAF and rate limiting rules, Tunnel SSH, and the GraphQL Analytics API and Log Explorer for an incident window.",
     "developerName": "Wil12Fred",
     "category": "Coding",
     "capabilities": [
       "Read"
-    ]
+    ],
+    "composerIcon": "./assets/icon.png",
+    "logo": "./assets/icon.png"
   }
 }

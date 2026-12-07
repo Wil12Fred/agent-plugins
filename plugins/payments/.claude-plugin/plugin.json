@@ -2,7 +2,7 @@
   "name": "payments",
   "displayName": "Payment gateways",
   "description": "How payment gateways behave, from their public documentation only: Stripe Connect money flow, Transbank Oneclick Mall and Mercado Pago Bricks. Every claim cites a public page and the day it was read. No project knowledge.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "author": {
     "name": "Wil12Fred",
     "url": "https://github.com/Wil12Fred"
@@ -13,5 +13,7 @@
     "stripe",
     "transbank",
     "mercadopago"
-  ]
+  ],
+  "homepage": "https://github.com/Wil12Fred/agent-plugins/tree/main/plugins/payments",
+  "repository": "https://github.com/Wil12Fred/agent-plugins"
 }

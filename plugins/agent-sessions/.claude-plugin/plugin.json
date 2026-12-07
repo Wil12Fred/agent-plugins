@@ -2,11 +2,18 @@
   "name": "agent-sessions",
   "displayName": "Agent sessions: working handed-over items",
   "description": "What a session started by the session manager needs to know about the work it is handed: what an item is, the statuses it records and when, a sub-agent as the item's handler, and why a skipped status re-sends work. About the session manager, not about any project or channel.",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "author": {
     "name": "Wil12Fred",
     "url": "https://github.com/Wil12Fred"
   },
   "license": "MIT",
-  "keywords": ["agent-sessions", "worker", "items", "ledger"]
+  "keywords": [
+    "agent-sessions",
+    "worker",
+    "items",
+    "ledger"
+  ],
+  "homepage": "https://github.com/Wil12Fred/agent-plugins/tree/main/plugins/agent-sessions",
+  "repository": "https://github.com/Wil12Fred/agent-plugins"
 }
