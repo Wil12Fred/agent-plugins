@@ -323,11 +323,16 @@ def _row(world: World, session: str | None) -> dict[str, Any] | None:
     return None
 
 
-def _ask(world: World, sid: str, text: str, wait: int) -> str:
-    """The target's answer to ``text``; its old last answer, after a timeout, is no answer."""
-    before = world.sessions.last_response(sid)
+MISSES = 3
+"""Listings in a row that may miss the caller before it counts as gone: one can fail."""
+
+
+def _ask(world: World, target: str, sid: str, text: str, wait: int) -> str:
+    """The target's answer to ``text``. Still busy when the wait ends means no answer yet,
+    whatever text the engine returned meanwhile (its old answer, or its own "still working")."""
     answer = world.sessions.dispatch(f"{sid} {text}", wait=wait)
-    return NO_ANSWER if wait and answer == before else answer
+    after = _row(world, target)
+    return NO_ANSWER if after is not None and after.get("status") == "busy" else answer
 
 
 def _deliver(
@@ -335,7 +340,7 @@ def _deliver(
 ) -> dict[str, Any]:
     """Send ``text`` and wait ``wait`` seconds; with 0, type the answer into the caller later."""
     if wait:
-        return {"session": target, "answer": _ask(world, sid, text, wait)}
+        return {"session": target, "answer": _ask(world, target, sid, text, wait)}
     caller_row = _row(world, who.session)
     if caller_row is None:
         raise NotFoundError(
@@ -345,18 +350,24 @@ def _deliver(
     back = str(caller_row["sid"])
 
     def job() -> None:
-        answer = _ask(world, sid, text, LATER_LIMIT)
+        answer = _ask(world, target, sid, text, LATER_LIMIT)
         if answer == NO_ANSWER:
             return  # nothing new to say; session_last will have it when it comes
         notice = REPLY.format(target=target, agent=agent.name)
         # Typed only into the same live session, and only while it waits for input: an Enter
         # pressed at a permission prompt would answer it.
-        waited = 0
+        waited, missed = 0, 0
         while waited <= LATER_LIMIT:
             now = _row(world, who.session)
-            if now is None or str(now["sid"]) != back:
-                return  # closed or replaced: never resumed to read it unattended
-            if now.get("status") == "idle":
+            if now is None:
+                missed += 1
+                if missed >= MISSES:
+                    return  # closed: never resumed to read it unattended
+            elif str(now["sid"]) != back:
+                return  # replaced by another session of the same name
+            else:
+                missed = 0
+            if now is not None and now.get("status") == "idle":
                 world.sessions.dispatch(f"{back} {notice}\n{answer}", wait=0)
                 return
             world.sleep(IDLE_POLL)

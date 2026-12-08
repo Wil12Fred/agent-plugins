@@ -394,21 +394,52 @@ def test_rule_a_later_answer_is_never_typed_into_a_closed_or_busy_caller(
     assert [t for t, _ in sessions.sent if t.startswith("s-front")] == []
 
 
-def test_rule_an_old_answer_after_a_timeout_is_not_passed_off_as_the_reply(
+def test_rule_a_target_still_busy_after_the_wait_has_no_answer_yet(
     directory: smcp.Directory,
 ) -> None:
-    class Silent(FakeSessions):
-        def dispatch(self, text: str, *, wait: int | None = None, **_: Any) -> str:
-            self.sent.append((text, wait))
-            return self.last_response(text.split()[0])  # nothing new came
-
+    """Failure (review): comparing texts lost an identical new answer and passed an engine's
+    own "still working" off as the reply. Busy after the wait is no answer; idle is one."""
+    rows = [dict(r) for r in ROWS]
+    sessions = FakeSessions(rows)
+    rows[2]["status"] = "busy"
     out = smcp.call(
         "session_send",
         {"session": "tech-T-1", "message": "m", "wait_seconds": 5},
         who("front", directory),
-        world(Silent(ROWS), directory),
+        world(sessions, directory),
     )
     assert out["answer"] == smcp.NO_ANSWER
+    rows[2]["status"] = "idle"  # control: finished, even with the same words as before
+    out = smcp.call(
+        "session_send",
+        {"session": "tech-T-1", "message": "m", "wait_seconds": 5},
+        who("front", directory),
+        world(sessions, directory),
+    )
+    assert out["answer"] == "done"
+
+
+def test_rule_one_failed_listing_does_not_drop_a_later_answer(
+    directory: smcp.Directory,
+) -> None:
+    class Flaky(FakeSessions):
+        calls = 0
+
+        def list_all(self, **_: Any) -> list[dict[str, Any]]:
+            Flaky.calls += 1
+            return [] if Flaky.calls == 3 else self.rows  # one listing fails
+
+    sessions = Flaky([dict(r) for r in ROWS])
+    jobs: list[Any] = []
+    w = smcp.World(sessions, directory, SECRET, later=jobs.append, sleep=lambda _: None)
+    smcp.call(
+        "session_send",
+        {"session": "tech-T-1", "message": "m", "wait_seconds": 0},
+        who("front", directory),
+        w,
+    )
+    jobs[0]()
+    assert any(t.startswith("s-front [Answer") for t, _ in sessions.sent)
 
 
 def test_rule_a_missing_agents_dir_lists_nothing_rather_than_failing(tmp_path: Path) -> None:

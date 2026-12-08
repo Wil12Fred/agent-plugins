@@ -81,7 +81,8 @@ sessions, and write to none. Writing is for sessions the session manager launche
   (the answer is still the target's last one, for `session_last`). It is typed only into the
   same live session and only while that session waits for input (an Enter at a permission
   prompt would answer it), checked every 10 s for up to 30 minutes; otherwise it is dropped.
-  A timeout with nothing new is reported as no answer, never as the old last one.
+  A target still busy when the wait ends has no answer yet, whatever text its engine
+  returned meanwhile; one listing that fails does not count as the caller gone (three do).
 - `session_start` refuses a name that is already running (the caller's own included) and
   checks that an answer can come back before it starts anything.
 
