@@ -21,11 +21,13 @@ Three MCP tools, served by `mcp-hub` at `/sessions/mcp`:
 absent means nobody. Reading follows the same rule as writing, so a session cannot learn what
 another is doing without being allowed to ask it.
 
-A session's agent is found two ways, in order:
+A session's agent is found two ways:
 
-1. a worker profile or an `agents_dir` agent with exactly its name;
-2. else the longest prefix: a profile of several sessions (`<profile>-<more>`), or an
-   `agents_dir` agent (`<agent>-<more>`). A session opened by hand with an agent's name counts.
+1. **a session the session manager started**: the agent of the profile that launched it, as
+   its own record keeps it (`{session: profile}`). Its name plays no part: a session named
+   like another agent is still its profile's;
+2. **any other session** (opened by hand): the `agents_dir` agent named exactly so, else the
+   longest `<agent>-<more>` prefix.
 
 A session that maps to no agent is never listed: nobody declared what it is for.
 
@@ -49,11 +51,9 @@ sessions, and write to none. Writing is for sessions the session manager launche
 - The signature covers the name only. Its job is to stop one local session posing as another,
   not to resist someone who can read the key file: that person can already type into any
   session.
-- A session's name says which agent it runs: an exact profile or `agents_dir` name first,
-  then the longest prefix, where only a profile of several sessions owns `<name>-<more>`.
-  A profile that runs an agent may not be the prefix of another profile (`ops`,
-  `ops-readonly`): `ops-readonly` could then be taken for one of `ops`'s and get its
-  `talks_to`. Without an agent the overlap is harmless and stays allowed.
+- The record decides, not the name. Two rounds of name rules each left a session that the
+  session manager started resolving to another agent's `talks_to`; a name cannot say which
+  profile launched a session, and the record can.
 
 ## Known limits
 

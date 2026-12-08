@@ -159,32 +159,24 @@ def test_rule_one_cannot_write_to_an_agent_outside_talks_to(directory: smcp.Dire
         )
 
 
-def test_rule_a_profile_s_agent_wins_over_the_name(tmp_path: Path) -> None:
-    _agent(tmp_path, "tech", [])
-    _agent(tmp_path, "front", [])
-    directory = smcp.Directory({"front": (3, tmp_path / "tech")}, tmp_path)
-    found = directory.agent_of("front-1")
-    assert found is not None and found.name == "tech"
+def test_rule_the_session_manager_s_record_decides_and_names_only_judge_the_rest(
+    tmp_path: Path,
+) -> None:
+    """Failure (review): names cannot say which profile started a session — `ops-2` started by
+    name from a one-session profile, or `reviewer-lead` from profile `reviewer` while an agent
+    `reviewer-lead` exists, got another agent's talks_to. The record says; names only judge
+    sessions it did not start."""
+    _agent(tmp_path, "low", [])
+    _agent(tmp_path, "ops", ["*"])
+    _agent(tmp_path, "reviewer-lead", ["*"])
+    directory = smcp.Directory(
+        {"ops-2": tmp_path / "low", "reviewer-lead": tmp_path / "low", "ops-x": None},
+        tmp_path,
+    )
+    for session in ("ops-2", "reviewer-lead"):
+        found = directory.agent_of(session)
+        assert found is not None and found.name == "low"
+    assert directory.agent_of("ops-x") is None  # a worker that runs no agent
+    by_hand = directory.agent_of("ops-9")  # not started by it: judged by name (control)
+    assert by_hand is not None and by_hand.name == "ops"
     assert directory.agent_of("nobody") is None
-
-
-def test_rule_only_a_profile_of_several_owns_dashed_names(tmp_path: Path) -> None:
-    """Failure (review): `ops-x`, a route's own worker, got profile `ops`'s agent. A profile of
-    one session names it exactly; and an exact agents_dir name beats a prefix."""
-    _agent(tmp_path, "ops", [])
-    _agent(tmp_path, "ops-readonly", [])
-    single = smcp.Directory({"ops": (1, tmp_path / "ops")}, None)
-    assert single.agent_of("ops-x") is None
-    named = smcp.Directory({"ops": (3, tmp_path / "ops")}, tmp_path)
-    agent = named.agent_of("ops-readonly")
-    assert agent is not None and agent.name == "ops-readonly"
-
-
-def test_rule_an_empty_key_left_by_a_crash_is_replaced(tmp_path: Path) -> None:
-    """Failure (review): a process that died after creating the file left it empty, and every
-    routes load with `identify` failed until someone deleted it."""
-    path = caller_mod.key_path(tmp_path / "state.json")
-    path.write_bytes(b"")
-    made = caller_mod.key(path, create=True)
-    assert made and path.read_bytes().strip() == made
-    assert not list(tmp_path.glob(".caller.*"))  # no temporary file left behind

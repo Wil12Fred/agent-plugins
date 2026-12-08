@@ -10,9 +10,10 @@ Who may do what:
 * **The caller** is the session whose signed name arrives in :data:`caller.HEADER`. The
   session manager adds it at launch to every server the routes file lists under
   ``identify``; a missing or forged header means no caller.
-* **A session's agent** is its profile's ``agent`` (routes file), or the agent of
-  ``agents_dir`` it is named after (``<agent>`` or ``<agent>-<more>``). A session with no
-  agent is not listed: nobody declared what it is for.
+* **A session's agent** is, for a session the session manager started, its profile's
+  ``agent`` as the session manager recorded it; for any other, the ``agents_dir`` agent it is
+  named after (``<agent>`` or ``<agent>-<more>``). A session with no agent is not listed:
+  nobody declared what it is for.
 * **Writing** needs a caller whose agent lists the target's in ``talks_to`` (``"*"``: any).
   Reading follows the same rule. A session with no caller (opened by hand) may list and read
   every agent's sessions, and write to none.
@@ -89,14 +90,15 @@ class Agent:
 
 @dataclass
 class Directory:
-    """Which agent a session runs, from its name: exact names first, then the longest prefix.
+    """Which agent a session runs.
 
-    A profile of one session names it exactly; only a profile of several has ``<name>-<more>``
-    sessions. ``agents_dir`` covers sessions opened by hand with an agent's name.
+    A session the session manager started is looked up in its own record (``managed``:
+    session → the agent folder of the profile that launched it, ``None`` for a worker that runs
+    no agent). Only a session it did not start is judged by its name: the ``agents_dir`` agent
+    named exactly so, else the longest ``<agent>-<more>`` prefix.
     """
 
-    profiles: Mapping[str, tuple[int, Path]] = field(default_factory=dict)
-    """profile name → (its instances, its agent's folder)."""
+    managed: Mapping[str, Path | None] = field(default_factory=dict)
     agents_dir: Path | None = None
     loaded: dict[Path, Agent | None] = field(default_factory=dict)
 
@@ -118,18 +120,13 @@ class Directory:
     def agent_of(self, session: str) -> Agent | None:
         if not session:
             return None
-        if session in self.profiles:
-            return self._load(self.profiles[session][1])
-        if (folder := self._folder(session)) is not None:
-            return self._load(folder)
+        if session in self.managed:
+            folder = self.managed[session]
+            return self._load(folder) if folder is not None else None
         parts = session.split("-")
-        for size in range(len(parts) - 1, 0, -1):  # the longest prefix wins
-            name = "-".join(parts[:size])
-            declared = self.profiles.get(name)
-            if declared is not None and declared[0] > 1:
-                return self._load(declared[1])
-            if (folder := self._folder(name)) is not None:
-                return self._load(folder)
+        for size in range(len(parts), 0, -1):  # the exact name, then the longest prefix
+            if (found := self._folder("-".join(parts[:size]))) is not None:
+                return self._load(found)
         return None
 
 
@@ -264,18 +261,19 @@ def world() -> World:
     settings = settings_mod.load()
     plugins = core.registry(settings)
     loaded = routes.load(settings, plugins.workers())
-    profiles = {
-        name: (profile.instances, Path(str(profile.keys["agent"])))
-        for name, profile in loaded.profiles.items()
-        if profile.keys.get("agent")
-    }
+    records = core.store(settings, loaded, core.Seams())
+    managed: dict[str, Path | None] = {}
+    for session, worker in loaded.workers(records.instances(), records.engines()).items():
+        profile = loaded.profiles.get(worker.profile)
+        agent = profile.keys.get("agent") if profile is not None else None
+        managed[session] = Path(str(agent)) if agent else None
     folder: Path | None = None
     if settings.routes_file.is_file():
         raw = tomllib.loads(settings.routes_file.read_text(encoding="utf-8"))
         if isinstance(raw.get("agents_dir"), str):
             folder = Path(raw["agents_dir"]).expanduser()
     secret = caller_mod.key(caller_mod.key_path(settings.state_file), create=False)
-    return World(core.sessions_only(settings), Directory(profiles, folder), secret)
+    return World(core.sessions_only(settings), Directory(managed, folder), secret)
 
 
 def build_server(make: Callable[[], World]) -> Any:
