@@ -185,3 +185,27 @@ def test_rule_an_unknown_first_word_is_a_method_and_ours_win() -> None:
     ]  # fmt: skip
     assert cli.route(["upload", "f"]) == ["upload", "f"]
     assert cli.route(["--json", "auth.test"]) == ["--json", "api", "call", "auth.test"]
+
+
+def test_rule_paging_a_write_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    """--paginate repeated the call, and a timed-out post could go out four times."""
+    from opscore.errors import ValidationError
+
+    monkeypatch.setattr(methods, "table", table)
+    with pytest.raises(ValidationError, match="--paginate is for reads"):
+        cli.run("chat.postMessage", ["--channel", "C", "--paginate", "--confirm-prod-write"])
+
+
+def test_rule_later_pages_are_read_where_the_first_kept_its_results() -> None:
+    pages = [
+        {"ok": True, "channels": [1, 2], "response_metadata": {"next_cursor": "c", "messages": []}},
+        {"ok": True, "channels": [3], "response_metadata": {"messages": ["a", "b", "c"]}},
+    ]
+    sent: list[int] = []
+
+    def paged(url: str, headers: dict[str, str], data: dict[str, str]) -> httpx.Response:
+        sent.append(1)
+        return answer(pages[len(sent) - 1])
+
+    merged = client.every_page(client.Slack("t", transport=paged), "conversations.list", {})
+    assert merged["channels"] == [1, 2, 3]

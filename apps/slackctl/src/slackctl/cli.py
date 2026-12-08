@@ -78,6 +78,11 @@ def run(name: str, tokens: list[str]) -> None:
         out.warn(f"{method.name} does not describe {', '.join(unknown)}; Slack decides")
     if missing := [a.name for a in method.args if a.required and a.name not in bag]:
         out.warn(f"{method.name} usually needs {', '.join(missing)}")
+    if args.flags.get("paginate") == "true" and not method.reads:
+        raise ValidationError(
+            f"--paginate is for reads; {method.name} writes",
+            detail="paging repeats a call, and a write must be sent once",
+        )
     if args.flags.get("dry-run") == "true":
         out.result({"dry_run": True, "method": method.name, "as": identity, "args": bag})
         return

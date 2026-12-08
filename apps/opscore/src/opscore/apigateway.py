@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import re
+import tempfile
 import time
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -304,24 +305,39 @@ def document(
     beats none, and the operations it lacks still work by method and path.
     """
     target = cache / f"{source.key}.json"
-    stale = not target.exists() or now() - target.stat().st_mtime > source.max_age_days * 86400
+    cached = _parsed(target)
+    stale = cached is None or now() - target.stat().st_mtime > source.max_age_days * 86400
     if refresh or stale:
         try:
             content = fetch(source.url)
-            json.loads(content)
+            fresh = json.loads(content)
+            if not isinstance(fresh, dict):
+                raise ValueError("not an object")
         except Exception as exc:
-            if not target.exists():
+            if cached is None:
                 raise ValidationError(
                     f"could not download the description of {source.label}",
                     detail=f"{source.url}: {type(exc).__name__}",
                 ) from None
         else:
             cache.mkdir(parents=True, exist_ok=True)
-            partial = target.with_suffix(".part")
-            partial.write_bytes(content)
-            partial.replace(target)
-    found = json.loads(target.read_text(encoding="utf-8"))
-    return found if isinstance(found, dict) else {}
+            # One temporary file per writer: two first runs at once must not share one.
+            with tempfile.NamedTemporaryFile(
+                dir=cache, prefix=f".{source.key}.", suffix=".part", delete=False
+            ) as partial:
+                partial.write(content)
+            Path(partial.name).replace(target)
+            return fresh
+    return cached or {}
+
+
+def _parsed(target: Path) -> dict[str, Any] | None:
+    """The cached document, or ``None`` when it is missing or does not parse (a torn write)."""
+    try:
+        found = json.loads(target.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return found if isinstance(found, dict) else None
 
 
 def load(
@@ -361,12 +377,19 @@ def parse(tokens: Sequence[str], *, switches: Iterable[str] = ()) -> Arguments:
     while index < len(items):
         token = items[index]
         index += 1
-        if token in {"-f", "--raw-field", "-F", "--field"}:
-            if index >= len(items) or "=" not in items[index]:
-                raise ValidationError(f"{token} needs key=value")
-            key, _, value = items[index].partition("=")
-            found.fields.append((key, value, token in {"-F", "--field"}))
-            index += 1
+        option, joined, rest = token.partition("=")
+        if option in {"-f", "--raw-field", "-F", "--field"}:
+            if joined:
+                pair = rest
+            elif index < len(items):
+                pair = items[index]
+                index += 1
+            else:
+                pair = ""
+            if "=" not in pair:
+                raise ValidationError(f"{option} needs key=value")
+            key, _, value = pair.partition("=")
+            found.fields.append((key, value, option in {"-F", "--field"}))
             continue
         if not token.startswith("--") or token == "--":
             raise ValidationError(
@@ -374,6 +397,8 @@ def parse(tokens: Sequence[str], *, switches: Iterable[str] = ()) -> Arguments:
             )
         name, has_value, value = token[2:].partition("=")
         if name in on_off:
+            if has_value:
+                raise ValidationError(f"--{name} takes no value", detail="leave it out for no")
             found.flags[name] = "true"
             continue
         if not has_value:
@@ -491,6 +516,9 @@ def call(op: Operation, args: Arguments, payload: Any = None) -> Call:
         if p.location == "path":
             if len(values) != 1:
                 raise ValidationError(f"--{p.name} is one value")
+            if values[0] in {"", ".", ".."}:
+                # A client normalises dot segments: `/comment/..` would reach the issue.
+                raise ValidationError(f"--{p.name} cannot be {values[0]!r}")
             path = path.replace("{" + p.name + "}", quote(values[0], safe=""))
         elif p.location == "query":
             query[p.name] = values if p.many or len(values) > 1 else values[0]
@@ -515,11 +543,15 @@ Pager = Callable[[Call, Any], "Call | None"]
 """Given a call and its answer, the call for the next page, or ``None`` at the end."""
 
 
+NOT_RESULTS = frozenset({"warningMessages", "errorMessages", "warnings", "errors", "names"})
+"""Lists an answer carries beside its results."""
+
+
 def items_key(answer: Any) -> str | None:
-    """The answer's list of results: the longest list at its top level."""
+    """The answer's list of results: the longest list at its top level, messages aside."""
     if not isinstance(answer, Mapping):
         return None
-    lists = [(len(v), k) for k, v in answer.items() if isinstance(v, list)]
+    lists = [(len(v), k) for k, v in answer.items() if isinstance(v, list) and k not in NOT_RESULTS]
     return max(lists)[1] if lists else None
 
 
@@ -534,9 +566,10 @@ def pages(first: Call, perform: Callable[[Call], Any], pager: Pager, *, limit: i
     current: Call | None = first
     previous = answer
     while current is not None and count < limit:
-        current = pager(current, previous)
-        if current is None:
-            break
+        following = pager(current, previous)
+        if following is None or following == current:
+            break  # the end, or a pager that would ask for the same page again
+        current = following
         previous = perform(current)
         joined.extend(previous.get(key) or [] if isinstance(previous, Mapping) else [])
         count += 1
@@ -547,12 +580,21 @@ def pages(first: Call, perform: Callable[[Call], Any], pager: Pager, *, limit: i
 
 
 def with_params(base: Call, **changes: str) -> Call:
-    """``base`` with some query parameters replaced."""
+    """``base`` with some paging values replaced: in the body of a POST, else the query."""
+    if base.method != "GET" and isinstance(base.body, Mapping):
+        body = {**base.body, **{k: _number(v) for k, v in changes.items()}}
+        return Call(
+            base.method, base.path, base.what, body=body, params=base.params, headers=base.headers
+        )
     params = dict(base.params)
     params.update(changes)
     return Call(
         base.method, base.path, base.what, body=base.body, params=params, headers=base.headers
     )
+
+
+def _number(value: str) -> Any:
+    return int(value) if value.isdigit() else value
 
 
 def describe(items: Iterable[Operation]) -> Iterator[dict[str, str]]:

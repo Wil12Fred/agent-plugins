@@ -247,3 +247,55 @@ def test_rule_swagger_two_body_parameters_are_read_too() -> None:
     op = gw.Catalog.of("old", doc).get("a.b")
     assert op.name == "a-b"
     assert [p.name for p in op.params] == ["channel", "token"]
+
+
+def test_rule_a_dot_segment_is_refused_because_the_client_would_climb_the_path() -> None:
+    """`--messageId ..` on a delete would reach the parent resource and delete that."""
+    op = catalog().get("delete-message")
+    for bad in ("..", ".", ""):
+        with pytest.raises(ValidationError, match="cannot be"):
+            gw.call(op, gw.parse(["--messageId", bad]))
+    assert gw.call(op, gw.parse(["--messageId", "..x"])).path == "/v1/message/..x"  # control
+
+
+def test_rule_a_switch_given_a_value_is_refused_rather_than_read_as_yes() -> None:
+    """`--confirm-prod-write=false` once confirmed the write."""
+    for token in ("--confirm-prod-write=false", "--dry-run=no", "--paginate=0"):
+        with pytest.raises(ValidationError, match="takes no value"):
+            gw.parse([token])
+    assert gw.parse(["--confirm-prod-write"]).flags == {"confirm-prod-write": "true"}
+
+
+def test_rule_fields_may_be_joined_with_an_equals_sign() -> None:
+    """`--field=a=1` was once dropped silently, and the write went out without it."""
+    args = gw.parse(["--field=a=1", "--raw-field=b=2", "-f", "c=3"])
+    assert args.fields == [("a", "1", True), ("b", "2", False), ("c", "3", False)]
+    assert args.flags == {}
+
+
+def test_rule_a_torn_cache_is_downloaded_again_not_trusted(tmp_path: Path) -> None:
+    source = gw.Source("example", "https://example.invalid/doc.json", "Example API")
+    (tmp_path / "example.json").write_text('{"paths": {')  # a writer died mid-file
+    assert gw.load(source, tmp_path, fetch=lambda _: json.dumps(DOC).encode()).get("post-message")
+    assert not list(tmp_path.glob("*.part"))
+
+
+def test_rule_a_post_read_pages_through_its_body_and_a_stuck_pager_stops() -> None:
+    """A POST search takes its offset in the body; in the query it repeated page one 100 times."""
+    first = Call("POST", "/v1/search", "search", body={"q": "x"})
+    moved = gw.with_params(first, startAt="2")
+    assert moved.body == {"q": "x", "startAt": 2} and moved.params == {}
+    assert gw.with_params(Call("GET", "/v1", "x"), startAt="2").params == {"startAt": "2"}
+
+    sent: list[Call] = []
+
+    def perform(c: Call) -> Any:
+        sent.append(c)
+        return {"values": [1]}
+
+    merged = gw.pages(first, perform, lambda c, _: c)  # a pager that never advances
+    assert merged["pages"] == 1 and len(sent) == 1
+
+
+def test_rule_message_lists_are_not_the_results() -> None:
+    assert gw.items_key({"issues": [1], "warningMessages": ["w"]}) == "issues"

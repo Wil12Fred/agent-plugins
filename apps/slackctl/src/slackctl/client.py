@@ -124,7 +124,7 @@ def items(answer: Mapping[str, Any]) -> tuple[list[str], list[Any]]:
     """The answer's results and where they sit: top level, or one level down (search)."""
     lists = [(len(v), [k]) for k, v in answer.items() if isinstance(v, list)]
     for key, inner in answer.items():
-        if isinstance(inner, Mapping):
+        if isinstance(inner, Mapping) and key != "response_metadata":
             lists += [(len(v), [key, k]) for k, v in inner.items() if isinstance(v, list)]
     if not lists:
         return [], []
@@ -135,10 +135,18 @@ def items(answer: Mapping[str, Any]) -> tuple[list[str], list[Any]]:
     return path, list(node)
 
 
+def _at(answer: Mapping[str, Any], path: list[str]) -> list[Any]:
+    """The results of a later page, where the first page kept them."""
+    node: Any = answer
+    for part in path:
+        node = node.get(part) if isinstance(node, Mapping) else None
+    return list(node) if isinstance(node, list) else []
+
+
 def every_page(
     slack: Slack, method: str, args: Mapping[str, Any], *, limit: int = 100
 ) -> dict[str, Any]:
-    """Every page of a listing, joined where the first page keeps its results."""
+    """Every page of a listing, joined where the first page keeps its results. Reads only."""
     first = slack.call(method, args, reads=True)
     path, joined = items(first)
     if not path:
@@ -148,7 +156,7 @@ def every_page(
     following = next_args(args, current)
     while following is not None and pages < limit:
         current = slack.call(method, following, reads=True)
-        joined.extend(items(current)[1])
+        joined.extend(_at(current, path))
         pages += 1
         following = next_args(following, current)
     merged: dict[str, Any] = json.loads(json.dumps(first))
