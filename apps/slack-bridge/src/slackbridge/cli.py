@@ -1,4 +1,6 @@
-"""The ``slackbridge`` entry point: the command itself is :mod:`slackbridge.cli_app`.
+"""The ``slack-bridge`` entry point, and ``slackbridge``, its old name for one release.
+
+The command itself is :mod:`slackbridge.cli_app`.
 
 Importing nothing is the point. After an update the code may be new and the environment old (an
 editable checkout whose ``uv sync`` was forgotten), and then the first import of a package that

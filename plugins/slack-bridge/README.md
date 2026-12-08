@@ -18,7 +18,7 @@ The same `skills/` directory serves both: `.claude-plugin/plugin.json` for Claud
 
 Not shipped yet, and why:
 
-- **The MCP server** (`slackbridge mcp`) is still configured by the session manager when it launches
+- **The MCP server** (`slack-bridge mcp`) is still configured by the session manager when it launches
   a worker, because its environment (token, grounding check) is the deployment's.
 
 ## Hook (Claude Code)

@@ -1,4 +1,4 @@
-"""Slack as a conversation channel of the session manager, and the ``slackbridge`` command.
+"""Slack as a conversation channel of the session manager, and the ``slack-bridge`` command.
 
 ``config``    Slack's own credentials and settings
 ``api``       the Slack Web API calls made here
@@ -9,7 +9,7 @@
 ``blocks``    Block Kit rendering; ``ui`` streamed progress of a button's instruction
 ``bolt_app``  the Socket Mode app; ``listeners`` buttons, slash commands, modals, home
 ``mcp_server`` the tools a worker answers with
-``cli`` …     ``slackbridge``
+``cli`` …     ``slack-bridge`` (``slackbridge``, the old name, for one release)
 
 The policy (who may drive what, routes, queue, ledger, sessions) is the session manager's.
 """

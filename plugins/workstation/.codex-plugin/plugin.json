@@ -1,6 +1,6 @@
 {
   "name": "workstation",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "Operating Arch workstations (KDE and XFCE) themselves: network recovery after a system update, pacman, and desktop notification plumbing. Nothing about any product — this is the machine, not the work.",
   "author": {
     "name": "Wil12Fred",

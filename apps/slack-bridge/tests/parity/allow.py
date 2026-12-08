@@ -99,6 +99,20 @@ def answer_adds_kind(old: list[Any], new: list[Any]) -> bool:
     )
 
 
+RENAMED = r"(?<![\w./-])slack-bridge(?= )"
+"""The command a person or a worker is told to type is ``slack-bridge`` now; ``slackbridge`` is
+its old name and still runs it. That one word is in every hand-over, hint and notice, so it is
+read back as the old name in everything the new side did before the two are compared, rather
+than said again by a rule per scenario. Only the command followed by its arguments: a path, a
+unit name or ``plugin_slack-bridge_…`` is not the command, and is compared as it is."""
+
+
+def renamed(side: dict[str, Any]) -> dict[str, Any]:
+    """The new side, with the command written by its old name."""
+    found: dict[str, Any] = json.loads(re.sub(RENAMED, "slackbridge", json.dumps(side)))
+    return found
+
+
 ALERTS, LEDGER = "home/state/alerts.json", "home/state/items.json"
 
 

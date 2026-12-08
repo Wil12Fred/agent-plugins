@@ -1,4 +1,4 @@
-"""``slackbridge routes``, ``worker`` and ``remote-control``: what belongs to the session
+"""``slack-bridge routes``, ``worker`` and ``remote-control``: what belongs to the session
 manager, its worker runtimes and its engines, under the names this command always had."""
 
 from __future__ import annotations
@@ -104,9 +104,9 @@ def routes_check(
 def routes_example() -> None:
     """Print a commented ``routes.toml`` template (validate yours with ``routes check``)."""
     text = example(_runtimes(cli_common.settings())).replace(
-        "agent-sessions routes", "slackbridge routes"
+        "agent-sessions routes", "slack-bridge routes"
     )
-    typer.echo(text.replace("`agent-sessions config show`", "`slackbridge config show`"), nl=False)
+    typer.echo(text.replace("`agent-sessions config show`", "`slack-bridge config show`"), nl=False)
 
 
 # --- workers --------------------------------------------------------------------------

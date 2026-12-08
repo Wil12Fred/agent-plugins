@@ -20,7 +20,9 @@ help: ## Show the available targets
 	@grep -hE '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) | awk -F':.*?## ' '{printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}'
 
 sync: ## Install every package
-	@set -e; for p in $(ALL); do echo "── $$p"; (cd $$p && $(UV) sync --quiet --all-extras); done
+	@# One sync of the whole workspace (agent-toolkit is a member). `uv sync` package by package
+	@# made the shared .venv exact to each in turn, so it ended holding only the last one.
+	$(UV) sync --quiet --all-packages --all-extras
 
 test: ## Run every offline suite. Integration is opt-in; see `make integration`
 	@# Same as typecheck: `pytest | tail -1` alone would turn a red suite into a green gate.

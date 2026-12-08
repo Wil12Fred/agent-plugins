@@ -1,7 +1,7 @@
 """The Socket Mode listener: build the Bolt app, then run it.
 
 ``build_app()`` constructs the ``App`` and wires every handler **without opening a socket
-or starting a thread**, so ``slackbridge check`` and the unit tests can exercise the wiring
+or starting a thread**, so ``slack-bridge check`` and the unit tests can exercise the wiring
 offline. ``serve()`` is the only thing that connects.
 
 Socket Mode needs two tokens with different jobs:

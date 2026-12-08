@@ -327,7 +327,7 @@ def build_server(allowed: Access) -> Any:
 
 
 def access() -> Access:
-    """The bridge's own token, and the channels its routes watch: what ``slackbridge mcp`` uses."""
+    """The bridge's own token, and the channels its routes watch: what ``slack-bridge mcp`` uses."""
     from agent_sessions import routes as routes_mod
 
     from slackbridge import cli_common, config
@@ -336,7 +336,7 @@ def access() -> Access:
 
 
 def hosted() -> Any:
-    """What an MCP host serves: the same tools, configuration and limits as ``slackbridge mcp``."""
+    """What an MCP host serves: the same tools, configuration and limits as ``slack-bridge mcp``."""
     return build_server(access())
 
 

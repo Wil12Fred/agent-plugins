@@ -1,4 +1,4 @@
-"""``slackbridge sessions``: the sessions of every installed engine."""
+"""``slack-bridge sessions``: the sessions of every installed engine."""
 
 from __future__ import annotations
 

@@ -154,7 +154,7 @@ class Bridge:
         options: dict[str, Any] = {
             "state_file": str(self.tmp / "alerts.json"),
             "ledger_file": str(self.tmp / "items.json"),
-            "command": "slackbridge",
+            "command": "slack-bridge",
         }
         if self.routes:
             file = self.tmp / "routes.toml"

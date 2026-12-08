@@ -4,13 +4,13 @@ Drive agent sessions from a private Slack channel. You reply in a thread; the ag
 that thread. Sessions survive, so you can pick one up from your phone and keep going.
 
 This package is Slack alone: a **channel plugin** of [`agent-sessions`](../agent-sessions) (entry point
-`agent_sessions.channels`: `slack`) and the `slackbridge` command. It imports `opscore` and `agent-sessions`
+`agent_sessions.channels`: `slack`) and the `slack-bridge` command. It imports `opscore` and `agent-sessions`
 and names no agent: Claude Code and Codex are engine plugins of their own.
 
 ```bash
 uv tool install 'apps/slack-bridge[agents]'     # with Claude Code and Codex
-slackbridge health
-slackbridge serve --confirm-prod-write
+slack-bridge health
+slack-bridge serve --confirm-prod-write
 ```
 
 Without the extra it installs and checks itself, and `serve` says what is missing.
@@ -30,20 +30,24 @@ Slack call, every program run and every file. `allow.py` lists each difference w
 
 | Command | |
 |---|---|
-| `slackbridge serve` | the long-running Socket Mode listener |
-| `slackbridge health` | does every installed engine answer, how many sessions are live, and is every program they need present |
-| `slackbridge check` | build the Bolt app offline and report the resolved configuration, without a network call |
-| `slackbridge sessions …` | list, dispatch to, stop and close sessions from the terminal |
-| `slackbridge routes check` / `routes example` | validate the alert routes as `serve` would (`--workers`: what the next hand-over would do); print a commented `routes.toml` |
-| `slackbridge items list` / `items set` | the ledger of alerts and questions handed to a worker, and what became of each |
-| `slackbridge worker restart` / `worker doctor`, `remote-control check` | asked of the installed worker runtime and engine |
-| `slackbridge config show` / `config example` | every value in use and where it came from; a template |
-| `slackbridge service-unit` | print a `systemd --user` unit with **this machine's** real paths |
+| `slack-bridge serve` | the long-running Socket Mode listener |
+| `slack-bridge health` | does every installed engine answer, how many sessions are live, and is every program they need present |
+| `slack-bridge check` | build the Bolt app offline and report the resolved configuration, without a network call |
+| `slack-bridge sessions …` | list, dispatch to, stop and close sessions from the terminal |
+| `slack-bridge routes check` / `routes example` | validate the alert routes as `serve` would (`--workers`: what the next hand-over would do); print a commented `routes.toml` |
+| `slack-bridge items list` / `items set` | the ledger of alerts and questions handed to a worker, and what became of each |
+| `slack-bridge worker restart` / `worker doctor`, `remote-control check` | asked of the installed worker runtime and engine |
+| `slack-bridge config show` / `config example` | every value in use and where it came from; a template |
+| `slack-bridge service-unit` | print a `systemd --user` unit with **this machine's** real paths |
+
+`slackbridge` is the old name of the command and still runs it, for one release. Only the command
+was renamed: the Python package, the MCP server name, the `SLACKBRIDGE_*` variables, the
+`slackbridge/` configuration and state directories, the unit name and the log names are unchanged.
 
 ## Configuration
 
 Every command takes a global `--json` (before the subcommand:
-`slackbridge --json health`) and answers with exactly one envelope, so a script
+`slack-bridge --json health`) and answers with exactly one envelope, so a script
 gets structured output and a meaningful exit code from the same binary a person
 reads.
 
@@ -82,7 +86,7 @@ Slack's own values are in `$XDG_CONFIG_HOME/slack-channel/config.toml` (or
 | `OPSCORE_ENV_FILE` | project root `.env` | read configuration from somewhere else |
 
 Required scopes for the bot token: `users:read.email`, `im:write`, `chat:write`,
-`im:history`. `slackbridge check` verifies them without posting anything.
+`im:history`. `slack-bridge check` verifies them without posting anything.
 
 ## Alert routes
 
@@ -96,7 +100,7 @@ worker someone Shift+Tab'd into `manual` stops on prompts nobody sees.
 
 Routes live in `$XDG_CONFIG_HOME/slackbridge/routes.toml` (or `SLACKBRIDGE_ROUTES_FILE`).
 [`routes.example.toml`](routes.example.toml) is the commented template for a Claude worker;
-`slackbridge routes example` prints the session manager's, with the keys of the installed runtimes. Per
+`slack-bridge routes example` prints the session manager's, with the keys of the installed runtimes. Per
 route:
 
 | key | | |
@@ -144,10 +148,10 @@ On start, after the listener connects, every tmux worker that is not running is 
 kept in the alerts state file, so a relaunch resumes the same conversation.
 
 Typing `/clear` in a worker's pane is safe: its process is followed to the new session. To start
-empty from outside: `slackbridge worker restart --fresh`. A pane running another session is never
+empty from outside: `slack-bridge worker restart --fresh`. A pane running another session is never
 killed.
 
-`slackbridge worker restart --session <name> --confirm-prod-write` restarts a tmux worker
+`slack-bridge worker restart --session <name> --confirm-prod-write` restarts a tmux worker
 on its recorded session (a new `--settings` allowlist only applies after one). Its steps:
 `idle`, `exit sent`, `stopped`, `stale tmux session killed`, `env: removed N session vars`,
 `launched`, `running`, and `renamed from …` when Claude came back under another name.
@@ -169,7 +173,7 @@ them to every later session, whoever launches it. So every launch:
 
 `worker restart` will not `/rename` a worker when another live session has the same name or
 is the session the worker inherited. Renaming would rename both, so it reports the link
-instead. `slackbridge worker doctor` is read-only. For each worker it shows the pane pid,
+instead. `slack-bridge worker doctor` is read-only. For each worker it shows the pane pid,
 the session variables in its environment (`/proc`, Linux only, `unknown` elsewhere), the
 tmux global environment, and any name carried by two live sessions. It exits 1 when
 anything is tainted.
@@ -187,7 +191,7 @@ transcript:
 | busy | queue it (in the state file); a drainer delivers the queue as one prompt when idle | resuming a busy session starts a copy instead of delivering |
 
 The worker records what it did with each item through the ledger CLI the prompt names:
-`slackbridge items set <CHANNEL:TS> --status in-progress` when it takes one, then the final
+`slack-bridge items set <CHANNEL:TS> --status in-progress` when it takes one, then the final
 status (`done`/`skipped` for a question; the tracker's status or `taken-by-other` for an
 alert). On start the catch-up re-sends every item of its window whose thread is still empty
 and whose ledger entry only the bridge ever wrote; one the worker touched, or with any
@@ -199,7 +203,7 @@ reply, is not. A live redelivery of a known item is never sent twice.
 something required is missing, and names the install command:
 
 ```
-$ slackbridge serve --confirm-prod-write
+$ slack-bridge serve --confirm-prod-write
 error cannot start: tmux not installed
 
   REQUIRED: tmux — typing a reply into a session that is already running
@@ -221,7 +225,7 @@ which from Slack is indistinguishable from the agent ignoring you. But refusing
 over `qdbus` would be worse than the problem: nobody needs KDE to drive a session
 from their phone, so that one warns and continues.
 
-`slackbridge health` reports the same table any time, so "why did my reply do
+`slack-bridge health` reports the same table any time, so "why did my reply do
 nothing" has an answer before you go reading logs.
 
 It is written for a Linux workstation. On macOS the `tmux` path should work and
@@ -232,7 +236,7 @@ letting you find out is the point.
 
 ```bash
 mkdir -p ~/.config/systemd/user
-slackbridge service-unit > ~/.config/systemd/user/slackbridge.service
+slack-bridge service-unit > ~/.config/systemd/user/slackbridge.service
 systemctl --user daemon-reload
 systemctl --user enable --now slackbridge.service
 journalctl --user -u slackbridge.service -f
@@ -250,8 +254,8 @@ From the checkout the unit runs from. Stop first: the state file has one service
 systemctl --user stop slackbridge.service
 git merge --ff-only <new>                    # going back: git switch --detach <old>
 uv sync --all-packages                       # never skip it: packages and entry points change
-.venv/bin/slackbridge check                  # tokens, routes, handlers; connects to nothing
-.venv/bin/slackbridge routes check --workers # every worker `inject` or `launch`, no warning new
+.venv/bin/slack-bridge check                 # tokens, routes, handlers; connects to nothing
+.venv/bin/slack-bridge routes check --workers # every worker `inject` or `launch`, no warning new
 systemctl --user start slackbridge.service
 journalctl --user -u slackbridge.service -n 30
 ```
