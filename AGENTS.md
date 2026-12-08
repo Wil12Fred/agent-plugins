@@ -91,7 +91,7 @@ plugins/         Claude Code and Codex plugins, installed by copying their direc
 ├── booking-partners/ 1 skill about a booking aggregator's partner API, from public docs only
 ├── e-invoicing/    1 skill about electronic receipts, from the tax authority's public rules
 ├── web-analytics/  1 skill about web tracking, from public docs only
-├── agent-sessions/ 1 skill for a session the session manager started (Claude Code and Codex)
+├── agent-sessions/ 2 skills: a dispatched item, and talking to other sessions (Claude Code and Codex)
 └── slack-bridge/   1 skill for a session working a handed-over Slack thread (Claude Code and Codex)
 
 tools/           things that are not packages

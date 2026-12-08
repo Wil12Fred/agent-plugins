@@ -25,7 +25,7 @@ plugins/payments/          Claude Code and Codex: 3 skills — payment gateways,
 plugins/booking-partners/  Claude Code and Codex: 1 skill — a booking aggregator's partner API
 plugins/e-invoicing/       Claude Code and Codex: 1 skill — electronic receipts, from public rules
 plugins/web-analytics/     Claude Code and Codex: 1 skill — web tracking events
-plugins/agent-sessions/    Claude Code and Codex: 1 skill — for a session the session manager started
+plugins/agent-sessions/    Claude Code and Codex: 2 skills — a dispatched item; talking to other sessions
 plugins/slack-bridge/      Claude Code and Codex: 1 skill — for a session working a handed-over Slack thread
 plugins/sdlc/              Claude Code and Codex: 5 skills — Delivery method (SDLC), from public docs
 plugins/google-workspace/  Claude Code and Codex: 3 skills — Google Workspace, from public docs
@@ -55,7 +55,7 @@ apps/                      services and CLIs, sharing `opscore`
 |---|---|
 | `plugins/agent-toolkit` | 279 |
 | `apps/slack-bridge` | 258 unit + 25 integration (parity with the code before the split, standalone, e2e) |
-| `apps/agent-sessions` | 490 + 3 integration |
+| `apps/agent-sessions` | 494 + 3 integration |
 | `apps/claude-sessions` | 284 + 5 integration |
 | `apps/codex-sessions` | 146 + 2 integration |
 | `apps/terminals` | 45 + 3 integration |

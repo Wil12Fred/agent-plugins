@@ -140,20 +140,26 @@ absolute path. The [`agent-sessions` plugin](../../plugins/agent-sessions) conne
 
 ## Sessions talking to sessions (MCP)
 
-`mcp-hub` serves `sessions_list`, `session_last` and `session_send` at `/sessions/mcp` (entry
-point `sessions`): one session finds the live sessions it may talk to, reads one's last answer,
-or gives it a message signed with its own name and waits for the reply (120 s by default,
-300 at most; past that, `session_last` reads it later).
+`mcp-hub` serves five tools at `/sessions/mcp` (entry point `sessions`):
+
+| Tool | Does |
+|---|---|
+| `agents_list` | the agents the caller may talk to, running or not: description, capabilities, skills, live sessions, the profiles that can start one |
+| `sessions_list` | their live sessions: busy or idle, since when, title |
+| `session_last` | one's last answer, without writing to it |
+| `session_send` | a message marked as another agent's; the answer waited for (120 s, at most 300), or with `wait_seconds = 0` typed back into the caller when it comes |
+| `session_start` | a new `<profile>-<suffix>` session of an agent through a profile that runs it, with a task; the profile's `instances` applies (`workers start` does it) |
 
 - **Who may talk to whom** is the caller's agent's `talks_to` (agent names, or `"*"`) in its
-  `agent.toml`. A session's agent is its profile's `agent`, or the `agents_dir` agent it is
-  named after (`<agent>` or `<agent>-<more>`). A session with no agent is never listed.
+  `agent.toml`. A session the session manager started runs its profile's agent, as its own
+  record says; any other is judged by its name against `agents_dir`. A session with no agent
+  is never listed.
 - **Who is calling** is proven, not stated: the routes file lists capabilities under
   `identify`, and at launch each of their servers gets an `X-Agent-Session` header with the
   session's name signed by a key kept beside the state file (`caller.key`, mode 0600). A
-  missing or forged header is no caller.
-- **No caller** (a session opened by hand) may list and read every agent's sessions, and write
-  to none.
+  missing or forged header is no caller, which may list and read but never write or start.
+- **What arrives** is marked as another agent's words, not the user's, and says it approves
+  nothing; the `agent-sessions` plugin's `talking-to-other-sessions` skill covers both sides.
 
 ```toml
 # routes.toml
