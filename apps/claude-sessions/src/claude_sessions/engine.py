@@ -39,8 +39,12 @@ class ClaudeEngine:
         """A full id or a prefix with a transcript; or the full id of a session open in a
         terminal and not spoken to yet, which has none."""
         found = sessions.resolve_sid(sid)
-        if found is None and len(sid) == FULL_ID and live.live_pid(sid):
-            return sid
+        if found is None and len(sid) == FULL_ID:
+            try:
+                if live.live_pid(sid):
+                    return sid
+            except Exception:  # noqa: BLE001 - a listing that fails knows no session, as before
+                return None
         return found
 
     def lookup_error(self, sid: str) -> str:
