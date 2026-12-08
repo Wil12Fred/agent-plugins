@@ -38,6 +38,8 @@ READ_VERBS = ("get", "search", "find", "list", "match", "evaluate", "count", "lo
 RESERVED = frozenset(
     {"field", "raw-field", "input", "dry-run", "confirm-prod-write", "paginate", "version", "api"}
 )
+CREDENTIAL_HEADERS = frozenset({"authorization", "proxy-authorization", "cookie"})
+"""Header parameters a caller may never set: the product's own credential goes there."""
 
 
 # --- the description --------------------------------------------------------
@@ -523,6 +525,12 @@ def call(op: Operation, args: Arguments, payload: Any = None) -> Call:
         elif p.location == "query":
             query[p.name] = values if p.many or len(values) > 1 else values[0]
         else:
+            if p.name.lower() in CREDENTIAL_HEADERS:
+                # Declared by some operations; sent, it would replace the configured credential.
+                raise ValidationError(
+                    f"--{p.name} cannot be passed",
+                    detail="the credential is the one configured, never a parameter",
+                )
             headers[p.name] = values[-1]
     return Call(op.method, path, op.name, body=payload, params=query, headers=headers)
 

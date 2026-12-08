@@ -136,6 +136,11 @@ def execute(
     A write is refused unless ``confirmed``: the command line's ``--confirm-prod-write``, or
     the MCP server's ``confirm``. Both front ends reach JIRA through here and nowhere else.
     """
+    if paginate and not reads:
+        raise ValidationError(
+            f"paginate is for reads; {made.what} writes",
+            detail="paging repeats a call, and a write must be sent once",
+        )
     if dry_run:
         return {"dry_run": True, "request": made.view()}
     if not reads:

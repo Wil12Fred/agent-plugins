@@ -11,6 +11,7 @@ from typing import Any
 
 import httpx
 import pytest
+from opscore.errors import ValidationError
 
 from slackctl import client, mcp_server, methods
 
@@ -185,3 +186,56 @@ def test_the_server_answers_over_stdio() -> None:
     tools = answer["result"]["tools"]
     assert {t["name"] for t in tools} == set(mcp_server.BY_NAME)
     assert all(t["annotations"]["readOnlyHint"] for t in tools)
+
+
+SMUGGLED = (
+    "chat.postMessage#.list",
+    "chat.postMessage?x=.list",
+    "chat.postMessage/x.list",
+    "chat.postMessage .list",
+    "chat.postMessage%23.list",
+    "../chat.postMessage.list",
+)
+
+
+@pytest.mark.parametrize("name", SMUGGLED)
+def test_a_name_that_is_not_a_method_name_is_refused_everywhere(sent: list[Any], name: str) -> None:
+    """Rule: a method name is dotted segments of letters, digits and underscores. A `#` or
+    `?` was dropped or moved by the HTTP client, so `chat.postMessage#.list` was classed as a
+    read (its last part) and posted. Refused by the table, by the tool, and by the client
+    itself before it builds a URL. Control: a well-formed undescribed read is sent."""
+    with pytest.raises(ValidationError, match="not a Slack method name"):
+        methods.Table(methods.methods(DOC)).get(name)
+    envelope, is_error = _call("slack_api_call", {"method": name})
+    assert is_error and envelope["error"] == "ValidationError", envelope
+    with pytest.raises(ValidationError, match="not a Slack method name"):
+        client.Slack("t", transport=lambda *a: pytest.fail("sent")).call(name, {}, reads=True)
+    assert sent == []
+    envelope, is_error = _call("slack_api_call", {"method": "canvases.sections.lookup"})
+    assert not is_error and [m for m, _ in sent] == ["canvases.sections.lookup"]
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "files.getUploadURLExternal",
+        "oauth.access",
+        "oauth.v2.access",
+        "oauth.v2.exchange",
+        "oauth.token",
+        "openid.connect.token",
+        "apps.someday.access",
+    ],
+)
+def test_a_method_named_like_a_read_that_mints_or_reserves_is_a_write(
+    sent: list[Any], name: str
+) -> None:
+    """Rule: the class of a method comes from its name, and some names lie: these reserve an
+    upload or hand out a token. They are writes, so the tool refuses them. Control: names that
+    share a verb and really read stay reads."""
+    assert not methods.Method(name).reads
+    envelope, is_error = _call("slack_api_call", {"method": name})
+    assert is_error and envelope["error"] == "GuardError"
+    assert sent == []
+    for read in ("files.getInfo", "team.accessLogs", "auth.test", "users.info"):
+        assert methods.Method(read).reads, read

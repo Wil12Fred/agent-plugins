@@ -18,7 +18,8 @@ mcp-hub serve --only jira --port 9000
 | `only` | `MCPHUB_ONLY` | every installed one | entry point names |
 
 Offered today: `jira` (`jiractl`, read-only: writes stay with its command line), `slack`
-(`slackbridge`, the routes' channels only) and `agent` (`agentctl`, every call names its
+(`slackbridge`, the routes' channels only), `slack-api` (`slackctl`, the Web API's reading
+methods only: a write is refused and pointed to `slack`) and `agent` (`agentctl`, every call names its
 `root`: a shared server has no directory of its own). Each still runs alone with its own
 `… mcp` command over stdio.
 

@@ -127,7 +127,7 @@ that lookup and reports the id.
 
 ```bash
 cd apps/jiractl
-uv sync && uv run pytest                  # 78 offline
+uv sync && uv run pytest                  # 80 offline
 uv run pytest -m integration              # 4, need JIRA_SITE and a token
 uv run ruff check src tests && uv run mypy src
 ```

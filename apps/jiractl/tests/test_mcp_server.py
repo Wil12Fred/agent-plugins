@@ -341,3 +341,28 @@ def test_api_call_offers_confirm_only_on_a_server_that_writes() -> None:
     tool = API_BY_NAME["jira_api_call"]
     assert "confirm" not in tool.schema(allow_writes=False)["properties"]
     assert "confirm" in tool.schema(allow_writes=True)["properties"]
+
+
+def test_api_call_paginate_is_refused_on_a_write(sent: list[Any]) -> None:
+    """Rule: paging repeats a call, and a write must be sent once: `paginate` on an operation
+    that writes is refused before anything is sent, confirmed or not, here and on the command
+    line (both go through `gateway.execute`). Control: paginate on a read runs (above)."""
+    values = {"name": "delete-issue", "params": {"issueIdOrKey": "PROJ-1"}, "paginate": True}
+    for extra in ({}, {"confirm": True}):
+        envelope, is_error = _api("jira_api_call", {**values, **extra}, allow_writes=True)
+        assert is_error and "paginate is for reads" in envelope["message"], envelope
+    assert sent == []
+
+
+def test_cli_paginate_is_refused_on_a_write(sent: list[Any]) -> None:
+    """Rule: the CLI's `run_operation` path refuses `--paginate` on a write the same way."""
+    from opscore.errors import ValidationError
+
+    from jiractl import gateway
+
+    with pytest.raises(ValidationError, match="paginate is for reads"):
+        gateway.run_operation(
+            "delete-issue",
+            ["--issueIdOrKey", "PROJ-1", "--paginate", "--confirm-prod-write"],
+        )
+    assert sent == []

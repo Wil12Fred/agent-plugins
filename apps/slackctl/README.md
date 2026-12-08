@@ -40,6 +40,12 @@ A method whose last part reads (`list`, `info`, `history`, `replies`, `get…`, 
 **Everything else is a write and needs `--confirm-prod-write`**: somebody else sees it, and it
 cannot be un-sent. A write is never repeated, because one that got no answer may have happened.
 
+Some names look like reads and are not, so they count as writes: `files.getUploadURLExternal`
+reserves an upload, and `oauth.access`, `oauth.token`, `oauth.v2.access`, `oauth.v2.exchange`,
+`openid.connect.token` and any method ending in `access`, `exchange` or `token` hand out
+credentials. A method name is dotted segments of letters, digits and underscores. Any other
+name (`chat.postMessage#.list`) is refused before a URL is built.
+
 ## Tokens
 
 | `--as` | Token | Posts as |
@@ -78,6 +84,6 @@ terminal. There is no `--allow-writes`. `token` is never an argument; `as` choos
 
 ```bash
 cd apps/slackctl
-uv sync && uv run pytest                  # 27 offline
+uv sync && uv run pytest                  # 40 offline
 uv run ruff check src tests && uv run mypy src
 ```

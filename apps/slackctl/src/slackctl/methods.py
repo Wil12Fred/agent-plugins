@@ -11,6 +11,7 @@ with a dot that the document does not know is sent as it is, with a warning.
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from difflib import get_close_matches
@@ -18,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from opscore import apigateway as gw
-from opscore.errors import NotFoundError
+from opscore.errors import NotFoundError, ValidationError
 
 SOURCE = gw.Source(
     "web-api",
@@ -39,6 +40,34 @@ READ_VERBS = (
     "access",
 )
 """The last part of a method that only reads: ``conversations.history``, ``users.info``."""
+NAME = re.compile(r"^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+)+$")
+"""A method name: segments of letters, digits and underscores, joined by dots. Anything else
+(``chat.postMessage#.list``, ``chat.postMessage?x=.list``) would reach another method while
+its last part looked like a read."""
+NOT_READS = frozenset(
+    {
+        "files.getuploadurlexternal",
+        "oauth.access",
+        "oauth.token",
+        "oauth.v2.access",
+        "oauth.v2.exchange",
+        "openid.connect.token",
+    }
+)
+"""Named like reads, and they are not: one reserves an upload, the others mint tokens."""
+MINTS = frozenset({"access", "exchange", "token"})
+"""A last part that hands out a credential, whatever the family: a write."""
+
+
+def valid_name(name: str) -> str:
+    """``name`` when it is a method name and nothing more; raises otherwise."""
+    if not NAME.fullmatch(name):
+        raise ValidationError(
+            f"{name!r} is not a Slack method name",
+            detail="a method is family.name in letters, digits and underscores, "
+            "e.g. conversations.history",
+        )
+    return name
 
 
 @dataclass(frozen=True)
@@ -66,7 +95,10 @@ class Method:
 
     @property
     def reads(self) -> bool:
-        return gw.kebab(self.name.rsplit(".", 1)[-1]).split("-")[0] in READ_VERBS
+        last = self.name.rsplit(".", 1)[-1]
+        if self.name.lower() in NOT_READS or last.lower() in MINTS:
+            return False
+        return gw.kebab(last).split("-")[0] in READ_VERBS
 
     def view(self) -> dict[str, Any]:
         return {
@@ -125,6 +157,7 @@ class Table:
             if method.command == name:
                 return method
         if "." in name:
+            valid_name(name)
             near = get_close_matches(name, list(self.by_name), n=3, cutoff=0.8)
             return Method(name, known=False, closest=tuple(near))
         near = get_close_matches(
