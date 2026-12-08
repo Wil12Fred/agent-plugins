@@ -54,7 +54,13 @@ def directory(tmp_path: Path) -> smcp.Directory:
     _agent(tmp_path, "front", ["tech"])
     _agent(tmp_path, "reviewer", [])
     _agent(tmp_path, "tech", ["*"])
-    return smcp.Directory({}, tmp_path)
+    # The signed callers were launched by the session manager: its record names their agents.
+    managed = {
+        "front": tmp_path / "front",
+        "reviewer": tmp_path / "reviewer",
+        "tech-T-1": tmp_path / "tech",
+    }
+    return smcp.Directory(managed, tmp_path)
 
 
 def who(session: str | None, directory: smcp.Directory) -> smcp.Caller:
@@ -180,3 +186,13 @@ def test_rule_the_session_manager_s_record_decides_and_names_only_judge_the_rest
     by_hand = directory.agent_of("ops-9")  # not started by it: judged by name (control)
     assert by_hand is not None and by_hand.name == "ops"
     assert directory.agent_of("nobody") is None
+
+
+def test_rule_a_signed_caller_the_record_lost_has_no_agent(tmp_path: Path) -> None:
+    """Failure (review): a running session dropped from the record (its profile removed) kept
+    its signed header and was judged by its name, as a more powerful agent."""
+    _agent(tmp_path, "reviewer-lead", ["*"])
+    directory = smcp.Directory({}, tmp_path)
+    lost = who("reviewer-lead", directory)
+    assert lost.identified and lost.agent is None
+    assert smcp.call("sessions_list", {}, lost, FakeSessions(ROWS), directory)["sessions"] == []

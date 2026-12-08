@@ -151,8 +151,11 @@ class Caller:
 
 
 def caller(header: str | None, secret: bytes | None, directory: Directory) -> Caller:
+    """A signed caller was launched by the session manager, so only its record names its
+    agent: one the record no longer holds has none, and may write to nobody."""
     session = caller_mod.verify(secret, header)
-    return Caller(session, directory.agent_of(session) if session else None)
+    folder = directory.managed.get(session) if session else None
+    return Caller(session, directory._load(folder) if folder is not None else None)
 
 
 # --- the tools --------------------------------------------------------------
@@ -262,11 +265,17 @@ def world() -> World:
     plugins = core.registry(settings)
     loaded = routes.load(settings, plugins.workers())
     records = core.store(settings, loaded, core.Seams())
-    managed: dict[str, Path | None] = {}
+    # Every session it recorded counts as its own, a profile since removed included (no agent).
+    managed: dict[str, Path | None] = dict.fromkeys(records.instances())
     for session, worker in loaded.workers(records.instances(), records.engines()).items():
         profile = loaded.profiles.get(worker.profile)
         agent = profile.keys.get("agent") if profile is not None else None
         managed[session] = Path(str(agent)) if agent else None
+    for session, name in records.instances().items():
+        if session not in managed or managed[session] is None:
+            profile = loaded.profiles.get(name)
+            agent = profile.keys.get("agent") if profile is not None else None
+            managed[session] = Path(str(agent)) if agent else None
     folder: Path | None = None
     if settings.routes_file.is_file():
         raw = tomllib.loads(settings.routes_file.read_text(encoding="utf-8"))

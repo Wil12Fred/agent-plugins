@@ -29,6 +29,10 @@ A session's agent is found two ways:
 2. **any other session** (opened by hand): the `agents_dir` agent named exactly so, else the
    longest `<agent>-<more>` prefix.
 
+A **signed caller** is always judged by the record alone: only the session manager signs, so a
+signed session the record no longer holds (its profile removed while it ran) has no agent and
+may write to nobody, whatever its name.
+
 A session that maps to no agent is never listed: nobody declared what it is for.
 
 ## Who is calling
