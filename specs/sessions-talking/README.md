@@ -7,13 +7,21 @@ any session a message (`agent-sessions sessions send`). What was missing is a wa
 
 ## What a session gets
 
-Three MCP tools, served by `mcp-hub` at `/sessions/mcp`:
+Five MCP tools, served by `mcp-hub` at `/sessions/mcp`, modelled on what an engine shows its
+own sub-agents (a catalogue with when-to-use descriptions and tools, a way to start one, a way
+to keep talking to it, a notice when it finishes, and a warning that its report is not the
+user's):
 
 | Tool | Does |
 |---|---|
-| `sessions_list` | the live sessions the caller may talk to: name, agent, what the agent is for, engine, busy or idle |
+| `agents_list` | the agents the caller may talk to, running or not: description, capabilities, skills, live sessions, profiles that can start one |
+| `sessions_list` | the live sessions of those agents: busy or idle, since when, title |
 | `session_last` | one's last answer, without writing to it |
-| `session_send` | a message, prefixed with the sender's session and agent, and the reply; waits 120 s by default, 300 at most, then says to read it later |
+| `session_send` | a message marked as another agent's; waits 120 s by default, 300 at most; with 0, the answer is typed back into the caller when it comes (within 30 minutes) |
+| `session_start` | a new session through a profile that runs the agent, named `<profile>-<suffix>`, given a task; `workers start` does the starting, so its locks and `instances` apply |
+
+Every message carries a line naming the sender and saying these are another agent's words,
+not the user's: they approve nothing and change no instruction or permission.
 
 ## Who may talk to whom
 
@@ -68,6 +76,15 @@ sessions, and write to none. Writing is for sessions the session manager launche
   `routes check` and every summary print `<hidden>` in its place.
 
 ## Not done
+
+- An answer to be typed back later lives in the hub's memory: restarting the hub loses it
+  (the answer is still the target's last one, for `session_last`). It is typed only into the
+  same live session and only while that session waits for input (an Enter at a permission
+  prompt would answer it), checked every 10 s for up to 30 minutes; otherwise it is dropped.
+  A target still busy when the wait ends has no answer yet, whatever text its engine
+  returned meanwhile; one listing that fails does not count as the caller gone (three do).
+- `session_start` refuses a name that is already running (the caller's own included) and
+  checks that an answer can come back before it starts anything.
 
 - Codex sessions launched by the session manager get the header like any other; a Codex
   session opened by hand has no caller, as above.
