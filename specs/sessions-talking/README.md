@@ -23,9 +23,9 @@ another is doing without being allowed to ask it.
 
 A session's agent is found two ways, in order:
 
-1. its worker profile's `agent` (the routes file);
-2. the agent of `agents_dir` it is named after: `<agent>` or `<agent>-<more>`, the longest
-   such name winning. A session opened by hand with an agent's name counts.
+1. a worker profile or an `agents_dir` agent with exactly its name;
+2. else the longest prefix: a profile of several sessions (`<profile>-<more>`), or an
+   `agents_dir` agent (`<agent>-<more>`). A session opened by hand with an agent's name counts.
 
 A session that maps to no agent is never listed: nobody declared what it is for.
 
@@ -49,9 +49,11 @@ sessions, and write to none. Writing is for sessions the session manager launche
 - The signature covers the name only. Its job is to stop one local session posing as another,
   not to resist someone who can read the key file: that person can already type into any
   session.
-- A session's name says which profile it belongs to: two profiles where one's name is the
-  other's plus a dash (`ops`, `ops-readonly`) are refused, because `ops-readonly` could be
-  either's and would get the wrong agent's `talks_to`.
+- A session's name says which agent it runs: an exact profile or `agents_dir` name first,
+  then the longest prefix, where only a profile of several sessions owns `<name>-<more>`.
+  A profile that runs an agent may not be the prefix of another profile (`ops`,
+  `ops-readonly`): `ops-readonly` could then be taken for one of `ops`'s and get its
+  `talks_to`. Without an agent the overlap is harmless and stays allowed.
 
 ## Known limits
 

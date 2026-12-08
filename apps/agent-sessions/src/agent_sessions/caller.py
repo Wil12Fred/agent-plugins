@@ -52,7 +52,7 @@ def key(path: Path, *, create: bool) -> bytes | None:
             if path.read_bytes().strip():  # another process made it first: use theirs
                 return path.read_bytes().strip()
             os.replace(temporary, path)  # an empty one left behind
-            return fresh
+            return path.read_bytes().strip() or None  # whoever replaced it last wins, for all
         return fresh
     finally:
         Path(temporary).unlink(missing_ok=True)

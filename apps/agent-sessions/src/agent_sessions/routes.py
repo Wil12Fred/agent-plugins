@@ -667,13 +667,17 @@ def _profiles(
     identify = _identify(data.get("identify", []), servers, where)
     found: dict[str, Profile] = {}
     warnings: list[str] = []
-    for one in tables:
+    for one, declared in tables.items():
+        # Only an agent makes the overlap matter: the sessions tool reads a session's agent
+        # from its name, and `ops-readonly` would get the agent of `ops`.
+        if not isinstance(one, str) or not isinstance(declared, dict) or "agent" not in declared:
+            continue
         for other in tables:
-            if isinstance(one, str) and isinstance(other, str) and other.startswith(one + "-"):
+            if isinstance(other, str) and other.startswith(one + "-"):
                 raise ConfigError(
-                    f"{where}: profile {other!r} begins with profile {one!r} and a dash",
-                    detail=f"a session named {other!r} could be either one's; rename one so "
-                    "that a session's name says which profile it belongs to",
+                    f"{where}: profile {other!r} begins with profile {one!r}, which runs an agent",
+                    detail=f"a session named {other!r} would be taken for one of {one!r}'s and "
+                    "get its agent; rename one of them",
                 )
     for name, raw in tables.items():
         found[name], more = _profile(name, raw, source, runtimes, default, agents, identify, signer)

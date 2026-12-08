@@ -732,7 +732,11 @@ def test_rule_profiles_whose_names_overlap_are_refused(project: Path) -> None:
         f'[profile.ops]\ncwd = "{project}"\nenabled = false\n'
         f'[profile.ops-readonly]\ncwd = "{project}"\nenabled = false\n'
     ) + _route("ops")
+    # Control (review): with no agent the overlap is harmless, as it always was.
+    routes.parse(text, "routes.toml", {"worker": AgentWorker()}, "worker")
+    agents = _agents(project.parent / "a")
+    with_agent = f'agents_dir = "{agents}"\n' + text.replace(
+        "[profile.ops]\n", '[profile.ops]\nagent = "reviewer"\n', 1
+    )
     with pytest.raises(ConfigError, match="begins with profile 'ops'"):
-        routes.parse(text, "routes.toml", {"worker": AgentWorker()}, "worker")
-    control = text.replace("ops-readonly", "readonly-ops")
-    routes.parse(control, "routes.toml", {"worker": AgentWorker()}, "worker")
+        routes.parse(with_agent, "routes.toml", {"worker": AgentWorker()}, "worker")

@@ -89,10 +89,14 @@ class Agent:
 
 @dataclass
 class Directory:
-    """Which agent a session runs: by its worker profile, else by its name in ``agents_dir``."""
+    """Which agent a session runs, from its name: exact names first, then the longest prefix.
 
-    profiles: Mapping[str, tuple[Callable[[str], bool], Path]] = field(default_factory=dict)
-    """profile name → (does a session name belong to it, its agent's folder)."""
+    A profile of one session names it exactly; only a profile of several has ``<name>-<more>``
+    sessions. ``agents_dir`` covers sessions opened by hand with an agent's name.
+    """
+
+    profiles: Mapping[str, tuple[int, Path]] = field(default_factory=dict)
+    """profile name → (its instances, its agent's folder)."""
     agents_dir: Path | None = None
     loaded: dict[Path, Agent | None] = field(default_factory=dict)
 
@@ -105,19 +109,27 @@ class Directory:
                 self.loaded[folder] = None
         return self.loaded[folder]
 
+    def _folder(self, name: str) -> Path | None:
+        if self.agents_dir is None or not agentprofile.NAME.match(name):
+            return None
+        folder = self.agents_dir / name
+        return folder if (folder / "agent.toml").is_file() else None
+
     def agent_of(self, session: str) -> Agent | None:
         if not session:
             return None
-        for belongs, folder in self.profiles.values():
-            if belongs(session):
-                return self._load(folder)
-        if self.agents_dir is None:
-            return None
+        if session in self.profiles:
+            return self._load(self.profiles[session][1])
+        if (folder := self._folder(session)) is not None:
+            return self._load(folder)
         parts = session.split("-")
-        for size in range(len(parts), 0, -1):  # the longest agent name the session starts with
+        for size in range(len(parts) - 1, 0, -1):  # the longest prefix wins
             name = "-".join(parts[:size])
-            if agentprofile.NAME.match(name) and (self.agents_dir / name / "agent.toml").is_file():
-                return self._load(self.agents_dir / name)
+            declared = self.profiles.get(name)
+            if declared is not None and declared[0] > 1:
+                return self._load(declared[1])
+            if (folder := self._folder(name)) is not None:
+                return self._load(folder)
         return None
 
 
@@ -253,7 +265,7 @@ def world() -> World:
     plugins = core.registry(settings)
     loaded = routes.load(settings, plugins.workers())
     profiles = {
-        name: (profile.may_name, Path(str(profile.keys["agent"])))
+        name: (profile.instances, Path(str(profile.keys["agent"])))
         for name, profile in loaded.profiles.items()
         if profile.keys.get("agent")
     }
