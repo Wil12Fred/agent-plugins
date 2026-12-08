@@ -39,6 +39,24 @@ CODEX_AGENT_KEYS = frozenset({"model", "sandbox", "reasoning_effort"})
 """What this engine translates from an agent profile's ``[codex]`` table."""
 
 
+HIDDEN_HEADERS = ("x-agent-session",)
+"""Headers that prove who a session is: a summary must not print them."""
+
+
+def _shown(flag: str) -> str:
+    """A launch flag as a summary may print it: no agent prompt, no identity header."""
+    if flag.startswith("developer_instructions="):
+        return "developer_instructions=<agent prompt>"
+    key, sep, _ = flag.partition("=")
+    if (
+        sep
+        and ".http_headers." in key
+        and key.rsplit(".", 1)[-1].strip('"').lower() in (HIDDEN_HEADERS)
+    ):
+        return f"{key}=<hidden>"
+    return flag
+
+
 @dataclass(frozen=True)
 class CodexWorker:
     """One named worker session and how it must be started."""
@@ -89,12 +107,7 @@ class CodexWorker:
             "session": self.session,
             "cwd": str(self.cwd),
             "terminal": "tmux",
-            "launch": [
-                "developer_instructions=<agent prompt>"
-                if flag.startswith("developer_instructions=")
-                else flag
-                for flag in self.launch_flags()
-            ],
+            "launch": [_shown(flag) for flag in self.launch_flags()],
         }
 
     def same(self, other: CodexWorker) -> bool:

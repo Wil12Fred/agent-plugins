@@ -114,3 +114,24 @@ def test_rule_a_server_name_that_would_split_a_key_is_refused(name: str) -> None
     with pytest.raises(ConfigError, match="MCP server name"):
         agentprofile.servers({name: "http://x"}, "w")
     assert list(agentprofile.servers({"code_search": "http://x"}, "w")) == ["code_search"]
+
+
+def test_rule_talks_to_names_agents_or_any(tmp_path: Path) -> None:
+    """Rule: `talks_to` lists agent names or "*"; anything else is refused, and empty is none."""
+    from opscore import agentprofile as ap
+
+    def write(extra: str) -> Path:
+        folder = tmp_path / "a"
+        folder.mkdir(exist_ok=True)
+        (folder / "agent.toml").write_text(f'name = "a"\ndescription = "d"\n{extra}')
+        (folder / "prompt.md").write_text("p")
+        return folder
+
+    some, _ = ap.load(write('talks_to = ["b", "c-d"]\n'))
+    assert some.may_talk_to("b") and not some.may_talk_to("e")
+    anyone, _ = ap.load(write('talks_to = ["*"]\n'))
+    assert anyone.may_talk_to("e")
+    nobody, _ = ap.load(write(""))
+    assert not nobody.may_talk_to("b")
+    with pytest.raises(ConfigError, match="not an agent name"):
+        ap.load(write('talks_to = ["Bad Name"]\n'))

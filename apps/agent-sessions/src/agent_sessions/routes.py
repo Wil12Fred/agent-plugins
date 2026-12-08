@@ -30,7 +30,7 @@ must not take the listener down, but it must not go unnoticed either.
 from __future__ import annotations
 
 import tomllib
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -47,7 +47,7 @@ ANY = "*"
 """A trigger meaning: every top-level human message is an alert (a Q&A channel)."""
 DEFAULT_FOLLOW_DAYS = 5.0
 DEFAULT_BACKFILL_HOURS = 24.0
-TOP_KEYS = frozenset({"workspace_url", "route", "profile", "agents_dir", "mcp_servers"})
+TOP_KEYS = frozenset({"workspace_url", "route", "profile", "agents_dir", "mcp_servers", "identify"})
 AGENT_KEYS = frozenset({"agent", "mcp_servers"})
 """A profile's agent and the servers its capabilities map to: given to every engine of the
 profile, since the same agent runs on whichever engine starts it."""
@@ -425,6 +425,11 @@ class Profile:
     engines: Mapping[str, tuple[WorkerRuntime, Mapping[str, Any]]] = field(default_factory=dict)
     """Every engine it may be started on: its runtime and its launch keys (``cwd`` included).
     Its own ``engine`` is one of them, and routes use that one."""
+    identify: tuple[str, ...] = ()
+    """The MCP servers (by capability) told who each of its sessions is: the routes file's
+    ``identify``."""
+    signer: Callable[[str], str] | None = field(default=None, compare=False, repr=False)
+    """Signs a session's name for those servers (:mod:`agent_sessions.caller`)."""
 
     @property
     def engine(self) -> str:
@@ -455,9 +460,29 @@ class Profile:
                 f"[profile.{self.name}.{chosen}]",
             )
         runtime, own = self.engines[chosen]
+        own = self._identified(own, session)
         spec, _ = runtime.parse({**own, "session": session}, f"{self.where} ({chosen})")
         several = self.instances > 1
         return Worker(session, self.name, runtime, spec, "", self.enabled, by_name=several)
+
+    def _identified(self, own: Mapping[str, Any], session: str) -> Mapping[str, Any]:
+        """``own`` with a signed caller header on each server in :attr:`identify`."""
+        servers = own.get("mcp_servers")
+        if not self.identify or self.signer is None or not isinstance(servers, Mapping):
+            return own
+        from agent_sessions.caller import HEADER
+
+        signed = self.signer(session)
+        marked: dict[str, Any] = dict(servers)
+        for name in self.identify:
+            entry = marked.get(name)
+            if isinstance(entry, str):
+                marked[name] = {"url": entry, "headers": {HEADER: signed}}
+            elif isinstance(entry, Mapping) and "url" in entry:
+                headers = dict(entry.get("headers") or {})
+                headers[HEADER] = signed
+                marked[name] = {**entry, "headers": headers}
+        return {**own, "mcp_servers": marked}
 
 
 def _instances(value: Any, where: str) -> int:
@@ -531,6 +556,8 @@ def _profile(
     runtimes: Mapping[str, WorkerRuntime],
     default: str,
     agents: Agents | None = None,
+    identify: tuple[str, ...] = (),
+    signer: Callable[[str], str] | None = None,
 ) -> tuple[Profile, list[str]]:
     """One ``[profile.<name>]``, validated as itself: every error names the profile, also when
     no route names it yet."""
@@ -615,7 +642,8 @@ def _profile(
         "instances": count,
         "enabled": enabled,
     }
-    return Profile(name, runtime, keys, where, engines), [*warnings, *more]
+    profile = Profile(name, runtime, keys, where, engines, identify if agent else (), signer)
+    return profile, [*warnings, *more]
 
 
 def _profiles(
@@ -623,6 +651,7 @@ def _profiles(
     source: str,
     runtimes: Mapping[str, WorkerRuntime],
     default: str,
+    signer: Callable[[str], str] | None = None,
 ) -> tuple[dict[str, Profile], list[str]]:
     tables = data.get("profile", {})
     if not isinstance(tables, dict):
@@ -635,12 +664,25 @@ def _profiles(
     if not isinstance(servers, Mapping):
         raise ConfigError(f"{where}: 'mcp_servers' must be a table of name = server")
     agents = Agents(folder, dict(servers))
+    identify = _identify(data.get("identify", []), servers, where)
     found: dict[str, Profile] = {}
     warnings: list[str] = []
     for name, raw in tables.items():
-        found[name], more = _profile(name, raw, source, runtimes, default, agents)
+        found[name], more = _profile(name, raw, source, runtimes, default, agents, identify, signer)
         warnings += more
     return found, warnings
+
+
+def _identify(value: Any, servers: Mapping[str, Any], where: str) -> tuple[str, ...]:
+    """``identify``: capabilities of ``mcp_servers`` told who each session is."""
+    if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+        raise ConfigError(f"{where}: 'identify' must be a list of capability names")
+    if unknown := sorted(set(value) - set(servers)):
+        raise ConfigError(
+            f"{where}: 'identify' names {unknown[0]!r}, which [mcp_servers] does not map",
+            detail="only a server this file maps can be told who calls it",
+        )
+    return tuple(dict.fromkeys(value))
 
 
 def _with_profile(
@@ -672,7 +714,8 @@ def _with_profile(
             detail="a route that names a profile takes its worker keys from it; move the key "
             "to the profile, or drop `worker_profile` and declare the worker in the route",
         )
-    return {**raw, **profile.keys, "worker_profile": name}
+    keys = profile._identified(profile.keys, str(profile.keys["session"]))
+    return {**raw, **keys, "worker_profile": name}
 
 
 # --- the file ---------------------------------------------------------------
@@ -703,14 +746,18 @@ def _tables(text: str, source: str) -> tuple[dict[str, Any], list[Any]]:
 
 
 def parse(
-    text: str, source: str, runtimes: Mapping[str, WorkerRuntime], default: str = ""
+    text: str,
+    source: str,
+    runtimes: Mapping[str, WorkerRuntime],
+    default: str = "",
+    signer: Callable[[str], str] | None = None,
 ) -> Routes:
     """Parse and validate a routes file's text. ``source`` names it in every error."""
     data, tables = _tables(text, source)
     warnings = [
         f"routes file {source}: unknown key {k!r} ignored" for k in sorted(set(data) - TOP_KEYS)
     ]
-    profiles, more = _profiles(data, source, runtimes, default)
+    profiles, more = _profiles(data, source, runtimes, default, signer)
     warnings += more
     found: list[Route] = []
     for index, raw in enumerate(tables):
@@ -744,10 +791,11 @@ def load_file(
     runtimes: Mapping[str, WorkerRuntime],
     environ: Mapping[str, str],
     default: str = "",
+    signer: Callable[[str], str] | None = None,
 ) -> Routes:
     """Read and validate one routes file; warn about the old variables it overrides."""
     text = _read(path)
-    loaded = parse(text, str(path), runtimes, default)
+    loaded = parse(text, str(path), runtimes, default, signer)
     if ignored := [v for v in legacy.ROUTE_VARIABLES if environ.get(v, "").strip()]:
         warning = (
             f"routes file {path} is present: the env alert vars are ignored ({', '.join(ignored)})"
@@ -777,11 +825,24 @@ def _old_table(settings: Settings) -> dict[str, Any] | None:
     )
 
 
+def signer(settings: Settings) -> Callable[[str], str]:
+    """Signs session names with this machine's key, made on the first launch that needs it."""
+    from agent_sessions import caller
+
+    def sign(session: str) -> str:
+        secret = caller.key(caller.key_path(settings.state_file), create=True)
+        if secret is None:  # pragma: no cover - only a concurrent first launch
+            raise ConfigError("the caller key is being created: try again")
+        return caller.sign(secret, session)
+
+    return sign
+
+
 def load(settings: Settings, runtimes: Mapping[str, WorkerRuntime]) -> Routes:
     """The routes in use: the file's, else the old variables' one, else none."""
     target, default = _source(settings), settings["default_worker"]
     if target is not None:
-        return load_file(target, runtimes, settings.environ, default)
+        return load_file(target, runtimes, settings.environ, default, signer(settings))
     table = _old_table(settings)
     if table is None:
         return Routes()
