@@ -12,8 +12,11 @@ from typing import Any
 
 from opscore.said import said
 
-from claude_sessions import messages, remotecontrol, requirements, sessions
+from claude_sessions import live, messages, remotecontrol, requirements, sessions
 from claude_sessions.transcripts import matching
+
+FULL_ID = 36
+"""A session id in full (a UUID): only that is looked up among the live sessions."""
 
 
 class ClaudeEngine:
@@ -33,7 +36,12 @@ class ClaudeEngine:
     """Its sentences in other languages, by the code they carry."""
 
     def resolve(self, sid: str) -> str | None:
-        return sessions.resolve_sid(sid)
+        """A full id or a prefix with a transcript; or the full id of a session open in a
+        terminal and not spoken to yet, which has none."""
+        found = sessions.resolve_sid(sid)
+        if found is None and len(sid) == FULL_ID and live.live_pid(sid):
+            return sid
+        return found
 
     def lookup_error(self, sid: str) -> str:
         """Why ``sid`` names no session when it is not simply unknown; ``""`` otherwise."""

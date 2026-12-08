@@ -140,9 +140,14 @@ def dispatch(
     Exit codes: 0 ok · 2 session not found · 3 runtime error.
     """
     transcript = transcripts.find_session(sid)
-    if not transcript:
+    if transcript:
+        full_sid = transcript.stem
+    elif live.live_pid(sid):
+        # Open in a terminal and not spoken to yet: Claude writes the transcript with the
+        # first message, so a session just started has none. It is typed into all the same.
+        full_sid = sid
+    else:
         return 2, said("session not found: '{sid}'", "claude.not_found", sid=sid)
-    full_sid = transcript.stem
     if not instruction:
         return 0, transcripts.last_response(full_sid) or Said(
             "(that session has no answer yet)", "claude.no_answer"

@@ -281,3 +281,36 @@ def test_a_bad_config_is_one_envelope(call: Any, tmp_path: Path) -> None:
     configure(tmp_path, 'answer_wait = "soon"\n')
     code, answer = call("config", "show")
     assert code == CONFIG and "answer_wait" in answer["message"]
+
+
+def test_rule_a_live_session_with_no_transcript_yet_is_typed_into(monkeypatch: Any) -> None:
+    """Failure (sessions tools, measured): a session just started has no transcript until its
+    first message, and dispatch answered "session not found" while it sat open in tmux.
+    Control: no transcript and not live is still not found."""
+    from claude_sessions import delivery, live, transcripts
+
+    typed: list[tuple[int, str]] = []
+    monkeypatch.setattr(transcripts, "find_session", lambda sid: None)
+    monkeypatch.setattr(live, "live_pid", lambda sid: 4242)
+    monkeypatch.setattr(
+        live, "send_live", lambda pid, m, **_: (typed.append((pid, m)), (True, ""))[1]
+    )
+    monkeypatch.setattr(delivery, "wait_for_new_response", lambda sid, prev, **_: "PONG")
+    assert delivery.dispatch("fresh-sid", "say PONG", wait_timeout=5) == (0, "PONG")
+    assert typed == [(4242, "say PONG")]
+    monkeypatch.setattr(live, "live_pid", lambda sid: None)
+    code, _ = delivery.dispatch("gone-sid", "x", wait_timeout=5)
+    assert code == 2
+
+
+def test_rule_the_engine_knows_a_live_session_with_no_transcript(monkeypatch: Any) -> None:
+    """The session manager asks the engine whether it knows an id before dispatching; a session
+    just started was unknown until its first message. Only a full id is looked up live."""
+    from claude_sessions import engine, live, sessions
+
+    full = "d91e0fa9-8aac-45f8-b7bf-36fde8294d3c"
+    monkeypatch.setattr(sessions, "resolve_sid", lambda sid: None)
+    monkeypatch.setattr(live, "live_pid", lambda sid: 7 if sid == full else None)
+    plugin = engine.ClaudeEngine()
+    assert plugin.resolve(full) == full
+    assert plugin.resolve("d91e0fa9") is None  # a prefix is not looked up live
