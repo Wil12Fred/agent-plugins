@@ -42,6 +42,12 @@ CREDENTIAL_HEADERS = frozenset({"authorization", "proxy-authorization", "cookie"
 """Header parameters a caller may never set: the product's own credential goes there."""
 
 
+def _credential(p: Param) -> bool:
+    """A header the gateway fills itself. Never asked for, even where declared required: some
+    operations declare their own credential header, which a caller must not supply."""
+    return p.location == "header" and p.name.lower() in CREDENTIAL_HEADERS
+
+
 # --- the description --------------------------------------------------------
 @dataclass(frozen=True)
 class Param:
@@ -493,7 +499,11 @@ def call(op: Operation, args: Arguments, payload: Any = None) -> Call:
             f"{op.name} has no parameter {', '.join('--' + u for u in unknown)}",
             detail=f"its parameters: {known}; body fields go in -f/-F",
         )
-    missing = [f"--{p.name}" for p in op.params if p.required and p.name not in args.params]
+    missing = [
+        f"--{p.name}"
+        for p in op.params
+        if p.required and p.name not in args.params and not _credential(p)
+    ]
     if missing:
         raise ValidationError(f"{op.name} needs {', '.join(missing)}")
     if payload is not None and not op.body:
@@ -525,11 +535,13 @@ def call(op: Operation, args: Arguments, payload: Any = None) -> Call:
         elif p.location == "query":
             query[p.name] = values if p.many or len(values) > 1 else values[0]
         else:
-            if p.name.lower() in CREDENTIAL_HEADERS:
+            if _credential(p):
                 # Declared by some operations; sent, it would replace the configured credential.
                 raise ValidationError(
                     f"--{p.name} cannot be passed",
-                    detail="the credential is the one configured, never a parameter",
+                    detail=f"{op.name} declares a credential of its own in its {p.name} header, "
+                    "and this gateway never takes a credential from a caller: it sends the "
+                    "configured one",
                 )
             headers[p.name] = values[-1]
     return Call(op.method, path, op.name, body=payload, params=query, headers=headers)

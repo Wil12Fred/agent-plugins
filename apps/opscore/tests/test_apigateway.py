@@ -342,3 +342,27 @@ def test_rule_a_credential_header_parameter_is_refused_so_the_configured_one_is_
         with pytest.raises(ValidationError, match="cannot be passed"):
             gw.call(op, gw.parse([f"--{name}", "Bearer other"]))
     assert gw.call(op, gw.parse(["--X-Trace", "1"])).headers == {"X-Trace": "1"}
+
+
+def test_rule_a_required_credential_header_is_not_asked_for_and_still_refused() -> None:
+    """Some operations declare `Authorization` as a *required* header: they said "needs
+    --Authorization" when it was left out and "cannot be passed" when given, so none could run.
+    Left out, the call is built with the configured credential to come; given, the refusal says
+    why. Control: a required header that is not a credential is still asked for."""
+    op = gw.Operation(
+        "get-repository",
+        "getRepository",
+        "GET",
+        "/repository",
+        params=(gw.Param("Authorization", "header", required=True),),
+    )
+    assert gw.call(op, gw.parse([])).headers == {}
+    with pytest.raises(ValidationError, match="cannot be passed") as refused:
+        gw.call(op, gw.parse(["--Authorization", "Bearer other"]))
+    assert "credential of its own" in str(refused.value.detail)
+    assert "never takes a credential from a caller" in str(refused.value.detail)
+    traced = gw.Operation(
+        "get-trace", "getTrace", "GET", "/t", params=(gw.Param("X-Trace", "header", True),)
+    )
+    with pytest.raises(ValidationError, match="needs --X-Trace"):
+        gw.call(traced, gw.parse([]))

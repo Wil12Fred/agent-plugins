@@ -62,7 +62,7 @@ apps/                      services and CLIs, sharing `opscore`
 | `apps/tests` (`make layers`) | 49 |
 | `apps/mcp-hub` | 19 + 1 integration |
 | `apps/cloudprobe` | 86 |
-| `apps/opscore` | 202 |
+| `apps/opscore` | 203 |
 | `apps/gpull` | 10 |
 | `apps/transbank-sandbox` | 72 + 4 integration |
 | `apps/jiractl` | 80 + 4 integration |
