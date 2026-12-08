@@ -14,7 +14,7 @@ import typer
 
 from jiractl import mcp_server
 from jiractl.cli import app
-from jiractl.mcp_server import CONFIRM, TOOLS, arguments, call, listed
+from jiractl.mcp_server import API_BY_NAME, CONFIRM, TOOLS, arguments, call, listed
 
 BY_NAME = {tool.name: tool for tool in TOOLS}
 
@@ -152,7 +152,7 @@ def test_the_server_answers_over_stdio() -> None:
         server.kill()
         server.wait()
     names = {tool["name"] for tool in answer["result"]["tools"]}
-    assert names == {tool.name for tool in listed(allow_writes=False)}
+    assert names == {tool.name for tool in listed(allow_writes=False)} | set(API_BY_NAME)
 
 
 def test_the_command_tree_is_not_empty() -> None:
@@ -168,3 +168,176 @@ def test_a_hosted_server_offers_reads_only(monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setattr(hosting, "build_server", lambda *, allow_writes: asked.append(allow_writes))
     hosting.hosted()
     assert asked == [False]
+
+
+# --- the operations of the published documents --------------------------------
+DOC: dict[str, Any] = {
+    "openapi": "3.0.1",
+    "paths": {
+        "/rest/api/3/issue/{issueIdOrKey}": {
+            "get": {
+                "operationId": "getIssue",
+                "summary": "Get issue",
+                "parameters": [
+                    {"name": "issueIdOrKey", "in": "path", "required": True},
+                    {"name": "fields", "in": "query", "schema": {"type": "array"}},
+                ],
+            },
+            "delete": {
+                "operationId": "deleteIssue",
+                "summary": "Delete issue",
+                "parameters": [{"name": "issueIdOrKey", "in": "path", "required": True}],
+            },
+        },
+        "/rest/api/3/search/jql": {
+            "post": {
+                "operationId": "searchAndReconsileIssuesUsingJqlPost",
+                "summary": "Search issues by JQL",
+                "requestBody": {
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "properties": {
+                                    "jql": {"type": "string"},
+                                    "nextPageToken": {"type": "string"},
+                                }
+                            }
+                        }
+                    }
+                },
+            }
+        },
+    },
+}
+
+
+@pytest.fixture
+def sent(monkeypatch: pytest.MonkeyPatch) -> list[Any]:
+    """A fake JIRA: the catalog is DOC, every request is recorded and answered, nothing leaves."""
+    from opscore import apigateway as gw
+    from opscore.rest import Response, Rest
+
+    from jiractl import gateway
+
+    requests: list[Any] = []
+
+    def transport(request: Any) -> Response:
+        requests.append(request)
+        if request.url.endswith("/search/jql"):
+            body = json.loads(request.content)
+            more = {} if body.get("nextPageToken") else {"nextPageToken": "t2"}
+            return Response(200, json.dumps({"issues": [len(requests)], **more}).encode())
+        return Response(200, b'{"key": "PROJ-1"}')
+
+    # The document is replaced below `gateway.catalog`, so choosing one is still checked.
+    monkeypatch.setattr(gw, "load", lambda *a, **k: gw.Catalog.of("test", DOC))
+    monkeypatch.setattr(
+        gateway, "_client", lambda: Rest("https://example.invalid", transport=transport)
+    )
+    monkeypatch.setenv("JIRA_SITE", "example.invalid")
+    monkeypatch.setenv("JIRA_EMAIL", "someone@example.invalid")
+    monkeypatch.setenv("JIRA_TOKEN", "t")
+    return requests
+
+
+def _api(name: str, values: dict[str, Any], *, allow_writes: bool) -> tuple[dict[str, Any], bool]:
+    payload, is_error = call(name, values, allow_writes=allow_writes)
+    return json.loads(payload), is_error
+
+
+def test_api_call_refuses_a_write_on_a_read_only_server(sent: list[Any]) -> None:
+    """Rule: jira_api_call only runs operations whose `reads` is true unless writes are
+    allowed; `confirm` cannot lift that. Control: a read of the same issue goes through."""
+    for values in ({"name": "delete-issue"}, {"name": "deleteIssue", "confirm": True}):
+        envelope, is_error = _api(
+            "jira_api_call",
+            {**values, "params": {"issueIdOrKey": "PROJ-1"}},
+            allow_writes=False,
+        )
+        assert is_error and envelope["error"] in {"GuardError", "ValidationError"}, envelope
+    assert sent == []
+    envelope, is_error = _api(
+        "jira_api_call",
+        {"name": "get-issue", "params": {"issueIdOrKey": "PROJ-1"}},
+        allow_writes=False,
+    )
+    assert not is_error and envelope["data"] == {"key": "PROJ-1"}
+    assert [r.method for r in sent] == ["GET"]
+
+
+def test_api_call_write_rehearses_unless_confirm_when_writes_are_allowed(
+    sent: list[Any],
+) -> None:
+    """Rule: with --allow-writes a write is the same gate as the write tools: it rehearses
+    unless `confirm` is exactly true, and only then is it sent."""
+    values = {"name": "delete-issue", "params": {"issueIdOrKey": "PROJ-1"}}
+    for almost in ({}, {"confirm": "true"}, {"confirm": False}):
+        envelope, is_error = _api("jira_api_call", {**values, **almost}, allow_writes=True)
+        assert not is_error and envelope["data"]["dry_run"] is True, almost
+    assert sent == []
+    envelope, is_error = _api("jira_api_call", {**values, "confirm": True}, allow_writes=True)
+    assert not is_error and [r.method for r in sent] == ["DELETE"]
+
+
+def test_api_call_a_read_sends_params_and_follows_pages_in_the_body(sent: list[Any]) -> None:
+    """Rule: a POST that reads (a search) runs read-only, and `paginate` places the next page
+    token where the operation declares it, here the body. Control: without paginate, one."""
+    values = {"name": "searchAndReconsileIssuesUsingJqlPost", "body": {"jql": "x"}}
+    envelope, _ = _api("jira_api_call", values, allow_writes=False)
+    assert envelope["data"]["issues"] == [1] and len(sent) == 1
+    sent.clear()
+    envelope, _ = _api("jira_api_call", {**values, "paginate": True}, allow_writes=False)
+    assert envelope["data"]["issues"] == [1, 2] and envelope["data"]["pages"] == 2
+    assert json.loads(sent[1].content) == {"jql": "x", "nextPageToken": "t2"}
+
+
+def test_api_call_a_list_param_repeats_and_a_number_is_text(sent: list[Any]) -> None:
+    """Rule: params arrive as JSON values; the request carries them as the API's query."""
+    _api(
+        "jira_api_call",
+        {"name": "get-issue", "params": {"issueIdOrKey": 10001, "fields": ["summary", "status"]}},
+        allow_writes=False,
+    )
+    assert sent[0].url.endswith("/issue/10001")
+    assert sent[0].params == {"fields": ["summary", "status"]}
+
+
+@pytest.mark.parametrize(
+    ("name", "values", "error"),
+    [
+        ("jira_api_call", {"name": "get-isue"}, "NotFoundError"),
+        ("jira_api_describe", {"name": "no-such-thing"}, "NotFoundError"),
+        ("jira_api_call", {"name": "get-issue", "params": {"nope": "1"}}, "ValidationError"),
+        ("jira_api_call", {"name": "get-issue"}, "ValidationError"),
+        ("jira_api_call", {"name": "get-issue", "confirm": True}, "ValidationError"),
+        ("jira_api_list", {"text": "x", "api": "nowhere"}, "ValidationError"),
+    ],
+)
+def test_api_an_unknown_name_is_an_error_not_a_call(
+    sent: list[Any], name: str, values: dict[str, Any], error: str
+) -> None:
+    """Rule: an unknown operation, parameter, document or argument is answered with what
+    is wrong, and nothing is sent (a missing path parameter, `confirm` on a read-only
+    server). The read in the first test is the control."""
+    envelope, is_error = _api(name, values, allow_writes=False)
+    assert is_error and envelope["error"] == error, envelope
+    assert sent == []
+
+
+def test_api_list_and_describe_say_what_reads(sent: list[Any]) -> None:
+    """Rule: listing shows `reads` on each row and `writes` keeps only writes; describing
+    gives the operation's own view. Control: the unfiltered list holds both kinds."""
+    everything, _ = _api("jira_api_list", {"text": "issue"}, allow_writes=False)
+    assert {row["reads"] for row in everything["data"]["operations"]} == {True, False}
+    writes, _ = _api("jira_api_list", {"text": "issue", "writes": True}, allow_writes=False)
+    assert [row["name"] for row in writes["data"]["operations"]] == ["delete-issue"]
+    shown, _ = _api("jira_api_describe", {"name": "getIssue"}, allow_writes=False)
+    assert shown["data"]["method"] == "GET" and shown["data"]["reads"] is True
+    assert sent == []
+
+
+def test_api_call_offers_confirm_only_on_a_server_that_writes() -> None:
+    """Rule: the read-only schema has no `confirm`, so an agent is not invited to try."""
+    tool = API_BY_NAME["jira_api_call"]
+    assert "confirm" not in tool.schema(allow_writes=False)["properties"]
+    assert "confirm" in tool.schema(allow_writes=True)["properties"]

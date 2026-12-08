@@ -6,6 +6,12 @@ the same behaviour, guards and errors. The writes are not listed without
 
 Values reach the CLI as ``--option=value`` or after ``--``: a value starting with a dash
 is data here, never another flag.
+
+Three more tools reach every operation of Atlassian's published documents, through
+:mod:`jiractl.gateway`: ``jira_api_list``, ``jira_api_describe`` and ``jira_api_call``. They
+run in this process, since their arguments are already structured. ``jira_api_call`` refuses
+an operation that does not read unless the server allows writes, and then rehearses it unless
+``confirm`` is true: the same gate as the write tools above.
 """
 
 from __future__ import annotations
@@ -18,6 +24,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+from opscore.errors import GuardError, ValidationError
 
 SERVER_NAME = "jiractl"
 CALL_TIMEOUT_SECONDS = 120
@@ -176,6 +184,179 @@ def listed(*, allow_writes: bool) -> tuple[Tool, ...]:
     return tuple(tool for tool in TOOLS if allow_writes or not tool.write)
 
 
+# --- every operation of the published documents ------------------------------
+_API = {
+    "type": "string",
+    "enum": ["platform", "software", "service-desk"],
+    "description": "Which document: platform (default, /rest/api/3), software (boards, "
+    "sprints) or service-desk.",
+}
+_VERSION = {"type": "string", "description": "Only for platform: 3 (default) or 2."}
+_OPERATION = {
+    "type": "string",
+    "description": "The operation: get-issue, or its operationId getIssue.",
+}
+_SCALAR = {"type": ["string", "integer", "number", "boolean"]}
+LIST_LIMIT = 50
+
+
+@dataclass(frozen=True)
+class ApiTool:
+    """A tool answered here, in process, rather than by running the CLI."""
+
+    name: str
+    description: str
+    properties: Mapping[str, Mapping[str, Any]]
+    required: tuple[str, ...] = ()
+
+    def schema(self, *, allow_writes: bool) -> dict[str, Any]:
+        properties = dict(self.properties)
+        if allow_writes and self.name == "jira_api_call":
+            properties["confirm"] = {
+                "type": "boolean",
+                "description": "Really write. Without it a write only rehearses.",
+            }
+        return {
+            "type": "object",
+            "properties": properties,
+            "required": list(self.required),
+            "additionalProperties": False,
+        }
+
+
+API_TOOLS: tuple[ApiTool, ...] = (
+    ApiTool(
+        "jira_api_list",
+        "Search every JIRA REST operation by words (name, path, summary, tag); each row says "
+        "whether it reads. Describe one with jira_api_describe, run it with jira_api_call.",
+        {
+            "text": {"type": "string", "description": "Words, e.g. 'issue worklog'."},
+            "api": _API,
+            "version": _VERSION,
+            "writes": {"type": "boolean", "description": "Only operations that write."},
+            "limit": {"type": "integer", "minimum": 1, "maximum": 500},
+        },
+    ),
+    ApiTool(
+        "jira_api_describe",
+        "One JIRA REST operation: method, path, whether it reads, its parameters and body fields.",
+        {"name": _OPERATION, "api": _API, "version": _VERSION},
+        required=("name",),
+    ),
+    ApiTool(
+        "jira_api_call",
+        "Run one JIRA REST operation by name. `params` holds its path, query and header "
+        "parameters by the API's names; `body` is the JSON body. Operations that only read "
+        "run; one that writes is refused on a read-only server. `paginate` follows the pages "
+        "and joins the results.",
+        {
+            "name": _OPERATION,
+            "params": {
+                "type": "object",
+                "additionalProperties": {"anyOf": [_SCALAR, {"type": "array", "items": _SCALAR}]},
+                "description": 'e.g. {"issueIdOrKey": "PROJ-1", "fields": ["summary"]}.',
+            },
+            "body": {"type": ["object", "array"], "description": "The JSON body, if any."},
+            "api": _API,
+            "version": _VERSION,
+            "paginate": {"type": "boolean"},
+        },
+        required=("name",),
+    ),
+)
+API_BY_NAME = {tool.name: tool for tool in API_TOOLS}
+
+
+def _text(value: Any) -> str:
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, str | int | float):
+        return str(value)
+    raise ValidationError(f"a parameter is text, a number or a boolean, not {value!r}")
+
+
+def _optional(values: Mapping[str, Any], name: str) -> str | None:
+    value = values.get(name)
+    if value is None or value == "":
+        return None
+    return _text(value)
+
+
+def api_call(name: str, values: Mapping[str, Any], *, allow_writes: bool) -> tuple[str, bool]:
+    """Answer one of :data:`API_TOOLS`. Returns ``(payload, is_error)``, an envelope."""
+    from opscore.errors import BridgeError
+
+    tool = API_BY_NAME[name]
+    try:
+        allowed = set(tool.properties) | (
+            {"confirm"} if allow_writes and tool.name == "jira_api_call" else set()
+        )
+        if unknown := sorted(set(values) - allowed):
+            raise ValidationError(f"unknown argument(s): {', '.join(unknown)}")
+        if missing := [n for n in tool.required if values.get(n) in (None, "")]:
+            raise ValidationError(f"missing argument(s): {', '.join(missing)}")
+        data = _api_answer(tool.name, values, allow_writes=allow_writes)
+    except BridgeError as exc:
+        return json.dumps({"ok": False, "command": name, **exc.as_dict()}, default=str), True
+    return json.dumps({"ok": True, "command": name, "data": data}, default=str), False
+
+
+def _api_answer(name: str, values: Mapping[str, Any], *, allow_writes: bool) -> Any:
+    from opscore import apigateway as gw
+
+    from jiractl import gateway
+
+    catalog = gateway.catalog(_optional(values, "api"), _optional(values, "version"))
+    if name == "jira_api_list":
+        found = [
+            op
+            for op in catalog.search(_optional(values, "text") or "")
+            if values.get("writes") is not True or not op.reads
+        ]
+        limit = values.get("limit") or LIST_LIMIT
+        if not isinstance(limit, int) or isinstance(limit, bool) or limit < 1:
+            raise ValidationError("limit is a whole number above 0")
+        rows = [
+            {**row, "reads": op.reads}
+            for op, row in zip(found[:limit], gw.describe(found[:limit]), strict=True)
+        ]
+        return {"api": catalog.label, "count": len(found), "shown": len(rows), "operations": rows}
+
+    op = catalog.get(str(values["name"]))
+    if name == "jira_api_describe":
+        return op.view()
+
+    if not op.reads and not allow_writes:
+        raise GuardError(
+            f"{op.name} writes ({op.method} {op.path}); this server is read-only",
+            detail="jira_api_call runs operations that read. A write needs a server started "
+            "with --allow-writes, or `jiractl {op.name} … --confirm-prod-write` in a terminal",
+        )
+    params = values.get("params") or {}
+    if not isinstance(params, Mapping):
+        raise ValidationError("params is an object of the operation's parameters")
+    arguments = gw.Arguments(
+        params={
+            str(key): [_text(v) for v in value] if isinstance(value, list) else [_text(value)]
+            for key, value in params.items()
+        }
+    )
+    body = values.get("body")
+    if body is not None:
+        from opscore.rest import loads
+
+        body = loads(json.dumps(body))  # a float in JSON becomes an exact Decimal
+    made = gw.call(op, arguments, body)
+    return gateway.execute(
+        made,
+        reads=op.reads,
+        in_body=gw.pages_in_body(op, *gateway.PAGING),
+        paginate=values.get("paginate") is True,
+        dry_run=not op.reads and values.get("confirm") is not True,
+        confirmed=values.get("confirm") is True,
+    )
+
+
 def arguments(tool: Tool, values: Mapping[str, Any]) -> list[str]:
     """The `jiractl` arguments for one call. Raises ``ValueError`` for a wrong call."""
     allowed = set(tool.properties) | ({"confirm"} if tool.write else set())
@@ -203,6 +384,8 @@ def arguments(tool: Tool, values: Mapping[str, Any]) -> list[str]:
 
 def call(name: str, values: Mapping[str, Any], *, allow_writes: bool) -> tuple[str, bool]:
     """Run one tool. Returns `(payload, is_error)`."""
+    if name in API_BY_NAME:
+        return api_call(name, values, allow_writes=allow_writes)
     tool = next((t for t in listed(allow_writes=allow_writes) if t.name == name), None)
     if tool is None:
         return _error("UnknownTool", name), True
@@ -247,6 +430,17 @@ def build_server(*, allow_writes: bool = False) -> Any:
                     annotations=types.ToolAnnotations(read_only_hint=not tool.write),
                 )
                 for tool in listed(allow_writes=allow_writes)
+            ]
+            + [
+                types.Tool(
+                    name=tool.name,
+                    description=tool.description,
+                    input_schema=tool.schema(allow_writes=allow_writes),
+                    annotations=types.ToolAnnotations(
+                        read_only_hint=not (allow_writes and tool.name == "jira_api_call")
+                    ),
+                )
+                for tool in API_TOOLS
             ]
         )
 

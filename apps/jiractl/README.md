@@ -93,6 +93,19 @@ Read-only: `jira_get`, `jira_search`, `jira_comments`, `jira_transitions`,
 unless the call passes `confirm: true`. Start it in the project, so its `.env` and
 `.jiractl.toml` are the ones found.
 
+Every other operation of the published documents, the same ones `jiractl api` reaches:
+
+| Tool | What it does |
+|---|---|
+| `jira_api_list` | Operations matching some words (`text`), each with `reads`; `api`, `version`, `writes` (only writes), `limit` (50) |
+| `jira_api_describe` | One operation (`name`): method, path, `reads`, parameters, body fields |
+| `jira_api_call` | Run one: `name`, `params` (path, query and header parameters by the API's names; a list repeats), `body` (JSON), `api`, `version`, `paginate` |
+
+`jira_api_call` runs an operation whose `reads` is true (a GET, or one named for reading,
+like a POST search). Any other is refused on a read-only server, `confirm` or not; with
+`--allow-writes` it rehearses (`dry_run` and the request) unless `confirm: true`, the same
+gate as the write tools. mcp-hub serves the read-only server at `/jira/mcp`.
+
 ## Why the ADF part is worth having
 
 JIRA Cloud's comment API does not take text. It takes **ADF** — a nested
@@ -114,7 +127,7 @@ that lookup and reports the id.
 
 ```bash
 cd apps/jiractl
-uv sync && uv run pytest                  # 51 offline
+uv sync && uv run pytest                  # 78 offline
 uv run pytest -m integration              # 4, need JIRA_SITE and a token
 uv run ruff check src tests && uv run mypy src
 ```

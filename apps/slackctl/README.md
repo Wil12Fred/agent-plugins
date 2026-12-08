@@ -18,6 +18,7 @@ slackctl upload report.pdf --channel C123 --thread-ts 1712345678.000100 --confir
 | `api describe <method>` | Its arguments, which are required, and its documentation page |
 | `api call <method> …` | Call it explicitly |
 | `api spec [--refresh]` | Where the description is cached, and how many methods it has |
+| `mcp` | Serve the reading methods as MCP tools on stdio (see below) |
 | `upload <file>` | A file in Slack's three calls (`files.getUploadURLExternal`, the bytes, `files.completeUploadExternal`) |
 
 ## Arguments
@@ -56,3 +57,27 @@ Slack stopped updating its OpenAPI document, so it describes about 170 methods a
 newest. It is downloaded once to `$XDG_CACHE_HOME/slackctl/openapi/` and used for help and
 warnings only: **a dotted name it does not know is still sent**, with a warning, and an argument
 it does not list is passed through. Slack's answer is the authority.
+
+## MCP: reads only
+
+`slackctl mcp` on stdio, or mcp-hub at `/slack-api/mcp` (entry point `agent_plugins.mcp`
+named `slack-api`):
+
+| Tool | What it does |
+|---|---|
+| `slack_api_list` | Methods matching some words (`text`), each with `reads`; `writes` (only writes), `limit` (50) |
+| `slack_api_describe` | One method: its arguments, which are required, `reads`, its documentation page |
+| `slack_api_call` | Run a method that reads: `method`, `args` (by Slack's names; non-text sent JSON-encoded), `paginate`, `as` (`user` or `bot`) |
+
+A method that writes is refused before a token is read, whatever is passed: posting, editing
+and reacting go through the slack-bridge channel tools (`slack_reply`, `slack_edit`), which
+check what is said and where, or through `slackctl <method> … --confirm-prod-write` in a
+terminal. There is no `--allow-writes`. `token` is never an argument; `as` chooses it.
+
+## Development
+
+```bash
+cd apps/slackctl
+uv sync && uv run pytest                  # 27 offline
+uv run ruff check src tests && uv run mypy src
+```

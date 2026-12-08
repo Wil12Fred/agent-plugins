@@ -9,10 +9,13 @@ description = "The whole Slack Web API from the terminal: every method by its ow
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
-dependencies = ["opscore", "typer>=0.15", "httpx>=0.27"]
+dependencies = ["opscore", "typer>=0.15", "httpx>=0.27", "mcp>=2.0"]
 
 [project.scripts]
 slackctl = "slackctl.cli:main"
+
+[project.entry-points."agent_plugins.mcp"]
+slack-api = "slackctl.mcp_server:hosted"
 
 [dependency-groups]
 dev = ["pytest>=8", "ruff>=0.9", "mypy>=1.14"]
