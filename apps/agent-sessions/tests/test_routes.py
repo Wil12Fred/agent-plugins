@@ -678,3 +678,48 @@ def test_rule_an_agent_on_a_route_is_refused_naming_profiles(project: Path) -> N
     )
     with pytest.raises(ConfigError, match="belongs to a profile"):
         routes.parse(text, "routes.toml", {"worker": AgentWorker()}, "worker")
+
+
+def test_rule_identified_servers_learn_each_session_s_signed_name(
+    project: Path, tmp_path: Path
+) -> None:
+    """Rule: a server the routes file lists under `identify` is given, at launch, a header
+    with the session's name signed; the others are not (control), and the routed worker too."""
+    from agent_sessions import caller
+
+    agents_dir = _agents(tmp_path)
+    engine = AgentWorker("one")
+    text = f"""
+agents_dir = "{agents_dir}"
+identify = ["sessions"]
+[mcp_servers]
+sessions = "http://hub/sessions/mcp"
+tracker = "http://hub/jira/mcp"
+[profile.reviewer]
+cwd = "{project}"
+engine = "one"
+agent = "reviewer"
+[profile.tech]
+cwd = "{project}"
+engine = "one"
+agent = "reviewer"
+instances = 3
+""" + _route("reviewer")
+    secret = b"k"
+    loaded = routes.parse(
+        text, "routes.toml", {"one": engine}, "one", lambda s: caller.sign(secret, s)
+    )
+    routed = engine.seen[-1]["mcp_servers"]
+    assert caller.verify(secret, routed["sessions"]["headers"][caller.HEADER]) == "reviewer"
+    assert routed["tracker"] == "http://hub/jira/mcp"  # control: not told
+    loaded.profiles["tech"].instance("tech-T-9")
+    sent = engine.seen[-1]["mcp_servers"]["sessions"]["headers"][caller.HEADER]
+    assert caller.verify(secret, sent) == "tech-T-9"
+
+
+def test_identify_must_name_a_mapped_server(project: Path, tmp_path: Path) -> None:
+    text = f'agents_dir = "{_agents(tmp_path)}"\nidentify = ["sessions"]\n' + (
+        f'[profile.r]\ncwd = "{project}"\nagent = "reviewer"\n' + _route("r")
+    )
+    with pytest.raises(ConfigError, match="which \\[mcp_servers\\] does not map"):
+        routes.parse(text, "routes.toml", {"worker": AgentWorker()}, "worker")

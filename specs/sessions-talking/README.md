@@ -1,0 +1,58 @@
+# Sessions talking to sessions
+
+A worker often needs another session: the support worker asks the session that owns a ticket,
+a reviewer asks the author's session what a change meant. The session manager can already give
+any session a message (`agent-sessions sessions send`). What was missing is a way for a
+*session* to do it, and a rule for which session may.
+
+## What a session gets
+
+Three MCP tools, served by `mcp-hub` at `/sessions/mcp`:
+
+| Tool | Does |
+|---|---|
+| `sessions_list` | the live sessions the caller may talk to: name, agent, what the agent is for, engine, busy or idle |
+| `session_last` | one's last answer, without writing to it |
+| `session_send` | a message, prefixed with the sender's session and agent, and the reply; waits 120 s by default, 300 at most, then says to read it later |
+
+## Who may talk to whom
+
+**The sender's agent decides.** `agent.toml` gains `talks_to`: agent names, or `"*"`. Empty or
+absent means nobody. Reading follows the same rule as writing, so a session cannot learn what
+another is doing without being allowed to ask it.
+
+A session's agent is found two ways, in order:
+
+1. its worker profile's `agent` (the routes file);
+2. the agent of `agents_dir` it is named after: `<agent>` or `<agent>-<more>`, the longest
+   such name winning. A session opened by hand with an agent's name counts.
+
+A session that maps to no agent is never listed: nobody declared what it is for.
+
+## Who is calling
+
+A name the session states is a name any session can state, so the session manager signs it.
+The routes file lists capabilities under `identify`; when it launches a session, each of those
+servers gets the header `X-Agent-Session: <name>.<hmac-sha256(key, name)>`. The key is made on
+the first launch that needs it, beside the state file, mode 0600, and the hub reads the same
+file. A missing, malformed or forged header is **no caller**.
+
+**No caller** is somebody at a keyboard, not a worker: it may list and read every agent's live
+sessions, and write to none. Writing is for sessions the session manager launched.
+
+## Decided
+
+- The permission sits with the sender (`talks_to`). A receiver-side `accepts_from` was
+  considered and left out until a case needs it.
+- `session_send` waits with a limit rather than returning at once: most questions are short,
+  and the limit keeps a tool call from holding a session for long.
+- The signature covers the name only. Its job is to stop one local session posing as another,
+  not to resist someone who can read the key file: that person can already type into any
+  session.
+
+## Not done
+
+- Codex sessions launched by the session manager get the header like any other; a Codex
+  session opened by hand has no caller, as above.
+- A receiving session sees the message as ordinary input. It is not told who may be trusted
+  beyond the sender line the tool adds.

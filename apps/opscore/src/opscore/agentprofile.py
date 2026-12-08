@@ -48,7 +48,9 @@ SERVER_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_-]*$")
 """A server name becomes a tool prefix (``mcp__<name>__``) and a dotted config key in Codex
 (``mcp_servers.<name>.url``): a dot or a space would split it."""
 ENGINES = frozenset({"claude", "codex"})
-KEYS = frozenset({"name", "description", "prompt", "skills", "mcp_servers", "mcp_servers_inline"})
+KEYS = frozenset(
+    {"name", "description", "prompt", "skills", "mcp_servers", "mcp_servers_inline", "talks_to"}
+)
 
 
 @dataclass(frozen=True)
@@ -89,6 +91,11 @@ class AgentProfile:
     """MCP servers named by capability, resolved by the deployment (:meth:`mcp_servers`)."""
     inline_servers: Mapping[str, McpServer] = field(default_factory=dict)
     engines: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
+    talks_to: tuple[str, ...] = ()
+    """The agents whose sessions this one may write to (``"*"``: any). Empty: none."""
+
+    def may_talk_to(self, agent: str) -> bool:
+        return agent != "" and ("*" in self.talks_to or agent in self.talks_to)
 
     def engine(self, name: str) -> Mapping[str, Any]:
         """The table of one engine, empty when the profile has none."""
@@ -234,6 +241,7 @@ def load(path: Path) -> tuple[AgentProfile, list[str]]:
         ),
         inline_servers=servers(inline, f"{where}: mcp_servers_inline") if inline else {},
         engines=engines,
+        talks_to=_talks_to(raw.get("talks_to", []), f"{where}: 'talks_to'"),
     )
     clash = set(profile.capabilities) & set(profile.inline_servers)
     if clash:
@@ -241,6 +249,14 @@ def load(path: Path) -> tuple[AgentProfile, list[str]]:
             f"{where}: {', '.join(sorted(clash))} is both a capability and an inline server"
         )
     return profile, warnings
+
+
+def _talks_to(value: Any, where: str) -> tuple[str, ...]:
+    found = _strings(value, where)
+    for name in found:
+        if name != "*" and not NAME.match(name):
+            raise ConfigError(f'{where}: {name!r} is not an agent name (or "*" for any)')
+    return found
 
 
 def unknown_keys(profile: AgentProfile, engine: str, known: frozenset[str]) -> list[str]:

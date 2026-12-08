@@ -138,6 +138,36 @@ serves them at `/items/mcp` (entry point `items`). They apply the same rule as `
 (`agent_sessions.items.record`), so a session handed an item does not need the command's
 absolute path. The [`agent-sessions` plugin](../../plugins/agent-sessions) connects to them.
 
+## Sessions talking to sessions (MCP)
+
+`mcp-hub` serves `sessions_list`, `session_last` and `session_send` at `/sessions/mcp` (entry
+point `sessions`): one session finds the live sessions it may talk to, reads one's last answer,
+or gives it a message signed with its own name and waits for the reply (120 s by default,
+300 at most; past that, `session_last` reads it later).
+
+- **Who may talk to whom** is the caller's agent's `talks_to` (agent names, or `"*"`) in its
+  `agent.toml`. A session's agent is its profile's `agent`, or the `agents_dir` agent it is
+  named after (`<agent>` or `<agent>-<more>`). A session with no agent is never listed.
+- **Who is calling** is proven, not stated: the routes file lists capabilities under
+  `identify`, and at launch each of their servers gets an `X-Agent-Session` header with the
+  session's name signed by a key kept beside the state file (`caller.key`, mode 0600). A
+  missing or forged header is no caller.
+- **No caller** (a session opened by hand) may list and read every agent's sessions, and write
+  to none.
+
+```toml
+# routes.toml
+agents_dir = "/path/to/agents"
+identify = ["sessions"]
+[mcp_servers]
+sessions = "http://127.0.0.1:8766/sessions/mcp"
+
+# agents/front/agent.toml
+talks_to = ["tech", "reviewer"]
+```
+
+Design: `specs/sessions-talking/README.md`.
+
 ## Using it from another package
 
 `agent_sessions.core.build(options)` wires everything and starts nothing. `agent_sessions.service.serve(core)`
