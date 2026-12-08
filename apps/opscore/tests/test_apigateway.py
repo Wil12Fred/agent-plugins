@@ -283,9 +283,9 @@ def test_rule_a_torn_cache_is_downloaded_again_not_trusted(tmp_path: Path) -> No
 def test_rule_a_post_read_pages_through_its_body_and_a_stuck_pager_stops() -> None:
     """A POST search takes its offset in the body; in the query it repeated page one 100 times."""
     first = Call("POST", "/v1/search", "search", body={"q": "x"})
-    moved = gw.with_params(first, startAt="2")
-    assert moved.body == {"q": "x", "startAt": 2} and moved.params == {}
-    assert gw.with_params(Call("GET", "/v1", "x"), startAt="2").params == {"startAt": "2"}
+    moved = gw.with_body(first, startAt=2, nextPageToken="12345")
+    assert moved.body == {"q": "x", "startAt": 2, "nextPageToken": "12345"}
+    assert gw.with_params(first, startAt="2").params == {"startAt": "2"}  # a POST paged by query
 
     sent: list[Call] = []
 
@@ -299,3 +299,26 @@ def test_rule_a_post_read_pages_through_its_body_and_a_stuck_pager_stops() -> No
 
 def test_rule_message_lists_are_not_the_results() -> None:
     assert gw.items_key({"issues": [1], "warningMessages": ["w"]}) == "issues"
+
+
+def test_rule_where_an_operation_pages_is_read_from_its_description() -> None:
+    """Some POSTs page through the query: their body has no paging field."""
+    in_body = gw.Operation(
+        "s",
+        "s",
+        "POST",
+        "/s",
+        body=("application/json",),
+        body_fields=(("startAt", "integer", False),),
+    )
+    in_query = gw.Operation(
+        "l",
+        "l",
+        "POST",
+        "/l",
+        body=("application/json",),
+        params=(gw.Param("startAt", "query"),),
+        body_fields=(("ids", "array", False),),
+    )
+    assert gw.pages_in_body(in_body, "startAt", "nextPageToken")
+    assert not gw.pages_in_body(in_query, "startAt", "nextPageToken")

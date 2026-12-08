@@ -580,12 +580,7 @@ def pages(first: Call, perform: Callable[[Call], Any], pager: Pager, *, limit: i
 
 
 def with_params(base: Call, **changes: str) -> Call:
-    """``base`` with some paging values replaced: in the body of a POST, else the query."""
-    if base.method != "GET" and isinstance(base.body, Mapping):
-        body = {**base.body, **{k: _number(v) for k, v in changes.items()}}
-        return Call(
-            base.method, base.path, base.what, body=body, params=base.params, headers=base.headers
-        )
+    """``base`` with some query parameters replaced."""
     params = dict(base.params)
     params.update(changes)
     return Call(
@@ -593,8 +588,19 @@ def with_params(base: Call, **changes: str) -> Call:
     )
 
 
-def _number(value: str) -> Any:
-    return int(value) if value.isdigit() else value
+def with_body(base: Call, **changes: Any) -> Call:
+    """``base`` with some body fields replaced, for an operation that pages in its body."""
+    body = {**(base.body if isinstance(base.body, Mapping) else {}), **changes}
+    return Call(
+        base.method, base.path, base.what, body=body, params=base.params, headers=base.headers
+    )
+
+
+def pages_in_body(op: Operation, *names: str) -> bool:
+    """Whether ``op`` takes its paging fields in the body: it declares them there, not as query."""
+    query = {p.name for p in op.params if p.location == "query"}
+    body = {name for name, _, _ in op.body_fields}
+    return not (set(names) & query) and bool(set(names) & body)
 
 
 def describe(items: Iterable[Operation]) -> Iterator[dict[str, str]]:

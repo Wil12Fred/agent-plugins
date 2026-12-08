@@ -75,13 +75,25 @@ def catalog(
     return gw.load(source(api, version), cache_dir(), refresh=refresh)
 
 
-def next_page(call: Call, answer: Any) -> Call | None:
-    """JIRA pages two ways: a ``nextPageToken``, or ``startAt``/``maxResults``/``total``."""
+PAGING = ("startAt", "nextPageToken")
+
+
+def next_page(call: Call, answer: Any, *, in_body: bool = False) -> Call | None:
+    """JIRA pages two ways: a ``nextPageToken``, or ``startAt``/``maxResults``/``total``.
+
+    ``in_body``: the operation declares its paging fields in the body (a POST search); most
+    take them in the query, POSTs included.
+    """
     if not isinstance(answer, Mapping):
         return None
     token = answer.get("nextPageToken")
     if token:
-        return gw.with_params(call, nextPageToken=str(token))
+        token = str(token)
+        return (
+            gw.with_body(call, nextPageToken=token)
+            if in_body
+            else gw.with_params(call, nextPageToken=token)
+        )
     if answer.get("isLast") is True or "startAt" not in answer:
         return None
     key = gw.items_key(answer)
@@ -90,7 +102,9 @@ def next_page(call: Call, answer: Any) -> Call | None:
     total = answer.get("total")
     if not seen or (isinstance(total, int) and start >= total):
         return None
-    return gw.with_params(call, startAt=str(start))
+    return (
+        gw.with_body(call, startAt=start) if in_body else gw.with_params(call, startAt=str(start))
+    )
 
 
 def _read(path: str) -> str:
@@ -108,7 +122,7 @@ def _client() -> Rest:
     return Rest(base, headers={"Authorization": auth}, secrets=(auth,), timeout=60.0)
 
 
-def perform(made: Call, args: gw.Arguments, *, reads: bool) -> None:
+def perform(made: Call, args: gw.Arguments, *, reads: bool, in_body: bool = False) -> None:
     """Send ``made`` (or show it, with ``--dry-run``); a write needs ``--confirm-prod-write``."""
     out = get_output()
     dry = args.flags.get("dry-run") == "true"
@@ -124,7 +138,7 @@ def perform(made: Call, args: gw.Arguments, *, reads: bool) -> None:
         )
     rest = _client()
     if args.flags.get("paginate") == "true":
-        out.result(gw.pages(made, rest.perform, next_page))
+        out.result(gw.pages(made, rest.perform, lambda c, a: next_page(c, a, in_body=in_body)))
     else:
         out.result(rest.perform(made))
 
@@ -134,7 +148,7 @@ def run_operation(name: str, tokens: list[str]) -> None:
     args = gw.parse(tokens)
     op = catalog(args.flags.get("api"), args.flags.get("version")).get(name)
     made = gw.call(op, args, gw.body(args, read=_read))
-    perform(made, args, reads=op.reads)
+    perform(made, args, reads=op.reads, in_body=gw.pages_in_body(op, *PAGING))
 
 
 def run_request(method: str, path: str, tokens: list[str]) -> None:

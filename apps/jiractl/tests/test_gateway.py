@@ -70,3 +70,13 @@ def test_rule_a_write_is_refused_unconfirmed_and_a_dry_run_sends_nothing(
     with pytest.raises(GuardError):
         gateway.perform(write, gw.parse([]), reads=False)
     gateway.perform(write, gw.parse(["--dry-run"]), reads=False)  # control: no error, no send
+
+
+def test_rule_a_body_paged_operation_gets_its_offset_and_token_in_the_body() -> None:
+    post = Call("POST", "/rest/api/3/search/jql", "s", body={"jql": "x"})
+    nxt = gateway.next_page(post, {"issues": [1], "nextPageToken": "12345"}, in_body=True)
+    assert nxt is not None and nxt.body == {"jql": "x", "nextPageToken": "12345"}  # stays text
+    off = gateway.next_page(post, {"startAt": 0, "total": 3, "values": [1]}, in_body=True)
+    assert off is not None and off.body == {"jql": "x", "startAt": 1} and off.params == {}
+    query = gateway.next_page(post, {"startAt": 0, "total": 3, "values": [1]})
+    assert query is not None and query.params == {"startAt": "1"}  # control: POST paged by query
