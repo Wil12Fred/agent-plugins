@@ -4,7 +4,7 @@ UV ?= uv
 # Every package is independent: its own pyproject, its own tests. The apps share
 # `opscore` through the uv workspace; the plugin does not, because a Claude Code
 # plugin is installed by copying its directory and has to carry its own.
-APPS    := apps/opscore apps/cloudprobe apps/gpull apps/jiractl \
+APPS    := apps/opscore apps/cloudprobe apps/gpull apps/jiractl apps/slackctl \
            apps/terminals apps/claude-sessions apps/codex-sessions apps/agent-sessions apps/slack-bridge \
            apps/transbank-sandbox apps/mcp-hub
 # Every package with tests marked `integration`.

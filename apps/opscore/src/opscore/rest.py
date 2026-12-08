@@ -123,7 +123,8 @@ class Call:
     what: str
     """What it does, for messages: "cancel slot 1"."""
     body: Any = None
-    params: Mapping[str, str] = field(default_factory=dict)
+    params: Mapping[str, str | list[str]] = field(default_factory=dict)
+    """A list repeats the parameter: ``id=1&id=2``."""
     headers: Mapping[str, str] = field(default_factory=dict)
     secrets: tuple[str, ...] = ()
     """Values in the path or body that messages must not show."""
@@ -149,7 +150,7 @@ class Request:
     method: str
     url: str
     headers: Mapping[str, str]
-    params: Mapping[str, str]
+    params: Mapping[str, str | list[str]]
     content: bytes | None
     timeout: float
 

@@ -65,8 +65,13 @@ status, assignee) — it does not follow `nextPageToken`; [ours] narrow the JQL 
 than raise the limit past a page. `jiractl transitions PROJ-123` lists ids and names;
 `jiractl transition PROJ-123 --to <id> --confirm-prod-write` sends **only the id**, so a
 transition with required screen fields fails there: send that one with REST and the
-fields. The MCP server exposes `jira_search` and `jira_transitions` read-only, and
-`jira_transition` with `--allow-writes`.
+fields with the gateway: `jiractl do-transition --issueIdOrKey PROJ-123 --input body.json
+--confirm-prod-write`, the body holding `transition.id` and the `fields` its screen requires.
+Every REST operation is reachable that way, by its `operationId` in kebab case
+(`jiractl api describe <name>` for its parameters); `--paginate` follows `nextPageToken`,
+so `jiractl search-and-reconsile-issues-using-jql --jql "<jql>" --paginate` returns every page.
+The MCP server exposes `jira_search` and `jira_transitions` read-only, and `jira_transition`
+with `--allow-writes`.
 
 ## References
 
