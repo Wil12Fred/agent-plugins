@@ -49,6 +49,17 @@ sessions, and write to none. Writing is for sessions the session manager launche
 - The signature covers the name only. Its job is to stop one local session posing as another,
   not to resist someone who can read the key file: that person can already type into any
   session.
+- A session's name says which profile it belongs to: two profiles where one's name is the
+  other's plus a dash (`ops`, `ops-readonly`) are refused, because `ops-readonly` could be
+  either's and would get the wrong agent's `talks_to`.
+
+## Known limits
+
+- **The header is on the command line.** Both engines take the server table as launch
+  arguments, so another account on the same machine can read it from the process list and,
+  since it never expires, present it to the hub. On a single-user workstation that changes
+  nothing; on a shared one, hide other users' processes (`hidepid`) or do not use `identify`.
+  `routes check` and every summary print `<hidden>` in its place.
 
 ## Not done
 

@@ -167,3 +167,13 @@ def test_rule_a_profile_s_agent_wins_over_the_name(tmp_path: Path) -> None:
     found = directory.agent_of("front-1")
     assert found is not None and found.name == "tech"
     assert directory.agent_of("nobody") is None
+
+
+def test_rule_an_empty_key_left_by_a_crash_is_replaced(tmp_path: Path) -> None:
+    """Failure (review): a process that died after creating the file left it empty, and every
+    routes load with `identify` failed until someone deleted it."""
+    path = caller_mod.key_path(tmp_path / "state.json")
+    path.write_bytes(b"")
+    made = caller_mod.key(path, create=True)
+    assert made and path.read_bytes().strip() == made
+    assert not list(tmp_path.glob(".caller.*"))  # no temporary file left behind

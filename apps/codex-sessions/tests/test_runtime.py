@@ -676,3 +676,21 @@ def test_a_servers_env_reaches_codex_and_the_summary_hides_the_prompt(tmp_path: 
     flags = spec.launch_flags()
     assert 'mcp_servers.tracker.env."T"="x"' in flags
     assert "developer_instructions=<agent prompt>" in spec.summary()["launch"]
+
+
+def test_rule_the_summary_hides_a_session_s_identity_header(tmp_path: Path) -> None:
+    """Failure (review): `routes check` printed every worker's signed header, which proves who
+    a session is to the hub. Control: another header is shown."""
+    spec, _ = _agent_worker(
+        tmp_path,
+        mcp_servers={
+            "tracker": {
+                "url": "http://h/t",
+                "headers": {"X-Agent-Session": "w.abc", "X-Other": "shown"},
+            },
+        },
+    )
+    launch = " ".join(spec.summary()["launch"])
+    assert "w.abc" not in launch and "<hidden>" in launch
+    assert "shown" in launch
+    assert any("w.abc" in f for f in spec.launch_flags())  # still sent

@@ -3,7 +3,7 @@
 ``sessions_list`` shows the live sessions of agents the caller may write to, ``session_last``
 reads one's last answer, and ``session_send`` gives it a message and waits (up to a limit) for
 the reply. Served by ``mcp-hub`` at ``/sessions/mcp`` (entry point ``agent_plugins.mcp``:
-``sessions``), or over stdio by ``agent-sessions mcp --sessions``.
+``sessions``).
 
 Who may do what:
 

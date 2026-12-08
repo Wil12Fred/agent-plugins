@@ -16,6 +16,7 @@ import hashlib
 import hmac
 import os
 import secrets
+import tempfile
 from pathlib import Path
 
 HEADER = "X-Agent-Session"
@@ -28,28 +29,33 @@ def key_path(state_file: Path) -> Path:
 
 
 def key(path: Path, *, create: bool) -> bytes | None:
-    """The machine's signing key; made (mode 0600) on first launch when ``create``."""
+    """The machine's signing key; made (mode 0600) on first launch when ``create``.
+
+    The key is written whole to a private file and then linked into place, so no process ever
+    reads it half-written; an empty file left by an older crash is replaced.
+    """
     try:
         found = path.read_bytes().strip()
-        if found:
-            return found
     except FileNotFoundError:
-        pass
-    if not create:
-        return None
+        found = b""
+    if found or not create:
+        return found or None
     path.parent.mkdir(parents=True, exist_ok=True)
     fresh = secrets.token_hex(32).encode()
-    try:
-        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-    except FileExistsError:  # another process made it first: use theirs
-        return key(path, create=False)
+    descriptor, temporary = tempfile.mkstemp(dir=path.parent, prefix=".caller.", suffix=".key")
     try:
         os.write(descriptor, fresh)
-    except BaseException:
         os.close(descriptor)
-        raise
-    os.close(descriptor)
-    return fresh
+        try:
+            os.link(temporary, path)
+        except FileExistsError:
+            if path.read_bytes().strip():  # another process made it first: use theirs
+                return path.read_bytes().strip()
+            os.replace(temporary, path)  # an empty one left behind
+            return fresh
+        return fresh
+    finally:
+        Path(temporary).unlink(missing_ok=True)
 
 
 def _mac(secret: bytes, session: str) -> str:

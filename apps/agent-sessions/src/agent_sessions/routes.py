@@ -667,6 +667,14 @@ def _profiles(
     identify = _identify(data.get("identify", []), servers, where)
     found: dict[str, Profile] = {}
     warnings: list[str] = []
+    for one in tables:
+        for other in tables:
+            if isinstance(one, str) and isinstance(other, str) and other.startswith(one + "-"):
+                raise ConfigError(
+                    f"{where}: profile {other!r} begins with profile {one!r} and a dash",
+                    detail=f"a session named {other!r} could be either one's; rename one so "
+                    "that a session's name says which profile it belongs to",
+                )
     for name, raw in tables.items():
         found[name], more = _profile(name, raw, source, runtimes, default, agents, identify, signer)
         warnings += more

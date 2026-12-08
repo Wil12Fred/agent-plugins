@@ -723,3 +723,16 @@ def test_identify_must_name_a_mapped_server(project: Path, tmp_path: Path) -> No
     )
     with pytest.raises(ConfigError, match="which \\[mcp_servers\\] does not map"):
         routes.parse(text, "routes.toml", {"worker": AgentWorker()}, "worker")
+
+
+def test_rule_profiles_whose_names_overlap_are_refused(project: Path) -> None:
+    """Failure (review): with profiles `ops` and `ops-readonly`, the session `ops-readonly`
+    could be either's, and the first declared one's agent was used — a wider talks_to."""
+    text = (
+        f'[profile.ops]\ncwd = "{project}"\nenabled = false\n'
+        f'[profile.ops-readonly]\ncwd = "{project}"\nenabled = false\n'
+    ) + _route("ops")
+    with pytest.raises(ConfigError, match="begins with profile 'ops'"):
+        routes.parse(text, "routes.toml", {"worker": AgentWorker()}, "worker")
+    control = text.replace("ops-readonly", "readonly-ops")
+    routes.parse(control, "routes.toml", {"worker": AgentWorker()}, "worker")
