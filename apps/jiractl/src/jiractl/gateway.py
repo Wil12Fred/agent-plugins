@@ -155,4 +155,10 @@ def run_request(method: str, path: str, tokens: list[str]) -> None:
     """``jiractl api request METHOD /path``: anything, described or not."""
     args = gw.parse(tokens)
     made = gw.raw_call(method, path, args, gw.body(args, read=_read))
+    if args.flags.get("paginate") == "true" and made.method != "GET":
+        # Undescribed, a POST does not say whether it pages in its body or its query.
+        raise ValidationError(
+            "--paginate on a raw request is for GET",
+            detail="call the operation by name (`jiractl api list`): it knows where it pages",
+        )
     perform(made, args, reads=made.method == "GET")

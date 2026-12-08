@@ -65,7 +65,7 @@ apps/                      services and CLIs, sharing `opscore`
 | `apps/opscore` | 200 |
 | `apps/gpull` | 10 |
 | `apps/transbank-sandbox` | 72 + 4 integration |
-| `apps/jiractl` | 65 + 4 integration |
+| `apps/jiractl` | 66 + 4 integration |
 | `apps/slackctl` | 14 |
 
 ---

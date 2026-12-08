@@ -80,3 +80,8 @@ def test_rule_a_body_paged_operation_gets_its_offset_and_token_in_the_body() -> 
     assert off is not None and off.body == {"jql": "x", "startAt": 1} and off.params == {}
     query = gateway.next_page(post, {"startAt": 0, "total": 3, "values": [1]})
     assert query is not None and query.params == {"startAt": "1"}  # control: POST paged by query
+
+
+def test_rule_a_raw_post_is_not_paged_because_nothing_says_where_its_pages_go() -> None:
+    with pytest.raises(ValidationError, match="raw request is for GET"):
+        gateway.run_request("POST", "/rest/api/3/search", ["-f", "jql=x", "--paginate"])
