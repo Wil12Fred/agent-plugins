@@ -27,6 +27,7 @@ OURS = {
     "transbank_sandbox",
     "mcphub",
     "jiractl",
+    "slackctl",
     "agentctl",
 }
 
@@ -122,6 +123,11 @@ LAYERS = (
         exempt={
             "legacy.py": "reads the variables and the directory from when it was a channel's bridge"
         },
+    ),
+    layer(
+        "slackctl",
+        "opscore",
+        {"an engine or worker": AGENT, "a terminal": TERMINAL, "the session manager": GATEWAY},
     ),
     layer(
         "slack-bridge",

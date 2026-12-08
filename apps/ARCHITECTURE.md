@@ -23,6 +23,7 @@ entry points. Nothing imports a sibling it could discover.
 | `claude-sessions`, `codex-sessions` | `opscore`, `terminals` | each other, a channel, the session manager |
 | `agent-sessions` | `opscore` | any engine, worker, channel or terminal |
 | `slack-bridge` (configuration product `slack-channel`) | `opscore`, `agent-sessions` | any engine, worker or terminal |
+| `slackctl` (the Slack Web API, every method) | `opscore` | an agent, a terminal, the session manager |
 | `transbank-sandbox` | `opscore` | an agent, a channel, the session manager |
 
 "Name" covers imports, environment variables, config paths, row values and messages. An

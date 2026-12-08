@@ -62,10 +62,11 @@ apps/                      services and CLIs, sharing `opscore`
 | `apps/tests` (`make layers`) | 37 |
 | `apps/mcp-hub` | 11 |
 | `apps/cloudprobe` | 77 |
-| `apps/opscore` | 163 |
+| `apps/opscore` | 200 |
 | `apps/gpull` | 10 |
 | `apps/transbank-sandbox` | 72 + 4 integration |
-| `apps/jiractl` | 59 + 4 integration |
+| `apps/jiractl` | 66 + 4 integration |
+| `apps/slackctl` | 14 |
 
 ---
 
@@ -321,6 +322,14 @@ its comment API takes **ADF**, a nested document tree, not text. Write markdown,
 get headings, tables, code blocks and resolved `@mentions`. It also does the
 obscure one — embedding an attachment *inside* a comment needs a media id that
 is not in the upload response. `jiractl mcp` serves it to an agent, read-only by default.
+And **every other REST operation by its own name**, from Atlassian's published OpenAPI
+documents (platform v3/v2, Software, Service Management): `jiractl add-comment
+--issueIdOrKey PROJ-1 --input body.json --confirm-prod-write`, `jiractl api describe edit-issue`.
+
+**[`slackctl`](apps/slackctl)** — the whole Slack Web API: `slackctl chat.update --channel C1
+--ts 1712.0001 --text … --confirm-prod-write`, any method by name (even one Slack's old
+description lacks), cursor pages joined with `--paginate`, file uploads in Slack's three calls.
+Both run on `opscore.apigateway`, which turns any OpenAPI document into commands.
 
 ## The Slack bridge
 

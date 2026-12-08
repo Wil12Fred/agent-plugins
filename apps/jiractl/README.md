@@ -22,8 +22,35 @@ uvx --from apps/jiractl jiractl --json get PROJ-123
 | `projects` | the projects you can see |
 | `adf` | convert markdown to ADF and print it, to review before posting |
 | `create` | create an issue, assignee required |
+| `<operation>` | **any** REST operation by its name — see *Every other operation* below |
+| `api list` / `describe` / `call` / `request` / `spec` | find an operation, read its parameters, call it, or send any method and path |
 
 Global `--json` before the subcommand.
+
+## Every other operation
+
+The commands above are the work done every day. Everything else JIRA's REST API can do is
+reachable under the API's own names, from Atlassian's published OpenAPI documents, downloaded
+once to `$XDG_CACHE_HOME/jiractl/openapi/`:
+
+```bash
+jiractl api list comment --writes                  # operations about comments that write
+jiractl api describe update-comment                # method, path, parameters, body fields
+jiractl update-comment --issueIdOrKey PROJ-1 --id 10001 --input body.json --confirm-prod-write
+jiractl get-comments --issueIdOrKey PROJ-1 --paginate
+jiractl create-sprint --api software -f name="Sprint 9" -F originBoardId=12 --confirm-prod-write
+jiractl api request GET /rest/api/3/serverInfo     # anything, described or not
+```
+
+- An operation is its `operationId` in kebab case (`addComment` → `add-comment`); either works.
+  Our own commands win a name, so `jiractl comment` stays the markdown one.
+- Parameters keep the API's names: `--issueIdOrKey`, `--expand`. A list parameter is repeated.
+- The body: `-f key=value` (text), `-F key=value` (typed: `true`, numbers, JSON, `@file`),
+  `a[b][c]=` nests and `a[]=` appends; or `--input file.json` whole (`-` is stdin).
+- `--api platform|software|service-desk`, and `--version 2` for the platform's v2.
+- `--paginate` follows `nextPageToken` or `startAt`/`total` and joins the results.
+- **Every write needs `--confirm-prod-write`**; `--dry-run` prints the exact request instead.
+- Only JSON bodies: a multipart operation (an attachment) is refused with a pointer to `attach`.
 
 ## Configuration
 

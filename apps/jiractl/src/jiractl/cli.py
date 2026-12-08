@@ -17,9 +17,25 @@ from jiractl.client import JiraClient
 
 app = typer.Typer(
     name="jira",
-    help="JIRA: read issues, post ADF comments (markdown in, mentions resolved), attach files.",
+    help=(
+        "JIRA: read issues, post ADF comments (markdown in, mentions resolved), attach files. "
+        "Any other REST operation by its name: `jiractl api list`."
+    ),
     no_args_is_help=True,
 )
+api = typer.Typer(
+    help="Every JIRA REST operation, from Atlassian's OpenAPI documents.", no_args_is_help=True
+)
+app.add_typer(api, name="api")
+
+_API = Annotated[
+    str | None,
+    typer.Option("--api", help="platform (default), software or service-desk."),
+]
+_VERSION = Annotated[
+    str | None, typer.Option("--version", help="The platform API version: 3 (default) or 2.")
+]
+_PASS = {"ignore_unknown_options": True, "allow_extra_args": True}
 
 
 @app.callback()
@@ -516,6 +532,84 @@ def serve_mcp(
     serve(allow_writes=allow_writes)
 
 
+@api.command("list")
+def api_list(
+    text: Annotated[str, typer.Argument(help="Words to look for: name, path, summary.")] = "",
+    which: _API = None,
+    version: _VERSION = None,
+    writes: Annotated[bool, typer.Option("--writes", help="Only operations that write.")] = False,
+) -> None:
+    """The operations, filtered by words."""
+    from opscore import apigateway as gw
+
+    from jiractl import gateway
+
+    found = [
+        op for op in gateway.catalog(which, version).search(text) if not writes or not op.reads
+    ]
+    get_output().result({"count": len(found), "operations": list(gw.describe(found))})
+
+
+@api.command("describe")
+def api_describe(
+    name: Annotated[str, typer.Argument(help="add-comment, or addComment.")],
+    which: _API = None,
+    version: _VERSION = None,
+) -> None:
+    """An operation's method, path, parameters and body fields."""
+    from jiractl import gateway
+
+    get_output().result(gateway.catalog(which, version).get(name).view())
+
+
+@api.command("call", context_settings=_PASS)
+def api_call(
+    ctx: typer.Context,
+    name: Annotated[str, typer.Argument(help="The operation: add-comment, or addComment.")],
+) -> None:
+    """Run an operation: `--param value`, body by `-f k=v`/`-F k=v` or `--input file`.
+
+    Same as `jiractl <operation> …`. Reserved: --api, --version, --dry-run, --paginate,
+    --confirm-prod-write (every write needs it).
+    """
+    from jiractl import gateway
+
+    gateway.run_operation(name, list(ctx.args))
+
+
+@api.command("request", context_settings=_PASS)
+def api_request(
+    ctx: typer.Context,
+    method: Annotated[str, typer.Argument(help="GET, POST, PUT, PATCH or DELETE.")],
+    path: Annotated[str, typer.Argument(help="From the site root: /rest/api/3/myself.")],
+) -> None:
+    """Any request by method and path, described or not; query as `--name value`."""
+    from jiractl import gateway
+
+    gateway.run_request(method, path, list(ctx.args))
+
+
+@api.command("spec")
+def api_spec(
+    which: _API = None,
+    version: _VERSION = None,
+    refresh: Annotated[bool, typer.Option("--refresh", help="Download it again now.")] = False,
+) -> None:
+    """Where the description is cached, and how many operations it has."""
+    from jiractl import gateway
+
+    found = gateway.catalog(which, version, refresh=refresh)
+    chosen = gateway.source(which, version)
+    get_output().result(
+        {
+            "api": found.label,
+            "operations": len(found.items),
+            "url": chosen.url,
+            "cache": str(gateway.cache_dir() / f"{chosen.key}.json"),
+        }
+    )
+
+
 def main() -> None:
     """Console-script entry point.
 
@@ -523,6 +617,32 @@ def main() -> None:
     and answers a *usage* error under ``--json`` instead of letting Click write
     to stderr and leave stdout empty. See :mod:`opscore.cli`.
     """
+    import sys
+
     from opscore.cli import run
 
+    sys.argv[1:] = route(sys.argv[1:])
     run(app)
+
+
+ROOT_SWITCHES = frozenset({"--json", "--quiet"})
+
+
+def route(argv: list[str]) -> list[str]:
+    """A first word that is not one of our commands is an API operation.
+
+    ``jiractl add-comment --issueIdOrKey X`` becomes ``jiractl api call add-comment …``.
+    Our own commands always win, so ``jiractl comment`` stays the markdown one.
+    """
+    import typer.main
+
+    head = 0
+    while head < len(argv) and argv[head] in ROOT_SWITCHES:
+        head += 1
+    if head >= len(argv) or argv[head].startswith("-"):
+        return argv
+    group = typer.main.get_command(app)
+    known = set(getattr(group, "commands", {}))
+    if argv[head] in known:
+        return argv
+    return [*argv[:head], "api", "call", *argv[head:]]
