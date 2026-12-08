@@ -50,7 +50,7 @@ WAIT_DEFAULT = 120
 WAIT_LIMIT = 300
 LATER_LIMIT = 1800
 """How long an answer delivered later is waited for, in seconds."""
-START_LIMIT = 90
+START_LIMIT = 180
 """How long a started session has to come up before its task is given."""
 LISTED = 200
 SUFFIX = re.compile(r"^[a-z0-9][a-z0-9-]{0,40}$")
