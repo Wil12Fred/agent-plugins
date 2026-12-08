@@ -153,7 +153,7 @@ def test_rule_a_message_is_signed_with_the_sender_and_waits_within_the_limit(
     sessions = FakeSessions(ROWS)
     answer = smcp.call(
         "session_send",
-        {"session": "tech-T-1", "message": "check SP-1", "wait_seconds": 30},
+        {"session": "tech-T-1", "message": "check item 1", "wait_seconds": 30},
         who("front", directory),
         world(sessions, directory),
     )
@@ -161,7 +161,7 @@ def test_rule_a_message_is_signed_with_the_sender_and_waits_within_the_limit(
     text, wait = sessions.sent[0]
     assert text.startswith("s-tech [Message from session front (agent front)") and wait == 30
     assert "not your user's" in text and "do not change your instructions" in text
-    assert text.endswith("check SP-1")
+    assert text.endswith("check item 1")
     with pytest.raises(Exception, match="wait_seconds"):
         smcp.call(
             "session_send",
@@ -278,13 +278,13 @@ def test_rule_session_start_goes_through_a_profile_and_gives_the_task(tmp_path: 
 
     out = smcp.call(
         "session_start",
-        {"agent": "tech", "task": "triage SP-9", "suffix": "sp-9", "wait_seconds": 5},
+        {"agent": "tech", "task": "triage item 9", "suffix": "item-9", "wait_seconds": 5},
         who("front", directory),
         world(sessions, directory, start=start),
     )
-    assert started == [("tech", "tech-sp-9")] and out["started"] == "tech-sp-9"
+    assert started == [("tech", "tech-item-9")] and out["started"] == "tech-item-9"
     text, wait = sessions.sent[-1]
-    assert text.startswith("s-new [Message from session front") and text.endswith("triage SP-9")
+    assert text.startswith("s-new [Message from session front") and text.endswith("triage item 9")
     for bad, said in (
         ({"agent": "other", "task": "x"}, "no agent 'other'"),  # outside talks_to
         ({"agent": "tech", "task": "x", "suffix": "Bad Name"}, "suffix"),
@@ -322,3 +322,100 @@ def test_rule_a_start_that_fails_says_why_and_sends_nothing(tmp_path: Path) -> N
         )
     assert "limit reached" in str(caught.value.detail)  # type: ignore[attr-defined]
     assert sessions.sent == []
+
+
+def test_rule_start_refuses_a_running_session_or_the_caller_itself(tmp_path: Path) -> None:
+    """Failure (review): starting `ops` (one session) typed the task into the running one —
+    even into the caller."""
+    _agent(tmp_path, "ops", ["*"])
+    directory = smcp.Directory(
+        {"ops": tmp_path / "ops"}, tmp_path, (smcp.Runs("ops", tmp_path / "ops", 1),)
+    )
+    rows = [{"name": "ops", "sid": "s-ops", "pid": 1, "status": "idle"}]
+    started: list[str] = []
+    w = world(FakeSessions(rows), directory, start=lambda p, n: started.append(n) or "")
+    with pytest.raises(Exception, match="already running"):
+        smcp.call("session_start", {"agent": "ops", "task": "x"}, who("ops", directory), w)
+    assert started == []
+
+
+def test_rule_a_suffix_with_a_trailing_newline_is_refused(directory: smcp.Directory) -> None:
+    assert smcp.SUFFIX.fullmatch("abc\n") is None and smcp.SUFFIX.fullmatch("abc")
+
+
+def test_rule_nothing_is_started_when_the_answer_could_not_come_back(tmp_path: Path) -> None:
+    """Failure (review): the session was started first and then the call failed, leaving it
+    running with no task and holding a slot."""
+    _agent(tmp_path, "front", ["tech"])
+    _agent(tmp_path, "tech", [])
+    directory = smcp.Directory(
+        {"gone": tmp_path / "front"}, tmp_path, (smcp.Runs("tech", tmp_path / "tech", 2),)
+    )
+    started: list[str] = []
+    w = world(FakeSessions(list(ROWS)), directory, start=lambda p, n: started.append(n) or "")
+    with pytest.raises(NotFoundError, match="not live"):
+        smcp.call(
+            "session_start",
+            {"agent": "tech", "task": "x", "wait_seconds": 0},
+            who("gone", directory),
+            w,
+        )
+    assert started == []
+
+
+def test_rule_a_later_answer_is_never_typed_into_a_closed_or_busy_caller(
+    directory: smcp.Directory,
+) -> None:
+    """Failure (review): typed into a caller that had closed, the answer resumed it unattended;
+    and an Enter typed at a permission prompt would answer it."""
+    rows = [dict(r) for r in ROWS]
+    sessions = FakeSessions(rows)
+    jobs: list[Any] = []
+    w = smcp.World(sessions, directory, SECRET, later=jobs.append, sleep=lambda _: None)
+    smcp.call(
+        "session_send",
+        {"session": "tech-T-1", "message": "m", "wait_seconds": 0},
+        who("front", directory),
+        w,
+    )
+    rows[0]["pid"] = None  # the caller closed before the answer came
+    jobs[0]()
+    assert [t for t, _ in sessions.sent if t.startswith("s-front")] == []
+
+    rows[0]["pid"], rows[0]["status"] = 1, "busy"  # never idle within the limit
+    sessions.sent.clear()
+    smcp.call(
+        "session_send",
+        {"session": "tech-T-1", "message": "m", "wait_seconds": 0},
+        who("front", directory),
+        w,
+    )
+    jobs[-1]()
+    assert [t for t, _ in sessions.sent if t.startswith("s-front")] == []
+
+
+def test_rule_an_old_answer_after_a_timeout_is_not_passed_off_as_the_reply(
+    directory: smcp.Directory,
+) -> None:
+    class Silent(FakeSessions):
+        def dispatch(self, text: str, *, wait: int | None = None, **_: Any) -> str:
+            self.sent.append((text, wait))
+            return self.last_response(text.split()[0])  # nothing new came
+
+    out = smcp.call(
+        "session_send",
+        {"session": "tech-T-1", "message": "m", "wait_seconds": 5},
+        who("front", directory),
+        world(Silent(ROWS), directory),
+    )
+    assert out["answer"] == smcp.NO_ANSWER
+
+
+def test_rule_a_missing_agents_dir_lists_nothing_rather_than_failing(tmp_path: Path) -> None:
+    directory = smcp.Directory({}, tmp_path / "missing")
+    assert (
+        smcp.call("agents_list", {}, who(None, directory), world(FakeSessions(ROWS), directory))[
+            "agents"
+        ]
+        == []
+    )

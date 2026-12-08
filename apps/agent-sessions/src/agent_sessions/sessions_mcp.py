@@ -211,7 +211,11 @@ class Directory:
     def agents(self) -> dict[str, tuple[Agent, list[str]]]:
         """Every agent known: ``agents_dir``'s and those a profile runs; with its profiles."""
         found: dict[str, tuple[Agent, list[str]]] = {}
-        folders = sorted(self.agents_dir.iterdir()) if self.agents_dir is not None else []
+        folders = (
+            sorted(self.agents_dir.iterdir())
+            if self.agents_dir is not None and self.agents_dir.is_dir()
+            else []
+        )
         for folder in folders:
             if (folder / "agent.toml").is_file() and (agent := self.load(folder)) is not None:
                 found.setdefault(agent.name, (agent, []))
@@ -303,10 +307,27 @@ def _wait(arguments: Mapping[str, Any]) -> int:
 
 
 def _sid_of(world: World, session: str | None) -> str | None:
+    row = _row(world, session)
+    return str(row["sid"]) if row is not None else None
+
+
+NO_ANSWER = "(no answer yet: it is still working; read it later with session_last)"
+IDLE_POLL = 10
+"""Seconds between looks at whether the caller is free to be typed into."""
+
+
+def _row(world: World, session: str | None) -> dict[str, Any] | None:
     for row in _rows(world.sessions):
         if session and row.get("name") == session and row.get("pid"):
-            return str(row["sid"])
+            return row
     return None
+
+
+def _ask(world: World, sid: str, text: str, wait: int) -> str:
+    """The target's answer to ``text``; its old last answer, after a timeout, is no answer."""
+    before = world.sessions.last_response(sid)
+    answer = world.sessions.dispatch(f"{sid} {text}", wait=wait)
+    return NO_ANSWER if wait and answer == before else answer
 
 
 def _deliver(
@@ -314,18 +335,32 @@ def _deliver(
 ) -> dict[str, Any]:
     """Send ``text`` and wait ``wait`` seconds; with 0, type the answer into the caller later."""
     if wait:
-        return {"session": target, "answer": world.sessions.dispatch(f"{sid} {text}", wait=wait)}
-    back = _sid_of(world, who.session)
-    if back is None:
+        return {"session": target, "answer": _ask(world, sid, text, wait)}
+    caller_row = _row(world, who.session)
+    if caller_row is None:
         raise NotFoundError(
             "your own session is not live in a terminal, so an answer cannot be typed back",
             detail="give wait_seconds, or read it later with session_last",
         )
+    back = str(caller_row["sid"])
 
     def job() -> None:
-        answer = world.sessions.dispatch(f"{sid} {text}", wait=LATER_LIMIT)
+        answer = _ask(world, sid, text, LATER_LIMIT)
+        if answer == NO_ANSWER:
+            return  # nothing new to say; session_last will have it when it comes
         notice = REPLY.format(target=target, agent=agent.name)
-        world.sessions.dispatch(f"{back} {notice}\n{answer}", wait=0)
+        # Typed only into the same live session, and only while it waits for input: an Enter
+        # pressed at a permission prompt would answer it.
+        waited = 0
+        while waited <= LATER_LIMIT:
+            now = _row(world, who.session)
+            if now is None or str(now["sid"]) != back:
+                return  # closed or replaced: never resumed to read it unattended
+            if now.get("status") == "idle":
+                world.sessions.dispatch(f"{back} {notice}\n{answer}", wait=0)
+                return
+            world.sleep(IDLE_POLL)
+            waited += IDLE_POLL
 
     world.later(job)
     return {"session": target, "sent": True, "answer": "comes later, typed into your session"}
@@ -381,10 +416,22 @@ def _start(arguments: Mapping[str, Any], who: Caller, world: World) -> dict[str,
         )
     runs = next(r for r in world.directory.runs if r.profile == chosen)
     suffix = str(arguments.get("suffix") or uuid.uuid4().hex[:6])
-    if not SUFFIX.match(suffix):
+    if not SUFFIX.fullmatch(suffix):
         raise ValidationError("suffix: lowercase letters, digits and dashes, up to 41")
     session = chosen if runs.instances == 1 else f"{chosen}-{suffix}"
     wait = _wait(arguments)
+    if session == who.session or _sid_of(world, session) is not None:
+        raise ValidationError(
+            f"{session!r} is already running",
+            detail="talk to it with session_send, or start another with a different suffix"
+            if runs.instances > 1
+            else f"profile {chosen!r} runs one session: talk to it with session_send",
+        )
+    if wait == 0 and _sid_of(world, who.session) is None:
+        raise NotFoundError(  # checked before starting: never leave a session with no task
+            "your own session is not live in a terminal, so an answer cannot be typed back",
+            detail="give wait_seconds",
+        )
     problem = world.start(chosen, session)
     if problem:
         raise ValidationError(f"could not start {session!r}", detail=problem)
@@ -459,23 +506,26 @@ def _require_mcp() -> None:
 def start_with_cli(profile: str, session: str) -> str:
     """Start a session the way `agent-sessions workers start` does: its locks and limits."""
     command = Path(sys.executable).with_name("agent-sessions")
-    done = subprocess.run(
-        [
-            str(command),
-            "--json",
-            "workers",
-            "start",
-            "--profile",
-            profile,
-            "--session",
-            session,
-            "--confirm-prod-write",
-        ],
-        capture_output=True,
-        text=True,
-        timeout=180,
-        check=False,
-    )
+    try:
+        done = subprocess.run(
+            [
+                str(command),
+                "--json",
+                "workers",
+                "start",
+                "--profile",
+                profile,
+                "--session",
+                session,
+                "--confirm-prod-write",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=180,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return f"{type(exc).__name__}: {exc}"
     if done.returncode == 0:
         return ""
     try:
@@ -500,13 +550,14 @@ def world() -> World:
         agent = profile.keys.get("agent") if profile is not None else None
         return Path(str(agent)) if agent else None
 
-    # Every session it recorded counts as its own, a profile since removed included (no agent).
+    # The current configuration first; then every other session it recorded counts as its
+    # own, a profile since removed included (no agent).
     managed: dict[str, Path | None] = {
-        session: agent_folder(name) for session, name in records.instances().items()
+        session: agent_folder(worker.profile)
+        for session, worker in loaded.workers(records.instances(), records.engines()).items()
     }
-    for session, worker in loaded.workers(records.instances(), records.engines()).items():
-        if managed.get(session) is None:
-            managed[session] = agent_folder(worker.profile)
+    for session, name in records.instances().items():
+        managed.setdefault(session, agent_folder(name))
     runs = tuple(
         Runs(name, runs_folder, profile.instances)
         for name, profile in sorted(loaded.profiles.items())
