@@ -161,11 +161,18 @@ class Turn:
         self.exited: Mapping[str, Any] = {}
 
 
-def relay(lines: Iterable[Mapping[str, Any]], emit: Emit, *, resumed: bool) -> Turn:
+def relay(
+    lines: Iterable[Mapping[str, Any]],
+    emit: Emit,
+    *,
+    resumed: bool,
+    measure: Callable[[str], Mapping[str, Any]] | None = None,
+) -> Turn:
     """Read one turn's lines: ``start`` once the thread is known, then one ``status``
     ``prompt`` (contract v1.1: "thinking" - the CLI says nothing of its stages), ``json.delta``
     with the object when the answer arrives (in one piece: the CLI streams no partial
-    message), ``usage`` at the end."""
+    message), ``usage`` at the end - once the lines are over (the process has ended, so its
+    transcript is written), with what ``measure(thread)`` adds (:func:`rollout_context`)."""
     turn = Turn()
     began = time.monotonic()
     for line in lines:
@@ -187,14 +194,6 @@ def relay(lines: Iterable[Mapping[str, Any]], emit: Emit, *, resumed: bool) -> T
             turn.completed = True
             usage = line.get("usage") or {}
             turn.usage = usage if isinstance(usage, Mapping) else {}
-            emit(
-                "usage",
-                {
-                    "input_tokens": int(turn.usage.get("input_tokens") or 0),
-                    "output_tokens": int(turn.usage.get("output_tokens") or 0),
-                    "cached_input_tokens": int(turn.usage.get("cached_input_tokens") or 0),
-                },
-            )
         elif kind == "turn.failed":
             error = line.get("error") or {}
             turn.failure = str(error.get("message") if isinstance(error, Mapping) else error)
@@ -202,7 +201,71 @@ def relay(lines: Iterable[Mapping[str, Any]], emit: Emit, *, resumed: bool) -> T
             turn.failure = str(line.get("message") or "")
         elif kind == "exited":
             turn.exited = line
+    if turn.completed:
+        said = {
+            "input_tokens": int(turn.usage.get("input_tokens") or 0),
+            "output_tokens": int(turn.usage.get("output_tokens") or 0),
+            "cached_input_tokens": int(turn.usage.get("cached_input_tokens") or 0),
+        }
+        if measure is not None and turn.thread:
+            said.update(measure(turn.thread))
+        emit("usage", said)
     return turn
+
+
+THREAD = re.compile(r"^[0-9A-Za-z-]{8,64}$")
+
+
+def rollout_context(home: Path, thread: str) -> dict[str, int]:
+    """How full the thread's context is after its last turn, as Codex itself counted it.
+
+    ``turn.completed``'s ``usage`` is the thread's running total (a resumed turn's
+    ``input_tokens`` adds every earlier turn's: the recorded run says 16743, then 33513 for a
+    second turn of 16770), so it is not the context. Codex's transcript
+    (``<home>/sessions/YYYY/MM/DD/rollout-<time>-<thread>.jsonl``, one per thread, a resumed
+    turn appended) has a ``token_count`` event after each model call whose ``info`` holds
+    ``last_token_usage`` (that call: its input, cached input included, is the whole
+    conversation it was sent) and ``model_context_window`` (the window Codex runs the model
+    with: the catalog's ``context_window`` times its ``effective_context_window_percent``).
+
+    ``{"context_tokens": input + output of the last call, "context_window"}``, each only when
+    found; ``{}`` when the transcript cannot be read."""
+    if not THREAD.match(thread):
+        return {}
+    found: Mapping[str, Any] | None = None
+    try:
+        paths = sorted(Path(home).glob(f"sessions/*/*/*/rollout-*-{thread}.jsonl"))
+        for path in paths:
+            with path.open(encoding="utf-8") as lines:
+                for raw in lines:
+                    if '"token_count"' not in raw:
+                        continue
+                    try:
+                        payload = json.loads(raw).get("payload") or {}
+                    except (ValueError, AttributeError):
+                        continue
+                    info = payload.get("info") if isinstance(payload, Mapping) else None
+                    if payload.get("type") == "token_count" and isinstance(info, Mapping):
+                        found = info
+    except OSError:
+        return {}
+    if found is None:
+        return {}
+    out: dict[str, int] = {}
+    last = found.get("last_token_usage")
+    if isinstance(last, Mapping):
+        given, taken = last.get("input_tokens"), last.get("output_tokens")
+        if isinstance(given, int) and isinstance(taken, int) and _count(given) and _count(taken):
+            out["context_tokens"] = given + taken
+    window = found.get("model_context_window")
+    if isinstance(window, int) and _count(window) and window:
+        out["context_window"] = window
+    return out
+
+
+def _count(value: Any) -> bool:
+    """Whether ``value`` is a token count: a whole number, not negative."""
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
 def parsed(text: str) -> Any:

@@ -809,7 +809,12 @@ class CodexRuntime:
         except OSError as exc:
             return Answer(error="unconfigured", message=f"instructions_file: {exc}")
         lines = stream_turn(argv, spec.cwd, settings.timeout)
-        turn = structured.relay(lines, emit, resumed=bool(sid))
+        turn = structured.relay(
+            lines,
+            emit,
+            resumed=bool(sid),
+            measure=lambda thread: structured.rollout_context(settings.home, thread),
+        )
         found = turn.thread or sid
         kept = _keyed_record(record, found) if found else dict(record)
         answer = functools.partial(Answer, record=kept, session_id=found, resumed=bool(sid))
@@ -855,6 +860,7 @@ class CodexRuntime:
                     "label": one.get("label") or one["slug"],
                     "available": signed_in,
                     "reason": reason,
+                    "context_window": one.get("context_window"),
                 }
             )
         return rows
@@ -923,7 +929,27 @@ def model_catalog() -> list[dict[str, Any]]:
         if isinstance(m, dict) and m.get("slug") and m.get("visibility", "list") == "list"
     ]
     rows.sort(key=lambda m: (int(m.get("priority") or 0), str(m["slug"])))
-    return [{"slug": str(m["slug"]), "label": str(m.get("display_name") or "")} for m in rows]
+    return [
+        {
+            "slug": str(m["slug"]),
+            "label": str(m.get("display_name") or ""),
+            "context_window": effective_window(m),
+        }
+        for m in rows
+    ]
+
+
+def effective_window(model: Mapping[str, Any]) -> int | None:
+    """The window Codex runs a catalog model with: its ``context_window`` times its
+    ``effective_context_window_percent`` (100 when absent), the ``model_context_window`` its
+    transcripts then report (measured, codex-cli 0.174.0: 500000 at 95 % -> 475000, 272000
+    -> 258400). ``None`` when the catalog gives no window."""
+    window, percent = model.get("context_window"), model.get("effective_context_window_percent")
+    if not isinstance(window, int) or isinstance(window, bool) or window <= 0:
+        return None
+    if not isinstance(percent, int | float) or isinstance(percent, bool) or not 0 < percent <= 100:
+        percent = 100
+    return int(window * percent // 100)
 
 
 def _diagnose(spec: CodexWorker, tmux: Tmux, live: Mapping[str, int]) -> dict[str, Any]:

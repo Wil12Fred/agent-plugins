@@ -47,7 +47,8 @@ if args[:2] == ["debug", "models"]:
     if scenario == "no-catalog":
         sys.exit(2)
     print(json.dumps({{"models": [
-        {{"slug": "model-b", "display_name": "Model B", "visibility": "list", "priority": 2}},
+        {{"slug": "model-b", "display_name": "Model B", "visibility": "list", "priority": 2,
+          "context_window": 272000, "effective_context_window_percent": 95}},
         {{"slug": "model-hidden", "display_name": "Hidden", "visibility": "hide", "priority": 3}},
         {{"slug": "model-a", "display_name": "Model A", "visibility": "list", "priority": 1}},
     ]}}))
@@ -226,6 +227,59 @@ def test_first_message_starts_a_thread_and_records_it(tmp_path: Path, fake_codex
     assert call["argv"][-1].startswith("Name one primary colour.\n\nContext (JSON")
 
 
+def rollout(home: Path, lines: int | None = None) -> Path:
+    """The thread's transcript under ``home`` as Codex writes it: the recorded run's
+    ``token_count`` events (the first ``lines`` of the file)."""
+    folder = home / "sessions" / "2026" / "12" / "08"
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"rollout-2026-12-08T21-19-41-{THREAD}.jsonl"
+    text = (FIXTURES / "rollout-token-counts.jsonl").read_text(encoding="utf-8")
+    path.write_text("".join(text.splitlines(keepends=True)[:lines]), encoding="utf-8")
+    return path
+
+
+def test_the_context_is_the_last_call_not_the_thread_s_total(tmp_path: Path) -> None:
+    """Failure it prevents: ``turn.completed``'s ``input_tokens`` is the thread's running
+    total (33513 after the resume of the recorded run), which would double the context each
+    turn. Rule: the last ``token_count``'s ``last_token_usage`` (input + output) and
+    ``model_context_window``."""
+    home = tmp_path / "codex-home"
+    rollout(home, lines=2)
+    assert structured.rollout_context(home, THREAD) == {
+        "context_tokens": 16762,
+        "context_window": 475000,
+    }
+    rollout(home)
+    assert structured.rollout_context(home, THREAD) == {
+        "context_tokens": 16789,
+        "context_window": 475000,
+    }
+
+
+@pytest.mark.parametrize(
+    "thread", ["", "../../etc", "x" * 65, "00000000-0000-7000-8000-00000000000f"]
+)
+def test_no_transcript_is_no_context(tmp_path: Path, thread: str) -> None:
+    """Control: an unknown or unsafe thread id, or no transcript, says nothing."""
+    rollout(tmp_path)
+    assert structured.rollout_context(tmp_path, thread) == {}
+
+
+def test_usage_carries_the_context_once_the_turn_ended(
+    tmp_path: Path, fake_codex: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule (app-channel, the context of a turn): a resumed turn's ``usage`` keeps the CLI's
+    totals and adds ``context_tokens`` and ``context_window`` from the transcript."""
+    home = tmp_path / "codex-home"
+    monkeypatch.setenv("CODEX_HOME", str(home))
+    rollout(home)
+    spec = headless(tmp_path)
+    answer, events = converse(spec, {"sid": THREAD, "transcripts": [THREAD]}, "Another one.")
+    usage = dict(events)["usage"]
+    assert answer.error == "" and usage["input_tokens"] == 33513
+    assert usage["context_tokens"] == 16789 and usage["context_window"] == 475000
+
+
 def test_later_message_resumes_the_recorded_thread(tmp_path: Path, fake_codex: Path) -> None:
     spec = headless(tmp_path)
     first, _ = converse(spec, {})
@@ -305,7 +359,30 @@ def test_switch_makes_an_earlier_thread_current_or_none(tmp_path: Path) -> None:
 def test_models_are_the_catalog_the_cli_lists(fake_codex: Path) -> None:
     rows = RUNTIME.models({})
     assert [r["id"] for r in rows] == ["model-a", "model-b"]  # by priority, hidden left out
-    assert rows[0] == {"id": "model-a", "label": "Model A", "available": True, "reason": ""}
+    assert rows[0] == {
+        "id": "model-a",
+        "label": "Model A",
+        "available": True,
+        "reason": "",
+        "context_window": None,  # the catalog gives it no window
+    }
+    assert rows[1]["context_window"] == 258400  # 272000 at 95 %, as codex runs it
+
+
+@pytest.mark.parametrize(
+    ("entry", "window"),
+    [
+        ({"context_window": 500000, "effective_context_window_percent": 95}, 475000),
+        ({"context_window": 272000}, 272000),
+        ({"context_window": 272000, "effective_context_window_percent": 0}, 272000),
+        ({"context_window": 0}, None),
+        ({"context_window": "big"}, None),
+        ({}, None),
+    ],
+)
+def test_the_effective_window_is_the_catalog_s_share(entry: dict[str, Any], window: Any) -> None:
+    """Rule: what Codex runs a model with (its transcripts' ``model_context_window``)."""
+    assert runtime.effective_window(entry) == window
 
 
 def test_models_say_why_when_signed_out(fake_codex: Path, monkeypatch: pytest.MonkeyPatch) -> None:
