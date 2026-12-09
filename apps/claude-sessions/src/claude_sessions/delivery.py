@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 import terminals
-from opscore.errors import ValidationError
+from opscore.errors import BridgeError, ValidationError
 from opscore.said import Said, said
 
 from claude_sessions import backend, cleanenv, config, live, paths, transcripts
@@ -366,12 +366,17 @@ def stream_headless(
     (none when ``via`` names a backend of its own), then ``via``'s. Nothing is written into
     this process's environment."""
     limit = paths.RESUME_TIMEOUT if timeout is None else timeout
-    configured = {} if via else backend.worker_environment()
-    environment = {
-        **cleanenv.clean_environ(os.environ),
-        **configured,
-        **_runtime_environment("", via),
-    }
+    try:
+        configured = {} if via else backend.worker_environment()
+        environment = {
+            **cleanenv.clean_environ(os.environ),
+            **configured,
+            **_runtime_environment("", via),
+        }
+    except BridgeError as exc:  # a backend that will not configure: nothing is started
+        reason = f"{exc.message} ({exc.detail})" if exc.detail else exc.message
+        yield {"type": "result", "is_error": True, "result": f"claude did not start: {reason}"}
+        return
     with tempfile.TemporaryFile(mode="w+") as errors:  # a pipe nobody reads can fill and stall
         try:
             process = subprocess.Popen(

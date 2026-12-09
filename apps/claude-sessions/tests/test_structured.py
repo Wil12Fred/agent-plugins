@@ -233,3 +233,27 @@ def test_a_headless_worker_gets_the_configured_backend_and_no_session_vars(
     assert child["CLAUDE_CODE_MAX_CONTEXT_TOKENS"] == "32768"
     assert "CLAUDECODE" not in child and "CLAUDE_CODE_SESSION_ID" not in child
     assert dict(os.environ) == before, jsonlib.dumps(sorted(set(os.environ) ^ set(before)))
+
+
+def test_a_backend_that_cannot_configure_ends_the_stream_with_a_result(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Failure: under ``backend = ollama`` with the server down and no context length, the
+    backend's ConfigError escaped the generator before launch. Rule: the stream ends in the
+    documented ``{"type": "result", "is_error": true}`` line that says why, and nothing
+    is started."""
+    from claude_sessions import backend as backend_mod
+
+    def offline(*_args: object, **_kwargs: object) -> object:
+        raise OSError("no ollama in unit tests")
+
+    monkeypatch.setattr(backend_mod, "urlopen", offline)
+    monkeypatch.setenv("CLAUDE_SESSIONS_BACKEND", "ollama")
+    monkeypatch.setenv("CLAUDE_SESSIONS_WORKER_MODEL", "qwen3-coder:30b")
+    marker = tmp_path / "started"
+    script = tmp_path / "touch.py"
+    script.write_text(f"open({str(marker)!r}, 'w').close()\n", encoding="utf-8")
+    [line] = list(delivery.stream_headless([sys.executable, str(script)], tmp_path))
+    assert line["type"] == "result" and line["is_error"] is True
+    assert "context length" in line["result"]
+    assert not marker.exists()
