@@ -290,9 +290,7 @@ def test_without_partial_messages_the_result_s_last_iteration_counts() -> None:
     Control: a stream with neither, nor ``modelUsage`` (the trimmed fixture) leaves both
     keys out, never 0."""
     stream = [
-        line
-        for line in resumed()
-        if (line.get("event") or {}).get("type") != "message_delta"
+        line for line in resumed() if (line.get("event") or {}).get("type") != "message_delta"
     ]
     events: list[tuple[str, Any]] = []
     structured.relay(stream, lambda n, d: events.append((n, d)), resumed=True)
@@ -338,9 +336,22 @@ def test_a_model_s_window_is_remembered_from_its_last_turn(
         fresh.converse(spec, {"sid": SID}, exchange, lambda n, d: events.append((n, d)))
         return events
 
+    from claude_sessions.backend import BACKEND_ENV
+
+    monkeypatch.setenv(BACKEND_ENV, "claude-code")
     turn(headless(tmp_path))
     turn(headless(tmp_path, model="sonnet", backend="gateway:local"))
     assert windows() == {"sonnet": None, "opus": None, "haiku": None}
+    # "" is the CONFIGURED backend: on ollama the window is that setup's, not sonnet's.
+    monkeypatch.setenv(BACKEND_ENV, "ollama")
+    monkeypatch.setenv("AGENT_MODEL", "qwen3-coder:30b")
+    turn(headless(tmp_path, model="sonnet"))
+    assert windows() == {"sonnet": None, "opus": None, "haiku": None}
+    # An explicit vendor backend teaches, whatever the global one is.
+    turn(headless(tmp_path, model="opus", backend="claude-code"))
+    assert windows()["opus"] == 1000000
+    monkeypatch.setenv(BACKEND_ENV, "claude-code")
+    monkeypatch.delenv("AGENT_MODEL")
     events = turn(headless(tmp_path, model="haiku"))
     assert events[-1][1]["context_window"] == 1000000
-    assert windows() == {"sonnet": None, "opus": None, "haiku": 1000000}
+    assert windows() == {"sonnet": None, "opus": 1000000, "haiku": 1000000}

@@ -29,6 +29,7 @@ from opscore.said import Said, said
 from terminals import Tmux
 
 from claude_sessions import (
+    backend as backend_module,
     cleanenv,
     config,
     delivery,
@@ -547,9 +548,16 @@ class ClaudeRuntime:
             session_id=fresh,
         )
 
+        # Only a turn on the vendor's own backend teaches a model's window: "" means
+        # "the configured backend", which may be ollama or a gateway (whose window
+        # is that setup's, not the model's), and an explicit "claude-code" counts.
+        vendor = spec.backend == backend_module.CLAUDE_CODE or (
+            not spec.backend and _configured_backend() == backend_module.CLAUDE_CODE
+        )
+
         def said(name: str, data: Mapping[str, Any]) -> None:
             window = data.get("context_window") if name == "usage" else None
-            if isinstance(window, int) and spec.model and not spec.backend:
+            if isinstance(window, int) and spec.model and vendor:
                 self._windows[spec.model] = window
             emit(name, data)
 
@@ -606,3 +614,11 @@ MODEL_ALIASES = (
 """The aliases ``claude --model`` documents for a model family."""
 
 RUNTIME = ClaudeRuntime()
+
+
+def _configured_backend() -> str:
+    """The configured backend's name, or "" when it cannot be read (never a guess)."""
+    try:
+        return backend_module.current().name
+    except Exception:  # noqa: BLE001 - a bad configuration must not fail an answered turn
+        return ""

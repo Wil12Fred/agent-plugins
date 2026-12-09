@@ -111,9 +111,7 @@ def relay(
 CALL_KEYS = ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens")
 
 
-def context(
-    result: Mapping[str, Any], last_call: Mapping[str, Any], model: str
-) -> dict[str, int]:
+def context(result: Mapping[str, Any], last_call: Mapping[str, Any], model: str) -> dict[str, int]:
     """How full the context is after this turn, as the client counted it.
 
     ``context_tokens``: the last model call's input, cache read and cache creation, plus its
