@@ -15,6 +15,7 @@ from model_gateway.ports import (
     Exchange,
     Message,
     Profile,
+    Status,
     Stop,
     TextDelta,
     Turn,
@@ -50,8 +51,19 @@ def _ndjson(chunks: list[dict[str, Any]]) -> bytes:
     return b"".join(json.dumps(c).encode() + b"\n" for c in chunks)
 
 
-def _kind(handler: Callable[[httpx.Request], httpx.Response]) -> Kind:
-    return Kind(transport=httpx.MockTransport(handler))
+RESIDENT = {"models": [{"name": "small-model:latest", "model": "small-model:latest"}]}
+
+
+def _kind(handler: Callable[[httpx.Request], httpx.Response], ps: Any = RESIDENT) -> Kind:
+    """``handler`` answers everything but ``/api/ps``, which lists ``ps`` (the model is
+    resident by default); ``ps=None`` hands ``/api/ps`` to ``handler`` as well."""
+
+    def route(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/ps" and ps is not None:
+            return httpx.Response(200, json=ps)
+        return handler(request)
+
+    return Kind(transport=httpx.MockTransport(route))
 
 
 def _turn(schema: Any = None) -> Turn:
@@ -69,7 +81,13 @@ def test_a_schema_goes_into_format() -> None:
     events = list(_kind(handler).open(PROFILE, ENV).turn(_turn(SCHEMA)))
     assert seen[0]["format"] == SCHEMA and seen[0]["messages"][0]["role"] == "system"
     assert seen[0]["options"] == {"num_predict": 64}
-    assert events == [TextDelta('{"n"'), TextDelta(": 4}"), Usage(21, 6), Stop("end")]
+    assert events == [
+        Status("generating", {"tokens": 1}),
+        TextDelta('{"n"'),
+        TextDelta(": 4}"),
+        Usage(21, 6),
+        Stop("end"),
+    ]
 
 
 def test_no_schema_sends_no_format() -> None:
@@ -98,14 +116,14 @@ def test_a_refused_connection_is_unreachable() -> None:
         raise httpx.ConnectError("connection refused", request=request)
 
     with pytest.raises(Unreachable):
-        next(_kind(handler).open(PROFILE, ENV).turn(_turn()))
+        next(_kind(handler, ps=None).open(PROFILE, ENV).turn(_turn()))
 
 
 def test_an_error_status_is_upstream_with_its_reason() -> None:
     """Rule: the server's own reason is kept in the failure."""
-    backend = _kind(lambda r: httpx.Response(404, json={"error": "model 'x' not found"})).open(
-        PROFILE, ENV
-    )
+    backend = _kind(
+        lambda r: httpx.Response(404, json={"error": "model 'x' not found"}), ps=None
+    ).open(PROFILE, ENV)
     with pytest.raises(UpstreamFailure, match="not found") as caught:
         next(backend.turn(_turn()))
     assert caught.value.status == 404 and not caught.value.retryable

@@ -7,11 +7,36 @@
 
 Profile keys: ``base_url_env`` (required: the variable holding Ollama's address; there is no
 default address), ``keep_alive`` (optional, passed to ``/api/chat``).
+
+**Stages of a turn** (contract v1.1, the ``status`` event). Measured against a real server
+(2026-12-08, a 30B model, 15 GB on the GPU, not resident): while the model loads,
+``GET /api/ps`` answers at once and lists **nothing** - for the whole 28 s load (polled every
+100 ms) - and lists the model only from the moment the load ends (``load_duration`` 27.96 s,
+the first listing 27.97 s after the request). ``/api/chat`` sends its response headers only
+with its first chunk, i.e. the first token, 2.7 s after the model was listed. So:
+
+* ``loading`` - the model is absent from ``/api/ps`` before the request; ``/api/ps`` is asked
+  again on every tick (about once a second) until the model is listed. ``load_estimate_ms``
+  is the ``load_duration`` the last such load of this model measured (kept in memory);
+* ``prompt`` - listed, no chunk yet (prefill): ``messages`` and ``prompt_tokens`` estimated
+  at four characters a token;
+* ``generating`` - from the first chunk: ``tokens`` (one chunk is one token) and
+  ``tokens_per_s``.
+
+The request runs in a thread of its own so the stages can be said while it waits; the turn
+cuts it when it is closed. A server whose ``/api/ps`` does not answer a list (an old
+version) skips ``loading``. The final chunk's ``load_duration``, ``prompt_eval_duration``
+and ``eval_duration`` become :class:`Timings`.
 """
 
 from __future__ import annotations
 
+import contextvars
 import json
+import math
+import queue
+import threading
+import time
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Any
@@ -24,9 +49,12 @@ from model_gateway.ports import (
     Profile,
     Reply,
     Requirement,
+    Status,
     Stop,
     TextDelta,
+    Timings,
     Turn,
+    Unreachable,
     UpstreamFailure,
     Usage,
 )
@@ -38,6 +66,9 @@ LOSSES = (
     "the client's betas, prompt caching and signed thinking depend on the server's support",
     "a refusal is plain text: the server has no refusal stop reason",
 )
+CHARS_PER_TOKEN = 4
+"""The estimate of ``prompt_tokens`` before the server has counted them."""
+_END = object()
 
 
 @dataclass
@@ -52,7 +83,11 @@ class OllamaBackend:
     streaming: bool = True
     full_fidelity: bool = False
     losses: tuple[str, ...] = LOSSES
+    interval: float = 1.0
+    """Seconds between two reports of a stage while the turn waits."""
     _http: httpx.Client | None = field(default=None, repr=False)
+    _loads: dict[str, int] = field(default_factory=dict, repr=False)
+    """The last measured load of each model, in milliseconds."""
 
     @property
     def http(self) -> httpx.Client:
@@ -83,17 +118,104 @@ class OllamaBackend:
             body["keep_alive"] = self.keep_alive
         return body
 
+    def resident(self, model: str, *, quiet: bool = False) -> bool | None:
+        """Whether ``/api/ps`` lists ``model`` (loaded and ready); ``None`` when it does not
+        answer a list. A server that refuses the connection is :class:`Unreachable`, unless
+        ``quiet``."""
+        try:
+            response = self.http.get(f"{self.base_url}/api/ps", timeout=5)
+        except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+            if quiet:
+                return None
+            raise Unreachable(f"{self.base_url}: {exc}") from exc
+        except httpx.HTTPError:
+            return None
+        try:
+            found = response.json() if response.status_code == 200 else None
+        except ValueError:
+            return None
+        listed = found.get("models") if isinstance(found, dict) else None
+        if not isinstance(listed, list):
+            return None
+        names = {
+            _tagged(str(m.get(k) or ""))
+            for m in listed
+            if isinstance(m, dict)
+            for k in ("name", "model")
+        }
+        return _tagged(model) in names
+
     def turn(self, turn: Turn) -> Iterator[Event]:
-        body = self.body(turn)
-        with upstream.opened(self.http, f"{self.base_url}/api/chat", body, {}) as response:
-            try:
-                for line in response.iter_lines():
-                    if line.strip():
-                        yield from _events(json.loads(line))
-            except json.JSONDecodeError as exc:
-                raise UpstreamFailure(f"not NDJSON: {exc}") from exc
-            except httpx.HTTPError as exc:
-                raise UpstreamFailure(f"the stream broke: {exc}", retryable=True) from exc
+        began = time.monotonic()
+        loading = self.resident(turn.model) is False
+        cut = upstream.Releaser()
+        box: queue.Queue[Any] = queue.Queue()
+        context = contextvars.copy_context()  # the served request's releaser cuts it too
+        pump = threading.Thread(
+            target=context.run, args=(self._pump, self.body(turn), cut, box), daemon=True
+        )
+        pump.start()
+        stage = "loading" if loading else "prompt"
+        said = began
+        tokens, first = 0, 0.0
+
+        def report() -> Status:
+            nonlocal said
+            said = time.monotonic()
+            if stage == "loading":
+                known = self._loads.get(turn.model)
+                return Status(stage, {} if known is None else {"load_estimate_ms": known})
+            if stage == "prompt":
+                return Status(
+                    stage, {"messages": len(turn.messages), "prompt_tokens": _estimate(turn)}
+                )
+            detail: dict[str, Any] = {"tokens": tokens}
+            if said > first and tokens > 1:
+                detail["tokens_per_s"] = round((tokens - 1) / (said - first), 1)
+            return Status(stage, detail)
+
+        try:
+            while True:
+                try:
+                    item = box.get(timeout=max(0.0, said + self.interval - time.monotonic()))
+                except queue.Empty:
+                    if stage == "loading" and self.resident(turn.model, quiet=True):
+                        stage = "prompt"
+                    yield report()
+                    continue
+                if item is _END:
+                    return
+                if isinstance(item, BaseException):
+                    raise item
+                for event in _events(item):
+                    if isinstance(event, TextDelta):
+                        tokens += 1
+                        if stage != "generating":
+                            stage, first = "generating", time.monotonic()
+                            yield report()
+                    if isinstance(event, Timings) and loading:
+                        self._loads[turn.model] = event.load_ms
+                    yield event
+                if time.monotonic() - said >= self.interval:
+                    yield report()
+        finally:
+            cut.release()
+
+    def _pump(self, body: dict[str, Any], cut: upstream.Releaser, box: queue.Queue[Any]) -> None:
+        """The request, in its own thread: each chunk, then the end or the failure, to ``box``."""
+        try:
+            with upstream.opened(self.http, f"{self.base_url}/api/chat", body, {}, cut) as response:
+                try:
+                    for line in response.iter_lines():
+                        if line.strip():
+                            box.put(json.loads(line))
+                except json.JSONDecodeError as exc:
+                    raise UpstreamFailure(f"not NDJSON: {exc}") from exc
+                except httpx.HTTPError as exc:
+                    raise UpstreamFailure(f"the stream broke: {exc}", retryable=True) from exc
+            box.put(_END)
+        except BaseException as exc:  # noqa: BLE001 - handed to the turn, which raises it
+            box.put(exc)
 
     def send(self, exchange: Exchange) -> Reply:
         if exchange.format not in self.formats:
@@ -133,7 +255,20 @@ def _events(chunk: Mapping[str, Any]) -> Iterator[Event]:
         yield TextDelta(text)
     if chunk.get("done"):
         yield Usage(int(chunk.get("prompt_eval_count", 0)), int(chunk.get("eval_count", 0)))
+        spent = [chunk.get(k) for k in ("load_duration", "prompt_eval_duration", "eval_duration")]
+        if any(isinstance(n, int | float) for n in spent):
+            yield Timings(*(round(n / 1e6) if isinstance(n, int | float) else 0 for n in spent))
         yield Stop("max_tokens" if chunk.get("done_reason") == "length" else "end")
+
+
+def _tagged(name: str) -> str:
+    """A model name with its tag: Ollama lists ``x`` as ``x:latest``."""
+    return name if ":" in name.rsplit("/", 1)[-1] else f"{name}:latest"
+
+
+def _estimate(turn: Turn) -> int:
+    chars = len(turn.system) + sum(len(m.content) for m in turn.messages)
+    return math.ceil(chars / CHARS_PER_TOKEN)
 
 
 @dataclass(frozen=True)
