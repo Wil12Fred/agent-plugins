@@ -66,6 +66,7 @@ apps/            services and CLIs, sharing `opscore` through a uv workspace
 ├── gpull/       Gmail attachments, Drive/Sheets exports
 ├── jiractl/     JIRA Cloud: every REST operation by name, markdown → ADF, and an MCP server
 ├── slackctl/    the Slack Web API: every method by name, pages followed, writes guarded
+├── gitlabctl/   the GitLab REST API v4: every operation by name, repos and reviews, a read-only MCP server
 ├── review-monitor/  a GitLab review requested in a Slack thread: one line when it is your turn
 ├── terminals/   tmux, Konsole, VS Code behind one interface; knows no agent
 ├── claude-sessions/  Claude Code sessions, engine and worker plugin; knows no channel
