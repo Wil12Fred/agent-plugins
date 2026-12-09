@@ -1,0 +1,334 @@
+"""Keyed (headless) Codex sessions: ``converse`` and ``switch`` over a fake ``codex`` on PATH.
+
+The fake replays ``tests/fixtures/exec-*.jsonl``, one real run of codex-cli 0.174.0 (a first
+turn and its resume, ids scrubbed) and its strict-schema refusal, and writes down the argv and
+stdin it was given. One opt-in test (``CODEX_SESSIONS_LIVE=1``, marked ``integration``) runs the
+real CLI.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import stat
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+from opscore.errors import ConfigError
+
+from codex_sessions import runtime, structured, workerspec
+from codex_sessions.runtime import RUNTIME
+
+FIXTURES = Path(__file__).parent / "fixtures"
+THREAD = "00000000-0000-7000-8000-000000000001"
+SCHEMA_FILE = FIXTURES / "answer.schema.json"
+SCHEMA = json.loads(SCHEMA_FILE.read_text(encoding="utf-8"))
+LIVE = os.environ.get("CODEX_SESSIONS_LIVE") == "1"
+LIVE_HOME = os.environ.get("CODEX_HOME") or str(Path.home() / ".codex")
+"""Read at import: the autouse fixture hides this machine's HOME and CODEX_* from every test."""
+
+FAKE = r"""#!{python}
+import json, os, sys
+from pathlib import Path
+log = Path(os.environ["FAKE_CODEX_LOG"])
+with log.open("a") as out:
+    out.write(json.dumps({{"argv": sys.argv[1:], "stdin": sys.stdin.read(), "cwd": os.getcwd(),
+                          "thread_var": os.environ.get("CODEX_THREAD_ID")}}) + "\n")
+fixtures = Path(os.environ["FAKE_CODEX_FIXTURES"])
+scenario = os.environ.get("FAKE_CODEX_SCENARIO", "")
+args = sys.argv[1:]
+if args[:2] == ["login", "status"]:
+    if scenario == "signed-out":
+        print("Not logged in", file=sys.stderr); sys.exit(1)
+    print("Logged in"); sys.exit(0)
+if args[:2] == ["debug", "models"]:
+    if scenario == "no-catalog":
+        sys.exit(2)
+    print(json.dumps({{"models": [
+        {{"slug": "model-b", "display_name": "Model B", "visibility": "list", "priority": 2}},
+        {{"slug": "model-hidden", "display_name": "Hidden", "visibility": "hide", "priority": 3}},
+        {{"slug": "model-a", "display_name": "Model A", "visibility": "list", "priority": 1}},
+    ]}}))
+    sys.exit(0)
+if scenario == "unknown-thread":
+    print("Error: thread/resume: thread/resume failed: no rollout found for thread id x",
+          file=sys.stderr)
+    sys.exit(1)
+if scenario == "usage-limit":
+    print(json.dumps({{"type": "thread.started", "thread_id": "{thread}"}}))
+    message = "You've hit your usage limit. Try again later."
+    print(json.dumps({{"type": "error", "message": message}}))
+    print(json.dumps({{"type": "turn.failed", "error": {{"message": message}}}}))
+    sys.exit(1)
+if scenario == "rate-limit":
+    print(json.dumps({{"type": "thread.started", "thread_id": "{thread}"}}))
+    message = "exceeded retry limit, last status: 429 Too Many Requests"
+    print(json.dumps({{"type": "turn.failed", "error": {{"message": message}}}}))
+    sys.exit(1)
+if scenario == "not-json":
+    print(json.dumps({{"type": "thread.started", "thread_id": "{thread}"}}))
+    print(json.dumps({{"type": "item.completed",
+                      "item": {{"id": "item_0", "type": "agent_message", "text": "Red."}}}}))
+    print(json.dumps({{"type": "turn.completed", "usage": {{}}}}))
+    sys.exit(0)
+name = {{"invalid-schema": "exec-invalid-schema"}}.get(scenario)
+name = name or ("exec-resumed" if "resume" in args else "exec-first")
+sys.stdout.write((fixtures / (name + ".jsonl")).read_text())
+sys.exit(1 if scenario == "invalid-schema" else 0)
+"""
+
+
+@pytest.fixture
+def fake_codex(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """A ``codex`` first on PATH; returns the log of its calls."""
+    folder = tmp_path / "bin"
+    folder.mkdir()
+    binary = folder / "codex"
+    binary.write_text(FAKE.format(python=sys.executable, thread=THREAD), encoding="utf-8")
+    binary.chmod(binary.stat().st_mode | stat.S_IEXEC)
+    log = tmp_path / "calls.jsonl"
+    monkeypatch.setenv("PATH", f"{folder}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setenv("FAKE_CODEX_LOG", str(log))
+    monkeypatch.setenv("FAKE_CODEX_FIXTURES", str(FIXTURES))
+    monkeypatch.setenv("CODEX_THREAD_ID", "a-session-this-test-runs-in")
+    return log
+
+
+def calls(log: Path) -> list[dict[str, Any]]:
+    return [json.loads(line) for line in log.read_text().splitlines()]
+
+
+def headless(tmp_path: Path, **keys: Any) -> workerspec.CodexWorker:
+    folder = tmp_path / "codex-cwd"
+    folder.mkdir(exist_ok=True)
+    instructions = tmp_path / "tutor.md"
+    instructions.write_text("Answer briefly.\n", encoding="utf-8")
+    raw = {
+        "session": "tutor-k1",
+        "cwd": str(folder),
+        "terminal": "headless",
+        "instructions_file": str(instructions),
+        **keys,
+    }
+    spec, warnings = workerspec.parse(raw, "test")
+    assert warnings == []
+    return spec
+
+
+class Exchange:
+    def __init__(self, text: str, schema: Any = None, context: Any = None) -> None:
+        self.key, self.text, self.context = "k1", text, context
+        self.schema = SCHEMA if schema is None else schema
+        self.schema_file = SCHEMA_FILE
+        self.home = Path("/nonexistent")
+
+
+def converse(spec: Any, record: Any, text: str = "Name one.", **more: Any) -> tuple[Any, list]:
+    events: list[tuple[str, Any]] = []
+    answer = RUNTIME.converse(
+        spec, record, Exchange(text, **more), lambda n, d: events.append((n, d))
+    )
+    return answer, events
+
+
+# --- the declaration ---------------------------------------------------------
+def test_headless_spec_is_read_only_never_asks_and_needs_no_tmux(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(workerspec.shutil, "which", lambda name: None)
+    spec = headless(tmp_path, model="model-a")
+    assert spec.headless and spec.sandbox == "read-only" and spec.approval == "never"
+    assert spec.summary()["terminal"] == "headless"
+    assert RUNTIME.restartable(spec) is False
+    assert RUNTIME.deliver(spec, {}, "x", recent=False).action == "error"
+    assert RUNTIME.ensure(spec, {}, recent=False).action == "idle"
+    assert RUNTIME.inspect(spec, {}).action == "idle"
+
+
+@pytest.mark.parametrize(
+    ("keys", "fragment"),
+    [
+        ({"sandbox": "workspace-write"}, "runs read-only"),
+        ({"sandbox": "danger-full-access"}, "runs read-only"),
+        ({"approval": "on-request"}, "never asks"),
+        ({"config": ["model=x"]}, "'config' does not apply"),
+        ({"profile": "p"}, "'profile' does not apply"),
+        ({"mcp_servers": {}}, "'mcp_servers' does not apply"),
+        ({"terminal": "konsole"}, "key 'terminal'"),
+    ],
+)
+def test_headless_spec_refuses_anything_wider(tmp_path: Path, keys: dict, fragment: str) -> None:
+    with pytest.raises(ConfigError, match=fragment):
+        headless(tmp_path, **keys)
+
+
+def test_headless_cwd_must_be_empty_and_outside_a_repository(tmp_path: Path) -> None:
+    (tmp_path / "codex-cwd").mkdir()
+    (tmp_path / "codex-cwd" / "notes.txt").write_text("x")
+    with pytest.raises(ConfigError, match="is not empty"):
+        headless(tmp_path)
+    repo = tmp_path / "repo"
+    (repo / ".git").mkdir(parents=True)
+    (repo / "cwd").mkdir()
+    with pytest.raises(ConfigError, match="inside the git repository"):
+        workerspec.parse({"session": "s", "cwd": str(repo / "cwd"), "terminal": "headless"}, "test")
+
+
+def test_instructions_file_belongs_to_a_headless_worker(tmp_path: Path) -> None:
+    (tmp_path / "i.md").write_text("x")
+    with pytest.raises(ConfigError, match="applies to a headless worker"):
+        workerspec.parse(
+            {"session": "s", "cwd": str(tmp_path), "instructions_file": str(tmp_path / "i.md")},
+            "test",
+        )
+
+
+# --- the command -------------------------------------------------------------
+def test_first_and_resumed_commands(tmp_path: Path) -> None:
+    spec = headless(tmp_path, model="model-a")
+    first = structured.command("codex", spec, "-hi", SCHEMA_FILE)
+    assert first[:4] == ["codex", "exec", "--sandbox", "read-only"]
+    assert first[-2:] == ["--", "-hi"]
+    for flag in ("--json", "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check"):
+        assert flag in first
+    assert first[first.index("--output-schema") + 1] == str(SCHEMA_FILE)
+    assert first[first.index("--model") + 1] == "model-a"
+    overrides = [first[i + 1] for i, a in enumerate(first) if a == "-c"]
+    assert 'sandbox_mode="read-only"' in overrides
+    assert 'approval_policy="never"' in overrides
+    assert "mcp_servers={}" in overrides
+    assert 'developer_instructions="Answer briefly.\\n"' in overrides
+    again = structured.command("codex", spec, "more", SCHEMA_FILE, resume=THREAD)
+    assert again[:3] == ["codex", "exec", "resume"]
+    assert "--sandbox" not in again  # `codex exec resume` does not take it
+    assert again[-3:] == ["--", THREAD, "more"]
+
+
+# --- converse ----------------------------------------------------------------
+def test_first_message_starts_a_thread_and_records_it(tmp_path: Path, fake_codex: Path) -> None:
+    spec = headless(tmp_path)
+    answer, events = converse(spec, {}, "Name one primary colour.", context={"level": 1})
+    assert answer.error == ""
+    assert answer.output == {"reply": "Red", "words": 1}
+    assert answer.session_id == THREAD and answer.resumed is False
+    assert answer.record == {"sid": THREAD, "transcripts": [THREAD]}
+    assert [n for n, _ in events] == ["start", "json.delta", "usage"]
+    assert events[0][1] == {"session_id": THREAD, "resumed": False}
+    assert events[1][1] == {"partial": {"reply": "Red", "words": 1}}
+    assert events[2][1]["input_tokens"] == 16743 and events[2][1]["output_tokens"] == 19
+    (call,) = calls(fake_codex)
+    assert call["stdin"] == "" and call["cwd"] == str(spec.cwd)
+    assert call["thread_var"] is None  # not inherited from a session this runs in
+    assert call["argv"][-1].startswith("Name one primary colour.\n\nContext (JSON")
+
+
+def test_later_message_resumes_the_recorded_thread(tmp_path: Path, fake_codex: Path) -> None:
+    spec = headless(tmp_path)
+    first, _ = converse(spec, {})
+    answer, events = converse(spec, first.record, "Another one.")
+    assert answer.output == {"reply": "Blue", "words": 1}
+    assert answer.resumed is True and answer.session_id == THREAD
+    assert events[0] == ("start", {"session_id": THREAD, "resumed": True})
+    assert calls(fake_codex)[1]["argv"][:3] == ["exec", "resume", "--json"]
+    assert calls(fake_codex)[1]["argv"][-2] == THREAD
+
+
+@pytest.mark.parametrize(
+    ("scenario", "code", "retryable"),
+    [
+        ("usage-limit", "budget", False),
+        ("rate-limit", "upstream", True),
+        ("invalid-schema", "invalid_schema", False),
+        ("unknown-thread", "upstream", False),
+        ("not-json", "schema_mismatch", True),
+    ],
+)
+def test_failures_map_to_contract_codes(
+    tmp_path: Path,
+    fake_codex: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    scenario: str,
+    code: str,
+    retryable: bool,
+) -> None:
+    monkeypatch.setenv("FAKE_CODEX_SCENARIO", scenario)
+    record = {"sid": THREAD, "transcripts": [THREAD]} if scenario == "unknown-thread" else {}
+    answer, _ = converse(headless(tmp_path), record)
+    assert (answer.error, answer.retryable) == (code, retryable)
+    assert answer.message
+    if scenario == "invalid-schema":
+        assert "additionalProperties" in answer.message
+        assert "HTTP 400" in answer.message
+
+
+def test_a_loose_schema_is_refused_before_a_process_is_spent(
+    tmp_path: Path, fake_codex: Path
+) -> None:
+    loose = {"type": "object", "properties": {"reply": {"type": "string"}}}
+    answer, events = converse(headless(tmp_path), {}, schema=loose)
+    assert answer.error == "invalid_schema"
+    assert "additionalProperties must be false" in answer.message
+    assert "every property must be required" in answer.message
+    assert events == [] and not fake_codex.exists()
+
+
+def test_a_tmux_worker_does_not_converse(tmp_path: Path) -> None:
+    spec = workerspec.CodexWorker(session="s", cwd=tmp_path)
+    assert converse(spec, {})[0].error == "invalid_request"
+
+
+def test_codex_that_will_not_start_is_an_answer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CODEX_BIN", str(tmp_path / "missing-codex"))
+    runtime.config.use(runtime.config.load)
+    answer, _ = converse(headless(tmp_path), {})
+    assert answer.error == "upstream" and "did not start" in answer.message
+
+
+# --- switch ------------------------------------------------------------------
+def test_switch_makes_an_earlier_thread_current_or_none(tmp_path: Path) -> None:
+    spec = headless(tmp_path)
+    record = {"sid": "t2", "transcripts": ["t1", "t2"]}
+    assert RUNTIME.switch(spec, record, "t1", None) == {"sid": "t1", "transcripts": ["t1", "t2"]}
+    assert RUNTIME.switch(spec, record, "", None) == {"transcripts": ["t1", "t2"]}
+    assert RUNTIME.switch(spec, record, "someone-elses", None) is None
+    assert RUNTIME.session_of(spec, {"transcripts": ["t1"]}) is None
+    assert RUNTIME.session_of(spec, record) == "t2"
+
+
+# --- models ------------------------------------------------------------------
+def test_models_are_the_catalog_the_cli_lists(fake_codex: Path) -> None:
+    rows = RUNTIME.models({})
+    assert [r["id"] for r in rows] == ["model-a", "model-b"]  # by priority, hidden left out
+    assert rows[0] == {"id": "model-a", "label": "Model A", "available": True, "reason": ""}
+
+
+def test_models_say_why_when_signed_out(fake_codex: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("FAKE_CODEX_SCENARIO", "signed-out")
+    rows = RUNTIME.models({})
+    assert rows and not rows[0]["available"]
+    assert "not signed in" in rows[0]["reason"]
+
+
+def test_no_catalog_is_no_models(fake_codex: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("FAKE_CODEX_SCENARIO", "no-catalog")
+    assert RUNTIME.models({}) == []
+
+
+# --- the real CLI ------------------------------------------------------------
+@pytest.mark.integration
+@pytest.mark.skipif(not LIVE, reason="set CODEX_SESSIONS_LIVE=1 to run the real codex")
+def test_live_first_turn_and_resume(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The signed-in CLI, a tiny neutral prompt, a first turn and its resume."""
+    monkeypatch.setenv("CODEX_HOME", LIVE_HOME)  # where its sign-in is
+    spec = headless(tmp_path)
+    first, events = converse(spec, {}, "Name one primary colour.")
+    assert first.error == "", first.message
+    assert set(first.output) == {"reply", "words"}
+    assert events[0][0] == "start"
+    again, _ = converse(spec, first.record, "Name another one, different from before.")
+    assert again.error == "", again.message
+    assert again.resumed and again.session_id == first.session_id

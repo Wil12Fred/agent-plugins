@@ -1,0 +1,1 @@
+{"type":"object","additionalProperties":false,"required":["reply","words"],"properties":{"reply":{"type":"string"},"words":{"type":"integer"}}}

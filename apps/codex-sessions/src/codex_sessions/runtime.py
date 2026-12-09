@@ -27,12 +27,14 @@ One hand-over at a time per worker is the caller's job.
 from __future__ import annotations
 
 import contextlib
+import functools
+import json
 import os
 import re
 import signal
 import subprocess
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -41,10 +43,20 @@ from typing import Any
 from opscore.said import Said, said
 from terminals import Tmux
 
-from codex_sessions import config, drive, messages, processes, transcripts, workerspec
+from codex_sessions import (
+    config,
+    drive,
+    messages,
+    processes,
+    structured,
+    transcripts,
+    workerspec,
+)
 from codex_sessions.workerspec import CodexWorker
 
 Record = Mapping[str, Any]
+Emit = Callable[[str, Mapping[str, Any]], None]
+HEADLESS_ONLY = "a headless worker answers keyed messages only, one `codex exec` each"
 
 PRIVATE_VARS = ("CODEX_THREAD_ID", "CODEX_SANDBOX", "CODEX_SANDBOX_NETWORK_DISABLED")
 """What Codex exports to the commands it runs. A worker launched from such a command must not
@@ -61,6 +73,21 @@ thread whose transcript is there (corrupt, from another version), and it would b
 fail, at every prompt."""
 THREAD_WAIT = 5.0
 """Seconds to wait, after typing a worker's first prompt, for its new thread to be known."""
+
+
+@dataclass(frozen=True)
+class Answer:
+    """One keyed message's answer: the port's own shape, field for field."""
+
+    record: Record | None = None
+    output: Any = None
+    session_id: str = ""
+    resumed: bool = False
+    error: str = ""
+    message: str = ""
+    retryable: bool = False
+    text: str = ""
+    stop_reason: str = ""
 
 
 @dataclass(frozen=True)
@@ -601,6 +628,8 @@ class CodexRuntime:
 
         ``busy`` = keep the prompt and offer it again; nothing was typed.
         """
+        if spec.headless:
+            return Outcome("error", HEADLESS_ONLY, advice="give its profile keyed = true")
         try:
             decided = plan(spec, record, recent=recent)
             if decided.action == "busy":
@@ -621,6 +650,8 @@ class CodexRuntime:
     def ensure(self, spec: CodexWorker, record: Record, *, recent: bool) -> Outcome:
         """Launch a worker that is not running, resuming its thread; report one that is. A
         running one in the wrong mode is left to the next prompt to relaunch."""
+        if spec.headless:
+            return Outcome("idle", "headless worker: nothing runs between turns")
         try:
             decided = plan(spec, record, recent=recent)
             if decided.action == "launch" or decided.dead:
@@ -649,6 +680,8 @@ class CodexRuntime:
 
     def inspect(self, spec: CodexWorker, record: Record) -> Outcome:
         """What the next delivery would do. Changes nothing, so it returns no record."""
+        if spec.headless:
+            return Outcome("idle", "headless worker: nothing runs between turns")
         try:
             decided = plan(spec, record, recent=False)
         except (OSError, subprocess.SubprocessError) as exc:
@@ -668,6 +701,8 @@ class CodexRuntime:
         A worker showing a dialog, or stuck starting past the launch grace, is not waited for:
         nothing in it ends by itself, and a restart is how it is cleared.
         """
+        if spec.headless:
+            return Outcome("error", "headless worker: nothing runs between turns to restart")
         try:
             decided = plan(spec, record, recent=False)
             deadline = clock() + max(0.0, wait)
@@ -704,7 +739,12 @@ class CodexRuntime:
             steps=steps,
         )
 
+    def restartable(self, spec: CodexWorker) -> bool:
+        return not spec.headless
+
     def session_of(self, spec: CodexWorker, record: Record) -> str | None:
+        if spec.headless:
+            return str(record.get("sid") or "") or None
         return _recorded(spec, record)
 
     def doctor(self, specs: Sequence[CodexWorker]) -> dict[str, Any]:
@@ -715,7 +755,7 @@ class CodexRuntime:
         except (OSError, subprocess.SubprocessError):
             live = {}
         for spec in specs:
-            if spec.session in seen:
+            if spec.session in seen or spec.headless:
                 continue
             seen.add(spec.session)
             rows.append(_diagnose(spec, tmux, live))
@@ -725,6 +765,165 @@ class CodexRuntime:
 
     def owns(self, record: Record, sid: str) -> bool:
         return bool(sid) and record.get("sid") == sid
+
+    # --- keyed sessions (terminal = "headless") ----------------------------------
+    model_key = "model"
+    """The launch key a model of :meth:`models` is given in."""
+
+    def switch(
+        self, spec: CodexWorker, record: Record, transcript: str, home: Any
+    ) -> Record | None:
+        """Make an earlier thread of this key current again: the next turn resumes it.
+        ``None`` when the key never had it (one key cannot reach another's conversation).
+        ``""``: none current, so the next message starts a new thread."""
+        known = [str(t) for t in record.get("transcripts") or []]
+        if not transcript:
+            return {"transcripts": known}
+        if transcript not in known and transcript != record.get("sid"):
+            return None
+        return _keyed_record({**record, "transcripts": known}, transcript)
+
+    def converse(self, spec: CodexWorker, record: Record, exchange: Any, emit: Emit) -> Answer:
+        """One keyed message: ``codex exec`` (a new thread, its id the first event) or
+        ``codex exec resume`` of the recorded one; the answer the agent's last message, parsed
+        as JSON (not an object = ``schema_mismatch``). Nothing stays running."""
+        if not spec.headless:
+            return Answer(error="invalid_request", message=HEADLESS_ONLY)
+        sid = str(record.get("sid") or "")
+        if problems := structured.strict_problems(exchange.schema):
+            return Answer(
+                error="invalid_schema",
+                message="Codex takes strict schemas only: " + "; ".join(problems[:5]),
+                session_id=sid,
+                resumed=bool(sid),
+            )
+        settings = config.current()
+        try:
+            argv = structured.command(
+                settings.binary,
+                spec,
+                content(exchange.text, exchange.context),
+                Path(exchange.schema_file),
+                resume=sid,
+            )
+        except OSError as exc:
+            return Answer(error="unconfigured", message=f"instructions_file: {exc}")
+        lines = stream_turn(argv, spec.cwd, settings.timeout)
+        turn = structured.relay(lines, emit, resumed=bool(sid))
+        found = turn.thread or sid
+        kept = _keyed_record(record, found) if found else dict(record)
+        answer = functools.partial(Answer, record=kept, session_id=found, resumed=bool(sid))
+        if turn.failure:
+            code, retryable = structured.classify(turn.failure)
+            why = structured.readable(turn.failure)
+            return answer(error=code, message=why, retryable=retryable)
+        if not turn.completed:
+            exited = turn.exited
+            why = str(exited.get("stderr") or "") or f"codex ended ({exited.get('code')})"
+            if exited.get("timed_out"):
+                why = f"codex timed out ({settings.timeout:g}s)"
+                return answer(error="upstream", message=why, retryable=True)
+            code, retryable = structured.classify(why)
+            if "no rollout found" in why:
+                code, retryable = "upstream", False
+                why = f"thread {sid} cannot be resumed: {why}"
+            return answer(error=code, message=why, retryable=retryable)
+        output = structured.parsed(turn.text)
+        if not isinstance(output, dict):
+            return answer(
+                error="schema_mismatch",
+                message="the answer is not a JSON object",
+                retryable=True,
+                text=turn.text,
+            )
+        return answer(output=output, text=turn.text, stop_reason="end")
+
+    def models(self, keys: Mapping[str, Any] | None = None) -> list[dict[str, Any]]:
+        """The models the installed CLI offers the signed-in account (``codex debug models``,
+        those it lists), each available when the CLI is signed in. ``[]`` when the catalog
+        cannot be read: a caller falls back to the models it was configured with. Raises
+        when it can neither be read nor the CLI is signed in: no model of it can answer."""
+        signed_in, reason = login_status()
+        catalog = model_catalog()
+        if not catalog and not signed_in:
+            raise RuntimeError(reason)
+        rows = []
+        for one in catalog:
+            rows.append(
+                {
+                    "id": one["slug"],
+                    "label": one.get("label") or one["slug"],
+                    "available": signed_in,
+                    "reason": reason,
+                }
+            )
+        return rows
+
+
+def _keyed_record(record: Record, sid: str) -> dict[str, Any]:
+    """A keyed session's record: its current thread and every thread it has had."""
+    known = [str(t) for t in record.get("transcripts") or [] if t]
+    if sid not in known:
+        known.append(sid)
+    return {"sid": sid, "transcripts": known}
+
+
+def content(text: str, context: Any) -> str:
+    """The message as the model reads it: the text, then the application's context."""
+    if context is None:
+        return text
+    block = json.dumps(context, ensure_ascii=False, sort_keys=True)
+    return f"{text}\n\nContext (JSON, from the application):\n{block}"
+
+
+def stream_turn(argv: list[str], cwd: Path, timeout: float) -> Any:
+    """The lines of one headless turn (a seam: tests replay a recorded run)."""
+    return structured.stream(argv, cwd, timeout=timeout)
+
+
+CATALOG_TIMEOUT = 30.0
+
+
+def _cli(*args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        [config.current().binary, *args],
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=CATALOG_TIMEOUT,
+        env=structured.environment(),
+        check=False,
+    )
+
+
+def login_status() -> tuple[bool, str]:
+    """Whether the CLI is signed in (``codex login status``), and why not."""
+    try:
+        done = _cli("login", "status")
+    except (OSError, subprocess.SubprocessError) as exc:
+        return False, f"codex cannot be run: {exc}"
+    if done.returncode != 0:
+        said_ = (done.stderr or done.stdout).strip().splitlines()
+        return False, "codex is not signed in" + (f": {said_[-1]}" if said_ else "")
+    return True, ""
+
+
+def model_catalog() -> list[dict[str, Any]]:
+    """The models the CLI lists (``codex debug models``: its catalog, refreshed for the
+    signed-in account; ``visibility = "list"`` only), by priority. ``[]`` when unreadable."""
+    try:
+        done = _cli("debug", "models")
+        data = json.loads(done.stdout) if done.returncode == 0 else {}
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return []
+    found = data.get("models") if isinstance(data, dict) else None
+    rows = [
+        m
+        for m in found or []
+        if isinstance(m, dict) and m.get("slug") and m.get("visibility", "list") == "list"
+    ]
+    rows.sort(key=lambda m: (int(m.get("priority") or 0), str(m["slug"])))
+    return [{"slug": str(m["slug"]), "label": str(m.get("display_name") or "")} for m in rows]
 
 
 def _diagnose(spec: CodexWorker, tmux: Tmux, live: Mapping[str, int]) -> dict[str, Any]:

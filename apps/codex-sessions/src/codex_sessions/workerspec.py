@@ -31,9 +31,31 @@ waiting for an answer that never comes, with the alert stuck behind it."""
 TMUX_NAME = re.compile(r"^[A-Za-z0-9_-]+$")
 """The worker's name doubles as its tmux session name: ``.`` and ``:`` are tmux targets."""
 
+TERMINALS = ("tmux", "headless")
+"""How the worker runs: an interactive ``codex`` in a detached tmux session (default), or
+``headless``: no process between turns, each message of a keyed session one ``codex exec`` (or
+``codex exec resume``) that answers and exits (:mod:`codex_sessions.structured`)."""
+HEADLESS = "headless"
+HEADLESS_SANDBOX = "read-only"
+"""The only sandbox a headless (keyed) worker runs in: its end users are not its owner."""
+HEADLESS_REFUSED = ("profile", "config", "agent", "mcp_servers")
+"""Keys a headless worker refuses: each could give it MCP servers, a wider sandbox or
+approvals, and it runs with ``--ignore-user-config`` so that none of the user's apply."""
+
 REQUIRED_KEYS = ("session", "cwd")
 KEYS = frozenset(
-    {*REQUIRED_KEYS, "model", "sandbox", "approval", "profile", "config", "agent", "mcp_servers"}
+    {
+        *REQUIRED_KEYS,
+        "model",
+        "sandbox",
+        "approval",
+        "profile",
+        "config",
+        "agent",
+        "mcp_servers",
+        "terminal",
+        "instructions_file",
+    }
 )
 CODEX_AGENT_KEYS = frozenset({"model", "sandbox", "reasoning_effort"})
 """What this engine translates from an agent profile's ``[codex]`` table."""
@@ -70,6 +92,13 @@ class CodexWorker:
     profile: str | None = None
     config: tuple[str, ...] = ()
     """``-c key=value`` overrides, in order: an MCP server, instructions, anything else."""
+    terminal: str = "tmux"
+    instructions_file: Path | None = None
+    """A headless worker's instructions: its developer instructions on every turn."""
+
+    @property
+    def headless(self) -> bool:
+        return self.terminal == HEADLESS
 
     def launch_flags(self) -> list[str]:
         """The options the worker must have been started with, as ``codex`` arguments."""
@@ -103,16 +132,24 @@ class CodexWorker:
         return rest == self.launch_flags()
 
     def summary(self) -> dict[str, Any]:
-        return {
+        found: dict[str, Any] = {
             "session": self.session,
             "cwd": str(self.cwd),
-            "terminal": "tmux",
+            "terminal": self.terminal,
             "launch": [_shown(flag) for flag in self.launch_flags()],
         }
+        if self.instructions_file:
+            found["instructions_file"] = str(self.instructions_file)
+        return found
 
     def same(self, other: CodexWorker) -> bool:
         """One worker has one mode: two declarations of it must launch it the same way."""
-        return (self.cwd, self.launch_flags()) == (other.cwd, other.launch_flags())
+        return (self.cwd, self.terminal, self.instructions_file, self.launch_flags()) == (
+            other.cwd,
+            other.terminal,
+            other.instructions_file,
+            other.launch_flags(),
+        )
 
 
 # --- parsing ----------------------------------------------------------------
@@ -169,6 +206,15 @@ def parse(raw: Mapping[str, Any], where: str) -> tuple[CodexWorker, list[str]]:
             f"{where}: key 'session' is {session!r}, which tmux cannot name",
             detail="use letters, digits, '-' and '_' (it is also the tmux session name)",
         )
+    terminal = _one_of(raw, "terminal", where, TERMINALS) or "tmux"
+    if terminal == HEADLESS:
+        return _headless(raw, where, session, cwd), warnings
+    if "instructions_file" in raw:
+        raise ConfigError(
+            f"{where}: key 'instructions_file' applies to a headless worker",
+            detail="a tmux worker takes its instructions from `agent`; or set "
+            'terminal = "headless"',
+        )
     if shutil.which("tmux") is None:
         raise ConfigError(
             f"{where}: a Codex worker runs in tmux, and tmux is not installed",
@@ -199,6 +245,69 @@ def parse(raw: Mapping[str, Any], where: str) -> tuple[CodexWorker, list[str]]:
         config=overrides,
     )
     return spec, warnings
+
+
+def _headless(raw: Mapping[str, Any], where: str, session: str, cwd: Path) -> CodexWorker:
+    """A headless worker: read-only, approvals never, no MCP server, an empty folder of its
+    own. Anything that would widen it is refused, not ignored."""
+    if refused := sorted(set(raw) & set(HEADLESS_REFUSED)):
+        raise ConfigError(
+            f"{where}: key {refused[0]!r} does not apply to a headless Codex worker",
+            detail="it runs with no MCP server, no user configuration and a read-only sandbox; "
+            "give it instructions_file and model only",
+        )
+    sandbox = _one_of(raw, "sandbox", where, SANDBOXES) or HEADLESS_SANDBOX
+    if sandbox != HEADLESS_SANDBOX:
+        raise ConfigError(
+            f"{where}: key 'sandbox' is {sandbox!r}; a headless worker runs read-only",
+            detail="its end users are not its owner: drop the key or set "
+            f'sandbox = "{HEADLESS_SANDBOX}"',
+        )
+    approval = _one_of(raw, "approval", where, APPROVALS) or DEFAULT_APPROVAL
+    if approval != DEFAULT_APPROVAL:
+        raise ConfigError(
+            f"{where}: key 'approval' is {approval!r}; a headless worker never asks",
+            detail="nobody is there to answer: drop the key or set "
+            f'approval = "{DEFAULT_APPROVAL}"',
+        )
+    instructions = None
+    if "instructions_file" in raw:
+        instructions = Path(_text(raw["instructions_file"], where, "instructions_file"))
+        instructions = instructions.expanduser()
+        if not instructions.is_absolute() or not instructions.is_file():
+            raise ConfigError(
+                f"{where}: key 'instructions_file' — {instructions} is not an absolute path to "
+                "a file",
+                detail="its text is every turn's developer instructions",
+            )
+    empty_folder(cwd, where)
+    return CodexWorker(
+        session=session,
+        cwd=cwd,
+        approval=approval,
+        sandbox=sandbox,
+        model=_text(raw["model"], where, "model") if "model" in raw else None,
+        terminal=HEADLESS,
+        instructions_file=instructions,
+    )
+
+
+def empty_folder(cwd: Path, where: str) -> None:
+    """A headless worker's ``cwd``: an empty folder outside any git repository, so the model
+    reads nothing of anybody's (a project's own Codex configuration included)."""
+    if any(cwd.iterdir()):
+        raise ConfigError(
+            f"{where}: key 'cwd' — {cwd} is not empty",
+            detail="a headless Codex worker runs in an empty folder of its own: create one "
+            "(e.g. <profile folder>/codex-cwd) and leave it empty",
+        )
+    for folder in (cwd, *cwd.parents):
+        if (folder / ".git").exists():
+            raise ConfigError(
+                f"{where}: key 'cwd' — {cwd} is inside the git repository at {folder}",
+                detail="a headless Codex worker runs outside any repository: choose an empty "
+                "folder elsewhere",
+            )
 
 
 @dataclass(frozen=True)

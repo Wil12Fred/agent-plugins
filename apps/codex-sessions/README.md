@@ -86,6 +86,58 @@ conflict that keeps the prompt queued. A turn cut short stays open in the transc
 written by the running process counts. `restart` waits for a turn to end and resumes the thread
 (`fresh`: a new one); a dialog is not waited for, since nothing in it ends by itself.
 
+### A headless worker: one keyed session
+
+`terminal = "headless"` is a worker with no process between turns, for a **keyed** profile of
+the session manager (one session per key a channel gives, `specs/app-channel`). The runtime's
+`converse` runs each message through the official CLI only, signed in as its owner:
+
+```bash
+# first message of a key: a new thread; its id is the first JSONL event (thread.started)
+codex exec --sandbox read-only --json --skip-git-repo-check --ignore-user-config --ignore-rules \
+  --output-schema <profile schema> -c sandbox_mode="read-only" -c approval_policy="never" \
+  -c mcp_servers={} [-c developer_instructions="<instructions_file>"] [--model M] -- "<message>"
+# every later message: the same flags (no --sandbox: resume does not take it), on the thread
+codex exec resume <same flags> -- <thread id> "<message>"
+```
+
+stdin is `/dev/null` (with a pipe there the CLI waits for it), and nothing of the user's Codex
+configuration applies (`--ignore-user-config`: no MCP server, no other model or approval;
+sign-in still comes from `CODEX_HOME`). The answer is the agent's last message, parsed as JSON
+(not an object: `schema_mismatch`), relayed as one `json.delta` (the CLI streams no partial
+message), then `usage`; a failed turn maps to the model gateway contract: usage limit of the
+plan -> `budget` (not retryable), 429 / rate limit -> `upstream` (retryable), a schema the CLI
+refuses -> `invalid_schema`, signed out -> `unconfigured`. The record is
+`{"sid", "transcripts"}`; `switch` makes an earlier thread of the key current again, or none.
+
+```toml
+[profile.tutor]
+engine = "codex"
+terminal = "headless"                 # required
+cwd = "/srv/tutor/codex-cwd"          # an EMPTY folder outside any git repository; required
+instructions_file = "/srv/tutor/tutor.md"   # every turn's developer instructions; optional
+model = "…"                           # optional: `agent-sessions models --engine codex`
+keyed = true
+output_schema = "/srv/tutor/tutor.schema.json"   # strict: additionalProperties false, all required
+archive_offline_after = "10m"
+archive_idle_after = "30m"
+```
+
+`sandbox` other than `read-only`, `approval` other than `never`, `config`, `profile`, `agent`
+and `mcp_servers` are refused on a headless worker; so is a `cwd` that is not empty or lies in
+a git repository. `models()` lists what `codex debug models` shows for the signed-in account
+(`visibility = "list"`), each available when `codex login status` succeeds.
+
+Measured with codex-cli 0.174.0 (2026-12-08): a first turn 5.6 s, its resume 4.7 s
+(`tests/fixtures/exec-*.jsonl`, ids scrubbed). `tests/test_structured.py` replays them with a
+fake `codex` on PATH; `CODEX_SESSIONS_LIVE=1 uv run pytest -m integration
+tests/test_structured.py` runs the real CLI. Limits found: `--output-schema` is strict mode
+(an object without `additionalProperties: false`, or a property missing from `required`, fails
+the turn with `invalid_json_schema`, so it is refused before a process is spent); `codex exec
+resume` prints a warning that the thread "is configured to ask a human for approval" even with
+`approval_policy="never"` (harmless: read-only, nothing to approve); the model list comes from
+a `debug` subcommand, not a stable interface; without it the profile's own list is used.
+
 ## Running a worker as an agent
 
 `agent = "<absolute folder>"` runs the worker as that agent profile (`opscore.agentprofile`),
@@ -108,6 +160,7 @@ reported as a warning. `mcp_servers = { <capability> = <url> }` maps the capabil
 | `engine` | the plugin, under the `agent_sessions.engines` entry point (and the previous group) |
 | `workerspec` | a worker's route keys, their validation, its `codex` command line |
 | `runtime` | the worker plugin, under the `agent_sessions.workers` entry point as `codex` |
+| `structured` | a headless keyed turn: its `codex exec` command, its JSONL read as `start`, `json.delta`, `usage`; failures as contract codes |
 
 A client that could be two sessions, or a session that could be two clients, is never typed
 into or ended: the pid would be a guess.
