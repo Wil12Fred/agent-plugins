@@ -241,6 +241,7 @@ def _finish(
     began: float,
     status: int,
     tokens: Mapping[str, int],
+    failure: str = "",
 ) -> None:
     input_tokens = tokens.get("input_tokens", 0)
     output_tokens = tokens.get("output_tokens", 0)
@@ -251,7 +252,7 @@ def _finish(
             "output_tokens": output_tokens,
             "cost_estimate": cost(profile.prices, input_tokens, output_tokens),
             "latency_ms": round((time.monotonic() - began) * 1000),
-            "status": "ok" if status < 400 else str(status),
+            "status": failure or ("ok" if status < 400 else str(status)),
         }
     )
 
@@ -261,8 +262,12 @@ class _Counter:
 
     def __init__(self) -> None:
         self.tokens: dict[str, int] = {}
+        self.failed = False
 
     def see(self, event: SseEvent) -> None:
+        if event.event == "error":
+            self.failed = True
+            return
         if event.event not in ("message_start", "message_delta"):
             return
         try:
@@ -302,7 +307,8 @@ def _tapped(
                 counter.tokens = _usage(found) if isinstance(found, dict) else {}
             except (json.JSONDecodeError, UnicodeDecodeError):
                 pass
-        _finish(gateway, profile, row, began, reply.status, counter.tokens)
+        failure = "stream_error" if counter.failed else ""
+        _finish(gateway, profile, row, began, reply.status, counter.tokens, failure)
 
 
 def _translated(
@@ -320,4 +326,5 @@ def _translated(
             yield sse.encode(event)
     finally:
         reply.close()
-        _finish(gateway, profile, row, began, 200, counter.tokens)
+        failure = "stream_error" if counter.failed else ""
+        _finish(gateway, profile, row, began, 200, counter.tokens, failure)

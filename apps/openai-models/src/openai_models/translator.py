@@ -905,6 +905,9 @@ _INVALID_CODES = frozenset(
 )
 
 
+_FAILED = "the upstream response failed"
+
+
 def stream_error(event: Mapping[str, Any]) -> dict[str, Any]:
     error = event.get("error") if isinstance(event.get("error"), dict) else {}
     assert isinstance(error, dict)
@@ -1135,6 +1138,23 @@ class _Stream:
             self.emitted_tool_use = True
             out += self.buffered(call)
 
+    def abort(self) -> list[SseEvent]:
+        """Close a tool_use block left open and forget every call still pending."""
+        out: list[SseEvent] = []
+        active = self.active
+        if active is not None and active.started and not active.closed:
+            out.append(
+                _ev("content_block_stop", {"type": "content_block_stop", "index": active.index})
+            )
+            self.index = max(self.index, active.index + 1)
+            active.closed = True
+        self.calls.clear()
+        self.queue = []
+        self.active = None
+        self.last = None
+        self.deferred = []
+        return out
+
     def terminal_calls(self, response: Mapping[str, Any]) -> list[SseEvent]:
         for position, item in enumerate(response.get("output") or []):
             if not isinstance(item, dict) or item.get("type") != "function_call":
@@ -1193,6 +1213,7 @@ def _deferrable(kind: str, event: Mapping[str, Any]) -> bool:
         "error",
         "response.completed",
         "response.incomplete",
+        "response.failed",
         "response.function_call_arguments.delta",
         "response.function_call_arguments.done",
     ):
@@ -1290,6 +1311,15 @@ def convert_event(event: Mapping[str, Any], s: _Stream) -> list[SseEvent]:
             )
         )
         out.append(_ev("message_stop", {"type": "message_stop"}))
+    elif kind == "response.failed":
+        # No message_delta, no message_stop: the open blocks are closed and the stream
+        # ends in an error event, so a client never takes a cut answer for a whole one.
+        response = event.get("response") if isinstance(event.get("response"), dict) else {}
+        assert isinstance(response, dict)
+        out += s.stop_thinking() + s.stop_text() + s.abort()
+        found = response.get("error") if isinstance(response.get("error"), dict) else None
+        out.append(_ev("error", stream_error({"error": found or {"message": _FAILED}})))
+        return out
     elif kind == "response.output_item.added":
         if item_kind == "message":
             out += s.stop_thinking() + s.stop_text()

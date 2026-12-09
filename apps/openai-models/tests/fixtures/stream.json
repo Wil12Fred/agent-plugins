@@ -2844,5 +2844,98 @@
     }
    }
   ]
+ },
+ {
+  "name": "a failed response closes its blocks and ends in an error",
+  "go_test": "spec: review finding, response.failed was ignored",
+  "request": {
+   "messages": []
+  },
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "test-model"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "item": {
+     "type": "message"
+    },
+    "output_index": 0
+   },
+   {
+    "type": "response.content_part.added",
+    "part": {
+     "type": "output_text"
+    },
+    "output_index": 0
+   },
+   {
+    "type": "response.output_text.delta",
+    "delta": "Half an ans",
+    "output_index": 0
+   },
+   {
+    "type": "response.failed",
+    "response": {
+     "id": "resp_1",
+     "status": "failed",
+     "error": {
+      "code": "server_error",
+      "message": "The model failed mid-answer."
+     }
+    }
+   }
+  ],
+  "ordered": [
+   {
+    "event": "message_start",
+    "data": {}
+   },
+   {
+    "event": "content_block_start",
+    "data": {
+     "content_block": {
+      "type": "text"
+     }
+    }
+   },
+   {
+    "event": "content_block_delta",
+    "data": {
+     "delta": {
+      "text": "Half an ans"
+     }
+    }
+   },
+   {
+    "event": "content_block_stop",
+    "data": {}
+   },
+   {
+    "event": "error",
+    "data": {
+     "type": "error",
+     "error": {
+      "type": "api_error",
+      "message": "The model failed mid-answer."
+     }
+    }
+   }
+  ],
+  "absent": [
+   {
+    "event": "message_stop",
+    "data": {}
+   }
+  ],
+  "blocks": [
+   {
+    "type": "text"
+   }
+  ]
  }
 ]

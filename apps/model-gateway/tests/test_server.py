@@ -207,6 +207,34 @@ def test_a_translated_stream_is_converted_and_drops_are_logged(
     assert row["dropped"] == ["cache_hint"] and row["output_tokens"] == 2
 
 
+class FailingUpper(Upper):
+    """A translated stream that ends in an error event, as a failed upstream response does."""
+
+    def stream(self, events: Iterable[SseEvent], state: Any) -> Iterator[SseEvent]:
+        list(events)
+        yield SseEvent(
+            "message_start",
+            '{"type":"message_start","message":{"usage":{"input_tokens":3,"output_tokens":0}}}',
+        )
+        yield SseEvent("error", '{"type":"error","error":{"type":"api_error","message":"boom"}}')
+
+
+def test_a_translated_stream_that_ends_in_an_error_is_logged_as_failed(
+    serve: Callable[..., str], tmp_path: Path
+) -> None:
+    """Failure: a translated stream that ended in an error event was logged ``ok``. Rule: the
+    usage row says the stream failed, and the client sees the error event."""
+    backend = FakeBackend([], formats=frozenset({"shout"}))
+    backend.reply = Reply(200, (("content-type", "text/event-stream"),), [b"event: x\ndata: a\n\n"])
+    base = serve(make_gateway(tmp_path, backend, translators=[FailingUpper()], active="local"))
+    body = {"model": "fake-model", "stream": True, "messages": []}
+    with httpx.stream("POST", base + "/v1/messages", headers=AUTH, json=body) as response:
+        text = response.read()
+    assert [e.event for e in sse.parse([text])][-1] == "error"
+    [row] = _rows(tmp_path)
+    assert row["status"] == "stream_error" and row["input_tokens"] == 3
+
+
 def test_a_translated_backend_cannot_count(serve: Callable[..., str], tmp_path: Path) -> None:
     """Rule: count_tokens without a counting backend is 404, so the client estimates."""
     backend = FakeBackend([], formats=frozenset({"shout"}))
