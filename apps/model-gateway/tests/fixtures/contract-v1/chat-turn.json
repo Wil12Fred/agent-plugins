@@ -1,0 +1,64 @@
+{
+  "name": "chat-turn",
+  "description": "A plain conversation turn: text.delta events, done.output null.",
+  "request": {
+    "method": "POST",
+    "path": "/v1/chat",
+    "body": {
+      "profile": "local",
+      "system": "You are a patient tutor.",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Is 'I has a cat' correct?"
+        }
+      ],
+      "max_tokens": 256,
+      "metadata": {
+        "app": "example-app",
+        "conversation_id": "c-1"
+      }
+    }
+  },
+  "backend": [
+    [
+      {
+        "text": "Not quite: "
+      },
+      {
+        "text": "'I have a cat'."
+      },
+      {
+        "usage": [
+          42,
+          9
+        ]
+      },
+      {
+        "stop": "end"
+      }
+    ]
+  ],
+  "stream": {
+    "status": 200,
+    "content_type": "text/event-stream",
+    "sse": "event: start\ndata: {\"id\":\"gw_00000000000000000000000000000000\",\"profile\":\"local\",\"model\":\"fake-model\",\"version\":\"1\"}\n\nevent: text.delta\ndata: {\"text\":\"Not quite: \"}\n\nevent: text.delta\ndata: {\"text\":\"'I have a cat'.\"}\n\nevent: usage\ndata: {\"input_tokens\":42,\"output_tokens\":9,\"cost_estimate\":0.0}\n\nevent: done\ndata: {\"output\":null,\"text\":\"Not quite: 'I have a cat'.\",\"stop_reason\":\"end\"}\n\n"
+  },
+  "response": {
+    "status": 200,
+    "content_type": "application/json",
+    "body": {
+      "id": "gw_00000000000000000000000000000000",
+      "profile": "local",
+      "model": "fake-model",
+      "output": null,
+      "text": "Not quite: 'I have a cat'.",
+      "stop_reason": "end",
+      "usage": {
+        "input_tokens": 42,
+        "output_tokens": 9,
+        "cost_estimate": 0.0
+      }
+    }
+  }
+}

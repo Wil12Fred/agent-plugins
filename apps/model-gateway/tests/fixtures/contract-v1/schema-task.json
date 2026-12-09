@@ -1,0 +1,90 @@
+{
+  "name": "schema-task",
+  "description": "A structured task whose first answer fails the schema; the retry carries the errors and the second answer is returned.",
+  "request": {
+    "method": "POST",
+    "path": "/v1/tasks",
+    "body": {
+      "profile": "local",
+      "instructions": "Judge the sentence.",
+      "input": {
+        "sentence": "She go to school."
+      },
+      "schema": {
+        "type": "object",
+        "properties": {
+          "verdict": {
+            "enum": [
+              "correct",
+              "incorrect"
+            ]
+          },
+          "explanation": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "verdict",
+          "explanation"
+        ],
+        "additionalProperties": false
+      },
+      "max_retries": 1
+    }
+  },
+  "backend": [
+    [
+      {
+        "text": "{\"verdict\": \"wrong\"}"
+      },
+      {
+        "usage": [
+          50,
+          6
+        ]
+      },
+      {
+        "stop": "end"
+      }
+    ],
+    [
+      {
+        "text": "{\"verdict\": \"incorrect\", \"explanation\": \"She goes: third person singular.\"}"
+      },
+      {
+        "usage": [
+          90,
+          15
+        ]
+      },
+      {
+        "stop": "end"
+      }
+    ]
+  ],
+  "stream": {
+    "status": 200,
+    "content_type": "text/event-stream",
+    "sse": "event: start\ndata: {\"id\":\"gw_00000000000000000000000000000000\",\"profile\":\"local\",\"model\":\"fake-model\",\"version\":\"1\"}\n\nevent: json.delta\ndata: {\"partial\":{\"verdict\":\"wrong\"}}\n\nevent: json.delta\ndata: {\"partial\":{\"verdict\":\"incorrect\",\"explanation\":\"She goes: third person singular.\"}}\n\nevent: usage\ndata: {\"input_tokens\":140,\"output_tokens\":21,\"cost_estimate\":0.0}\n\nevent: done\ndata: {\"output\":{\"verdict\":\"incorrect\",\"explanation\":\"She goes: third person singular.\"},\"text\":\"{\\\"verdict\\\": \\\"incorrect\\\", \\\"explanation\\\": \\\"She goes: third person singular.\\\"}\",\"stop_reason\":\"end\"}\n\n"
+  },
+  "response": {
+    "status": 200,
+    "content_type": "application/json",
+    "body": {
+      "id": "gw_00000000000000000000000000000000",
+      "profile": "local",
+      "model": "fake-model",
+      "output": {
+        "verdict": "incorrect",
+        "explanation": "She goes: third person singular."
+      },
+      "text": "{\"verdict\": \"incorrect\", \"explanation\": \"She goes: third person singular.\"}",
+      "stop_reason": "end",
+      "usage": {
+        "input_tokens": 140,
+        "output_tokens": 21,
+        "cost_estimate": 0.0
+      }
+    }
+  }
+}

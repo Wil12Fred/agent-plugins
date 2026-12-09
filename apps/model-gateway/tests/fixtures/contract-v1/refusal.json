@@ -1,0 +1,61 @@
+{
+  "name": "refusal",
+  "description": "The model declines: an error event with code refusal when streaming; a 200 body with stop_reason refusal and output null when not.",
+  "request": {
+    "method": "POST",
+    "path": "/v1/chat",
+    "body": {
+      "profile": "local",
+      "system": "You are a patient tutor.",
+      "messages": [
+        {
+          "role": "user",
+          "content": "Is 'I has a cat' correct?"
+        }
+      ],
+      "max_tokens": 256,
+      "metadata": {
+        "app": "example-app",
+        "conversation_id": "c-1"
+      }
+    }
+  },
+  "backend": [
+    [
+      {
+        "text": "I can't help with that."
+      },
+      {
+        "usage": [
+          40,
+          6
+        ]
+      },
+      {
+        "stop": "refusal"
+      }
+    ]
+  ],
+  "stream": {
+    "status": 200,
+    "content_type": "text/event-stream",
+    "sse": "event: start\ndata: {\"id\":\"gw_00000000000000000000000000000000\",\"profile\":\"local\",\"model\":\"fake-model\",\"version\":\"1\"}\n\nevent: text.delta\ndata: {\"text\":\"I can't help with that.\"}\n\nevent: usage\ndata: {\"input_tokens\":40,\"output_tokens\":6,\"cost_estimate\":0.0}\n\nevent: error\ndata: {\"code\":\"refusal\",\"message\":\"I can't help with that.\",\"retryable\":false}\n\n"
+  },
+  "response": {
+    "status": 200,
+    "content_type": "application/json",
+    "body": {
+      "id": "gw_00000000000000000000000000000000",
+      "profile": "local",
+      "model": "fake-model",
+      "output": null,
+      "text": "I can't help with that.",
+      "stop_reason": "refusal",
+      "usage": {
+        "input_tokens": 40,
+        "output_tokens": 6,
+        "cost_estimate": 0.0
+      }
+    }
+  }
+}

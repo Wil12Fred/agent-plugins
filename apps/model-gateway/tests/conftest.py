@@ -1,0 +1,144 @@
+"""A scripted backend, and a gateway around it, so no test reaches a real model."""
+
+from __future__ import annotations
+
+import threading
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from model_gateway.gateway import Gateway
+from model_gateway.ports import (
+    Event,
+    Exchange,
+    Profile,
+    Reply,
+    Requirement,
+    Stop,
+    TextDelta,
+    Turn,
+    Unreachable,
+    UpstreamFailure,
+    Usage,
+)
+from model_gateway.usage import Ledger
+
+KEY = "test-gateway-key"
+
+
+def script(attempt: list[dict[str, Any]]) -> Iterator[Event]:
+    """One attempt: ``{"text"}``, ``{"usage": [in, out]}``, ``{"stop"}``, ``{"unreachable"}``,
+    ``{"upstream"}``."""
+    for step in attempt:
+        if "unreachable" in step:
+            raise Unreachable(step["unreachable"])
+        if "upstream" in step:
+            raise UpstreamFailure(step["upstream"], status=500, retryable=True)
+        if "text" in step:
+            yield TextDelta(step["text"])
+        if "usage" in step:
+            yield Usage(*step["usage"])
+        if "stop" in step:
+            yield Stop(step["stop"])
+
+
+@dataclass
+class FakeBackend:
+    attempts: list[list[dict[str, Any]]]
+    key: str = "fake"
+    formats: frozenset[str] = frozenset({"messages"})
+    structured: bool = True
+    streaming: bool = True
+    full_fidelity: bool = False
+    losses: tuple[str, ...] = ("nothing real",)
+    turns: list[Turn] = field(default_factory=list)
+    exchanges: list[Exchange] = field(default_factory=list)
+    reply: Reply | None = None
+
+    def models(self) -> list[str]:
+        return ["fake-model"]
+
+    def turn(self, turn: Turn) -> Iterator[Event]:
+        self.turns.append(turn)
+        attempt = self.attempts.pop(0) if self.attempts else [{"stop": "end"}]
+        return script(attempt)
+
+    def send(self, exchange: Exchange) -> Reply:
+        self.exchanges.append(exchange)
+        if self.reply is not None:
+            return self.reply
+        return Reply(404, (("content-type", "application/json"),), [b"{}"])
+
+    def requirements(self) -> list[Requirement]:
+        return [Requirement("FAKE", True, "nothing")]
+
+    def healthy(self) -> bool:
+        return True
+
+
+@dataclass
+class FakeKind:
+    backend: FakeBackend
+    key: str = "fake"
+
+    def open(self, profile: Profile, environ: Mapping[str, str]) -> FakeBackend:
+        return self.backend
+
+
+def make_gateway(
+    tmp_path: Path,
+    backend: FakeBackend,
+    *,
+    profiles: dict[str, Profile] | None = None,
+    translators: list[Any] | None = None,
+    active: str = "",
+) -> Gateway:
+    found = profiles or {"local": Profile("local", "fake", "fake-model")}
+    return Gateway(
+        profiles=found,
+        kinds={"fake": FakeKind(backend)},
+        translators=translators or [],
+        ledger=Ledger(tmp_path / "usage.jsonl"),
+        key=KEY,
+        active=active,
+        environ={},
+        ping_seconds=30.0,
+    )
+
+
+@pytest.fixture(autouse=True)
+def _isolated(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in (
+        "MODEL_GATEWAY_PORT",
+        "MODEL_GATEWAY_KEY",
+        "MODEL_GATEWAY_HOST",
+        "MODEL_GATEWAY_CONFIG",
+        "MODEL_GATEWAY_PROFILE",
+        "MODEL_GATEWAY_ALLOW_REMOTE",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("OPSCORE_ENV_FILE", str(tmp_path / "none.env"))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg-config"))
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg-state"))
+
+
+@pytest.fixture()
+def serve() -> Iterator[Any]:
+    """Start a real server on a free loopback port for a gateway; yields its base URL."""
+    from model_gateway.server import GatewayServer
+
+    started: list[GatewayServer] = []
+
+    def start(gateway: Gateway) -> str:
+        server = GatewayServer(("127.0.0.1", 0), gateway)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        started.append(server)
+        return f"http://127.0.0.1:{server.server_address[1]}"
+
+    yield start
+    for server in started:
+        server.shutdown()
+        server.server_close()

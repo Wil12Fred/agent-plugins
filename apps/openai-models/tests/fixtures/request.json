@@ -1,0 +1,2295 @@
+[
+ {
+  "name": "max output tokens: no limit",
+  "go_test": "TestConvertClaudeRequestToCodex_MaxOutputTokens",
+  "request": {},
+  "paths": {
+   "max_output_tokens": "$absent",
+   "max_tokens": "$absent"
+  }
+ },
+ {
+  "name": "max output tokens: max_tokens",
+  "go_test": "TestConvertClaudeRequestToCodex_MaxOutputTokens",
+  "request": {
+   "max_tokens": 1024
+  },
+  "paths": {
+   "max_output_tokens": 1024,
+   "max_tokens": "$absent"
+  }
+ },
+ {
+  "name": "max output tokens: max_output_tokens fallback",
+  "go_test": "TestConvertClaudeRequestToCodex_MaxOutputTokens",
+  "request": {
+   "max_output_tokens": 2048
+  },
+  "paths": {
+   "max_output_tokens": 2048,
+   "max_tokens": "$absent"
+  }
+ },
+ {
+  "name": "max output tokens: max_tokens takes precedence",
+  "go_test": "TestConvertClaudeRequestToCodex_MaxOutputTokens",
+  "request": {
+   "max_tokens": 1024,
+   "max_output_tokens": 2048
+  },
+  "paths": {
+   "max_output_tokens": 1024,
+   "max_tokens": "$absent"
+  }
+ },
+ {
+  "name": "max output tokens: zero takes precedence",
+  "go_test": "TestConvertClaudeRequestToCodex_MaxOutputTokens",
+  "request": {
+   "max_tokens": 0,
+   "max_output_tokens": 2048
+  },
+  "paths": {
+   "max_output_tokens": 0,
+   "max_tokens": "$absent"
+  }
+ },
+ {
+  "name": "max output tokens: string ignored",
+  "go_test": "TestConvertClaudeRequestToCodex_MaxOutputTokens",
+  "request": {
+   "max_tokens": "1024"
+  },
+  "paths": {
+   "max_output_tokens": "$absent",
+   "max_tokens": "$absent"
+  }
+ },
+ {
+  "name": "max output tokens: null ignored",
+  "go_test": "TestConvertClaudeRequestToCodex_MaxOutputTokens",
+  "request": {
+   "max_tokens": null
+  },
+  "paths": {
+   "max_output_tokens": "$absent",
+   "max_tokens": "$absent"
+  }
+ },
+ {
+  "name": "max output tokens: boolean ignored",
+  "go_test": "TestConvertClaudeRequestToCodex_MaxOutputTokens",
+  "request": {
+   "max_tokens": true
+  },
+  "paths": {
+   "max_output_tokens": "$absent",
+   "max_tokens": "$absent"
+  }
+ },
+ {
+  "name": "max output tokens: object ignored",
+  "go_test": "TestConvertClaudeRequestToCodex_MaxOutputTokens",
+  "request": {
+   "max_tokens": {}
+  },
+  "paths": {
+   "max_output_tokens": "$absent",
+   "max_tokens": "$absent"
+  }
+ },
+ {
+  "name": "max output tokens: invalid primary does not use fallback",
+  "go_test": "TestConvertClaudeRequestToCodex_MaxOutputTokens",
+  "request": {
+   "max_tokens": "1024",
+   "max_output_tokens": 2048
+  },
+  "paths": {
+   "max_output_tokens": "$absent",
+   "max_tokens": "$absent"
+  }
+ },
+ {
+  "name": "max output tokens: null primary does not use fallback",
+  "go_test": "TestConvertClaudeRequestToCodex_MaxOutputTokens",
+  "request": {
+   "max_tokens": null,
+   "max_output_tokens": 2048
+  },
+  "paths": {
+   "max_output_tokens": "$absent",
+   "max_tokens": "$absent"
+  }
+ },
+ {
+  "name": "max output tokens: invalid fallback ignored",
+  "go_test": "TestConvertClaudeRequestToCodex_MaxOutputTokens",
+  "request": {
+   "max_output_tokens": "2048"
+  },
+  "paths": {
+   "max_output_tokens": "$absent",
+   "max_tokens": "$absent"
+  }
+ },
+ {
+  "name": "missing tool input becomes an empty object",
+  "go_test": "TestConvertClaudeRequestToCodex_DefaultsMissingToolInputToEmptyObject",
+  "request": {
+   "model": "test-model",
+   "messages": [
+    {
+     "role": "assistant",
+     "content": [
+      {
+       "type": "tool_use",
+       "id": "call_1",
+       "name": "get_time"
+      }
+     ]
+    }
+   ]
+  },
+  "paths": {
+   "input.0.type": "function_call",
+   "input.0.arguments": "{}"
+  }
+ },
+ {
+  "name": "system: none",
+  "go_test": "TestConvertClaudeRequestToCodex_SystemMessageScenarios",
+  "request": {
+   "model": "test-model",
+   "messages": [
+    {
+     "role": "user",
+     "content": "hello"
+    }
+   ]
+  },
+  "paths": {
+   "input.0.role": "user"
+  }
+ },
+ {
+  "name": "system: empty string",
+  "go_test": "TestConvertClaudeRequestToCodex_SystemMessageScenarios",
+  "request": {
+   "model": "test-model",
+   "system": "",
+   "messages": [
+    {
+     "role": "user",
+     "content": "hello"
+    }
+   ]
+  },
+  "paths": {
+   "input.0.role": "user"
+  }
+ },
+ {
+  "name": "system: string",
+  "go_test": "TestConvertClaudeRequestToCodex_SystemMessageScenarios",
+  "request": {
+   "model": "test-model",
+   "system": "Be helpful",
+   "messages": [
+    {
+     "role": "user",
+     "content": "hello"
+    }
+   ]
+  },
+  "paths": {
+   "input.0.role": "developer",
+   "input.0.content.#": 1,
+   "input.0.content.0.type": "input_text",
+   "input.0.content.0.text": "Be helpful"
+  }
+ },
+ {
+  "name": "system: a message-level system role is not the developer message",
+  "go_test": "TestConvertClaudeRequestToCodex_SystemMessageScenarios",
+  "request": {
+   "model": "test-model",
+   "messages": [
+    {
+     "role": "system",
+     "content": "Follow the project instructions"
+    },
+    {
+     "role": "user",
+     "content": "hello"
+    }
+   ]
+  },
+  "paths": {
+   "input.0.role": "user"
+  }
+ },
+ {
+  "name": "system: array with a billing header filtered",
+  "go_test": "TestConvertClaudeRequestToCodex_SystemMessageScenarios",
+  "request": {
+   "model": "test-model",
+   "system": [
+    {
+     "type": "text",
+     "text": "x-vendor-billing-header: tenant-123"
+    },
+    {
+     "type": "text",
+     "text": "Block 1"
+    },
+    {
+     "type": "text",
+     "text": "Block 2"
+    }
+   ],
+   "messages": [
+    {
+     "role": "user",
+     "content": "hello"
+    }
+   ]
+  },
+  "paths": {
+   "input.0.role": "developer",
+   "input.0.content.#": 2,
+   "input.0.content.0.text": "Block 1",
+   "input.0.content.1.text": "Block 2"
+  }
+ },
+ {
+  "name": "message-level system becomes a user reminder",
+  "go_test": "TestConvertClaudeRequestToCodex_MessageSystemRoleWrapsAsUserReminder",
+  "request": {
+   "model": "test-model",
+   "system": [
+    {
+     "type": "text",
+     "text": "Top-level rules"
+    }
+   ],
+   "messages": [
+    {
+     "role": "user",
+     "content": "hello"
+    },
+    {
+     "role": "system",
+     "content": "Follow the project instructions"
+    },
+    {
+     "role": "assistant",
+     "content": [
+      {
+       "type": "text",
+       "text": "ok"
+      }
+     ]
+    },
+    {
+     "role": "system",
+     "content": [
+      {
+       "type": "text",
+       "text": "Use the current repo"
+      }
+     ]
+    }
+   ]
+  },
+  "paths": {
+   "input.#": 5,
+   "input.0.role": "developer",
+   "input.2.role": "user",
+   "input.2.content.0.text": "<system-reminder>\nFollow the project instructions\n</system-reminder>",
+   "input.4.role": "user",
+   "input.4.content.0.text": "<system-reminder>\nUse the current repo\n</system-reminder>"
+  }
+ },
+ {
+  "name": "tool adjacency kept across an intervening system message",
+  "go_test": "TestConvertClaudeRequestToCodex_PreservesToolAdjacencyWithInterveningSystemMessage",
+  "request": {
+   "model": "test-model",
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "Execute tools"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "content": [
+      {
+       "type": "tool_use",
+       "id": "call_1",
+       "name": "tool_one",
+       "input": {
+        "a": 1
+       }
+      },
+      {
+       "type": "tool_use",
+       "id": "call_2",
+       "name": "tool_two",
+       "input": {
+        "b": 2
+       }
+      }
+     ]
+    },
+    {
+     "role": "system",
+     "content": "Context update between tool call and tool result"
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "tool_result",
+       "tool_use_id": "call_2",
+       "content": "result 2"
+      },
+      {
+       "type": "tool_result",
+       "tool_use_id": "call_1",
+       "content": "result 1"
+      },
+      {
+       "type": "text",
+       "text": "Now summarize"
+      }
+     ]
+    }
+   ]
+  },
+  "paths": {
+   "input.#": 7,
+   "input.0.type": "message",
+   "input.1.type": "function_call",
+   "input.2.type": "function_call",
+   "input.3.type": "function_call_output",
+   "input.4.type": "function_call_output",
+   "input.5.type": "message",
+   "input.6.type": "message",
+   "input.3.call_id": "call_1",
+   "input.4.call_id": "call_2",
+   "input.5.content.0.text": "<system-reminder>\nContext update between tool call and tool result\n</system-reminder>",
+   "input.6.content.0.text": "Now summarize"
+  }
+ },
+ {
+  "name": "parallel tool calls: absent stays the API default",
+  "go_test": "TestConvertClaudeRequestToCodex_ParallelToolCalls",
+  "request": {
+   "model": "test-model",
+   "messages": [
+    {
+     "role": "user",
+     "content": "hello"
+    }
+   ]
+  },
+  "paths": {
+   "parallel_tool_calls": "$absent"
+  }
+ },
+ {
+  "name": "parallel tool calls: disabled",
+  "go_test": "TestConvertClaudeRequestToCodex_ParallelToolCalls",
+  "request": {
+   "model": "test-model",
+   "tool_choice": {
+    "disable_parallel_tool_use": true
+   },
+   "messages": [
+    {
+     "role": "user",
+     "content": "hello"
+    }
+   ]
+  },
+  "paths": {
+   "parallel_tool_calls": false
+  }
+ },
+ {
+  "name": "parallel tool calls: explicitly allowed",
+  "go_test": "TestConvertClaudeRequestToCodex_ParallelToolCalls",
+  "request": {
+   "model": "test-model",
+   "tool_choice": {
+    "disable_parallel_tool_use": false
+   },
+   "messages": [
+    {
+     "role": "user",
+     "content": "hello"
+    }
+   ]
+  },
+  "paths": {
+   "parallel_tool_calls": true
+  }
+ },
+ {
+  "name": "service tier: priority passes",
+  "go_test": "TestConvertClaudeRequestToCodex_ServiceTier / TestConvertClaudeRequestToResponses_ServiceTierUltrafastStaysCodexOnly",
+  "request": {
+   "model": "test-model",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Reply with OK"
+    }
+   ],
+   "service_tier": "priority"
+  },
+  "paths": {
+   "service_tier": "priority"
+  }
+ },
+ {
+  "name": "service tier: fast becomes priority",
+  "go_test": "TestConvertClaudeRequestToCodex_ServiceTier / TestConvertClaudeRequestToResponses_ServiceTierUltrafastStaysCodexOnly",
+  "request": {
+   "model": "test-model",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Reply with OK"
+    }
+   ],
+   "service_tier": "fast"
+  },
+  "paths": {
+   "service_tier": "priority"
+  }
+ },
+ {
+  "name": "service tier: subscription-only tier omitted",
+  "go_test": "TestConvertClaudeRequestToCodex_ServiceTier / TestConvertClaudeRequestToResponses_ServiceTierUltrafastStaysCodexOnly",
+  "request": {
+   "model": "test-model",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Reply with OK"
+    }
+   ],
+   "service_tier": "ultrafast"
+  },
+  "paths": {
+   "service_tier": "$absent"
+  }
+ },
+ {
+  "name": "service tier: unsupported tier omitted",
+  "go_test": "TestConvertClaudeRequestToCodex_ServiceTier / TestConvertClaudeRequestToResponses_ServiceTierUltrafastStaysCodexOnly",
+  "request": {
+   "model": "test-model",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Reply with OK"
+    }
+   ],
+   "service_tier": "default"
+  },
+  "paths": {
+   "service_tier": "$absent"
+  }
+ },
+ {
+  "name": "service tier: non-string tier omitted",
+  "go_test": "TestConvertClaudeRequestToCodex_ServiceTier / TestConvertClaudeRequestToResponses_ServiceTierUltrafastStaysCodexOnly",
+  "request": {
+   "model": "test-model",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Reply with OK"
+    }
+   ],
+   "service_tier": true
+  },
+  "paths": {
+   "service_tier": "$absent"
+  }
+ },
+ {
+  "name": "service tier: fast speed is priority",
+  "go_test": "TestConvertClaudeRequestToCodex_ServiceTier / TestConvertClaudeRequestToResponses_ServiceTierUltrafastStaysCodexOnly",
+  "request": {
+   "model": "test-model",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Reply with OK"
+    }
+   ],
+   "speed": "fast"
+  },
+  "paths": {
+   "service_tier": "priority"
+  }
+ },
+ {
+  "name": "service tier: standard speed omitted",
+  "go_test": "TestConvertClaudeRequestToCodex_ServiceTier / TestConvertClaudeRequestToResponses_ServiceTierUltrafastStaysCodexOnly",
+  "request": {
+   "model": "test-model",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Reply with OK"
+    }
+   ],
+   "speed": "standard"
+  },
+  "paths": {
+   "service_tier": "$absent"
+  }
+ },
+ {
+  "name": "service tier: non-string speed omitted",
+  "go_test": "TestConvertClaudeRequestToCodex_ServiceTier / TestConvertClaudeRequestToResponses_ServiceTierUltrafastStaysCodexOnly",
+  "request": {
+   "model": "test-model",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Reply with OK"
+    }
+   ],
+   "speed": true
+  },
+  "paths": {
+   "service_tier": "$absent"
+  }
+ },
+ {
+  "name": "service tier: fast speed overrides an unsupported tier",
+  "go_test": "TestConvertClaudeRequestToCodex_ServiceTier / TestConvertClaudeRequestToResponses_ServiceTierUltrafastStaysCodexOnly",
+  "request": {
+   "model": "test-model",
+   "messages": [
+    {
+     "role": "user",
+     "content": "Reply with OK"
+    }
+   ],
+   "service_tier": "auto",
+   "speed": "fast"
+  },
+  "paths": {
+   "service_tier": "priority"
+  }
+ },
+ {
+  "name": "long tool ids shortened alike on call and output",
+  "go_test": "TestConvertClaudeRequestToCodex_ShortenLongToolUseIDs",
+  "request": {
+   "model": "test-model",
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "run pwd"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "content": [
+      {
+       "type": "tool_use",
+       "id": "toolu_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+       "name": "Bash",
+       "input": {
+        "cmd": "pwd"
+       }
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "tool_result",
+       "tool_use_id": "toolu_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+       "content": "ok"
+      }
+     ]
+    }
+   ]
+  },
+  "paths": {
+   "input.1.call_id": "$maxlen:64",
+   "input.2.call_id": "$same:input.1.call_id",
+   "input.1.call_id@": "$not:toolu_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  }
+ },
+ {
+  "name": "tool choice any",
+  "go_test": "TestConvertClaudeRequestToCodex_ToolChoiceModeMapping",
+  "request": {
+   "model": "test-model",
+   "tools": [
+    {
+     "name": "lookup",
+     "description": "Lookup",
+     "input_schema": {
+      "type": "object",
+      "properties": {}
+     }
+    }
+   ],
+   "tool_choice": {
+    "type": "any"
+   },
+   "messages": [
+    {
+     "role": "user",
+     "content": "hello"
+    }
+   ]
+  },
+  "paths": {
+   "tool_choice": "required"
+  }
+ },
+ {
+  "name": "tool choice none",
+  "go_test": "TestConvertClaudeRequestToCodex_ToolChoiceModeMapping",
+  "request": {
+   "model": "test-model",
+   "tools": [
+    {
+     "name": "lookup",
+     "description": "Lookup",
+     "input_schema": {
+      "type": "object",
+      "properties": {}
+     }
+    }
+   ],
+   "tool_choice": {
+    "type": "none"
+   },
+   "messages": [
+    {
+     "role": "user",
+     "content": "hello"
+    }
+   ]
+  },
+  "paths": {
+   "tool_choice": "none"
+  }
+ },
+ {
+  "name": "tool choice auto",
+  "go_test": "TestConvertClaudeRequestToCodex_ToolChoiceModeMapping",
+  "request": {
+   "model": "test-model",
+   "tools": [
+    {
+     "name": "lookup",
+     "description": "Lookup",
+     "input_schema": {
+      "type": "object",
+      "properties": {}
+     }
+    }
+   ],
+   "tool_choice": {
+    "type": "auto"
+   },
+   "messages": [
+    {
+     "role": "user",
+     "content": "hello"
+    }
+   ]
+  },
+  "paths": {
+   "tool_choice": "auto"
+  }
+ },
+ {
+  "name": "tool choice names the shortened tool",
+  "go_test": "TestConvertClaudeRequestToCodex_ToolChoiceSpecificFunctionUsesConvertedName",
+  "request": {
+   "model": "test-model",
+   "tools": [
+    {
+     "name": "mcp__server_with_a_very_long_name_that_exceeds_sixty_four_characters__search",
+     "description": "Search",
+     "input_schema": {
+      "type": "object",
+      "properties": {}
+     }
+    }
+   ],
+   "tool_choice": {
+    "type": "tool",
+    "name": "mcp__server_with_a_very_long_name_that_exceeds_sixty_four_characters__search"
+   },
+   "messages": [
+    {
+     "role": "user",
+     "content": "hello"
+    }
+   ]
+  },
+  "paths": {
+   "tool_choice.type": "function",
+   "tool_choice.name": "$same:tools.0.name",
+   "tools.0.name": "$maxlen:64"
+  }
+ },
+ {
+  "name": "server tool is dropped and listed, not translated (spec: known loss)",
+  "go_test": "TestConvertClaudeRequestToCodex_WebSearchToolMapping (adapted)",
+  "request": {
+   "model": "test-model",
+   "tools": [
+    {
+     "type": "web_search_20260209",
+     "name": "web_search",
+     "allowed_domains": [
+      "example.com"
+     ]
+    }
+   ],
+   "tool_choice": {
+    "type": "tool",
+    "name": "web_search"
+   },
+   "messages": [
+    {
+     "role": "user",
+     "content": "hello"
+    }
+   ]
+  },
+  "paths": {
+   "tools.#": 0,
+   "tool_choice": "auto"
+  },
+  "dropped_contains": [
+   "server tool web_search_20260209",
+   "tool_choice of server tool web_search"
+  ]
+ },
+ {
+  "name": "a function named like the server tool is still a function",
+  "go_test": "TestConvertClaudeRequestToCodex_WebSearchToolChoiceUsesDeclaredTypedToolName",
+  "request": {
+   "model": "test-model",
+   "tools": [
+    {
+     "type": "web_search_20250305",
+     "name": "browser_search"
+    },
+    {
+     "name": "web_search",
+     "description": "Local search",
+     "input_schema": {
+      "type": "object",
+      "properties": {}
+     }
+    }
+   ],
+   "tool_choice": {
+    "type": "tool",
+    "name": "web_search"
+   },
+   "messages": [
+    {
+     "role": "user",
+     "content": "hello"
+    }
+   ]
+  },
+  "paths": {
+   "tool_choice.type": "function",
+   "tool_choice.name": "web_search",
+   "tools.#": 1
+  }
+ },
+ {
+  "name": "base64 PDF document kept as a file between texts",
+  "go_test": "TestConvertClaudeRequestToCodex_PreservesBase64PDFDocumentContent",
+  "request": {
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "before"
+      },
+      {
+       "type": "document",
+       "source": {
+        "type": "base64",
+        "media_type": "application/pdf",
+        "data": "JVBERi0xLjQK"
+       }
+      },
+      {
+       "type": "text",
+       "text": "after"
+      }
+     ]
+    }
+   ]
+  },
+  "paths": {
+   "input.0.content.#": 3,
+   "input.0.content.0.type": "input_text",
+   "input.0.content.1.type": "input_file",
+   "input.0.content.2.type": "input_text",
+   "input.0.content.0.text": "before",
+   "input.0.content.1.file_data": "data:application/pdf;base64,JVBERi0xLjQK",
+   "input.0.content.1.filename": "document.pdf",
+   "input.0.content.2.text": "after"
+  }
+ },
+ {
+  "name": "content order kept across tools; signed thinking dropped and listed",
+  "go_test": "TestConvertClaudeRequestToCodex_PreservesContentOrderAcrossToolAndReasoningItems (adapted: no replay)",
+  "request": {
+   "system": "system rules",
+   "messages": [
+    {
+     "role": "assistant",
+     "content": [
+      {
+       "type": "text",
+       "text": "before reasoning"
+      },
+      {
+       "type": "thinking",
+       "signature": "sig-placeholder"
+      },
+      {
+       "type": "text",
+       "text": "before tool"
+      },
+      {
+       "type": "tool_use",
+       "id": "toolu_1",
+       "name": "lookup",
+       "input": {
+        "query": "test"
+       }
+      },
+      {
+       "type": "text",
+       "text": "after tool"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "tool_result",
+       "tool_use_id": "toolu_1",
+       "content": [
+        {
+         "type": "text",
+         "text": "tool output"
+        },
+        {
+         "type": "image",
+         "source": {
+          "media_type": "image/png",
+          "data": "aW1hZ2U="
+         }
+        }
+       ]
+      },
+      {
+       "type": "text",
+       "text": "continue"
+      }
+     ]
+    }
+   ],
+   "tools": [
+    {
+     "name": "lookup",
+     "input_schema": {
+      "type": "object"
+     }
+    }
+   ]
+  },
+  "paths": {
+   "input.#": 6,
+   "input.0.role": "developer",
+   "input.1.type": "message",
+   "input.1.content.0.text": "before reasoning",
+   "input.1.content.1.text": "before tool",
+   "input.2.type": "function_call",
+   "input.3.content.0.text": "after tool",
+   "input.4.type": "function_call_output",
+   "input.4.output.0.type": "input_text",
+   "input.4.output.1.image_url": "data:image/png;base64,aW1hZ2U=",
+   "input.5.content.0.text": "continue"
+  },
+  "dropped_contains": [
+   "thinking blocks from earlier turns x1"
+  ]
+ },
+ {
+  "name": "output format: valid json_schema",
+  "go_test": "TestConvertClaudeRequestToCodex_OutputConfigFormat",
+  "request": {
+   "model": "test-model",
+   "max_tokens": 128,
+   "messages": [
+    {
+     "role": "user",
+     "content": "x"
+    }
+   ],
+   "output_config": {
+    "format": {
+     "type": "json_schema",
+     "schema": {
+      "type": "object",
+      "properties": {
+       "answer": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "answer"
+      ],
+      "additionalProperties": false
+     }
+    }
+   }
+  },
+  "paths": {
+   "text.format.type": "json_schema",
+   "text.format.name": "structured_output",
+   "text.format.strict": true,
+   "text.format.schema.properties.answer.type": "string"
+  }
+ },
+ {
+  "name": "output format: custom name and strict false",
+  "go_test": "TestConvertClaudeRequestToCodex_OutputConfigFormat",
+  "request": {
+   "model": "test-model",
+   "messages": [
+    {
+     "role": "user",
+     "content": "hello"
+    }
+   ],
+   "output_config": {
+    "format": {
+     "type": "json_schema",
+     "name": "custom_schema",
+     "strict": false,
+     "schema": {
+      "type": "object"
+     }
+    }
+   }
+  },
+  "paths": {
+   "text.format.name": "custom_schema",
+   "text.format.strict": false
+  }
+ },
+ {
+  "name": "output format: none",
+  "go_test": "TestConvertClaudeRequestToCodex_OutputConfigFormat",
+  "request": {
+   "model": "test-model",
+   "messages": [
+    {
+     "role": "user",
+     "content": "hello"
+    }
+   ]
+  },
+  "paths": {
+   "text": "$absent"
+  }
+ },
+ {
+  "name": "output format: effort only",
+  "go_test": "TestConvertClaudeRequestToCodex_OutputConfigFormat",
+  "request": {
+   "model": "test-model",
+   "output_config": {
+    "effort": "high"
+   },
+   "messages": [
+    {
+     "role": "user",
+     "content": "hello"
+    }
+   ]
+  },
+  "paths": {
+   "text": "$absent",
+   "reasoning.effort": "high"
+  }
+ },
+ {
+  "name": "output format: optional property downgrades strict",
+  "go_test": "TestConvertClaudeRequestToCodex_OutputConfigFormat",
+  "request": {
+   "model": "test-model",
+   "messages": [
+    {
+     "role": "user",
+     "content": "hello"
+    }
+   ],
+   "output_config": {
+    "format": {
+     "type": "json_schema",
+     "name": "n",
+     "strict": true,
+     "schema": {
+      "type": "object",
+      "properties": {
+       "answer": {
+        "type": "string"
+       },
+       "impossible": {
+        "type": "string"
+       }
+      },
+      "required": [
+       "answer"
+      ],
+      "additionalProperties": false
+     }
+    }
+   }
+  },
+  "paths": {
+   "text.format.strict": false,
+   "text.format.name": "n"
+  }
+ },
+ {
+  "name": "tool schema: dialect keys stripped at every depth, $ref kept",
+  "go_test": "TestNormalizeToolParameters_StripsNestedSchemaAndId / TestConvertClaudeRequestToCodex_StripsNestedToolSchemaMeta",
+  "request": {
+   "model": "test-model",
+   "messages": [
+    {
+     "role": "user",
+     "content": "hi"
+    }
+   ],
+   "tools": [
+    {
+     "name": "lookup",
+     "description": "Lookup",
+     "input_schema": {
+      "type": "object",
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "properties": {
+       "q": {
+        "type": "string",
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "$id": "https://example.invalid/q"
+       },
+       "tags": {
+        "type": "array",
+        "items": {
+         "type": "string",
+         "$id": "https://example.invalid/tag"
+        }
+       },
+       "mode": {
+        "anyOf": [
+         {
+          "type": "string",
+          "$schema": "http://json-schema.org/draft-07/schema#"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       },
+       "refField": {
+        "$ref": "#/$defs/hint"
+       }
+      },
+      "$defs": {
+       "hint": {
+        "type": "string",
+        "$id": "https://example.invalid/hint"
+       }
+      },
+      "required": [
+       "q"
+      ]
+     }
+    }
+   ]
+  },
+  "paths": {
+   "tools.0.parameters.$schema": "$absent",
+   "tools.0.parameters.properties.q.$schema": "$absent",
+   "tools.0.parameters.properties.q.$id": "$absent",
+   "tools.0.parameters.properties.tags.items.$id": "$absent",
+   "tools.0.parameters.properties.mode.anyOf.0.$schema": "$absent",
+   "tools.0.parameters.$defs.hint.$id": "$absent",
+   "tools.0.parameters.properties.refField.$ref": "#/$defs/hint",
+   "tools.0.parameters.properties.q.type": "string",
+   "tools.0.strict": false,
+   "tools.0.type": "function"
+  }
+ },
+ {
+  "name": "tool schema: property names and literal data that look like dialect keys are kept",
+  "go_test": "TestNormalizeToolParameters_PreservesPropertyNamesAndLiteralData",
+  "request": {
+   "model": "test-model",
+   "messages": [
+    {
+     "role": "user",
+     "content": "hi"
+    }
+   ],
+   "tools": [
+    {
+     "name": "t",
+     "input_schema": {
+      "type": "object",
+      "properties": {
+       "$schema": {
+        "type": "string",
+        "$schema": "x",
+        "$id": "y"
+       },
+       "$id": {
+        "type": "string"
+       },
+       "config": {
+        "type": "object",
+        "default": {
+         "$id": "default-id-123"
+        }
+       }
+      }
+     }
+    }
+   ]
+  },
+  "paths": {
+   "tools.0.parameters.properties.$schema.type": "string",
+   "tools.0.parameters.properties.$schema.$schema": "$absent",
+   "tools.0.parameters.properties.$schema.$id": "$absent",
+   "tools.0.parameters.properties.$id.type": "string",
+   "tools.0.parameters.properties.config.default.$id": "default-id-123"
+  }
+ },
+ {
+  "name": "tool schema: missing schema becomes an empty object schema",
+  "go_test": "TestNormalizeToolParameters_PreservesPropertyNamesAndLiteralData",
+  "request": {
+   "model": "test-model",
+   "messages": [
+    {
+     "role": "user",
+     "content": "hi"
+    }
+   ],
+   "tools": [
+    {
+     "name": "t"
+    },
+    {
+     "name": "u",
+     "input_schema": null
+    }
+   ]
+  },
+  "paths": {
+   "tools.0.parameters": {
+    "type": "object",
+    "properties": {}
+   },
+   "tools.1.parameters": {
+    "type": "object",
+    "properties": {}
+   }
+  }
+ },
+ {
+  "name": "tool schema: a union type with object gains properties",
+  "go_test": "TestNormalizeToolParameters_PreservesPropertyNamesAndLiteralData",
+  "request": {
+   "model": "test-model",
+   "messages": [
+    {
+     "role": "user",
+     "content": "hi"
+    }
+   ],
+   "tools": [
+    {
+     "name": "t",
+     "input_schema": {
+      "type": [
+       "object",
+       "null"
+      ]
+     }
+    }
+   ]
+  },
+  "paths": {
+   "tools.0.parameters.type": [
+    "object",
+    "null"
+   ],
+   "tools.0.parameters.properties": {}
+  }
+ },
+ {
+  "name": "tool schema: unicode property escapes the target rejects are removed",
+  "go_test": "TestConvertClaudeRequestToCodex_StripsUnsupportedUnicodePropertyEscapePatterns",
+  "request": {
+   "model": "test-model",
+   "messages": [
+    {
+     "role": "user",
+     "content": "hello"
+    }
+   ],
+   "tools": [
+    {
+     "name": "Artifact",
+     "description": "d",
+     "input_schema": {
+      "type": "object",
+      "properties": {
+       "field": {
+        "type": "string",
+        "description": "field to replace",
+        "pattern": "^(?!__.*__$)[^\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}\"\\\\./[\\]]{1,200}$"
+       },
+       "asset_id": {
+        "type": "string",
+        "pattern": "^[0-9a-f]{32}$"
+       },
+       "lookahead_safe": {
+        "type": "string",
+        "pattern": "^(?!__.*__$).{1,200}$"
+       },
+       "literal_p": {
+        "type": "string",
+        "pattern": "^\\\\p{Cc}$"
+       },
+       "nested": {
+        "type": "object",
+        "properties": {
+         "inner_field": {
+          "type": "string",
+          "pattern": "\\P{L}+"
+         }
+        }
+       },
+       "union_field": {
+        "anyOf": [
+         {
+          "type": "string",
+          "pattern": "\\p{N}+"
+         },
+         {
+          "type": "null"
+         }
+        ]
+       }
+      },
+      "required": [
+       "field"
+      ]
+     }
+    }
+   ]
+  },
+  "paths": {
+   "tools.0.parameters.properties.field.pattern": "$absent",
+   "tools.0.parameters.properties.field.type": "string",
+   "tools.0.parameters.properties.field.description": "field to replace",
+   "tools.0.parameters.properties.asset_id.pattern": "^[0-9a-f]{32}$",
+   "tools.0.parameters.properties.lookahead_safe.pattern": "^(?!__.*__$).{1,200}$",
+   "tools.0.parameters.properties.literal_p.pattern": "^\\\\p{Cc}$",
+   "tools.0.parameters.properties.nested.properties.inner_field.pattern": "$absent",
+   "tools.0.parameters.properties.nested.properties.inner_field.type": "string",
+   "tools.0.parameters.properties.union_field.anyOf.0.pattern": "$absent",
+   "tools.0.parameters.required.0": "field"
+  }
+ },
+ {
+  "name": "tool schema: pattern property keys with such escapes are removed",
+  "go_test": "TestConvertClaudeRequestToCodex_StripsPatternPropertiesIncompatibleKeys",
+  "request": {
+   "model": "test-model",
+   "messages": [
+    {
+     "role": "user",
+     "content": "hello"
+    }
+   ],
+   "tools": [
+    {
+     "name": "pattern_tool",
+     "input_schema": {
+      "type": "object",
+      "patternProperties": {
+       "^\\p{L}+$": {
+        "type": "string"
+       },
+       "^[a-z]+$": {
+        "type": "number"
+       }
+      }
+     }
+    }
+   ]
+  },
+  "paths": {
+   "tools.0.parameters.patternProperties": {
+    "^[a-z]+$": {
+     "type": "number"
+    }
+   }
+  }
+ },
+ {
+  "name": "emptied user turn after history is listed",
+  "go_test": "TestConvertClaudeRequestToCodex_RefusesAnyEmptiedUserTurn (adapted: listed, the port cannot refuse)",
+  "request": {
+   "model": "test-model",
+   "messages": [
+    {
+     "role": "user",
+     "content": "hello"
+    },
+    {
+     "role": "assistant",
+     "content": [
+      {
+       "type": "text",
+       "text": "hi"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "container_upload",
+       "file_id": "file-1"
+      }
+     ]
+    }
+   ]
+  },
+  "paths": {},
+  "dropped_contains": [
+   "user turn left empty: unsupported content part: container_upload"
+  ]
+ },
+ {
+  "name": "emptied user turn after a reminder is listed",
+  "go_test": "TestConvertClaudeRequestToCodex_RefusesAnyEmptiedUserTurn (adapted: listed, the port cannot refuse)",
+  "request": {
+   "model": "test-model",
+   "system": "sys",
+   "messages": [
+    {
+     "role": "system",
+     "content": "reminder"
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "container_upload",
+       "file_id": "file-1"
+      }
+     ]
+    }
+   ]
+  },
+  "paths": {},
+  "dropped_contains": [
+   "user turn left empty: unsupported content part: container_upload"
+  ]
+ },
+ {
+  "name": "document without bytes empties the turn",
+  "go_test": "TestConvertClaudeRequestToCodex_RefusesAnyEmptiedUserTurn (adapted: listed, the port cannot refuse)",
+  "request": {
+   "model": "test-model",
+   "messages": [
+    {
+     "role": "user",
+     "content": "hello"
+    },
+    {
+     "role": "assistant",
+     "content": "hi"
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "document",
+       "source": {
+        "type": "file",
+        "file_id": "file-1"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "paths": {},
+  "dropped_contains": [
+   "user turn left empty: unsupported content part: document"
+  ]
+ },
+ {
+  "name": "text beside an attachment keeps the turn",
+  "go_test": "TestConvertClaudeRequestToCodex_KeepsTurnWithTextBesideAttachment",
+  "request": {
+   "model": "test-model",
+   "messages": [
+    {
+     "role": "user",
+     "content": "hello"
+    },
+    {
+     "role": "assistant",
+     "content": "hi"
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "keep me"
+      },
+      {
+       "type": "container_upload",
+       "file_id": "file-1"
+      }
+     ]
+    }
+   ]
+  },
+  "paths": {
+   "input.2.content.0.text": "keep me"
+  },
+  "dropped_contains": [
+   "unsupported content part: container_upload"
+  ],
+  "dropped_excludes": [
+   "user turn left empty: unsupported content part: container_upload"
+  ]
+ },
+ {
+  "name": "base64 document after history stays a file",
+  "go_test": "TestConvertClaudeRequestToCodex_Base64DocumentAfterHistoryStaysAFile",
+  "request": {
+   "model": "test-model",
+   "messages": [
+    {
+     "role": "user",
+     "content": "hello"
+    },
+    {
+     "role": "assistant",
+     "content": "hi"
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "document",
+       "source": {
+        "type": "base64",
+        "media_type": "application/pdf",
+        "data": "JVBERi0xLjQK"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "paths": {
+   "input.2.content.0.type": "input_file",
+   "input.2.content.0.file_data": "data:application/pdf;base64,JVBERi0xLjQK"
+  },
+  "dropped_excludes": []
+ },
+ {
+  "name": "empty text does not hide an emptied turn",
+  "go_test": "TestConvertClaudeRequestToCodex_EmptyTextDoesNotHideAnEmptiedUserTurn",
+  "request": {
+   "model": "test-model",
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": ""
+      },
+      {
+       "type": "container_upload",
+       "file_id": "file-1"
+      }
+     ]
+    }
+   ]
+  },
+  "paths": {},
+  "dropped_contains": [
+   "user turn left empty: unsupported content part: container_upload"
+  ]
+ },
+ {
+  "name": "non-empty text beside an attachment still succeeds",
+  "go_test": "TestConvertClaudeRequestToCodex_NonEmptyTextBesideAttachmentStillSucceeds",
+  "request": {
+   "model": "test-model",
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": ""
+      },
+      {
+       "type": "text",
+       "text": "keep me"
+      },
+      {
+       "type": "container_upload",
+       "file_id": "file-1"
+      }
+     ]
+    }
+   ]
+  },
+  "paths": {
+   "input.0.content.1.text": "keep me"
+  },
+  "dropped_excludes": [
+   "user turn left empty: unsupported content part: container_upload"
+  ]
+ },
+ {
+  "name": "image only turn keeps the image: base64",
+  "go_test": "TestClaudeToCodexImageOnlyTurnKeepsTheImage",
+  "request": {
+   "model": "test-model",
+   "messages": [
+    {
+     "role": "user",
+     "content": "a"
+    },
+    {
+     "role": "assistant",
+     "content": "b"
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "image",
+       "source": {
+        "type": "base64",
+        "media_type": "image/png",
+        "data": "aGVsbG8="
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "paths": {
+   "input.2.content.0.type": "input_image",
+   "input.2.content.0.image_url": "data:image/png;base64,aGVsbG8="
+  }
+ },
+ {
+  "name": "image only turn keeps the image: http url",
+  "go_test": "TestClaudeToCodexImageOnlyTurnKeepsTheImage",
+  "request": {
+   "model": "test-model",
+   "messages": [
+    {
+     "role": "user",
+     "content": "a"
+    },
+    {
+     "role": "assistant",
+     "content": "b"
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "image",
+       "source": {
+        "type": "url",
+        "url": "https://example.test/a.png"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "paths": {
+   "input.2.content.0.type": "input_image",
+   "input.2.content.0.image_url": "https://example.test/a.png"
+  }
+ },
+ {
+  "name": "image only turn keeps the image: file id",
+  "go_test": "TestClaudeToCodexImageOnlyTurnKeepsTheImage",
+  "request": {
+   "model": "test-model",
+   "messages": [
+    {
+     "role": "user",
+     "content": "a"
+    },
+    {
+     "role": "assistant",
+     "content": "b"
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "image",
+       "source": {
+        "type": "file",
+        "file_id": "file-1"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "paths": {
+   "input.2.content.0.type": "input_image",
+   "input.2.content.0.file_id": "file-1"
+  }
+ },
+ {
+  "name": "unrepresentable image only turn is listed: non http url",
+  "go_test": "TestClaudeToCodexUnrepresentableImageOnlyTurnIsRefused (adapted: listed)",
+  "request": {
+   "model": "test-model",
+   "messages": [
+    {
+     "role": "user",
+     "content": "a"
+    },
+    {
+     "role": "assistant",
+     "content": "b"
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "image",
+       "source": {
+        "type": "url",
+        "url": "ftp://example.test/a.png"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "paths": {},
+  "dropped_contains": [
+   "user turn left empty: unsupported content part: image"
+  ]
+ },
+ {
+  "name": "unrepresentable image only turn is listed: empty url",
+  "go_test": "TestClaudeToCodexUnrepresentableImageOnlyTurnIsRefused (adapted: listed)",
+  "request": {
+   "model": "test-model",
+   "messages": [
+    {
+     "role": "user",
+     "content": "a"
+    },
+    {
+     "role": "assistant",
+     "content": "b"
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "image",
+       "source": {
+        "type": "url",
+        "url": ""
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "paths": {},
+  "dropped_contains": [
+   "user turn left empty: unsupported content part: image"
+  ]
+ },
+ {
+  "name": "unrepresentable image only turn is listed: file no id",
+  "go_test": "TestClaudeToCodexUnrepresentableImageOnlyTurnIsRefused (adapted: listed)",
+  "request": {
+   "model": "test-model",
+   "messages": [
+    {
+     "role": "user",
+     "content": "a"
+    },
+    {
+     "role": "assistant",
+     "content": "b"
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "image",
+       "source": {
+        "type": "file"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "paths": {},
+  "dropped_contains": [
+   "user turn left empty: unsupported content part: image"
+  ]
+ },
+ {
+  "name": "unrepresentable image only turn is listed: unknown kind",
+  "go_test": "TestClaudeToCodexUnrepresentableImageOnlyTurnIsRefused (adapted: listed)",
+  "request": {
+   "model": "test-model",
+   "messages": [
+    {
+     "role": "user",
+     "content": "a"
+    },
+    {
+     "role": "assistant",
+     "content": "b"
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "image",
+       "source": {
+        "type": "unknown"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "paths": {},
+  "dropped_contains": [
+   "user turn left empty: unsupported content part: image"
+  ]
+ },
+ {
+  "name": "unrepresentable image only turn is listed: base64 no data",
+  "go_test": "TestClaudeToCodexUnrepresentableImageOnlyTurnIsRefused (adapted: listed)",
+  "request": {
+   "model": "test-model",
+   "messages": [
+    {
+     "role": "user",
+     "content": "a"
+    },
+    {
+     "role": "assistant",
+     "content": "b"
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "image",
+       "source": {
+        "type": "base64",
+        "media_type": "image/png",
+        "data": ""
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "paths": {},
+  "dropped_contains": [
+   "user turn left empty: unsupported content part: image"
+  ]
+ },
+ {
+  "name": "unrepresentable image beside text keeps the text",
+  "go_test": "TestClaudeToCodexUnrepresentableImageBesideTextStillSucceeds",
+  "request": {
+   "model": "test-model",
+   "messages": [
+    {
+     "role": "user",
+     "content": "a"
+    },
+    {
+     "role": "assistant",
+     "content": "b"
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "keep me"
+      },
+      {
+       "type": "image",
+       "source": {
+        "type": "file"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "paths": {
+   "input.2.content.0.text": "keep me"
+  },
+  "dropped_contains": [
+   "unsupported content part: image"
+  ],
+  "dropped_excludes": [
+   "user turn left empty: unsupported content part: image"
+  ]
+ },
+ {
+  "name": "empty text does not hide an unrepresentable image",
+  "go_test": "TestClaudeToCodexEmptyTextDoesNotHideAnUnrepresentableImage",
+  "request": {
+   "model": "test-model",
+   "messages": [
+    {
+     "role": "user",
+     "content": "a"
+    },
+    {
+     "role": "assistant",
+     "content": "b"
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": ""
+      },
+      {
+       "type": "image",
+       "source": {
+        "type": "file"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "paths": {},
+  "dropped_contains": [
+   "user turn left empty: unsupported content part: image"
+  ]
+ },
+ {
+  "name": "text document keeps title and context",
+  "go_test": "TestClaudeToCodexDocumentTextContentAndURLSources",
+  "request": {
+   "model": "test-model",
+   "messages": [
+    {
+     "role": "user",
+     "content": "a"
+    },
+    {
+     "role": "assistant",
+     "content": "b"
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "document",
+       "title": "note.txt",
+       "context": "secret note",
+       "source": {
+        "type": "text",
+        "media_type": "text/plain",
+        "data": "Secret codeword: ORANGE-42"
+       }
+      },
+      {
+       "type": "text",
+       "text": "What is the secret codeword?"
+      }
+     ]
+    }
+   ]
+  },
+  "paths": {
+   "input.2.content.#": 2,
+   "input.2.content.0.text": "Document: note.txt\nContext: secret note\nSecret codeword: ORANGE-42"
+  }
+ },
+ {
+  "name": "content document expands to its text and images",
+  "go_test": "TestClaudeToCodexDocumentTextContentAndURLSources",
+  "request": {
+   "model": "test-model",
+   "messages": [
+    {
+     "role": "user",
+     "content": "a"
+    },
+    {
+     "role": "assistant",
+     "content": "b"
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "document",
+       "title": "bundle",
+       "context": "mixed",
+       "source": {
+        "type": "content",
+        "content": [
+         {
+          "type": "text",
+          "text": "inside doc"
+         },
+         {
+          "type": "image",
+          "source": {
+           "type": "base64",
+           "media_type": "image/png",
+           "data": "aGVsbG8="
+          }
+         }
+        ]
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "paths": {
+   "input.2.content.0.text": "Document: bundle\nContext: mixed",
+   "input.2.content.1.text": "inside doc",
+   "input.2.content.2.image_url": "data:image/png;base64,aGVsbG8="
+  }
+ },
+ {
+  "name": "url document becomes a file url",
+  "go_test": "TestClaudeToCodexDocumentTextContentAndURLSources",
+  "request": {
+   "model": "test-model",
+   "messages": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "document",
+       "title": "spec.pdf",
+       "source": {
+        "type": "url",
+        "url": "https://example.test/spec.pdf"
+       }
+      }
+     ]
+    }
+   ]
+  },
+  "paths": {
+   "input.0.content.0.type": "input_file",
+   "input.0.content.0.file_url": "https://example.test/spec.pdf",
+   "input.0.content.0.filename": "spec.pdf"
+  }
+ },
+ {
+  "name": "tool result with a document and a url image",
+  "go_test": "TestConvertClaudeRequestToCodex_ToolResultMediaDocumentAndURLImage",
+  "request": {
+   "model": "test-model",
+   "messages": [
+    {
+     "role": "assistant",
+     "content": [
+      {
+       "type": "tool_use",
+       "id": "t1",
+       "name": "read",
+       "input": {}
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "tool_result",
+       "tool_use_id": "t1",
+       "content": [
+        {
+         "type": "document",
+         "source": {
+          "type": "text",
+          "data": "doc body"
+         }
+        },
+        {
+         "type": "image",
+         "source": {
+          "type": "url",
+          "url": "https://example.test/a.png"
+         }
+        }
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "paths": {
+   "input.1.output.0.text": "doc body",
+   "input.1.output.1.image_url": "https://example.test/a.png"
+  }
+ },
+ {
+  "name": "cache_control, betas and unknown fields are listed, not silently dropped",
+  "go_test": "spec: README 'Contract with the client' rules 2 and 5",
+  "request": {
+   "model": "test-model",
+   "system": [
+    {
+     "type": "text",
+     "text": "s",
+     "cache_control": {
+      "type": "ephemeral"
+     }
+    }
+   ],
+   "messages": [
+    {
+     "role": "user",
+     "content": "hi"
+    }
+   ],
+   "metadata": {
+    "user_id": "u"
+   },
+   "stop_sequences": [
+    "X"
+   ],
+   "tools": [
+    {
+     "name": "t",
+     "input_schema": {
+      "type": "object"
+     },
+     "cache_control": {
+      "type": "ephemeral"
+     }
+    }
+   ]
+  },
+  "paths": {
+   "tools.0.cache_control": "$absent",
+   "metadata": "$absent"
+  },
+  "headers": {
+   "vendor-beta": "one-2025,two-2026"
+  },
+  "dropped_contains": [
+   "beta one-2025",
+   "beta two-2026",
+   "field metadata",
+   "field stop_sequences",
+   "cache_control x2"
+  ]
+ },
+ {
+  "name": "a plain request drops nothing (control)",
+  "go_test": "spec: control",
+  "request": {
+   "model": "test-model",
+   "max_tokens": 10,
+   "messages": [
+    {
+     "role": "user",
+     "content": "hi"
+    }
+   ],
+   "stream": true
+  },
+  "paths": {
+   "stream": true,
+   "model": "test-model"
+  },
+  "dropped_contains": [],
+  "dropped_excludes": []
+ },
+ {
+  "name": "thinking -> reasoning effort: budget low",
+  "go_test": "codex_claude_request.go thinking mapping",
+  "request": {
+   "model": "test-model",
+   "thinking": {
+    "type": "enabled",
+    "budget_tokens": 1000
+   },
+   "messages": [
+    {
+     "role": "user",
+     "content": "hi"
+    }
+   ]
+  },
+  "paths": {
+   "reasoning.effort": "low"
+  }
+ },
+ {
+  "name": "thinking -> reasoning effort: budget medium",
+  "go_test": "codex_claude_request.go thinking mapping",
+  "request": {
+   "model": "test-model",
+   "thinking": {
+    "type": "enabled",
+    "budget_tokens": 8000
+   },
+   "messages": [
+    {
+     "role": "user",
+     "content": "hi"
+    }
+   ]
+  },
+  "paths": {
+   "reasoning.effort": "medium"
+  }
+ },
+ {
+  "name": "thinking -> reasoning effort: budget high",
+  "go_test": "codex_claude_request.go thinking mapping",
+  "request": {
+   "model": "test-model",
+   "thinking": {
+    "type": "enabled",
+    "budget_tokens": 20000
+   },
+   "messages": [
+    {
+     "role": "user",
+     "content": "hi"
+    }
+   ]
+  },
+  "paths": {
+   "reasoning.effort": "high"
+  }
+ },
+ {
+  "name": "thinking -> reasoning effort: disabled",
+  "go_test": "codex_claude_request.go thinking mapping",
+  "request": {
+   "model": "test-model",
+   "thinking": {
+    "type": "disabled"
+   },
+   "messages": [
+    {
+     "role": "user",
+     "content": "hi"
+    }
+   ]
+  },
+  "paths": {
+   "reasoning.effort": "none"
+  }
+ },
+ {
+  "name": "thinking -> reasoning effort: adaptive",
+  "go_test": "codex_claude_request.go thinking mapping",
+  "request": {
+   "model": "test-model",
+   "thinking": {
+    "type": "adaptive"
+   },
+   "messages": [
+    {
+     "role": "user",
+     "content": "hi"
+    }
+   ]
+  },
+  "paths": {
+   "reasoning.effort": "xhigh"
+  }
+ }
+]

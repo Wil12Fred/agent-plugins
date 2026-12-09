@@ -1,0 +1,95 @@
+"""What every HTTP backend does the same way: forward an exchange, open a stream, and turn
+transport failures into the ports' :class:`Unreachable` / :class:`UpstreamFailure`.
+
+A backend package may use this instead of writing it again; it names no provider.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from typing import Any
+
+import httpx
+
+from model_gateway.ports import Exchange, Reply, Unreachable, UpstreamFailure
+
+DROPPED_REPLY_HEADERS = frozenset(
+    {"content-length", "content-encoding", "transfer-encoding", "connection", "keep-alive"}
+)
+"""Removed from a reply: the body is re-framed and arrives decoded."""
+
+
+def client(transport: httpx.BaseTransport | None = None, timeout: float = 600.0) -> httpx.Client:
+    return httpx.Client(
+        transport=transport,
+        timeout=httpx.Timeout(timeout, connect=10.0),
+        headers={"accept-encoding": "identity"},
+    )
+
+
+def forward(
+    http: httpx.Client, url: str, exchange: Exchange, credentials: Mapping[str, str]
+) -> Reply:
+    """POST the exchange's body as it is, with its headers and ``credentials`` on top."""
+    headers = {**exchange.headers, **credentials, "accept-encoding": "identity"}
+    headers.setdefault("content-type", "application/json")
+    target = f"{url}?{exchange.query}" if exchange.query else url
+    request = http.build_request("POST", target, content=exchange.body, headers=headers)
+    try:
+        response = http.send(request, stream=True)
+    except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+        raise Unreachable(f"{url}: {exc}") from exc
+    except httpx.HTTPError as exc:
+        raise UpstreamFailure(f"{url}: {exc}", retryable=True) from exc
+    kept = tuple(
+        (k, v) for k, v in response.headers.items() if k.lower() not in DROPPED_REPLY_HEADERS
+    )
+    return Reply(response.status_code, kept, _bytes(response), response.close)
+
+
+def _bytes(response: httpx.Response) -> Iterator[bytes]:
+    try:
+        yield from response.iter_bytes()
+    except httpx.HTTPError as exc:
+        raise UpstreamFailure(f"the stream broke: {exc}", retryable=True) from exc
+    finally:
+        response.close()
+
+
+@contextmanager
+def opened(
+    http: httpx.Client, url: str, body: Mapping[str, Any], headers: Mapping[str, str]
+) -> Iterator[httpx.Response]:
+    """A streaming POST that has answered 2xx, or the failure it is."""
+    try:
+        with http.stream("POST", url, json=body, headers=dict(headers)) as response:
+            if response.status_code >= 400:
+                text = response.read().decode("utf-8", errors="replace")
+                raise UpstreamFailure(
+                    f"{response.status_code}: {reason(text)}",
+                    status=response.status_code,
+                    retryable=response.status_code in (408, 409, 429)
+                    or response.status_code >= 500,
+                )
+            yield response
+    except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+        raise Unreachable(f"{url}: {exc}") from exc
+    except httpx.HTTPError as exc:
+        raise UpstreamFailure(f"{url}: {exc}", retryable=True) from exc
+
+
+def reason(text: str) -> str:
+    """The message inside an error body, when there is one; the body otherwise."""
+    try:
+        found = json.loads(text)
+    except json.JSONDecodeError:
+        return text[:500]
+    if isinstance(found, dict):
+        error = found.get("error", found)
+        if isinstance(error, dict) and isinstance(error.get("message"), str):
+            return str(error["message"])
+        if isinstance(error, str):
+            return error
+    return text[:500]

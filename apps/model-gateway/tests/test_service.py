@@ -1,0 +1,216 @@
+"""Contract v1 in process: request checks, the event order, retries, refusals, budgets."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+from conftest import FakeBackend, make_gateway
+
+from model_gateway import service
+from model_gateway.errors import GatewayError
+from model_gateway.ports import Budget, Prices, Profile
+
+SCHEMA = {
+    "type": "object",
+    "properties": {"answer": {"type": "integer"}},
+    "required": ["answer"],
+    "additionalProperties": False,
+}
+
+
+def chat(**extra: Any) -> dict[str, Any]:
+    return {"profile": "local", "messages": [{"role": "user", "content": "hi"}], **extra}
+
+
+def task(**extra: Any) -> dict[str, Any]:
+    return {"profile": "local", "instructions": "add", "input": {"a": 1}, "schema": SCHEMA, **extra}
+
+
+def events(tmp_path: Path, backend: FakeBackend, request: service.Request) -> list[Any]:
+    return list(service.run(make_gateway(tmp_path, backend), request))
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        [],
+        {"messages": [{"role": "user", "content": "x"}]},
+        chat(messages=[]),
+        chat(messages=[{"role": "assistant", "content": "x"}]),
+        chat(messages=[{"role": "user", "content": "x"}, {"role": "assistant", "content": "y"}]),
+        chat(messages=[{"role": "user", "content": [{"type": "text"}]}]),
+        chat(messages=[{"role": "user", "content": "x"}] * 65),
+        chat(stream="yes"),
+        chat(tools=[]),
+        chat(max_tokens=0),
+    ],
+)
+def test_a_body_outside_the_contract_is_invalid_request(body: Any) -> None:
+    """Rule: messages alternate, start and end with user, at most 64, text only; no
+    unknown fields."""
+    with pytest.raises(GatewayError) as caught:
+        service.parse_chat(body)
+    assert caught.value.code == "invalid_request" and caught.value.status == 400
+
+
+def test_a_contract_body_parses() -> None:
+    """Control: the contract's own example is accepted."""
+    found = service.parse_chat(
+        chat(
+            system="s",
+            max_tokens=10,
+            stream=True,
+            schema=SCHEMA,
+            metadata={"app": "a", "conversation_id": "c"},
+        )
+    )
+    assert found.stream and found.max_tokens == 10
+
+
+def test_a_task_needs_a_schema_and_bounded_retries() -> None:
+    """Rule: `schema` is required; `max_retries` is 0-2."""
+    with pytest.raises(GatewayError, match="schema"):
+        service.parse_task({k: v for k, v in task().items() if k != "schema"})
+    with pytest.raises(GatewayError, match="max_retries"):
+        service.parse_task(task(max_retries=3))
+    assert service.parse_task(task(max_retries=0)).retries == 0
+
+
+def test_a_bad_schema_is_invalid_schema() -> None:
+    """Rule: an unusable schema is 422 invalid_schema, before any backend is asked."""
+    with pytest.raises(GatewayError) as caught:
+        service.parse_task(task(schema={"type": "object", "if": {}, "oops": 1}))
+    assert caught.value.code == "invalid_schema" and caught.value.status == 422
+
+
+def test_a_chat_turn_streams_in_contract_order(tmp_path: Path) -> None:
+    """Rule: start, text.delta..., usage, done - and done carries the whole text."""
+    backend = FakeBackend([[{"text": "Hel"}, {"text": "lo"}, {"usage": [5, 2]}, {"stop": "end"}]])
+    found = events(tmp_path, backend, service.parse_chat(chat()))
+    assert [n for n, _ in found] == ["start", "text.delta", "text.delta", "usage", "done"]
+    assert found[0][1]["version"] == "1" and found[0][1]["id"].startswith("gw_")
+    assert found[-1][1] == {"output": None, "text": "Hello", "stop_reason": "end"}
+    assert found[-2][1] == {"input_tokens": 5, "output_tokens": 2, "cost_estimate": 0.0}
+
+
+def test_a_schema_answer_is_validated_and_streams_json_deltas(tmp_path: Path) -> None:
+    """Rule: a schema turn sends json.delta (not text.delta) and done carries the object."""
+    backend = FakeBackend([[{"text": '{"answer"'}, {"text": ": 2}"}, {"stop": "end"}]])
+    found = events(tmp_path, backend, service.parse_task(task()))
+    names = [n for n, _ in found]
+    assert "text.delta" not in names and "json.delta" in names
+    assert found[-1] == (
+        "done",
+        {"output": {"answer": 2}, "text": '{"answer": 2}', "stop_reason": "end"},
+    )
+    assert backend.turns[0].schema == SCHEMA
+
+
+def test_a_mismatch_is_retried_with_the_errors(tmp_path: Path) -> None:
+    """Rule: one retry with the validation errors appended, then the valid answer wins."""
+    backend = FakeBackend([[{"text": '{"answer": "two"}'}], [{"text": '{"answer": 2}'}]])
+    found = events(tmp_path, backend, service.parse_task(task()))
+    assert found[-1][1]["output"] == {"answer": 2}
+    retry = backend.turns[1].messages
+    assert retry[-2].role == "assistant" and "$.answer" in retry[-1].content
+
+
+def test_schema_mismatch_after_the_retries(tmp_path: Path) -> None:
+    """Rule: after max_retries the answer is `schema_mismatch`, retryable."""
+    backend = FakeBackend([[{"text": "{}"}], [{"text": "{}"}], [{"text": "{}"}]])
+    found = events(tmp_path, backend, service.parse_task(task(max_retries=2)))
+    assert len(backend.turns) == 3
+    name, data = found[-1]
+    assert name == "error" and data["code"] == "schema_mismatch" and data["retryable"] is True
+
+
+def test_no_retry_when_max_retries_is_zero(tmp_path: Path) -> None:
+    """Control: max_retries 0 asks once."""
+    backend = FakeBackend([[{"text": "{}"}]])
+    events(tmp_path, backend, service.parse_task(task(max_retries=0)))
+    assert len(backend.turns) == 1
+
+
+def test_a_refusal_is_an_error_event_and_a_200_body(tmp_path: Path) -> None:
+    """Rule: refusal is an `error` event when streaming, a 200 with stop_reason refusal not."""
+    backend = FakeBackend([[{"text": "I can't."}, {"stop": "refusal"}]] * 2)
+    found = events(tmp_path, backend, service.parse_chat(chat()))
+    assert found[-1][0] == "error" and found[-1][1]["code"] == "refusal"
+    status, body = service.collect(
+        service.run(make_gateway(tmp_path, backend), service.parse_chat(chat()))
+    )
+    assert status == 200 and body["stop_reason"] == "refusal" and body["output"] is None
+
+
+def test_unreachable_fails_before_the_stream(tmp_path: Path) -> None:
+    """Rule: a backend that does not answer is a 503 HTTP error, not a started stream."""
+    backend = FakeBackend([[{"unreachable": "connection refused"}]])
+    with pytest.raises(GatewayError) as caught:
+        service.run(make_gateway(tmp_path, backend), service.parse_chat(chat()))
+    assert caught.value.status == 503 and caught.value.retryable
+    row = json.loads((tmp_path / "usage.jsonl").read_text())
+    assert row["status"] == "unreachable"
+
+
+def test_a_structureless_backend_refuses_a_schema(tmp_path: Path) -> None:
+    """Rule: structured: false refuses a schema with invalid_request; never prompt-and-hope."""
+    backend = FakeBackend([], structured=False)
+    with pytest.raises(GatewayError) as caught:
+        service.run(make_gateway(tmp_path, backend), service.parse_chat(chat(schema=SCHEMA)))
+    assert caught.value.code == "invalid_request"
+    service.run(make_gateway(tmp_path, backend), service.parse_chat(chat()))  # control
+
+
+def test_an_unknown_profile_lists_the_known_ones(tmp_path: Path) -> None:
+    """Rule: unknown_profile's message lists the profiles."""
+    with pytest.raises(GatewayError, match="local") as caught:
+        service.run(make_gateway(tmp_path, FakeBackend([])), service.parse_chat(chat(profile="x")))
+    assert caught.value.status == 404
+
+
+def _priced(mode: str) -> dict[str, Profile]:
+    return {
+        "local": Profile(
+            "local", "fake", "fake-model", budget=Budget(0.001, mode), prices=Prices(1000.0, 1000.0)
+        )
+    }
+
+
+def test_a_hard_budget_refuses_once_spent(tmp_path: Path) -> None:
+    """Rule: hard budget -> 429 budget once today's estimate reached it."""
+    backend = FakeBackend([[{"text": "x"}, {"usage": [10, 10]}]])
+    gateway = make_gateway(tmp_path, backend, profiles=_priced("hard"))
+    list(service.run(gateway, service.parse_chat(chat())))
+    with pytest.raises(GatewayError) as caught:
+        service.run(gateway, service.parse_chat(chat()))
+    assert caught.value.code == "budget" and caught.value.status == 429
+
+
+def test_a_soft_budget_warns_and_serves(tmp_path: Path) -> None:
+    """Control (the default mode): over budget is logged, the request still served."""
+    backend = FakeBackend([[{"text": "x"}, {"usage": [10, 10]}], [{"text": "y"}]])
+    gateway = make_gateway(tmp_path, backend, profiles=_priced("soft"))
+    list(service.run(gateway, service.parse_chat(chat())))
+    found = list(service.run(gateway, service.parse_chat(chat())))
+    assert found[-1][0] == "done"
+    rows = [json.loads(x) for x in (tmp_path / "usage.jsonl").read_text().splitlines()]
+    assert "over_budget" not in rows[0] and rows[1]["over_budget"] is True
+
+
+def test_the_usage_log_holds_no_bodies(tmp_path: Path) -> None:
+    """Rule: the log has tokens, latency and status, and no prompt or answer text."""
+    backend = FakeBackend([[{"text": "SECRET-ANSWER"}, {"usage": [3, 4]}]])
+    events(
+        tmp_path,
+        backend,
+        service.parse_chat(
+            chat(messages=[{"role": "user", "content": "SECRET-PROMPT"}], metadata={"app": "t"})
+        ),
+    )
+    text = (tmp_path / "usage.jsonl").read_text()
+    assert "SECRET" not in text
+    row = json.loads(text)
+    assert row["input_tokens"] == 3 and row["status"] == "ok" and row["metadata"] == {"app": "t"}

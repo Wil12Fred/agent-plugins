@@ -1,0 +1,342 @@
+"""``/v1/chat`` and ``/v1/tasks``: contract version 1, independent of HTTP.
+
+:func:`run` yields ``(event, data)`` pairs in the contract's order. Everything that can fail
+before the backend has answered once fails **before** the first pair, as a
+:class:`GatewayError`, so the server can still answer with an HTTP status; afterwards a
+failure is the ``error`` pair.
+"""
+
+from __future__ import annotations
+
+import json
+import time
+import uuid
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass, field
+from typing import Any
+
+from opscore.errors import ConfigError
+
+from model_gateway import schema as schemas
+from model_gateway.errors import GatewayError
+from model_gateway.gateway import Gateway
+from model_gateway.ports import (
+    Event,
+    Message,
+    Stop,
+    TextDelta,
+    Turn,
+    Unreachable,
+    UpstreamFailure,
+    Usage,
+)
+from model_gateway.usage import cost
+
+VERSION = "1"
+MAX_MESSAGES = 64
+CHAT_KEYS = frozenset(
+    {"profile", "system", "messages", "schema", "max_tokens", "stream", "metadata"}
+)
+TASK_KEYS = frozenset({"profile", "instructions", "input", "schema", "max_retries", "stream"})
+
+
+@dataclass(frozen=True)
+class Request:
+    """A validated ``/v1/chat`` or ``/v1/tasks`` body."""
+
+    endpoint: str
+    profile: str
+    system: str
+    messages: tuple[Message, ...]
+    schema: Mapping[str, Any] | None = field(default=None, hash=False)
+    max_tokens: int | None = None
+    stream: bool = False
+    retries: int = 1
+    metadata: Mapping[str, Any] = field(default_factory=dict, hash=False)
+
+
+def _invalid(message: str) -> GatewayError:
+    return GatewayError("invalid_request", message)
+
+
+def _common(body: Any, allowed: frozenset[str]) -> dict[str, Any]:
+    if not isinstance(body, dict):
+        raise _invalid("the body must be a JSON object")
+    unknown = sorted(set(body) - allowed)
+    if unknown:
+        raise _invalid(f"unknown fields: {', '.join(unknown)}")
+    if not isinstance(body.get("profile"), str) or not body["profile"]:
+        raise _invalid("profile: required, a profile name")
+    if "stream" in body and not isinstance(body["stream"], bool):
+        raise _invalid("stream: expected true or false")
+    if "schema" in body:
+        problems = schemas.check(body["schema"])
+        if problems:
+            raise GatewayError("invalid_schema", "; ".join(problems[:8]))
+    return body
+
+
+def parse_chat(body: Any) -> Request:
+    found = _common(body, CHAT_KEYS)
+    system = found.get("system", "")
+    if not isinstance(system, str):
+        raise _invalid("system: expected a string")
+    raw = found.get("messages")
+    if not isinstance(raw, list) or not raw:
+        raise _invalid("messages: required, a non-empty list")
+    if len(raw) > MAX_MESSAGES:
+        raise _invalid(f"messages: at most {MAX_MESSAGES}")
+    messages = []
+    for index, item in enumerate(raw):
+        expected = "user" if index % 2 == 0 else "assistant"
+        if not isinstance(item, dict) or set(item) != {"role", "content"}:
+            raise _invalid(f"messages[{index}]: expected {{role, content}}")
+        if item["role"] != expected:
+            raise _invalid(f"messages[{index}].role: expected {expected} (turns alternate)")
+        if not isinstance(item["content"], str):
+            raise _invalid(f"messages[{index}].content: expected text")
+        messages.append(Message(item["role"], item["content"]))
+    if messages[-1].role != "user":
+        raise _invalid("messages: the last one must be from the user")
+    max_tokens = found.get("max_tokens")
+    if max_tokens is not None and (
+        not isinstance(max_tokens, int) or isinstance(max_tokens, bool) or max_tokens < 1
+    ):
+        raise _invalid("max_tokens: expected a whole number above 0")
+    metadata = found.get("metadata", {})
+    if not isinstance(metadata, dict) or not all(isinstance(v, str) for v in metadata.values()):
+        raise _invalid("metadata: expected an object of strings")
+    return Request(
+        "chat",
+        found["profile"],
+        system,
+        tuple(messages),
+        found.get("schema"),
+        max_tokens,
+        found.get("stream", False),
+        1,
+        metadata,
+    )
+
+
+def parse_task(body: Any) -> Request:
+    found = _common(body, TASK_KEYS)
+    if "schema" not in found:
+        raise _invalid("schema: required for a task")
+    instructions = found.get("instructions", "")
+    if not isinstance(instructions, str) or not instructions.strip():
+        raise _invalid("instructions: required, a string")
+    retries = found.get("max_retries", 1)
+    if not isinstance(retries, int) or isinstance(retries, bool) or not 0 <= retries <= 2:
+        raise _invalid("max_retries: expected 0, 1 or 2")
+    given = found.get("input")
+    text = given if isinstance(given, str) else json.dumps(given, ensure_ascii=False, indent=1)
+    prompt = text if isinstance(given, str) else f"Input (JSON):\n{text}"
+    system = (
+        f"{instructions}\n\nAnswer with one JSON object that matches this JSON Schema, "
+        f"and nothing else:\n{json.dumps(found['schema'], ensure_ascii=False)}"
+    )
+    return Request(
+        "tasks",
+        found["profile"],
+        system,
+        (Message("user", prompt),),
+        found["schema"],
+        None,
+        found.get("stream", False),
+        retries,
+    )
+
+
+def _retry_prompt(problems: list[str]) -> str:
+    listed = "\n".join(f"- {p}" for p in problems[:12])
+    return (
+        "Your answer did not match the JSON Schema:\n"
+        f"{listed}\n"
+        "Answer again with only a JSON object that matches it."
+    )
+
+
+def _start(events: Iterator[Event]) -> tuple[Event | None, Iterator[Event]]:
+    """The first event, asked for now: a backend that is down fails here, before a stream."""
+    try:
+        return next(events), events
+    except StopIteration:
+        return None, events
+    except Unreachable as exc:
+        raise GatewayError("unreachable", str(exc)) from exc
+    except UpstreamFailure as exc:
+        raise GatewayError("upstream", str(exc), retryable=exc.retryable) from exc
+
+
+def run(gateway: Gateway, request: Request) -> Iterator[tuple[str, dict[str, Any]]]:
+    """The contract's events for one request. Raises before the first one; never after."""
+    profile = gateway.profile(request.profile)
+    try:
+        backend = gateway.backend(profile)
+    except ConfigError as exc:
+        raise GatewayError("upstream", f"unconfigured: {exc.message}") from exc
+    if request.schema is not None and not backend.structured:
+        raise _invalid(f"profile {profile.name} cannot force a JSON Schema (structured: false)")
+    over = not gateway.ledger.admit(profile)
+    turn = Turn(
+        profile.model,
+        request.system,
+        request.messages,
+        request.max_tokens or profile.max_tokens,
+        request.schema,
+    )
+    began = time.monotonic()
+    try:
+        first, events = _start(backend.turn(turn))
+    except GatewayError as exc:
+        gateway.ledger.record(
+            {
+                "profile": profile.name,
+                "backend": profile.backend,
+                "model": turn.model,
+                "endpoint": request.endpoint,
+                "input_tokens": 0,
+                "output_tokens": 0,
+                "cost_estimate": 0.0,
+                "latency_ms": round((time.monotonic() - began) * 1000),
+                "status": exc.code,
+            }
+        )
+        raise
+    return _stream(gateway, request, turn, first, events, began, over)
+
+
+def _stream(
+    gateway: Gateway,
+    request: Request,
+    turn: Turn,
+    first: Event | None,
+    events: Iterator[Event],
+    began: float,
+    over: bool,
+) -> Iterator[tuple[str, dict[str, Any]]]:
+    profile = gateway.profile(request.profile)
+    backend = gateway.backend(profile)
+    ident = f"gw_{uuid.uuid4().hex}"
+    yield "start", {"id": ident, "profile": profile.name, "model": turn.model, "version": VERSION}
+    input_tokens = output_tokens = 0
+    attempts = 0
+    status = "ok"
+    final: tuple[str, dict[str, Any]]
+    while True:
+        attempts += 1
+        text, stop, failure = "", "end", None
+        shown: Any = None
+        pending: Event | None = first
+        try:
+            while True:
+                if pending is None:
+                    pending = next(events, None)
+                    if pending is None:
+                        break
+                event, pending = pending, None
+                if isinstance(event, TextDelta):
+                    text += event.text
+                    if request.schema is None:
+                        yield "text.delta", {"text": event.text}
+                    else:
+                        found = schemas.partial(text)
+                        if found is not None and found != shown:
+                            shown = found
+                            yield "json.delta", {"partial": found}
+                elif isinstance(event, Usage):
+                    input_tokens += event.input_tokens
+                    output_tokens += event.output_tokens
+                elif isinstance(event, Stop):
+                    stop = event.reason
+        except Unreachable as exc:
+            failure = GatewayError("unreachable", str(exc))
+        except UpstreamFailure as exc:
+            failure = GatewayError("upstream", str(exc), retryable=exc.retryable)
+        if failure is not None:
+            final = ("error", failure.data())
+            status = failure.code
+            break
+        if stop == "refusal":
+            final = ("error", GatewayError("refusal", text or "the model declined").data())
+            status = "refusal"
+            break
+        if request.schema is None:
+            final = ("done", {"output": None, "text": text, "stop_reason": stop})
+            break
+        value, why = schemas.parse_answer(text)
+        problems = (
+            [why]
+            if why
+            else ["$: expected an object"]
+            if not isinstance(value, dict)
+            else schemas.validate(value, request.schema)
+        )
+        if not problems:
+            final = ("done", {"output": value, "text": text, "stop_reason": stop})
+            break
+        if attempts > request.retries:
+            message = f"after {attempts} attempt(s): " + "; ".join(problems[:8])
+            final = ("error", GatewayError("schema_mismatch", message).data())
+            status = "schema_mismatch"
+            break
+        retry = Turn(
+            turn.model,
+            turn.system,
+            (*turn.messages, Message("assistant", text), Message("user", _retry_prompt(problems))),
+            turn.max_tokens,
+            turn.schema,
+        )
+        try:
+            first, events = _start(backend.turn(retry))
+        except GatewayError as exc:
+            final, status = ("error", exc.data()), exc.code
+            break
+    spent = cost(profile.prices, input_tokens, output_tokens)
+    yield (
+        "usage",
+        {
+            "input_tokens": input_tokens,
+            "output_tokens": output_tokens,
+            "cost_estimate": spent,
+        },
+    )
+    row: dict[str, Any] = {
+        "profile": profile.name,
+        "backend": profile.backend,
+        "model": turn.model,
+        "endpoint": request.endpoint,
+        "input_tokens": input_tokens,
+        "output_tokens": output_tokens,
+        "cost_estimate": spent,
+        "latency_ms": round((time.monotonic() - began) * 1000),
+        "status": status,
+        "attempts": attempts,
+    }
+    if request.metadata:
+        row["metadata"] = dict(request.metadata)
+    if over:
+        row["over_budget"] = True
+    gateway.ledger.record(row)
+    yield final
+
+
+def collect(events: Iterator[tuple[str, dict[str, Any]]]) -> tuple[int, dict[str, Any]]:
+    """The non-streaming answer: the ``done`` data plus ``usage``, or the error's status/body."""
+    body: dict[str, Any] = {}
+    usage: dict[str, Any] = {}
+    for name, data in events:
+        if name == "start":
+            body = {"id": data["id"], "profile": data["profile"], "model": data["model"]}
+        elif name == "usage":
+            usage = data
+        elif name == "done":
+            return 200, {**body, **data, "usage": usage}
+        elif name == "error":
+            if data["code"] == "refusal":
+                answer = {"output": None, "text": data["message"], "stop_reason": "refusal"}
+                return 200, {**body, **answer, "usage": usage}
+            failure = GatewayError(data["code"], data["message"], retryable=data["retryable"])
+            return failure.status, failure.body()
+    raise RuntimeError("the event stream ended without done or error")

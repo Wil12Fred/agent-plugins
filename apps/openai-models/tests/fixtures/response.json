@@ -1,0 +1,396 @@
+[
+ {
+  "name": "thinking carries its signature",
+  "go_test": "TestConvertCodexResponseToClaudeNonStream_ThinkingIncludesSignature",
+  "request": {
+   "messages": []
+  },
+  "response": {
+   "type": "response.completed",
+   "response": {
+    "id": "resp_123",
+    "model": "test-model",
+    "usage": {
+     "input_tokens": 10,
+     "output_tokens": 20
+    },
+    "output": [
+     {
+      "type": "reasoning",
+      "encrypted_content": "enc_sig_nonstream",
+      "summary": [
+       {
+        "type": "summary_text",
+        "text": "internal reasoning"
+       }
+      ]
+     },
+     {
+      "type": "message",
+      "content": [
+       {
+        "type": "output_text",
+        "text": "final answer"
+       }
+      ]
+     }
+    ]
+   }
+  },
+  "paths": {
+   "content.0.type": "thinking",
+   "content.0.signature": "enc_sig_nonstream",
+   "content.0.thinking": "internal reasoning",
+   "content.1.text": "final answer"
+  }
+ },
+ {
+  "name": "long call ids are shortened",
+  "go_test": "TestConvertCodexResponseToClaude_ShortensLongToolUseIDs",
+  "request": {
+   "tools": [
+    {
+     "name": "lookup",
+     "input_schema": {
+      "type": "object",
+      "properties": {}
+     }
+    }
+   ]
+  },
+  "response": {
+   "type": "response.completed",
+   "response": {
+    "id": "resp_1",
+    "model": "test-model",
+    "usage": {
+     "input_tokens": 1,
+     "output_tokens": 1
+    },
+    "output": [
+     {
+      "type": "function_call",
+      "call_id": "call_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "name": "lookup",
+      "arguments": "{}"
+     }
+    ]
+   }
+  },
+  "paths": {
+   "content.0.id": "$maxlen:64",
+   "content.0.id@": "$not:call_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  }
+ },
+ {
+  "name": "stop reason: stop is end_turn",
+  "go_test": "TestConvertCodexResponseToClaudeNonStream_StopReasonMapping",
+  "request": {
+   "tools": [
+    {
+     "name": "lookup",
+     "input_schema": {
+      "type": "object",
+      "properties": {}
+     }
+    }
+   ]
+  },
+  "response": {
+   "type": "response.completed",
+   "response": {
+    "id": "resp_1",
+    "model": "test-model",
+    "usage": {
+     "input_tokens": 1,
+     "output_tokens": 1
+    },
+    "stop_reason": "stop",
+    "output": []
+   }
+  },
+  "paths": {
+   "stop_reason": "end_turn"
+  }
+ },
+ {
+  "name": "stop reason: max output is max_tokens",
+  "go_test": "TestConvertCodexResponseToClaudeNonStream_StopReasonMapping",
+  "request": {
+   "tools": [
+    {
+     "name": "lookup",
+     "input_schema": {
+      "type": "object",
+      "properties": {}
+     }
+    }
+   ]
+  },
+  "response": {
+   "type": "response.completed",
+   "response": {
+    "id": "resp_1",
+    "model": "test-model",
+    "usage": {
+     "input_tokens": 1,
+     "output_tokens": 1
+    },
+    "incomplete_details": {
+     "reason": "max_output_tokens"
+    },
+    "output": []
+   }
+  },
+  "paths": {
+   "stop_reason": "max_tokens"
+  }
+ },
+ {
+  "name": "stop reason: a tool call wins over stop",
+  "go_test": "TestConvertCodexResponseToClaudeNonStream_StopReasonMapping",
+  "request": {
+   "tools": [
+    {
+     "name": "lookup",
+     "input_schema": {
+      "type": "object",
+      "properties": {}
+     }
+    }
+   ]
+  },
+  "response": {
+   "type": "response.completed",
+   "response": {
+    "id": "resp_1",
+    "model": "test-model",
+    "usage": {
+     "input_tokens": 1,
+     "output_tokens": 1
+    },
+    "stop_reason": "stop",
+    "output": [
+     {
+      "type": "function_call",
+      "call_id": "call_1",
+      "name": "lookup",
+      "arguments": "{}"
+     }
+    ]
+   }
+  },
+  "paths": {
+   "stop_reason": "tool_use"
+  }
+ },
+ {
+  "name": "stop reason: content filter is refusal",
+  "go_test": "TestConvertCodexResponseToClaudeNonStream_StopReasonMapping",
+  "request": {
+   "tools": [
+    {
+     "name": "lookup",
+     "input_schema": {
+      "type": "object",
+      "properties": {}
+     }
+    }
+   ]
+  },
+  "response": {
+   "type": "response.completed",
+   "response": {
+    "id": "resp_1",
+    "model": "test-model",
+    "usage": {
+     "input_tokens": 1,
+     "output_tokens": 1
+    },
+    "incomplete_details": {
+     "reason": "content_filter"
+    },
+    "output": []
+   }
+  },
+  "paths": {
+   "stop_reason": "refusal"
+  }
+ },
+ {
+  "name": "stop sequence",
+  "go_test": "TestConvertCodexResponseToClaudeNonStream_StopSequenceMapping",
+  "request": {
+   "messages": []
+  },
+  "response": {
+   "type": "response.completed",
+   "response": {
+    "id": "resp_1",
+    "model": "test-model",
+    "stop_reason": "stop",
+    "stop_sequence": "\nEND",
+    "usage": {
+     "input_tokens": 1,
+     "output_tokens": 1
+    },
+    "output": []
+   }
+  },
+  "paths": {
+   "stop_reason": "stop_sequence",
+   "stop_sequence": "\nEND"
+  }
+ },
+ {
+  "name": "refusal text becomes the answer",
+  "go_test": "TestConvertCodexResponseToClaude_RefusalStreamAndNonStream",
+  "request": {
+   "messages": []
+  },
+  "response": {
+   "type": "response.completed",
+   "response": {
+    "id": "resp_1",
+    "model": "test-model",
+    "status": "completed",
+    "output": [
+     {
+      "id": "msg_1",
+      "type": "message",
+      "role": "assistant",
+      "content": [
+       {
+        "type": "refusal",
+        "refusal": "I'm sorry, but I can't help with that request."
+       }
+      ]
+     }
+    ]
+   }
+  },
+  "paths": {
+   "content.0.text": "I'm sorry, but I can't help with that request."
+  }
+ },
+ {
+  "name": "cache usage is netted out of input",
+  "go_test": "TestConvertCodexResponseToClaudeNonStream_PreservesCacheWriteUsage",
+  "request": {
+   "messages": []
+  },
+  "response": {
+   "type": "response.completed",
+   "response": {
+    "id": "r",
+    "model": "test-model",
+    "output": [],
+    "usage": {
+     "input_tokens": 1000,
+     "output_tokens": 200,
+     "input_tokens_details": {
+      "cached_tokens": 800,
+      "cache_write_tokens": 150
+     }
+    }
+   }
+  },
+  "paths": {
+   "usage.input_tokens": 50,
+   "usage.output_tokens": 200,
+   "usage.cache_read_input_tokens": 800,
+   "usage.cache_creation_input_tokens": 150
+  }
+ },
+ {
+  "name": "reasoning tokens reported",
+  "go_test": "TestConvertCodexResponseToClaudeNonStream_PreservesReasoningUsage",
+  "request": {
+   "messages": []
+  },
+  "response": {
+   "type": "response.completed",
+   "response": {
+    "id": "r",
+    "model": "test-model",
+    "output": [],
+    "usage": {
+     "input_tokens": 420,
+     "output_tokens": 518,
+     "output_tokens_details": {
+      "reasoning_tokens": 163
+     }
+    }
+   }
+  },
+  "paths": {
+   "usage.output_tokens_details.thinking_tokens": 163
+  }
+ },
+ {
+  "name": "a shortened tool name is restored",
+  "go_test": "TestReverseMapRestoresReadableGatewayNames",
+  "request": {
+   "tools": [
+    {
+     "name": "mcp__gateway__mcp_forge-12345678-9abc-def0-1234-56789abcdef0-12345678_add-issue-comment",
+     "input_schema": {
+      "type": "object"
+     }
+    }
+   ]
+  },
+  "response": {
+   "type": "response.completed",
+   "response": {
+    "id": "r",
+    "model": "test-model",
+    "output": [
+     {
+      "type": "function_call",
+      "call_id": "c1",
+      "name": "mcp__forge_add-issue-comment",
+      "arguments": "{\"a\":1}"
+     }
+    ],
+    "usage": {}
+   }
+  },
+  "paths": {
+   "content.0.name": "mcp__gateway__mcp_forge-12345678-9abc-def0-1234-56789abcdef0-12345678_add-issue-comment",
+   "content.0.input.a": 1,
+   "stop_reason": "tool_use"
+  }
+ },
+ {
+  "name": "a bare response body (not an event) is read too",
+  "go_test": "spec: non-stream body",
+  "request": {
+   "messages": []
+  },
+  "response": {
+   "id": "r",
+   "model": "test-model",
+   "output": [
+    {
+     "type": "message",
+     "content": [
+      {
+       "type": "output_text",
+       "text": "hi"
+      }
+     ]
+    }
+   ],
+   "usage": {
+    "input_tokens": 3,
+    "output_tokens": 1
+   }
+  },
+  "paths": {
+   "content.0.text": "hi",
+   "usage.input_tokens": 3,
+   "stop_reason": "end_turn"
+  }
+ }
+]

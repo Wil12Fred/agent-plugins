@@ -1,0 +1,42 @@
+[
+ {
+  "name": "short names map to readable ones and stay distinct",
+  "go_test": "TestBuildShortNameMapKeepsGatewayToolNamesDistinct",
+  "names": [
+   "mcp__gateway__mcp_forge-12345678-9abc-def0-1234-56789abcdef0-12345678_add-comment-to-pending-review",
+   "mcp__gateway__mcp_forge-12345678-9abc-def0-1234-56789abcdef0-12345678_create-branch",
+   "mcp__gateway__mcp_forge-12345678-9abc-def0-1234-56789abcdef0-12345678_get_file_contents",
+   "mcp__gateway__mcp_pilot-browser-67892a0b_browser_click",
+   "Bash"
+  ],
+  "want": [
+   "mcp__forge_add-comment-to-pending-review",
+   "mcp__forge_create-branch",
+   "mcp__forge_get_file_contents",
+   "mcp__gateway__mcp_pilot-browser-67892a0b_browser_click",
+   "Bash"
+  ]
+ },
+ {
+  "name": "the same tool on two servers stays two names",
+  "go_test": "TestBuildShortNameMapDisambiguatesSameToolOnTwoServers",
+  "names": [
+   "mcp__gateway__mcp_forge-12345678-9abc-def0-1234-56789abcdef0-12345678_create-branch",
+   "mcp__gateway__mcp_forge-0b9e7c1d-1111-2222-3333-444455556666-89abcdef_create-branch"
+  ],
+  "want": [
+   "mcp__forge_create-branch",
+   "mcp__forge_create-branch_1"
+  ]
+ },
+ {
+  "name": "an unknown long name falls back to a prefix",
+  "go_test": "TestShortenNameIfNeededFallsBackForUnknownLongNames",
+  "names": [
+   "mcp__srv__xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  ],
+  "want": [
+   "mcp__xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+  ]
+ }
+]

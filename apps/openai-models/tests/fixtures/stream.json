@@ -1,0 +1,2848 @@
+[
+ {
+  "name": "thinking carries the final signature",
+  "go_test": "TestConvertCodexResponseToClaude_StreamThinkingIncludesSignature",
+  "request": {
+   "messages": []
+  },
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "test-model"
+    }
+   },
+   {
+    "type": "response.reasoning_summary_part.added"
+   },
+   {
+    "type": "response.reasoning_summary_text.delta",
+    "delta": "Let me think"
+   },
+   {
+    "type": "response.reasoning_summary_part.done"
+   },
+   {
+    "type": "response.output_item.done",
+    "item": {
+     "type": "reasoning",
+     "encrypted_content": "enc_sig_123"
+    }
+   }
+  ],
+  "ordered": [
+   {
+    "event": "message_start",
+    "data": {
+     "message": {
+      "id": "resp_1"
+     }
+    }
+   },
+   {
+    "event": "content_block_start",
+    "data": {
+     "content_block": {
+      "type": "thinking"
+     }
+    }
+   },
+   {
+    "event": "content_block_delta",
+    "data": {
+     "delta": {
+      "type": "signature_delta",
+      "signature": "enc_sig_123"
+     }
+    }
+   },
+   {
+    "event": "content_block_stop",
+    "data": {}
+   }
+  ],
+  "absent": [
+   {
+    "event": "content_block_start",
+    "data": {
+     "content_block": {
+      "signature": "$present"
+     }
+    }
+   }
+  ]
+ },
+ {
+  "name": "thinking without a reasoning item has no signature",
+  "go_test": "TestConvertCodexResponseToClaude_StreamThinkingWithoutReasoningItemStillIncludesSignatureField",
+  "request": {
+   "messages": []
+  },
+  "events": [
+   {
+    "type": "response.reasoning_summary_part.added"
+   },
+   {
+    "type": "response.reasoning_summary_text.delta",
+    "delta": "Let me think"
+   },
+   {
+    "type": "response.reasoning_summary_part.done"
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "ordered": [
+   {
+    "event": "content_block_start",
+    "data": {
+     "content_block": {
+      "type": "thinking"
+     }
+    }
+   },
+   {
+    "event": "content_block_stop",
+    "data": {
+     "index": 0
+    }
+   }
+  ],
+  "absent": [
+   {
+    "event": "content_block_delta",
+    "data": {
+     "delta": {
+      "type": "signature_delta",
+      "signature": "$present"
+     }
+    }
+   }
+  ]
+ },
+ {
+  "name": "one thinking block across summary parts",
+  "go_test": "TestConvertCodexResponseToClaude_StreamThinkingKeepsSingleBlockAcrossSummaryParts",
+  "request": {
+   "messages": []
+  },
+  "events": [
+   {
+    "type": "response.reasoning_summary_part.added"
+   },
+   {
+    "type": "response.reasoning_summary_text.delta",
+    "delta": "First part"
+   },
+   {
+    "type": "response.reasoning_summary_part.done"
+   },
+   {
+    "type": "response.reasoning_summary_part.added"
+   },
+   {
+    "type": "response.reasoning_summary_text.delta",
+    "delta": "Second part"
+   }
+  ],
+  "count": [
+   [
+    {
+     "event": "content_block_start",
+     "data": {
+      "content_block": {
+       "type": "thinking"
+      }
+     }
+    },
+    1
+   ],
+   [
+    {
+     "event": "content_block_stop",
+     "data": {}
+    },
+    0
+   ]
+  ],
+  "thinking": "First part\n\nSecond part"
+ },
+ {
+  "name": "one signature across multipart reasoning, early value as fallback",
+  "go_test": "TestConvertCodexResponseToClaude_StreamThinkingEmitsSingleSignatureAcrossMultipartReasoning",
+  "request": {
+   "messages": []
+  },
+  "events": [
+   {
+    "type": "response.output_item.added",
+    "item": {
+     "type": "reasoning",
+     "encrypted_content": "enc_sig_multipart"
+    }
+   },
+   {
+    "type": "response.reasoning_summary_part.added"
+   },
+   {
+    "type": "response.reasoning_summary_text.delta",
+    "delta": "First part"
+   },
+   {
+    "type": "response.reasoning_summary_part.done"
+   },
+   {
+    "type": "response.reasoning_summary_part.added"
+   },
+   {
+    "type": "response.reasoning_summary_text.delta",
+    "delta": "Second part"
+   },
+   {
+    "type": "response.reasoning_summary_part.done"
+   },
+   {
+    "type": "response.output_item.done",
+    "item": {
+     "type": "reasoning"
+    }
+   }
+  ],
+  "count": [
+   [
+    {
+     "event": "content_block_start",
+     "data": {
+      "content_block": {
+       "type": "thinking"
+      }
+     }
+    },
+    1
+   ],
+   [
+    {
+     "event": "content_block_stop",
+     "data": {}
+    },
+    1
+   ],
+   [
+    {
+     "event": "content_block_delta",
+     "data": {
+      "delta": {
+       "type": "signature_delta",
+       "signature": "$present"
+      }
+     }
+    },
+    1
+   ]
+  ],
+  "ordered": [
+   {
+    "event": "content_block_delta",
+    "data": {
+     "delta": {
+      "type": "signature_delta",
+      "signature": "enc_sig_multipart"
+     }
+    }
+   }
+  ],
+  "thinking": "First part\n\nSecond part"
+ },
+ {
+  "name": "the pre-content snapshot is never emitted when a final one comes",
+  "go_test": "TestConvertCodexResponseToClaude_StreamThinkingNeverEmitsPreContentEncryptedContent",
+  "request": {
+   "messages": []
+  },
+  "events": [
+   {
+    "type": "response.output_item.added",
+    "item": {
+     "type": "reasoning",
+     "encrypted_content": "enc_sig_pre_content_snapshot"
+    }
+   },
+   {
+    "type": "response.reasoning_summary_part.added"
+   },
+   {
+    "type": "response.reasoning_summary_text.delta",
+    "delta": "Part A"
+   },
+   {
+    "type": "response.reasoning_summary_part.done"
+   },
+   {
+    "type": "response.reasoning_summary_part.added"
+   },
+   {
+    "type": "response.reasoning_summary_text.delta",
+    "delta": "Part B"
+   },
+   {
+    "type": "response.reasoning_summary_part.done"
+   },
+   {
+    "type": "response.reasoning_summary_part.added"
+   },
+   {
+    "type": "response.reasoning_summary_text.delta",
+    "delta": "Part C"
+   },
+   {
+    "type": "response.reasoning_summary_part.done"
+   },
+   {
+    "type": "response.output_item.done",
+    "item": {
+     "type": "reasoning",
+     "encrypted_content": "enc_sig_final"
+    }
+   }
+  ],
+  "count": [
+   [
+    {
+     "event": "content_block_start",
+     "data": {
+      "content_block": {
+       "type": "thinking"
+      }
+     }
+    },
+    1
+   ],
+   [
+    {
+     "event": "content_block_stop",
+     "data": {}
+    },
+    1
+   ],
+   [
+    {
+     "event": "content_block_delta",
+     "data": {
+      "delta": {
+       "type": "signature_delta",
+       "signature": "$present"
+      }
+     }
+    },
+    1
+   ]
+  ],
+  "ordered": [
+   {
+    "event": "content_block_delta",
+    "data": {
+     "delta": {
+      "type": "signature_delta",
+      "signature": "enc_sig_final"
+     }
+    }
+   }
+  ],
+  "text_absent": [
+   "enc_sig_pre_content_snapshot"
+  ],
+  "thinking": "Part A\n\nPart B\n\nPart C"
+ },
+ {
+  "name": "one block per reasoning item",
+  "go_test": "TestConvertCodexResponseToClaude_StreamThinkingEmitsOneBlockPerReasoningItem",
+  "request": {
+   "messages": []
+  },
+  "events": [
+   {
+    "type": "response.output_item.added",
+    "item": {
+     "type": "reasoning",
+     "encrypted_content": "enc_pre_1"
+    }
+   },
+   {
+    "type": "response.reasoning_summary_part.added"
+   },
+   {
+    "type": "response.reasoning_summary_text.delta",
+    "delta": "First item"
+   },
+   {
+    "type": "response.reasoning_summary_part.done"
+   },
+   {
+    "type": "response.output_item.done",
+    "item": {
+     "type": "reasoning",
+     "encrypted_content": "enc_final_1"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "item": {
+     "type": "reasoning",
+     "encrypted_content": "enc_pre_2"
+    }
+   },
+   {
+    "type": "response.reasoning_summary_part.added"
+   },
+   {
+    "type": "response.reasoning_summary_text.delta",
+    "delta": "Second item"
+   },
+   {
+    "type": "response.reasoning_summary_part.done"
+   },
+   {
+    "type": "response.output_item.done",
+    "item": {
+     "type": "reasoning",
+     "encrypted_content": "enc_final_2"
+    }
+   }
+  ],
+  "count": [
+   [
+    {
+     "event": "content_block_start",
+     "data": {
+      "content_block": {
+       "type": "thinking"
+      }
+     }
+    },
+    2
+   ],
+   [
+    {
+     "event": "content_block_stop",
+     "data": {}
+    },
+    2
+   ]
+  ],
+  "ordered": [
+   {
+    "event": "content_block_delta",
+    "data": {
+     "delta": {
+      "type": "signature_delta",
+      "signature": "enc_final_1"
+     }
+    }
+   },
+   {
+    "event": "content_block_delta",
+    "data": {
+     "delta": {
+      "type": "signature_delta",
+      "signature": "enc_final_2"
+     }
+    }
+   }
+  ],
+  "text_absent": [
+   "enc_pre_1",
+   "enc_pre_2"
+  ]
+ },
+ {
+  "name": "early signature used when done omits it",
+  "go_test": "TestConvertCodexResponseToClaude_StreamThinkingUsesEarlyCapturedSignatureWhenDoneOmitsIt",
+  "request": {
+   "messages": []
+  },
+  "events": [
+   {
+    "type": "response.output_item.added",
+    "item": {
+     "type": "reasoning",
+     "encrypted_content": "enc_sig_early"
+    }
+   },
+   {
+    "type": "response.reasoning_summary_part.added"
+   },
+   {
+    "type": "response.reasoning_summary_text.delta",
+    "delta": "Let me think"
+   },
+   {
+    "type": "response.output_item.done",
+    "item": {
+     "type": "reasoning"
+    }
+   }
+  ],
+  "count": [
+   [
+    {
+     "event": "content_block_delta",
+     "data": {
+      "delta": {
+       "type": "signature_delta",
+       "signature": "$present"
+      }
+     }
+    },
+    1
+   ]
+  ],
+  "ordered": [
+   {
+    "event": "content_block_delta",
+    "data": {
+     "delta": {
+      "type": "signature_delta",
+      "signature": "enc_sig_early"
+     }
+    }
+   }
+  ]
+ },
+ {
+  "name": "final signature used, in order",
+  "go_test": "TestConvertCodexResponseToClaude_StreamThinkingUsesFinalDoneSignature",
+  "request": {
+   "messages": []
+  },
+  "events": [
+   {
+    "type": "response.output_item.added",
+    "item": {
+     "type": "reasoning",
+     "encrypted_content": "enc_sig_initial"
+    }
+   },
+   {
+    "type": "response.reasoning_summary_part.added"
+   },
+   {
+    "type": "response.reasoning_summary_text.delta",
+    "delta": "Let me think"
+   },
+   {
+    "type": "response.reasoning_summary_part.done"
+   },
+   {
+    "type": "response.output_item.done",
+    "item": {
+     "type": "reasoning",
+     "encrypted_content": "enc_sig_final"
+    }
+   }
+  ],
+  "count": [
+   [
+    {
+     "event": "content_block_delta",
+     "data": {
+      "delta": {
+       "type": "signature_delta",
+       "signature": "$present"
+      }
+     }
+    },
+    1
+   ]
+  ],
+  "ordered": [
+   {
+    "event": "content_block_start",
+    "data": {
+     "content_block": {
+      "type": "thinking"
+     }
+    }
+   },
+   {
+    "event": "content_block_delta",
+    "data": {
+     "delta": {
+      "type": "thinking_delta"
+     }
+    }
+   },
+   {
+    "event": "content_block_delta",
+    "data": {
+     "delta": {
+      "type": "signature_delta",
+      "signature": "enc_sig_final"
+     }
+    }
+   },
+   {
+    "event": "content_block_stop",
+    "data": {
+     "index": 0
+    }
+   }
+  ]
+ },
+ {
+  "name": "signature-only reasoning still emits a signed empty thinking block",
+  "go_test": "TestConvertCodexResponseToClaude_StreamSignatureOnlyReasoningEmitsThinkingSignature",
+  "request": {
+   "messages": []
+  },
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "test-model"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "item": {
+     "type": "reasoning",
+     "encrypted_content": "enc_sig_initial"
+    }
+   },
+   {
+    "type": "response.output_item.done",
+    "item": {
+     "type": "reasoning",
+     "encrypted_content": "enc_sig_only"
+    }
+   },
+   {
+    "type": "response.content_part.added"
+   },
+   {
+    "type": "response.output_text.delta",
+    "delta": "ok"
+   }
+  ],
+  "ordered": [
+   {
+    "event": "content_block_start",
+    "data": {
+     "index": 0,
+     "content_block": {
+      "type": "thinking"
+     }
+    }
+   },
+   {
+    "event": "content_block_delta",
+    "data": {
+     "index": 0,
+     "delta": {
+      "type": "signature_delta",
+      "signature": "enc_sig_only"
+     }
+    }
+   },
+   {
+    "event": "content_block_stop",
+    "data": {
+     "index": 0
+    }
+   },
+   {
+    "event": "content_block_start",
+    "data": {
+     "index": 1,
+     "content_block": {
+      "type": "text"
+     }
+    }
+   }
+  ],
+  "absent": [
+   {
+    "event": "content_block_delta",
+    "data": {
+     "delta": {
+      "type": "thinking_delta"
+     }
+    }
+   }
+  ]
+ },
+ {
+  "name": "policy error becomes an invalid request error",
+  "go_test": "TestConvertCodexResponseToClaude_Stream*Error*",
+  "request": {
+   "messages": []
+  },
+  "events": [
+   {
+    "type": "error",
+    "error": {
+     "type": "invalid_request",
+     "code": "cyber_policy",
+     "message": "This content was flagged for possible cybersecurity risk.",
+     "param": null
+    },
+    "sequence_number": 3
+   }
+  ],
+  "ordered": [
+   {
+    "event": "error",
+    "data": {
+     "type": "error",
+     "error": {
+      "type": "invalid_request_error",
+      "message": "This content was flagged for possible cybersecurity risk."
+     }
+    }
+   }
+  ]
+ },
+ {
+  "name": "policy error without a message gets one",
+  "go_test": "TestConvertCodexResponseToClaude_Stream*Error*",
+  "request": {
+   "messages": []
+  },
+  "events": [
+   {
+    "type": "error",
+    "error": {
+     "code": "bio_policy",
+     "message": ""
+    }
+   }
+  ],
+  "ordered": [
+   {
+    "event": "error",
+    "data": {
+     "error": {
+      "type": "invalid_request_error",
+      "message": "This content was flagged for possible biological risk."
+     }
+    }
+   }
+  ]
+ },
+ {
+  "name": "content_policy_violation uses its code as the message",
+  "go_test": "TestConvertCodexResponseToClaude_Stream*Error*",
+  "request": {
+   "messages": []
+  },
+  "events": [
+   {
+    "type": "error",
+    "error": {
+     "code": "content_policy_violation",
+     "message": ""
+    }
+   }
+  ],
+  "ordered": [
+   {
+    "event": "error",
+    "data": {
+     "error": {
+      "type": "invalid_request_error",
+      "message": "content_policy_violation"
+     }
+    }
+   }
+  ]
+ },
+ {
+  "name": "image_content_policy_violation uses its code as the message",
+  "go_test": "TestConvertCodexResponseToClaude_Stream*Error*",
+  "request": {
+   "messages": []
+  },
+  "events": [
+   {
+    "type": "error",
+    "error": {
+     "code": "image_content_policy_violation",
+     "message": ""
+    }
+   }
+  ],
+  "ordered": [
+   {
+    "event": "error",
+    "data": {
+     "error": {
+      "type": "invalid_request_error",
+      "message": "image_content_policy_violation"
+     }
+    }
+   }
+  ]
+ },
+ {
+  "name": "error type falls back to error_type",
+  "go_test": "TestConvertCodexResponseToClaude_Stream*Error*",
+  "request": {
+   "messages": []
+  },
+  "events": [
+   {
+    "type": "error",
+    "error": {},
+    "error_type": "overloaded_error"
+   }
+  ],
+  "ordered": [
+   {
+    "event": "error",
+    "data": {
+     "error": {
+      "type": "overloaded_error",
+      "message": "overloaded_error"
+     }
+    }
+   }
+  ]
+ },
+ {
+  "name": "text before tool calls closes without a ghost stop",
+  "go_test": "TestConvertCodexResponseToClaude_StreamTextBeforeToolCallsDoesNotEmitGhostStop",
+  "request": {
+   "tools": [
+    {
+     "name": "Read",
+     "description": "read"
+    }
+   ]
+  },
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "test-model"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "item": {
+     "type": "message",
+     "status": "in_progress"
+    },
+    "output_index": 1
+   },
+   {
+    "type": "response.content_part.added",
+    "part": {
+     "type": "output_text"
+    },
+    "content_index": 0,
+    "output_index": 1
+   },
+   {
+    "type": "response.output_text.delta",
+    "delta": "Reading the README and the main entry point.\n",
+    "output_index": 1
+   },
+   {
+    "type": "response.output_item.added",
+    "item": {
+     "type": "function_call",
+     "call_id": "call_a",
+     "name": "Read"
+    },
+    "output_index": 2
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "delta": "{\"path\":\"/tmp/README.md\"}",
+    "output_index": 2
+   },
+   {
+    "type": "response.function_call_arguments.done",
+    "arguments": "{\"path\":\"/tmp/README.md\"}",
+    "output_index": 2
+   },
+   {
+    "type": "response.output_item.done",
+    "item": {
+     "type": "function_call",
+     "call_id": "call_a",
+     "name": "Read",
+     "arguments": "{\"path\":\"/tmp/README.md\"}"
+    },
+    "output_index": 2
+   },
+   {
+    "type": "response.output_item.added",
+    "item": {
+     "type": "function_call",
+     "call_id": "call_b",
+     "name": "Read"
+    },
+    "output_index": 3
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "delta": "{\"path\":\"/tmp/main.go\"}",
+    "output_index": 3
+   },
+   {
+    "type": "response.content_part.done",
+    "part": {
+     "type": "output_text"
+    },
+    "content_index": 0,
+    "output_index": 1
+   },
+   {
+    "type": "response.output_item.done",
+    "item": {
+     "type": "message",
+     "status": "completed"
+    },
+    "output_index": 1
+   },
+   {
+    "type": "response.function_call_arguments.done",
+    "arguments": "{\"path\":\"/tmp/main.go\"}",
+    "output_index": 3
+   },
+   {
+    "type": "response.output_item.done",
+    "item": {
+     "type": "function_call",
+     "call_id": "call_b",
+     "name": "Read",
+     "arguments": "{\"path\":\"/tmp/main.go\"}"
+    },
+    "output_index": 3
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "blocks": [
+   {
+    "index": 0,
+    "type": "text"
+   },
+   {
+    "index": 1,
+    "type": "tool_use",
+    "id": "call_a",
+    "arguments": "{\"path\":\"/tmp/README.md\"}"
+   },
+   {
+    "index": 2,
+    "type": "tool_use",
+    "id": "call_b",
+    "arguments": "{\"path\":\"/tmp/main.go\"}"
+   }
+  ]
+ },
+ {
+  "name": "a call starts only once it has a name",
+  "go_test": "TestConvertCodexResponseToClaude_StreamFunctionCallDefersStartUntilDoneName",
+  "request": {
+   "tools": [
+    {
+     "name": "web_search",
+     "description": "search"
+    }
+   ]
+  },
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "test-model"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "item": {
+     "type": "function_call",
+     "call_id": "call_1"
+    },
+    "output_index": 1
+   },
+   {
+    "type": "response.function_call_arguments.done",
+    "arguments": "{\"query\":\"example\"}",
+    "output_index": 1
+   },
+   {
+    "type": "response.output_item.done",
+    "item": {
+     "type": "function_call",
+     "call_id": "call_1",
+     "name": "web_search",
+     "arguments": "{\"query\":\"example\"}"
+    },
+    "output_index": 1
+   }
+  ],
+  "count": [
+   [
+    {
+     "event": "content_block_start",
+     "data": {
+      "content_block": {
+       "type": "tool_use",
+       "name": "web_search"
+      }
+     }
+    },
+    1
+   ],
+   [
+    {
+     "event": "content_block_delta",
+     "data": {
+      "delta": {
+       "type": "input_json_delta"
+      }
+     }
+    },
+    1
+   ],
+   [
+    {
+     "event": "content_block_stop",
+     "data": {}
+    },
+    1
+   ]
+  ],
+  "ordered": [
+   {
+    "event": "content_block_delta",
+    "data": {
+     "delta": {
+      "partial_json": "{\"query\":\"example\"}"
+     }
+    }
+   }
+  ]
+ },
+ {
+  "name": "unnamed calls done by call id keep their slots",
+  "go_test": "TestConvertCodexResponseToClaude_StreamUnnamedFunctionCallDoneByCallIDKeepsPendingSlots",
+  "request": {
+   "tools": [
+    {
+     "name": "lookup",
+     "description": "lookup"
+    }
+   ]
+  },
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "test-model"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "item": {
+     "type": "function_call",
+     "call_id": "call_first"
+    },
+    "output_index": 1
+   },
+   {
+    "type": "response.output_item.added",
+    "item": {
+     "type": "function_call",
+     "call_id": "call_second"
+    },
+    "output_index": 2
+   },
+   {
+    "type": "response.output_item.done",
+    "item": {
+     "type": "function_call",
+     "call_id": "call_first",
+     "name": "lookup",
+     "arguments": "{\"id\":1}"
+    }
+   },
+   {
+    "type": "response.output_item.done",
+    "item": {
+     "type": "function_call",
+     "call_id": "call_second",
+     "name": "lookup",
+     "arguments": "{\"id\":2}"
+    }
+   }
+  ],
+  "blocks": [
+   {
+    "index": 0,
+    "type": "tool_use",
+    "id": "call_first",
+    "arguments": "{\"id\":1}"
+   },
+   {
+    "index": 1,
+    "type": "tool_use",
+    "id": "call_second",
+    "arguments": "{\"id\":2}"
+   }
+  ],
+  "lifecycle": false
+ },
+ {
+  "name": "an unnamed pending call reserves no block index",
+  "go_test": "TestConvertCodexResponseToClaude_StreamDeferredUnnamedFunctionCallDoesNotReserveBlockIndex",
+  "request": {
+   "tools": [
+    {
+     "name": "lookup",
+     "description": "lookup"
+    }
+   ]
+  },
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "test-model"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "item": {
+     "type": "function_call",
+     "call_id": "call_hidden"
+    },
+    "output_index": 1
+   },
+   {
+    "type": "response.output_item.done",
+    "item": {
+     "type": "message",
+     "role": "assistant",
+     "content": [
+      {
+       "type": "output_text",
+       "text": "ok"
+      }
+     ]
+    },
+    "output_index": 2
+   }
+  ],
+  "ordered": [
+   {
+    "event": "content_block_start",
+    "data": {
+     "index": 0,
+     "content_block": {
+      "type": "text"
+     }
+    }
+   }
+  ]
+ },
+ {
+  "name": "terminal output fills an open call's arguments before it closes",
+  "go_test": "TestConvertCodexResponseToClaude_StreamTerminalOutputHydratesOpenFunctionCallArguments",
+  "request": {
+   "tools": [
+    {
+     "name": "lookup",
+     "description": "lookup"
+    }
+   ]
+  },
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "test-model"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "item": {
+     "type": "function_call",
+     "call_id": "call_1",
+     "name": "lookup"
+    },
+    "output_index": 1
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "stop_reason": "stop",
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     },
+     "output": [
+      {
+       "type": "function_call",
+       "call_id": "call_1",
+       "name": "lookup",
+       "arguments": "{\"query\":\"example\"}"
+      }
+     ]
+    }
+   }
+  ],
+  "ordered": [
+   {
+    "event": "content_block_delta",
+    "data": {
+     "delta": {
+      "type": "input_json_delta",
+      "partial_json": "{\"query\":\"example\"}"
+     }
+    }
+   },
+   {
+    "event": "content_block_stop",
+    "data": {
+     "index": 0
+    }
+   },
+   {
+    "event": "message_delta",
+    "data": {}
+   }
+  ]
+ },
+ {
+  "name": "terminal output emits a pending unnamed call",
+  "go_test": "TestConvertCodexResponseToClaude_StreamTerminalOutputEmitsPendingUnnamedFunctionCall",
+  "request": {
+   "tools": [
+    {
+     "name": "lookup",
+     "description": "lookup"
+    }
+   ]
+  },
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "test-model"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "item": {
+     "type": "function_call",
+     "call_id": "call_1"
+    },
+    "output_index": 1
+   },
+   {
+    "type": "response.function_call_arguments.done",
+    "arguments": "{\"query\":\"example\"}",
+    "output_index": 1
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "stop_reason": "stop",
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     },
+     "output": [
+      {
+       "type": "function_call",
+       "call_id": "call_1",
+       "name": "lookup",
+       "arguments": "{\"query\":\"example\"}"
+      }
+     ]
+    }
+   }
+  ],
+  "count": [
+   [
+    {
+     "event": "content_block_start",
+     "data": {
+      "content_block": {
+       "type": "tool_use",
+       "name": "lookup"
+      }
+     }
+    },
+    1
+   ]
+  ],
+  "ordered": [
+   {
+    "event": "content_block_delta",
+    "data": {
+     "delta": {
+      "partial_json": "{\"query\":\"example\"}"
+     }
+    }
+   },
+   {
+    "event": "message_delta",
+    "data": {
+     "delta": {
+      "stop_reason": "tool_use"
+     }
+    }
+   }
+  ]
+ },
+ {
+  "name": "an unresolved pending call does not force tool_use",
+  "go_test": "TestConvertCodexResponseToClaude_StreamUnresolvedPendingFunctionCallDoesNotForceToolUseStopReason",
+  "request": {
+   "tools": [
+    {
+     "name": "lookup",
+     "description": "lookup"
+    }
+   ]
+  },
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "test-model"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "item": {
+     "type": "function_call",
+     "call_id": "call_hidden"
+    },
+    "output_index": 1
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "stop_reason": "stop",
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     },
+     "output": []
+    }
+   }
+  ],
+  "absent": [
+   {
+    "event": "content_block_start",
+    "data": {
+     "content_block": {
+      "type": "tool_use"
+     }
+    }
+   }
+  ],
+  "stop_reason": "end_turn"
+ },
+ {
+  "name": "a message only in output_item.done still shows",
+  "go_test": "TestConvertCodexResponseToClaude_StreamEmptyOutputUsesOutputItemDoneMessageFallback",
+  "request": {
+   "messages": []
+  },
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "test-model"
+    }
+   },
+   {
+    "type": "response.output_item.done",
+    "item": {
+     "type": "message",
+     "role": "assistant",
+     "content": [
+      {
+       "type": "output_text",
+       "text": "ok"
+      }
+     ]
+    },
+    "output_index": 0
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "ordered": [
+   {
+    "event": "content_block_delta",
+    "data": {
+     "delta": {
+      "type": "text_delta",
+      "text": "ok"
+     }
+    }
+   }
+  ]
+ },
+ {
+  "name": "a long call id is shortened",
+  "go_test": "TestConvertCodexResponseToClaude_ShortensLongToolUseIDs",
+  "request": {
+   "tools": [
+    {
+     "name": "lookup",
+     "input_schema": {
+      "type": "object",
+      "properties": {}
+     }
+    }
+   ]
+  },
+  "events": [
+   {
+    "type": "response.output_item.added",
+    "item": {
+     "type": "function_call",
+     "call_id": "call_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+     "name": "lookup"
+    }
+   }
+  ],
+  "ordered": [
+   {
+    "event": "content_block_start",
+    "data": {
+     "content_block": {
+      "type": "tool_use",
+      "id": "$maxlen:64"
+     }
+    }
+   }
+  ],
+  "absent": [
+   {
+    "event": "content_block_start",
+    "data": {
+     "content_block": {
+      "id": "call_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+     }
+    }
+   }
+  ]
+ },
+ {
+  "name": "stop reason: stop is end_turn",
+  "go_test": "TestConvertCodexResponseToClaude_StreamStopReasonMapping",
+  "request": {
+   "tools": [
+    {
+     "name": "lookup",
+     "input_schema": {
+      "type": "object",
+      "properties": {}
+     }
+    }
+   ]
+  },
+  "events": [
+   {
+    "type": "response.completed",
+    "response": {
+     "stop_reason": "stop",
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "stop_reason": "end_turn"
+ },
+ {
+  "name": "stop reason: max output is max_tokens",
+  "go_test": "TestConvertCodexResponseToClaude_StreamStopReasonMapping",
+  "request": {
+   "tools": [
+    {
+     "name": "lookup",
+     "input_schema": {
+      "type": "object",
+      "properties": {}
+     }
+    }
+   ]
+  },
+  "events": [
+   {
+    "type": "response.incomplete",
+    "response": {
+     "incomplete_details": {
+      "reason": "max_output_tokens"
+     },
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "stop_reason": "max_tokens"
+ },
+ {
+  "name": "stop reason: a tool call wins over stop",
+  "go_test": "TestConvertCodexResponseToClaude_StreamStopReasonMapping",
+  "request": {
+   "tools": [
+    {
+     "name": "lookup",
+     "input_schema": {
+      "type": "object",
+      "properties": {}
+     }
+    }
+   ]
+  },
+  "events": [
+   {
+    "type": "response.output_item.added",
+    "item": {
+     "type": "function_call",
+     "call_id": "call_1",
+     "name": "lookup"
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "stop_reason": "stop",
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "stop_reason": "tool_use"
+ },
+ {
+  "name": "stop reason: content filter is refusal",
+  "go_test": "TestConvertCodexResponseToClaude_StreamStopReasonMapping",
+  "request": {
+   "tools": [
+    {
+     "name": "lookup",
+     "input_schema": {
+      "type": "object",
+      "properties": {}
+     }
+    }
+   ]
+  },
+  "events": [
+   {
+    "type": "response.incomplete",
+    "response": {
+     "incomplete_details": {
+      "reason": "content_filter"
+     },
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "stop_reason": "refusal"
+ },
+ {
+  "name": "stop sequence",
+  "go_test": "TestConvertCodexResponseToClaude_StreamStopSequenceMapping",
+  "request": {
+   "messages": []
+  },
+  "events": [
+   {
+    "type": "response.completed",
+    "response": {
+     "stop_reason": "stop",
+     "stop_sequence": "\nEND",
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "ordered": [
+   {
+    "event": "message_delta",
+    "data": {
+     "delta": {
+      "stop_reason": "stop_sequence",
+      "stop_sequence": "\nEND"
+     }
+    }
+   },
+   {
+    "event": "message_stop",
+    "data": {}
+   }
+  ]
+ },
+ {
+  "name": "streamed usage nets out cache",
+  "go_test": "TestConvertCodexResponseToClaude_StreamPreservesCacheWriteUsage",
+  "request": {
+   "messages": []
+  },
+  "events": [
+   {
+    "type": "response.completed",
+    "response": {
+     "usage": {
+      "input_tokens": 1000,
+      "output_tokens": 200,
+      "input_tokens_details": {
+       "cached_tokens": 800,
+       "cache_write_tokens": 150
+      }
+     }
+    }
+   }
+  ],
+  "ordered": [
+   {
+    "event": "message_delta",
+    "data": {
+     "usage": {
+      "input_tokens": 50,
+      "output_tokens": 200,
+      "cache_read_input_tokens": 800,
+      "cache_creation_input_tokens": 150
+     }
+    }
+   }
+  ]
+ },
+ {
+  "name": "streamed reasoning usage",
+  "go_test": "TestConvertCodexResponseToClaude_PreservesReasoningUsage",
+  "request": {
+   "messages": []
+  },
+  "events": [
+   {
+    "type": "response.completed",
+    "response": {
+     "usage": {
+      "input_tokens": 420,
+      "output_tokens": 518,
+      "output_tokens_details": {
+       "reasoning_tokens": 163
+      }
+     }
+    }
+   }
+  ],
+  "ordered": [
+   {
+    "event": "message_delta",
+    "data": {
+     "usage": {
+      "output_tokens_details": {
+       "thinking_tokens": 163
+      }
+     }
+    }
+   }
+  ]
+ },
+ {
+  "name": "refusal streamed once",
+  "go_test": "TestConvertCodexResponseToClaude_RefusalStreamAndNonStream",
+  "request": {
+   "messages": []
+  },
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "test-model"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "id": "msg_1",
+     "type": "message",
+     "role": "assistant",
+     "content": []
+    }
+   },
+   {
+    "type": "response.content_part.added",
+    "output_index": 0,
+    "item_id": "msg_1",
+    "part": {
+     "type": "refusal",
+     "refusal": ""
+    }
+   },
+   {
+    "type": "response.refusal.delta",
+    "output_index": 0,
+    "item_id": "msg_1",
+    "delta": "I'm sorry, but I can't help with that request."
+   },
+   {
+    "type": "response.refusal.done",
+    "output_index": 0,
+    "item_id": "msg_1",
+    "refusal": "I'm sorry, but I can't help with that request."
+   },
+   {
+    "type": "response.content_part.done",
+    "output_index": 0,
+    "item_id": "msg_1",
+    "part": {
+     "type": "refusal",
+     "refusal": "I'm sorry, but I can't help with that request."
+    }
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "id": "msg_1",
+     "type": "message",
+     "role": "assistant",
+     "content": [
+      {
+       "type": "refusal",
+       "refusal": "I'm sorry, but I can't help with that request."
+      }
+     ]
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed"
+    }
+   }
+  ],
+  "text_count": [
+   [
+    "I'm sorry, but I can't help with that request.",
+    1
+   ]
+  ]
+ },
+ {
+  "name": "refusal only in output_item.done shown once",
+  "go_test": "TestConvertCodexResponseToClaude_RefusalStreamAndNonStream",
+  "request": {
+   "messages": []
+  },
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "test-model"
+    }
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "id": "msg_1",
+     "type": "message",
+     "role": "assistant",
+     "content": [
+      {
+       "type": "refusal",
+       "refusal": "I'm sorry, but I can't help with that request."
+      }
+     ]
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed"
+    }
+   }
+  ],
+  "text_count": [
+   [
+    "I'm sorry, but I can't help with that request.",
+    1
+   ]
+  ]
+ },
+ {
+  "name": "empty refusal delta then the done item: shown once",
+  "go_test": "TestConvertCodexResponseToClaude_RefusalStreamAndNonStream",
+  "request": {
+   "messages": []
+  },
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "test-model"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "id": "msg_1",
+     "type": "message",
+     "role": "assistant",
+     "content": []
+    }
+   },
+   {
+    "type": "response.refusal.delta",
+    "output_index": 0,
+    "item_id": "msg_1",
+    "delta": ""
+   },
+   {
+    "type": "response.output_item.done",
+    "output_index": 0,
+    "item": {
+     "id": "msg_1",
+     "type": "message",
+     "role": "assistant",
+     "content": [
+      {
+       "type": "refusal",
+       "refusal": "I'm sorry, but I can't help with that request."
+      }
+     ]
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "id": "resp_1",
+     "status": "completed"
+    }
+   }
+  ],
+  "text_count": [
+   [
+    "I'm sorry, but I can't help with that request.",
+    1
+   ]
+  ]
+ },
+ {
+  "name": "interleaved calls serialised: first finishes first",
+  "go_test": "TestConvertCodexResponseToClaude_StreamSerializesInterleavedNamedFunctionCalls",
+  "request": {
+   "stream": true,
+   "tools": [
+    {
+     "name": "Read"
+    }
+   ]
+  },
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "test-model"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "item": {
+     "type": "function_call",
+     "call_id": "call_a",
+     "name": "Read"
+    },
+    "output_index": 1
+   },
+   {
+    "type": "response.output_item.added",
+    "item": {
+     "type": "function_call",
+     "call_id": "call_b",
+     "name": "Read"
+    },
+    "output_index": 2
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "delta": "{\"file_path\":\"a\"}",
+    "output_index": 1
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "delta": "{\"file_path\":\"b\"}",
+    "output_index": 2
+   },
+   {
+    "type": "response.function_call_arguments.done",
+    "arguments": "{\"file_path\":\"a\"}",
+    "output_index": 1
+   },
+   {
+    "type": "response.output_item.done",
+    "item": {
+     "type": "function_call",
+     "call_id": "call_a",
+     "name": "Read",
+     "arguments": "{\"file_path\":\"a\"}"
+    },
+    "output_index": 1
+   },
+   {
+    "type": "response.function_call_arguments.done",
+    "arguments": "{\"file_path\":\"b\"}",
+    "output_index": 2
+   },
+   {
+    "type": "response.output_item.done",
+    "item": {
+     "type": "function_call",
+     "call_id": "call_b",
+     "name": "Read",
+     "arguments": "{\"file_path\":\"b\"}"
+    },
+    "output_index": 2
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "blocks": [
+   {
+    "index": 0,
+    "type": "tool_use",
+    "name": "Read",
+    "id": "call_a",
+    "arguments": "{\"file_path\":\"a\"}"
+   },
+   {
+    "index": 1,
+    "type": "tool_use",
+    "name": "Read",
+    "id": "call_b",
+    "arguments": "{\"file_path\":\"b\"}"
+   }
+  ]
+ },
+ {
+  "name": "interleaved calls serialised: second finishes first",
+  "go_test": "TestConvertCodexResponseToClaude_StreamSerializesInterleavedNamedFunctionCalls",
+  "request": {
+   "stream": true,
+   "tools": [
+    {
+     "name": "Read"
+    }
+   ]
+  },
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "test-model"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "item": {
+     "type": "function_call",
+     "call_id": "call_a",
+     "name": "Read"
+    },
+    "output_index": 1
+   },
+   {
+    "type": "response.output_item.added",
+    "item": {
+     "type": "function_call",
+     "call_id": "call_b",
+     "name": "Read"
+    },
+    "output_index": 2
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "delta": "{\"file_path\":\"b\"}",
+    "output_index": 2
+   },
+   {
+    "type": "response.function_call_arguments.done",
+    "arguments": "{\"file_path\":\"b\"}",
+    "output_index": 2
+   },
+   {
+    "type": "response.output_item.done",
+    "item": {
+     "type": "function_call",
+     "call_id": "call_b",
+     "name": "Read",
+     "arguments": "{\"file_path\":\"b\"}"
+    },
+    "output_index": 2
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "delta": "{\"file_path\":\"a\"}",
+    "output_index": 1
+   },
+   {
+    "type": "response.function_call_arguments.done",
+    "arguments": "{\"file_path\":\"a\"}",
+    "output_index": 1
+   },
+   {
+    "type": "response.output_item.done",
+    "item": {
+     "type": "function_call",
+     "call_id": "call_a",
+     "name": "Read",
+     "arguments": "{\"file_path\":\"a\"}"
+    },
+    "output_index": 1
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "blocks": [
+   {
+    "index": 0,
+    "type": "tool_use",
+    "name": "Read",
+    "id": "call_a",
+    "arguments": "{\"file_path\":\"a\"}"
+   },
+   {
+    "index": 1,
+    "type": "tool_use",
+    "name": "Read",
+    "id": "call_b",
+    "arguments": "{\"file_path\":\"b\"}"
+   }
+  ]
+ },
+ {
+  "name": "content waits for a named open call",
+  "go_test": "TestConvertCodexResponseToClaude_StreamDefersOtherContentUntilFunctionCallsClose",
+  "request": {
+   "stream": true,
+   "tools": [
+    {
+     "name": "Read"
+    }
+   ]
+  },
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "test-model"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "item": {
+     "type": "function_call",
+     "call_id": "call_a",
+     "name": "Read"
+    },
+    "output_index": 0
+   },
+   {
+    "type": "response.output_item.added",
+    "item": {
+     "type": "message",
+     "status": "in_progress"
+    },
+    "output_index": 1
+   },
+   {
+    "type": "response.content_part.added",
+    "part": {
+     "type": "output_text"
+    },
+    "content_index": 0,
+    "output_index": 1
+   },
+   {
+    "type": "response.output_text.delta",
+    "delta": "done",
+    "output_index": 1
+   },
+   {
+    "type": "response.content_part.done",
+    "part": {
+     "type": "output_text"
+    },
+    "content_index": 0,
+    "output_index": 1
+   },
+   {
+    "type": "response.output_item.done",
+    "item": {
+     "type": "message",
+     "status": "completed"
+    },
+    "output_index": 1
+   },
+   {
+    "type": "response.function_call_arguments.done",
+    "arguments": "{\"file_path\":\"a\"}",
+    "output_index": 0
+   },
+   {
+    "type": "response.output_item.done",
+    "item": {
+     "type": "function_call",
+     "call_id": "call_a",
+     "name": "Read",
+     "arguments": "{\"file_path\":\"a\"}"
+    },
+    "output_index": 0
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "blocks": [
+   {
+    "index": 0,
+    "type": "tool_use",
+    "arguments": "{\"file_path\":\"a\"}"
+   },
+   {
+    "index": 1,
+    "type": "text",
+    "text": "done"
+   }
+  ]
+ },
+ {
+  "name": "an unnamed pending call does not hold content",
+  "go_test": "TestConvertCodexResponseToClaude_StreamDefersOtherContentUntilFunctionCallsClose",
+  "request": {
+   "stream": true,
+   "tools": [
+    {
+     "name": "Read"
+    }
+   ]
+  },
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "test-model"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "item": {
+     "type": "function_call",
+     "call_id": "call_a"
+    },
+    "output_index": 0
+   },
+   {
+    "type": "response.output_item.added",
+    "item": {
+     "type": "message",
+     "status": "in_progress"
+    },
+    "output_index": 1
+   },
+   {
+    "type": "response.content_part.added",
+    "part": {
+     "type": "output_text"
+    },
+    "content_index": 0,
+    "output_index": 1
+   },
+   {
+    "type": "response.output_text.delta",
+    "delta": "done",
+    "output_index": 1
+   },
+   {
+    "type": "response.content_part.done",
+    "part": {
+     "type": "output_text"
+    },
+    "content_index": 0,
+    "output_index": 1
+   },
+   {
+    "type": "response.output_item.done",
+    "item": {
+     "type": "message",
+     "status": "completed"
+    },
+    "output_index": 1
+   },
+   {
+    "type": "response.function_call_arguments.done",
+    "arguments": "{\"file_path\":\"a\"}",
+    "output_index": 0
+   },
+   {
+    "type": "response.output_item.done",
+    "item": {
+     "type": "function_call",
+     "call_id": "call_a",
+     "name": "Read",
+     "arguments": "{\"file_path\":\"a\"}"
+    },
+    "output_index": 0
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "blocks": [
+   {
+    "index": 0,
+    "type": "text",
+    "text": "done"
+   },
+   {
+    "index": 1,
+    "type": "tool_use",
+    "arguments": "{\"file_path\":\"a\"}"
+   }
+  ]
+ },
+ {
+  "name": "deferred text closes before thinking starts",
+  "go_test": "TestConvertCodexResponseToClaude_StreamDeferredTextClosesBeforeThinkingStarts",
+  "request": {
+   "stream": true,
+   "tools": [
+    {
+     "name": "Read"
+    }
+   ]
+  },
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "test-model"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "item": {
+     "type": "function_call",
+     "call_id": "call_a",
+     "name": "Read"
+    },
+    "output_index": 0
+   },
+   {
+    "type": "response.content_part.added",
+    "part": {
+     "type": "output_text"
+    },
+    "content_index": 0,
+    "output_index": 1
+   },
+   {
+    "type": "response.output_text.delta",
+    "delta": "answer",
+    "output_index": 1
+   },
+   {
+    "type": "response.output_item.added",
+    "item": {
+     "type": "reasoning",
+     "encrypted_content": "enc_initial"
+    },
+    "output_index": 2
+   },
+   {
+    "type": "response.reasoning_summary_part.added",
+    "output_index": 2
+   },
+   {
+    "type": "response.reasoning_summary_text.delta",
+    "delta": "thought",
+    "output_index": 2
+   },
+   {
+    "type": "response.output_item.done",
+    "item": {
+     "type": "reasoning",
+     "encrypted_content": "enc_final"
+    },
+    "output_index": 2
+   },
+   {
+    "type": "response.function_call_arguments.done",
+    "arguments": "{\"file_path\":\"a\"}",
+    "output_index": 0
+   },
+   {
+    "type": "response.output_item.done",
+    "item": {
+     "type": "function_call",
+     "call_id": "call_a",
+     "name": "Read",
+     "arguments": "{\"file_path\":\"a\"}"
+    },
+    "output_index": 0
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "blocks": [
+   {
+    "index": 0,
+    "type": "tool_use",
+    "arguments": "{\"file_path\":\"a\"}"
+   },
+   {
+    "index": 1,
+    "type": "text",
+    "text": "answer"
+   },
+   {
+    "index": 2,
+    "type": "thinking"
+   }
+  ]
+ },
+ {
+  "name": "terminal output matches calls by output index",
+  "go_test": "TestConvertCodexResponseToClaude_StreamTerminalMatchesFunctionCallsByOutputIndex",
+  "request": {
+   "stream": true,
+   "tools": [
+    {
+     "name": "Read"
+    }
+   ]
+  },
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "test-model"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "item": {
+     "type": "function_call",
+     "name": "Read"
+    },
+    "output_index": 0
+   },
+   {
+    "type": "response.output_item.added",
+    "item": {
+     "type": "function_call",
+     "name": "Read"
+    },
+    "output_index": 1
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     },
+     "output": [
+      {
+       "type": "function_call",
+       "name": "Read",
+       "arguments": "{\"file_path\":\"a\"}"
+      },
+      {
+       "type": "function_call",
+       "name": "Read",
+       "arguments": "{\"file_path\":\"b\"}"
+      }
+     ]
+    }
+   }
+  ],
+  "blocks": [
+   {
+    "index": 0,
+    "arguments": "{\"file_path\":\"a\"}"
+   },
+   {
+    "index": 1,
+    "arguments": "{\"file_path\":\"b\"}"
+   }
+  ]
+ },
+ {
+  "name": "terminal response.completed fills interleaved calls",
+  "go_test": "TestConvertCodexResponseToClaude_StreamTerminalHydratesInterleavedFunctionCalls",
+  "request": {
+   "stream": true,
+   "tools": [
+    {
+     "name": "Read"
+    }
+   ]
+  },
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "test-model"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "item": {
+     "type": "function_call",
+     "call_id": "call_a",
+     "name": "Read"
+    },
+    "output_index": 0
+   },
+   {
+    "type": "response.output_item.added",
+    "item": {
+     "type": "function_call",
+     "call_id": "call_b",
+     "name": "Read"
+    },
+    "output_index": 1
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "delta": "{\"file_path\":",
+    "output_index": 0
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     },
+     "output": [
+      {
+       "type": "function_call",
+       "call_id": "call_a",
+       "name": "Read",
+       "arguments": "{\"file_path\":\"a\"}"
+      },
+      {
+       "type": "function_call",
+       "call_id": "call_b",
+       "name": "Read",
+       "arguments": "{\"file_path\":\"b\"}"
+      }
+     ]
+    }
+   }
+  ],
+  "blocks": [
+   {
+    "index": 0,
+    "type": "tool_use",
+    "name": "Read",
+    "id": "call_a",
+    "arguments": "{\"file_path\":\"a\"}"
+   },
+   {
+    "index": 1,
+    "type": "tool_use",
+    "name": "Read",
+    "id": "call_b",
+    "arguments": "{\"file_path\":\"b\"}"
+   }
+  ]
+ },
+ {
+  "name": "terminal response.incomplete fills interleaved calls",
+  "go_test": "TestConvertCodexResponseToClaude_StreamTerminalHydratesInterleavedFunctionCalls",
+  "request": {
+   "stream": true,
+   "tools": [
+    {
+     "name": "Read"
+    }
+   ]
+  },
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "test-model"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "item": {
+     "type": "function_call",
+     "call_id": "call_a",
+     "name": "Read"
+    },
+    "output_index": 0
+   },
+   {
+    "type": "response.output_item.added",
+    "item": {
+     "type": "function_call",
+     "call_id": "call_b",
+     "name": "Read"
+    },
+    "output_index": 1
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "delta": "{\"file_path\":",
+    "output_index": 0
+   },
+   {
+    "type": "response.incomplete",
+    "response": {
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     },
+     "output": [
+      {
+       "type": "function_call",
+       "call_id": "call_a",
+       "name": "Read",
+       "arguments": "{\"file_path\":\"a\"}"
+      },
+      {
+       "type": "function_call",
+       "call_id": "call_b",
+       "name": "Read",
+       "arguments": "{\"file_path\":\"b\"}"
+      }
+     ]
+    }
+   }
+  ],
+  "blocks": [
+   {
+    "index": 0,
+    "type": "tool_use",
+    "name": "Read",
+    "id": "call_a",
+    "arguments": "{\"file_path\":\"a\"}"
+   },
+   {
+    "index": 1,
+    "type": "tool_use",
+    "name": "Read",
+    "id": "call_b",
+    "arguments": "{\"file_path\":\"b\"}"
+   }
+  ]
+ },
+ {
+  "name": "queued arguments are kept as received",
+  "go_test": "TestConvertCodexResponseToClaude_StreamQueuedFunctionCallArgumentsSurviveCallerMutation",
+  "request": {
+   "stream": true,
+   "tools": [
+    {
+     "name": "Read"
+    }
+   ]
+  },
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "test-model"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "item": {
+     "type": "function_call",
+     "call_id": "call_a",
+     "name": "Read"
+    },
+    "output_index": 1
+   },
+   {
+    "type": "response.output_item.added",
+    "item": {
+     "type": "function_call",
+     "call_id": "call_b",
+     "name": "Read"
+    },
+    "output_index": 2
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "delta": "BBBB",
+    "output_index": 2
+   },
+   {
+    "type": "response.function_call_arguments.delta",
+    "delta": "{\"file_path\":\"a\"}",
+    "output_index": 1
+   },
+   {
+    "type": "response.function_call_arguments.done",
+    "arguments": "{\"file_path\":\"a\"}",
+    "output_index": 1
+   },
+   {
+    "type": "response.output_item.done",
+    "item": {
+     "type": "function_call",
+     "call_id": "call_a",
+     "name": "Read",
+     "arguments": "{\"file_path\":\"a\"}"
+    },
+    "output_index": 1
+   },
+   {
+    "type": "response.output_item.done",
+    "item": {
+     "type": "function_call",
+     "call_id": "call_b",
+     "name": "Read",
+     "arguments": "BBBB"
+    },
+    "output_index": 2
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "usage": {
+      "input_tokens": 1,
+      "output_tokens": 1
+     }
+    }
+   }
+  ],
+  "blocks": [
+   {
+    "index": 0,
+    "arguments": "{\"file_path\":\"a\"}"
+   },
+   {
+    "index": 1,
+    "arguments": "BBBB"
+   }
+  ]
+ },
+ {
+  "name": "a shortened name is restored in the stream",
+  "go_test": "TestReverseMapRestoresReadableGatewayNames",
+  "request": {
+   "tools": [
+    {
+     "name": "mcp__gateway__mcp_forge-12345678-9abc-def0-1234-56789abcdef0-12345678_add-issue-comment",
+     "input_schema": {
+      "type": "object"
+     }
+    }
+   ]
+  },
+  "events": [
+   {
+    "type": "response.output_item.added",
+    "output_index": 0,
+    "item": {
+     "type": "function_call",
+     "id": "fc_1",
+     "call_id": "call_1",
+     "name": "mcp__forge_add-issue-comment",
+     "arguments": ""
+    }
+   }
+  ],
+  "ordered": [
+   {
+    "event": "content_block_start",
+    "data": {
+     "content_block": {
+      "name": "mcp__gateway__mcp_forge-12345678-9abc-def0-1234-56789abcdef0-12345678_add-issue-comment"
+     }
+    }
+   }
+  ]
+ },
+ {
+  "name": "plain text answer (control)",
+  "go_test": "spec: control",
+  "request": {
+   "messages": []
+  },
+  "events": [
+   {
+    "type": "response.created",
+    "response": {
+     "id": "resp_1",
+     "model": "test-model"
+    }
+   },
+   {
+    "type": "response.output_item.added",
+    "item": {
+     "type": "message"
+    },
+    "output_index": 0
+   },
+   {
+    "type": "response.content_part.added",
+    "part": {
+     "type": "output_text"
+    }
+   },
+   {
+    "type": "response.output_text.delta",
+    "delta": "Hel"
+   },
+   {
+    "type": "response.output_text.delta",
+    "delta": "lo"
+   },
+   {
+    "type": "response.content_part.done",
+    "part": {
+     "type": "output_text"
+    }
+   },
+   {
+    "type": "response.output_item.done",
+    "item": {
+     "type": "message"
+    }
+   },
+   {
+    "type": "response.completed",
+    "response": {
+     "usage": {
+      "input_tokens": 5,
+      "output_tokens": 2
+     }
+    }
+   }
+  ],
+  "blocks": [
+   {
+    "index": 0,
+    "type": "text",
+    "text": "Hello"
+   }
+  ],
+  "stop_reason": "end_turn",
+  "absent": [
+   {
+    "event": "content_block_start",
+    "data": {
+     "content_block": {
+      "type": "tool_use"
+     }
+    }
+   }
+  ]
+ }
+]
