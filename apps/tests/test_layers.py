@@ -29,13 +29,32 @@ OURS = {
     "jiractl",
     "slackctl",
     "agentctl",
+    "model_gateway",
+    "anthropic_models",
+    "ollama_models",
+    "openai_models",
+    "gateway_chat",
+    "app_channel",
+    "bookkit",
 }
 
 AGENT = r"claude|codex|anthropic|openai|ollama"
-CHANNEL = r"slack"
+CHANNEL = r"slack|app[-_]channel"
 TERMINAL = r"tmux|konsole|vscode|vs code"
-GATEWAY = r"\bagent[-_]sessions\b|\bgateway\b"
-"""The session manager, by its name and by the one it had before."""
+GATEWAY = r"\bagent[-_]sessions\b|(?<![-_])\bgateway\b(?![-_:])"
+"""The session manager, by its name and by the one it had before. ``model-gateway`` and a
+``gateway:<profile>`` backend are another product, which a launcher may name."""
+SESSION_MANAGER = r"\bagent[-_]sessions\b"
+"""The session manager by its name alone: for the model gateway, whose own name is the old one."""
+ENGINE_KEYS = AGENT + r"|gateway[-_]chat"
+"""Every engine by its key, the light one too: what a channel finds and never names."""
+MODEL_GATEWAY = r"model[-_ ]gateway"
+PROVIDERS = {
+    "anthropic-models": r"openai|ollama|codex",
+    "ollama-models": r"anthropic|claude|openai|codex",
+    "openai-models": r"anthropic|claude|ollama|codex",
+}
+"""A provider package names its own service and no other."""
 VENDORS = {
     "transbank-sandbox": "transbank",
 }
@@ -134,6 +153,51 @@ LAYERS = (
         "opscore agent_sessions",
         {"an engine or worker": AGENT, "a terminal": TERMINAL},
     ),
+    layer(
+        "app-channel",
+        "opscore agent_sessions",
+        {
+            "an engine or worker": ENGINE_KEYS,
+            "a terminal": TERMINAL,
+            "another channel": r"slack",
+            "the model gateway": MODEL_GATEWAY,
+        },
+    ),
+    layer(
+        "gateway-chat",
+        "opscore",
+        {
+            "a provider or agent": AGENT,
+            "a channel": CHANNEL,
+            "the session manager": SESSION_MANAGER,
+        },
+    ),
+    layer(
+        "model-gateway",
+        "opscore",
+        {
+            "a provider or agent": AGENT,
+            "a channel": CHANNEL,
+            "the session manager": SESSION_MANAGER,
+        },
+    ),
+    layer(
+        "bookkit",
+        "opscore",
+        {"an agent": AGENT, "a channel": CHANNEL, "the session manager": GATEWAY},
+    ),
+    *(
+        layer(
+            package,
+            "opscore model_gateway",
+            {
+                "another provider": pattern,
+                "a channel": CHANNEL,
+                "the session manager": SESSION_MANAGER,
+            },
+        )
+        for package, pattern in PROVIDERS.items()
+    ),
     *(
         layer(
             package,
@@ -224,6 +288,14 @@ NAMING: dict[str, dict[str, str]] = {
     "the session manager": {"": "the agent-sessions port"},
     "another vendor": {"": "Mercado Pago"},
     "a product": {"": "jiractl"},
+    "a provider or agent": {"": "Ollama"},
+    "another channel": {"": "SLACK_TOKEN"},
+    "the model gateway": {"": "the model gateway's contract"},
+    "another provider": {
+        "anthropic-models": "OPENAI_API_KEY",
+        "ollama-models": "anthropic-version",
+        "openai-models": "ollama",
+    },
 }
 
 
@@ -258,11 +330,35 @@ def test_every_package_of_the_stack_has_a_row() -> None:
         "codex-sessions",
         "agent-sessions",
         "mcp-hub",
+        "model-gateway",
+        "gateway-chat",
+        "app-channel",
+        *PROVIDERS,
         *VENDORS,
     }
     listed = {r.package for r in LAYERS}
     assert stack <= listed
     assert {p.name for p in APPS.iterdir() if p.name.startswith("slack")} <= listed
+
+
+def test_the_model_gateway_is_not_the_session_manager() -> None:
+    """Control: a launcher may name ``model-gateway`` and a ``gateway:<profile>`` backend;
+    the session manager's old name, alone, is still caught."""
+    [row] = [r for r in LAYERS if r.package == "claude-sessions"]
+    for text in ('X = "model-gateway"', 'X = "gateway:local"', "gateway_url = 1"):
+        assert name_findings(row, text) == [], text
+    assert name_findings(row, 'X = "the gateway port"')
+
+
+def test_a_channel_names_no_engine_and_no_engine_names_it() -> None:
+    """Control: the application channel may not name the light engine it is usually served
+    by, and the engines may not name it; neutral words about keys and schemas pass."""
+    [channel] = [r for r in LAYERS if r.package == "app-channel"]
+    [claude] = [r for r in LAYERS if r.package == "claude-sessions"]
+    assert name_findings(channel, 'engine = "gateway-chat"')
+    assert name_findings(claude, "see app_channel.server")
+    for row in (channel, claude):
+        assert name_findings(row, 'X = "a keyed session answers with an object"') == []
 
 
 def test_no_row_is_waiting() -> None:

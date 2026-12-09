@@ -5,11 +5,11 @@ installable and useful without the others. Together they form one system, joined
 entry points. Nothing imports a sibling it could discover.
 
 ```
- channels      slack-bridge (CLI slack-bridge)
-                    │ agent_sessions.channels
+ channels      slack-bridge (CLI slack-bridge) · app-channel (CLI app-channel, HTTP)
+                    │ agent_sessions.channels       (app-channel: the routes file's keyed profiles)
  agent-sessions routes · queue · ledger · dispatch           (CLI agent-sessions)
                     │ agent_sessions.engines      │ agent_sessions.workers
- engines       claude-sessions · codex-sessions              (CLIs of the same name)
+ engines       claude-sessions · codex-sessions · gateway-chat (a client of model-gateway)
                     │
  terminals     tmux · konsole · vscode                       (CLI terminals)
  opscore       errors, output, config, guard
@@ -25,6 +25,19 @@ entry points. Nothing imports a sibling it could discover.
 | `slack-bridge` (configuration product `slack-channel`) | `opscore`, `agent-sessions` | any engine, worker or terminal |
 | `slackctl` (the Slack Web API, every method) | `opscore` | an agent, a terminal, the session manager |
 | `transbank-sandbox` | `opscore` | an agent, a channel, the session manager |
+| `app-channel` (CLI `app-channel`) | `opscore`, `agent-sessions` | any engine (`gateway-chat` included), worker or terminal, another channel, the model gateway |
+| `gateway-chat` (engine `gateway-chat`, keyed sessions only) | `opscore` | an agent or provider, a channel, the session manager |
+| `model-gateway` (CLI `model-gateway`) | `opscore` | a provider, an agent, a channel, the session manager |
+| `anthropic-models`, `ollama-models`, `openai-models` | `opscore`, `model-gateway` | another provider, a channel, the session manager |
+| `bookkit` (CLI `bookkit`; books, not sessions) | `opscore` | an agent, a channel, the session manager |
+
+The model gateway is a second, separate system: `model-gateway` finds its backends and
+translators by the entry points `model_gateway.backends` and `model_gateway.translators`
+(ports in `model_gateway.ports`), and `claude-sessions` reaches it only over HTTP, through a
+`gateway:<profile>` backend that sets a child's environment (`specs/model-gateway`).
+`gateway-chat` is the other bridge: an engine of the session manager that is a client of
+contract v1 (`POST /v1/chat`), for keyed sessions (`specs/app-channel`). `opscore.jsonschema`
+and `opscore.sse` are shared by both systems: one validator, one event framing.
 
 "Name" covers imports, environment variables, config paths, row values and messages. An
 engine plugin satisfies the session manager's port **structurally**: it imports nothing from it. The
@@ -115,7 +128,18 @@ class Channel(Protocol):
 ```
 
 Optional: a worker runtime's `forward_hint`, `restartable(spec)`, `session_of(spec, record)`,
-`texts`; a channel's `bind(core)`, called once when a core is built.
+`texts`, `converse(spec, record, exchange, emit) -> Answer` (one message of a keyed session,
+answered with an object for the exchange's schema; `Exchange` and `Answer` in
+`agent_sessions.ports`), `switch(spec, record, transcript, home)` (an earlier conversation of
+the same key made current again); a channel's `bind(core)`, called once when a core is built.
+
+A **keyed profile** (`keyed = true`, `agent_sessions.keyed`) is a pool of sessions named
+`<profile>-<key>`, one per key a channel gives, at most `instances` live (the others
+dormant: no process, resumable); it requires
+`output_schema`, `archive_offline_after`, `archive_idle_after` (no built-in values), an engine
+with `converse`, and `terminal = "headless"` when its engine has terminals. No route names it,
+the service never starts it, `workers start` refuses it. `app-channel` serves them over HTTP;
+it is not an `agent_sessions.channels` plugin, since it has no threads to post to.
 
 `agent_sessions.conversation.handle(message, channel, core)` is the whole policy — guards, routes,
 threads, new sessions — and is tested with a fake channel and fake engines only. A channel

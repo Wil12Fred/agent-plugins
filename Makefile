@@ -6,11 +6,14 @@ UV ?= uv
 # plugin is installed by copying its directory and has to carry its own.
 APPS    := apps/opscore apps/cloudprobe apps/gpull apps/jiractl apps/slackctl \
            apps/terminals apps/claude-sessions apps/codex-sessions apps/agent-sessions apps/slack-bridge \
-           apps/transbank-sandbox apps/mcp-hub
+           apps/transbank-sandbox apps/mcp-hub \
+           apps/model-gateway apps/anthropic-models apps/ollama-models apps/openai-models \
+           apps/gateway-chat apps/app-channel apps/bookkit
 # Every package with tests marked `integration`.
 INTEGRATION := apps/jiractl apps/terminals apps/claude-sessions apps/codex-sessions \
                apps/agent-sessions apps/slack-bridge \
-               apps/transbank-sandbox apps/mcp-hub
+               apps/transbank-sandbox apps/mcp-hub \
+               apps/anthropic-models apps/ollama-models apps/openai-models
 PLUGINS := plugins/agent-toolkit
 ALL     := $(APPS) $(PLUGINS)
 

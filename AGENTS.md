@@ -81,6 +81,11 @@ apps/            services and CLIs, sharing `opscore` through a uv workspace
 ├── sdlc/           5 skills — Delivery method (SDLC), from public docs
 ├── slack-bridge/  Slack as a channel plugin of the session manager, and the `slack-bridge` command
 ├── transbank-sandbox/  Transbank integration environment
+├── model-gateway/   a local model gateway: contract-v1 API for applications, the coding agent's frontend
+├── anthropic-models/ ollama-models/ openai-models/  its backends (and the messages <-> responses translator)
+├── gateway-chat/    an engine for keyed sessions: a stored history, each turn one gateway /v1/chat
+├── app-channel/     an application's end users as keyed sessions, served over HTTP (`app-channel`)
+├── bookkit/         Markdown books as structured sources: check, EPUB, JSON bundle, scaffolding, MCP
 ├── ARCHITECTURE.md  the products, the ports that join them, what each may import
 └── tests/       what reads the whole stack as text (`make layers`): no package of its own
 
