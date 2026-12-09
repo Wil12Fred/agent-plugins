@@ -362,9 +362,9 @@ def test_both_contract_streams_carry_status(
     )
     base = serve(make_gateway(tmp_path / "s", FakeBackend([list(attempt)])))
     text = httpx.post(base + path, headers=AUTH, json={**body, "stream": True}).text
-    names = [e.event for e in sse.parse([text.encode()])]
-    assert names[:3] == ["start", "status", "status"]
-    stages = [json.loads(e.data)["stage"] for e in sse.parse([text.encode()]) if e.event == "status"]
+    said = list(sse.parse([text.encode()]))
+    assert [e.event for e in said][:3] == ["start", "status", "status"]
+    stages = [json.loads(e.data)["stage"] for e in said if e.event == "status"]
     assert stages == ["prompt", "generating"]
     base = serve(make_gateway(tmp_path / "w", FakeBackend([list(attempt)])))
     whole = httpx.post(base + path, headers=AUTH, json=body).json()
