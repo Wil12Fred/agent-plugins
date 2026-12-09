@@ -122,25 +122,52 @@ def _client() -> Rest:
     return Rest(base, headers={"Authorization": auth}, secrets=(auth,), timeout=60.0)
 
 
-def perform(made: Call, args: gw.Arguments, *, reads: bool, in_body: bool = False) -> None:
-    """Send ``made`` (or show it, with ``--dry-run``); a write needs ``--confirm-prod-write``."""
-    out = get_output()
-    dry = args.flags.get("dry-run") == "true"
-    if dry:
-        out.result({"dry_run": True, "request": made.view()})
-        return
+def execute(
+    made: Call,
+    *,
+    reads: bool,
+    in_body: bool = False,
+    paginate: bool = False,
+    dry_run: bool = False,
+    confirmed: bool = False,
+) -> Any:
+    """Send ``made`` and return the answer; a rehearsal returns the request instead.
+
+    A write is refused unless ``confirmed``: the command line's ``--confirm-prod-write``, or
+    the MCP server's ``confirm``. Both front ends reach JIRA through here and nowhere else.
+    """
+    if paginate and not reads:
+        raise ValidationError(
+            f"paginate is for reads; {made.what} writes",
+            detail="paging repeats a call, and a write must be sent once",
+        )
+    if dry_run:
+        return {"dry_run": True, "request": made.view()}
     if not reads:
         site = config.load().site
         check_write(
             WriteIntent(f"{made.method} {made.path}", site, Consequence.EXTERNAL),
             dry_run=False,
-            confirmed=args.flags.get("confirm-prod-write") == "true",
+            confirmed=confirmed,
         )
     rest = _client()
-    if args.flags.get("paginate") == "true":
-        out.result(gw.pages(made, rest.perform, lambda c, a: next_page(c, a, in_body=in_body)))
-    else:
-        out.result(rest.perform(made))
+    if paginate:
+        return gw.pages(made, rest.perform, lambda c, a: next_page(c, a, in_body=in_body))
+    return rest.perform(made)
+
+
+def perform(made: Call, args: gw.Arguments, *, reads: bool, in_body: bool = False) -> None:
+    """Send ``made`` (or show it, with ``--dry-run``); a write needs ``--confirm-prod-write``."""
+    get_output().result(
+        execute(
+            made,
+            reads=reads,
+            in_body=in_body,
+            paginate=args.flags.get("paginate") == "true",
+            dry_run=args.flags.get("dry-run") == "true",
+            confirmed=args.flags.get("confirm-prod-write") == "true",
+        )
+    )
 
 
 def run_operation(name: str, tokens: list[str]) -> None:

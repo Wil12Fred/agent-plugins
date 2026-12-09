@@ -176,6 +176,14 @@ def upload(
     )
 
 
+@app.command("mcp")
+def mcp() -> None:
+    """Serve the reading methods as MCP tools on stdio. Nothing it offers writes."""
+    from slackctl.mcp_server import serve
+
+    serve()
+
+
 ROOT_SWITCHES = frozenset({"--json", "--quiet"})
 
 

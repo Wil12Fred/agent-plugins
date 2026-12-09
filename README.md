@@ -16,7 +16,7 @@ plugins/agent-toolkit/     Claude Code and Codex (Codex: skills and MCP, not the
 ├── agents/                3 subagents — Claude Code only
 ├── hooks/                 a SessionStart hook: injects the project's agent registry, if it has one
 ├── examples/              an agent registry for a fictitious project
-└── tests/                 274 tests
+└── tests/                 279 tests
 
 plugins/workstation/       Claude Code and Codex
 └── skills/                5 skills — Arch machines' own operations (KDE and XFCE)
@@ -58,15 +58,15 @@ apps/                      services and CLIs, sharing `opscore`
 | `apps/agent-sessions` | 501 + 3 integration |
 | `apps/claude-sessions` | 307 + 5 integration |
 | `apps/codex-sessions` | 146 + 2 integration |
-| `apps/terminals` | 45 + 3 integration |
-| `apps/tests` (`make layers`) | 37 |
-| `apps/mcp-hub` | 11 |
-| `apps/cloudprobe` | 77 |
-| `apps/opscore` | 201 |
+| `apps/terminals` | 46 + 3 integration |
+| `apps/tests` (`make layers`) | 49 |
+| `apps/mcp-hub` | 19 + 1 integration |
+| `apps/cloudprobe` | 86 |
+| `apps/opscore` | 203 |
 | `apps/gpull` | 10 |
 | `apps/transbank-sandbox` | 72 + 4 integration |
-| `apps/jiractl` | 66 + 4 integration |
-| `apps/slackctl` | 14 |
+| `apps/jiractl` | 80 + 4 integration |
+| `apps/slackctl` | 40 |
 
 ---
 
@@ -321,7 +321,7 @@ exporting a private Sheet and downloading a Gmail attachment's bytes.
 its comment API takes **ADF**, a nested document tree, not text. Write markdown,
 get headings, tables, code blocks and resolved `@mentions`. It also does the
 obscure one — embedding an attachment *inside* a comment needs a media id that
-is not in the upload response. `jiractl mcp` serves it to an agent, read-only by default.
+is not in the upload response. `jiractl mcp` serves it to an agent, read-only by default, every operation included.
 And **every other REST operation by its own name**, from Atlassian's published OpenAPI
 documents (platform v3/v2, Software, Service Management): `jiractl add-comment
 --issueIdOrKey PROJ-1 --input body.json --confirm-prod-write`, `jiractl api describe edit-issue`.
@@ -329,6 +329,8 @@ documents (platform v3/v2, Software, Service Management): `jiractl add-comment
 **[`slackctl`](apps/slackctl)** — the whole Slack Web API: `slackctl chat.update --channel C1
 --ts 1712.0001 --text … --confirm-prod-write`, any method by name (even one Slack's old
 description lacks), cursor pages joined with `--paginate`, file uploads in Slack's three calls.
+`slackctl mcp` (and mcp-hub at `/slack-api/mcp`) offers the reading methods to an agent;
+writes stay with the channel's tools and the terminal.
 Both run on `opscore.apigateway`, which turns any OpenAPI document into commands.
 
 ## The Slack bridge

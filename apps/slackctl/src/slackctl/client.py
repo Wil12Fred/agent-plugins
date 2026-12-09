@@ -18,6 +18,8 @@ import httpx
 from opscore.errors import ApiError, AuthenticationError, UpstreamTimeoutError
 from opscore.rest import scrub
 
+from slackctl.methods import valid_name
+
 API = "https://slack.com/api/"
 AUTH_ERRORS = frozenset(
     {"not_authed", "invalid_auth", "account_inactive", "token_revoked", "token_expired"}
@@ -59,6 +61,7 @@ class Slack:
             ApiError: Slack said ``ok: false``, or answered something else.
             UpstreamTimeoutError: no answer.
         """
+        valid_name(method)  # the name is joined onto the URL: a `#`, `?` or `/` would move it
         headers = {"Authorization": f"Bearer {self.token}"}
         attempts = 1 + (self.reads_retry if reads else 0)
         for attempt in range(1, attempts + 1):
