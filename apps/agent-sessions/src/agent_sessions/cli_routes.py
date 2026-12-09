@@ -444,6 +444,11 @@ def _of_profile(
             f"{name!r} is not a profile; declared: {sorted(routes.profiles)}",
             detail="declare it as [profile.<name>] in the routes file",
         )
+    if declared.keyed is not None:
+        raise ValidationError(
+            f"profile {name!r} is keyed: its sessions start when a channel's key writes",
+            detail="one session per key, started by the channel that serves them",
+        )
     chosen = session or (name if declared.instances == 1 else None)
     if chosen is None:
         raise ValidationError(

@@ -20,6 +20,7 @@ from agent_sessions.ports import (
     CHANNELS,
     ENGINES,
     WORKERS,
+    Answer,
     Attachment,
     Message,
     Outcome,
@@ -166,6 +167,67 @@ class FakeWorker:
 
     def owns(self, record: Record, sid: str) -> bool:
         return bool(record) and record.get("sid") == sid
+
+
+class FakeConversant(FakeWorker):
+    """A runtime that answers keyed messages: ``converse`` replies with ``reply(spec, record,
+    exchange)`` (default: an object with the text), emitting ``start`` and one ``json.delta``.
+    Records every exchange. ``terminals``: it has a ``terminal`` key, as some runtimes do."""
+
+    def __init__(self, key: str = "talker", *, terminals: bool = False) -> None:
+        super().__init__(key)
+        self.terminals = terminals
+        self.exchanges: list[tuple[str, dict[str, Any], Any]] = []
+        self.reply: Callable[[Any, Record, Any], Any] = lambda spec, record, exchange: {
+            "reply": exchange.text
+        }
+        self.error: tuple[str, str, bool] | None = None
+        self.gate: Callable[[], None] = lambda: None
+        """Called mid-turn: a test holds a turn open with it."""
+        self.listed: list[dict[str, Any]] = []
+        """What :meth:`models` answers; it counts each call in :attr:`listings`."""
+        self.listings = 0
+
+    model_key = "mode"
+    """A model of a keyed profile is given in the fake's own launch key."""
+
+    def models(self, keys: Mapping[str, Any]) -> list[dict[str, Any]]:
+        self.listings += 1
+        return [dict(r) for r in self.listed]
+
+    def keys(self) -> frozenset[str]:
+        return frozenset({"mode", "terminal"} if self.terminals else {"mode"})
+
+    def parse(self, raw: Mapping[str, Any], where: str) -> tuple[FakeSpec, list[str]]:
+        """Any ``mode``: a keyed profile's model is given in it."""
+        return FakeSpec(str(raw["session"]), str(raw["cwd"]), str(raw.get("mode", "auto"))), []
+
+    def converse(
+        self, spec: FakeSpec, record: Record, exchange: Any, emit: Callable[[str, Any], None]
+    ) -> Answer:
+        self.exchanges.append((spec.session, dict(record), exchange))
+        own = "" if self.key == "talker" else f"{self.key}-"  # two fakes never share an id
+        sid = str(record.get("sid") or f"sid-{own}{spec.session}-{len(self.exchanges)}")
+        known = [*record.get("transcripts", [])]
+        kept = {"sid": sid, "transcripts": known if sid in known else [*known, sid]}
+        resumed = bool(record.get("sid"))
+        emit("start", {"session_id": sid, "resumed": resumed})
+        self.gate()
+        if self.error is not None:
+            code, message, retryable = self.error
+            return Answer(kept, None, sid, resumed, code, message, retryable)
+        output = self.reply(spec, record, exchange)
+        emit("json.delta", {"partial": output})
+        return Answer(kept, output, sid, resumed, stop_reason="end")
+
+    def session_of(self, spec: FakeSpec, record: Record) -> str | None:
+        return str(record.get("sid") or "") or None
+
+    def switch(self, spec: FakeSpec, record: Record, transcript: str, home: Any) -> Record | None:
+        known = list(record.get("transcripts", []))
+        if not transcript:
+            return {"transcripts": known}
+        return {"sid": transcript, "transcripts": known} if transcript in known else None
 
 
 @dataclass

@@ -1,0 +1,17 @@
+{
+  "name": "models-message-new-model",
+  "description": "The new transcript runs on the model resume chose.",
+  "request": {
+    "method": "POST",
+    "path": "/v1/apps/tutor/sessions/u1/messages",
+    "body": {
+      "text": "Hello again"
+    },
+    "key": true
+  },
+  "response": {
+    "status": 200,
+    "content_type": "text/event-stream",
+    "sse": "event: start\ndata: {\"session_id\":\"sid-tutor-u1-1\",\"resumed\":false,\"key\":\"u1\",\"profile\":\"tutor\"}\n\nevent: json.delta\ndata: {\"partial\":{\"reply\":\"Hello again\"}}\n\nevent: done\ndata: {\"output\":{\"reply\":\"Hello again\"},\"text\":\"\",\"stop_reason\":\"end\"}\n\n"
+  }
+}

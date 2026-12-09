@@ -572,7 +572,7 @@ def world() -> World:
     runs = tuple(
         Runs(name, runs_folder, profile.instances)
         for name, profile in sorted(loaded.profiles.items())
-        if (runs_folder := agent_folder(name)) is not None
+        if profile.keyed is None and (runs_folder := agent_folder(name)) is not None
     )
     folder: Path | None = None
     if settings.routes_file.is_file():

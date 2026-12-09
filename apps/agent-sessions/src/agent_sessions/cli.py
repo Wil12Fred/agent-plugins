@@ -75,6 +75,47 @@ def engines() -> None:
     get_output().table([_engine_row(e) for e in found], title="engines")
 
 
+@app.command("models")
+def models(
+    engine: Annotated[
+        list[str] | None, typer.Option("--engine", help="Only this engine's (repeatable).")
+    ] = None,
+    profile: Annotated[
+        str, typer.Option("--profile", help="Only what this keyed profile offers.")
+    ] = "",
+    json_mode: cli_common.JsonOption = False,
+) -> None:
+    """The models the engines discover now, numbered, as ``engine:model`` ids.
+
+    With ``--profile``: those a keyed profile of the routes file offers (its ``allow``, its
+    ``[[models]]`` and its ``default``), the default marked. A number is this listing's only.
+    """
+    from opscore.errors import ConfigError
+
+    from agent_sessions import catalog
+    from agent_sessions import routes as routes_mod
+
+    cli_common.json_after(json_mode)
+    settings = settings_mod.load()
+    workers = core.registry(settings, cli_common.current()).workers()
+    columns = ["number", "id", "label", "available", "reason"]
+    if not profile:
+        rows = catalog.engine_models(workers, tuple(engine or ()))
+        get_output().table(rows, columns=columns, title="models")
+        return
+    loaded = routes_mod.load(settings, workers).profiles.get(profile)
+    if loaded is None or loaded.keyed is None:
+        raise ConfigError(
+            f"no keyed profile {profile!r} in the routes file",
+            detail="`agent-sessions routes check` lists the profiles",
+        )
+    rows, default = catalog.profile_models(loaded)
+    rows = [
+        {**r, "default": r["id"] == default} for r in rows if not engine or r["engine"] in engine
+    ]
+    get_output().table(rows, columns=[*columns, "default"], title=f"models of {profile}")
+
+
 @app.command("health")
 def health() -> None:
     """Probe every installed engine and report the programs each one needs."""

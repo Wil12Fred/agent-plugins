@@ -1,0 +1,20 @@
+{
+  "name": "presence-unknown",
+  "description": "Presence of a key that never wrote creates nothing: state none.",
+  "advance": 0,
+  "request": {
+    "method": "PUT",
+    "path": "/v1/apps/tutor/presence/u9",
+    "body": {
+      "online": true
+    },
+    "key": true
+  },
+  "response": {
+    "status": 200,
+    "content_type": "application/json",
+    "body": {
+      "state": "none"
+    }
+  }
+}

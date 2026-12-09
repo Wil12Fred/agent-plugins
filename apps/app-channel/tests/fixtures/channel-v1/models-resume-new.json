@@ -1,0 +1,22 @@
+{
+  "name": "models-resume-new",
+  "description": "Resume with null and a model: the next message starts a transcript on it.",
+  "request": {
+    "method": "POST",
+    "path": "/v1/apps/tutor/sessions/u1/resume",
+    "body": {
+      "transcript": null,
+      "model": "talker:slow"
+    },
+    "key": true
+  },
+  "response": {
+    "status": 200,
+    "content_type": "application/json",
+    "body": {
+      "session_id": null,
+      "previous": "sid-other-tutor-u1-1",
+      "model": "talker:slow"
+    }
+  }
+}

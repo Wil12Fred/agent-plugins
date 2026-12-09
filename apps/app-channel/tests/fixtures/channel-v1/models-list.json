@@ -1,0 +1,39 @@
+{
+  "name": "models-list",
+  "description": "What the profile offers now: discovered, allowed, labelled; the default.",
+  "request": {
+    "method": "GET",
+    "path": "/v1/apps/tutor/models",
+    "key": true
+  },
+  "response": {
+    "status": 200,
+    "content_type": "application/json",
+    "body": {
+      "models": [
+        {
+          "id": "talker:slow",
+          "label": "Slow",
+          "engine": "talker",
+          "available": true,
+          "reason": ""
+        },
+        {
+          "id": "other:fast",
+          "label": "Fast one",
+          "engine": "other",
+          "available": true,
+          "reason": ""
+        },
+        {
+          "id": "talker:quick",
+          "label": "Quick",
+          "engine": "talker",
+          "available": true,
+          "reason": ""
+        }
+      ],
+      "default": "talker:slow"
+    }
+  }
+}

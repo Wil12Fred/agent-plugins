@@ -1,0 +1,41 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "gateway-chat"
+version = "0.1.0"
+description = "A light engine for keyed sessions: the conversation is a stored history, each turn one call to a model gateway's /v1/chat."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+dependencies = ["opscore", "httpx>=0.27"]
+
+[project.entry-points."agent_sessions.workers"]
+gateway-chat = "gateway_chat.runtime:RUNTIME"
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.9", "mypy>=1.14"]
+
+[tool.uv.sources]
+opscore = { workspace = true }
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/gateway_chat"]
+artifacts = ["**/py.typed"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.mypy]
+strict = true
+python_version = "3.11"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-m 'not integration'"
+markers = ["integration: talks to a real gateway; opt-in"]

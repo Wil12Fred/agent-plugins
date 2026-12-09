@@ -1,0 +1,503 @@
+"""The sessions of keyed profiles: none -> live -> dormant -> live, driven by their owners.
+
+Per ``(profile, key)``:
+
+==========  ===================================================================================
+none        the key never sent a message: nothing is stored, nothing runs
+live        a message arrived; counted against the profile's ``instances``
+dormant    its owner was away for ``archive_offline_after``, or sent nothing for
+            ``archive_idle_after``, or it was the least recently written live session when
+            another key needed its slot; the conversation is kept and the next message resumes it
+==========  ===================================================================================
+
+Presence is what the application reports (``online`` true on its heartbeat, false when the
+user leaves); the channel never guesses it, it only notices when the heartbeat stops. A live
+session in the middle of a turn is never put to sleep or evicted, and one key has one turn at a
+time. Time is a seam (``clock``), so the timers are tested without waiting.
+
+No engine is named here: a profile's runtime is whatever its ``engine`` is, and a turn is its
+``converse``. Every answer is validated against the profile's ``output_schema`` before it is
+sent as ``done``.
+
+**Models.** Each transcript runs on one ``engine:model`` (a profile of one engine has one,
+:func:`agent_sessions.catalog.default_model`). A key with no current transcript starts one on
+the model its message asks for, else the one ``resume`` chose, else the profile's default; a
+message asking for another model than its current transcript's is refused
+(``409 model_mismatch``): switching is ``resume {"transcript": null, "model"}``. Resuming an
+earlier transcript resumes it on its own model. Each model's engine record is kept apart
+(:attr:`Entry.records`), so engines never read each other's.
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, replace
+from logging import getLogger
+from pathlib import Path
+from typing import Any
+
+from agent_sessions import catalog
+from agent_sessions import keyed as keyed_mod
+from agent_sessions.ports import Exchange
+from agent_sessions.routes import Profile
+from opscore import jsonschema
+from opscore.errors import ConfigError
+
+from app_channel.store import DORMANT, LIVE, NONE, Entry, Store
+
+_log = getLogger(__name__)
+Emit = Callable[[str, Mapping[str, Any]], None]
+OWN_EVENTS = frozenset({"done", "error"})
+"""Sent by the channel alone, from the engine's answer."""
+
+
+class ChannelError(Exception):
+    """Refused before any stream: a contract code, an HTTP status, and whether to retry."""
+
+    def __init__(self, code: str, message: str, status: int, retryable: bool = False) -> None:
+        super().__init__(message)
+        self.code, self.message, self.status, self.retryable = code, message, status, retryable
+
+    def body(self) -> dict[str, Any]:
+        return {"error": {"code": self.code, "message": self.message, "retryable": self.retryable}}
+
+
+@dataclass(frozen=True)
+class Ticket:
+    """A turn admitted: the key's entry as it was before, and the slot it holds."""
+
+    key: str
+    resumed: bool
+    model: str = ""
+
+
+class Pool:
+    """The sessions of one keyed profile."""
+
+    def __init__(
+        self, profile: Profile, store: Store, clock: Callable[[], float] = time.time
+    ) -> None:
+        if profile.keyed is None:
+            raise ConfigError(f"profile {profile.name!r} is not keyed")
+        self.profile = profile
+        self.keyed: keyed_mod.Keyed = profile.keyed
+        self.store = store
+        self.clock = clock
+        self.lock = threading.Lock()
+        self.busy: set[str] = set()
+
+    @property
+    def name(self) -> str:
+        return self.profile.name
+
+    # --- timers --------------------------------------------------------------------
+    def _sweep(self, now: float) -> list[tuple[str, str]]:
+        """Put to sleep every live, idle-handed session whose timer ran out. Holds the lock."""
+        done: list[tuple[str, str]] = []
+        for entry in list(self.store):
+            if entry.state != LIVE or entry.key in self.busy:
+                continue
+            reason = ""
+            if now - entry.last_seen_at >= self.keyed.offline_after:
+                reason = "offline"
+            elif now - entry.last_message_at >= self.keyed.idle_after:
+                reason = "idle"
+            if reason:
+                self.store.put(entry.dormant(reason))
+                done.append((entry.key, reason))
+                _log.info("%s/%s dormant: %s", self.name, entry.key, reason)
+        return done
+
+    def sweep(self) -> list[tuple[str, str]]:
+        with self.lock:
+            return self._sweep(self.clock())
+
+    # --- presence ------------------------------------------------------------------
+    def presence(self, key: str, online: bool) -> str:
+        """Record what the application says of ``key``'s owner; the state after it."""
+        _session(self.name, key)
+        with self.lock:
+            now = self.clock()
+            entry = self.store.get(key)
+            if entry is not None:
+                self.store.put(replace(entry, online=online, last_seen_at=now))
+            self._sweep(now)
+            found = self.store.get(key)
+            return found.state if found else NONE
+
+    # --- a turn --------------------------------------------------------------------
+    # --- models --------------------------------------------------------------------
+    @property
+    def default_model(self) -> str:
+        return catalog.default_model(self.profile)
+
+    def models(self) -> dict[str, Any]:
+        """What the profile offers now (discovered, allowed), and its default."""
+        rows, default = catalog.profile_models(self.profile)
+        keep = ("id", "label", "engine", "available", "reason")
+        return {"models": [{k: r.get(k) for k in keep} for r in rows], "default": default}
+
+    def _offered(self, model: str) -> str:
+        if not catalog.offers(self.profile, model):
+            raise ChannelError(
+                "unknown_model",
+                f"profile {self.name!r} does not offer model {model!r}; "
+                f"GET /v1/apps/{self.name}/models lists those it does",
+                404,
+            )
+        return model
+
+    def _model_of(self, entry: Entry) -> str:
+        return entry.model or self.default_model
+
+    def _current_of(self, entry: Entry) -> str:
+        """The current transcript: recorded, else what the engine's record holds (an entry
+        written before the channel recorded it)."""
+        if entry.current or not entry.record:
+            return entry.current
+        try:
+            worker = self._worker(entry.key, self._model_of(entry))
+        except ConfigError:
+            return ""
+        session_of = getattr(worker.runtime, "session_of", None)
+        return str(session_of(worker.spec, entry.record) or "") if session_of else ""
+
+    def _worker(self, key: str, model: str) -> Any:
+        session = keyed_mod.session(self.name, key)
+        if self.keyed.models is None:
+            return self.profile.instance(session)
+        return self.profile.instance(session, model=model)
+
+    def _retarget(self, entry: Entry, model: str) -> Entry:
+        """``entry`` with no current transcript, its next one on ``model``: the record of the
+        model it leaves is kept, the one of ``model`` taken back with none current."""
+        old = self._model_of(entry)
+        if model == old and entry.model:
+            return replace(entry, current="")
+        records = {**entry.records, old: dict(entry.record)}
+        record = dict(records.pop(model, {}))
+        if record:
+            worker = self._worker(entry.key, model)
+            switch = getattr(worker.runtime, "switch", None)
+            cleared = switch(worker.spec, record, "", self.store.home(entry.key)) if switch else {}
+            record = dict(cleared or {})
+        return replace(entry, model=model, current="", record=record, records=records)
+
+    # --- a turn --------------------------------------------------------------------
+    def begin(self, key: str, model: str | None = None) -> Ticket:
+        """Admit one message of ``key``: live now, a slot freed when needed; refused when the
+        key is mid-turn or every live session is, for a model the profile does not offer, or
+        for another model than its current transcript's."""
+        _session(self.name, key)
+        if model is not None:
+            self._offered(model)
+        with self.lock:
+            now = self.clock()
+            self._sweep(now)
+            if key in self.busy:
+                raise ChannelError("busy", f"{key!r} is answering a message already", 409, True)
+            entry = self.store.get(key)
+            base = entry or Entry(key)
+            current = self._model_of(base)
+            if entry is not None and self._current_of(entry):
+                if model is not None and model != current:
+                    raise ChannelError(
+                        "model_mismatch",
+                        f"{key!r} is in a transcript on {current!r}, not {model!r}; start a new "
+                        'one on it with resume {"transcript": null, "model": ...}',
+                        409,
+                    )
+                chosen = current
+            else:
+                chosen = model or base.model or self.default_model
+                if entry is not None and chosen != current:
+                    base = self._retarget(base, chosen)
+            if entry is None or entry.state != LIVE:
+                self._make_room(key)
+            resumed = bool(self._current_of(base))
+            self.store.put(
+                replace(
+                    base,
+                    state=LIVE,
+                    reason="",
+                    last_message_at=now,
+                    last_seen_at=now,
+                    online=True,
+                    model=chosen,
+                )
+            )
+            self.busy.add(key)
+            return Ticket(key, resumed, chosen)
+
+    def _make_room(self, key: str) -> None:
+        live = [e for e in self.store if e.state == LIVE and e.key != key]
+        if len(live) < self.profile.instances:
+            return
+        idle = [e for e in live if e.key not in self.busy]
+        if not idle:
+            raise ChannelError(
+                "capacity",
+                f"profile {self.name!r} has {len(live)} live session(s) answering, its limit "
+                f"(instances = {self.profile.instances})",
+                429,
+                True,
+            )
+        victim = min(idle, key=lambda e: (e.last_message_at, e.key))
+        self.store.put(victim.dormant("evicted"))
+        _log.info("%s/%s dormant: evicted for %s", self.name, victim.key, key)
+
+    def run(self, ticket: Ticket, text: str, context: Any, emit: Emit) -> None:
+        """The admitted turn: the engine's answer, validated, as ``done`` or ``error``.
+
+        ``start`` is sent exactly once, first, whatever the engine did."""
+        started = False
+
+        def relay(name: str, data: Mapping[str, Any]) -> None:
+            nonlocal started
+            if name in OWN_EVENTS or (name == "start" and started):
+                return
+            if name != "start" and not started:
+                relay("start", {"session_id": "", "resumed": ticket.resumed})
+            if name == "start":
+                started = True
+                data = {**data, "key": ticket.key, "profile": self.name}
+            emit(name, data)
+
+        record: Mapping[str, Any] | None = None
+        session_id = ""
+        try:
+            answer = self._converse(ticket, text, context, relay)
+            record, session_id = answer.record, str(answer.session_id or "")
+            if not started:
+                relay("start", {"session_id": answer.session_id, "resumed": answer.resumed})
+            if answer.error:
+                emit("error", _error(answer.error, answer.message, answer.retryable))
+                return
+            if problems := _invalid(answer.output, self.keyed.schema):
+                emit(
+                    "error",
+                    _error("schema_mismatch", "the answer failed the schema: " + problems, True),
+                )
+                return
+            emit(
+                "done",
+                {"output": answer.output, "text": answer.text, "stop_reason": answer.stop_reason},
+            )
+        except Exception as exc:  # noqa: BLE001 - an engine that breaks is an answer, not a hang
+            _log.exception("%s/%s: the engine failed", self.name, ticket.key)
+            if not started:
+                relay("start", {"session_id": "", "resumed": ticket.resumed})
+            emit("error", _error("upstream", f"the engine failed: {exc}", False))
+        finally:
+            self._end(ticket, record, session_id)
+
+    def abandon(self, ticket: Ticket) -> None:
+        """Give the slot back when the turn will not run after all."""
+        self._end(ticket, None)
+
+    def _converse(self, ticket: Ticket, text: str, context: Any, emit: Emit) -> Any:
+        with self.lock:
+            entry = self.store.get(ticket.key)
+        worker = self._worker(ticket.key, ticket.model or self.default_model)
+        exchange = Exchange(
+            key=ticket.key,
+            text=text,
+            schema=self.keyed.schema,
+            schema_file=self.keyed.output_schema,
+            home=self.store.home(ticket.key),
+            context=context,
+        )
+        converse = getattr(worker.runtime, "converse")  # noqa: B009 - optional on the port
+        return converse(worker.spec, dict(entry.record) if entry else {}, exchange, emit)
+
+    def _end(self, ticket: Ticket, record: Mapping[str, Any] | None, session_id: str = "") -> None:
+        with self.lock:
+            self.busy.discard(ticket.key)
+            entry = self.store.get(ticket.key)
+            if entry is None or record is None:
+                return
+            if session_id:
+                model = ticket.model or self._model_of(entry)
+                entry = replace(
+                    entry,
+                    current=session_id,
+                    transcripts={**entry.transcripts, session_id: model},
+                )
+            self.store.put(replace(entry, record=dict(record)))
+
+    # --- listing and forgetting ----------------------------------------------------
+    def rows(self) -> list[dict[str, Any]]:
+        with self.lock:
+            self._sweep(self.clock())
+            return [
+                {
+                    "key": e.key,
+                    "state": e.state,
+                    "last_message_at": _iso(e.last_message_at),
+                    "last_seen_at": _iso(e.last_seen_at),
+                    "online": e.online,
+                    "reason": e.reason,
+                    "model": self._model_of(e),
+                }
+                for e in self.store
+            ]
+
+    def resume(self, key: str, transcript: str | None, model: str | None = None) -> dict[str, Any]:
+        """Switch ``key``'s session to an earlier conversation of its own (``transcript``, a
+        ``session_id`` it had), on that conversation's own model: the next message continues
+        it; the previous one stays stored, dormant. Its state is unchanged: a live session
+        stays live. ``None``: no current one, the next message starts a new conversation, on
+        ``model`` when given (else the profile's default). Refused mid-turn (409), for a key
+        that never wrote or a conversation it never had (404), and for a model with an
+        earlier transcript (400: it runs on its own)."""
+        _session(self.name, key)
+        if model is not None:
+            if transcript is not None:
+                raise ChannelError(
+                    "invalid_request",
+                    "an earlier transcript resumes on its own model: give model only with "
+                    '{"transcript": null}',
+                    400,
+                )
+            self._offered(model)
+        with self.lock:
+            if key in self.busy:
+                raise ChannelError("busy", f"{key!r} is answering a message", 409, True)
+            entry = self.store.get(key)
+            if entry is None:
+                raise ChannelError(
+                    "unknown_transcript", f"{key!r} has no conversation {transcript!r}", 404
+                )
+            was = self._model_of(entry)
+            previous = self._current_of(entry)
+            if transcript is None:
+                target = model or self.default_model
+                found_entry = self._retarget(self._cleared(entry), target)
+            else:
+                target = entry.transcripts.get(transcript) or was
+                found_entry = self._switched(entry, transcript, was, target)
+            self.store.put(found_entry)
+            _log.info(
+                "%s/%s resumed %s on %s (was %s)", self.name, key, transcript, target, previous
+            )
+            return {
+                "session_id": transcript or None,
+                "previous": previous or None,
+                "model": target,
+            }
+
+    def _cleared(self, entry: Entry) -> Entry:
+        """``entry`` with no current transcript on its own model."""
+        worker = self._worker(entry.key, self._model_of(entry))
+        switch = getattr(worker.runtime, "switch", None)
+        if switch is None:
+            raise ChannelError(
+                "invalid_request",
+                f"engine {worker.runtime.key!r} cannot switch conversations",
+                400,
+            )
+        found = switch(worker.spec, dict(entry.record), "", self.store.home(entry.key))
+        return replace(entry, record=dict(found or {}), current="")
+
+    def _switched(self, entry: Entry, transcript: str, was: str, target: str) -> Entry:
+        """``entry`` with ``transcript`` (a conversation on ``target``) current."""
+        worker = self._worker(entry.key, target)
+        switch = getattr(worker.runtime, "switch", None)
+        if switch is None:
+            raise ChannelError(
+                "invalid_request",
+                f"engine {worker.runtime.key!r} cannot switch conversations",
+                400,
+            )
+        records = dict(entry.records)
+        if target == was:
+            record = dict(entry.record)
+        else:
+            records[was] = dict(entry.record)
+            record = dict(records.pop(target, {}))
+        found = switch(worker.spec, record, transcript, self.store.home(entry.key))
+        if found is None:
+            raise ChannelError(
+                "unknown_transcript", f"{entry.key!r} has no conversation {transcript!r}", 404
+            )
+        return replace(
+            entry,
+            record=dict(found),
+            model=target,
+            current=transcript,
+            records=records,
+            transcripts={**entry.transcripts, transcript: target},
+        )
+
+    def forget(self, key: str) -> bool:
+        """Make ``key`` dormant and drop its conversation link; refused mid-turn."""
+        _session(self.name, key)
+        with self.lock:
+            if key in self.busy:
+                raise ChannelError("busy", f"{key!r} is answering a message", 409, True)
+            return self.store.drop(key)
+
+
+class Channel:
+    """Every keyed profile served, by name."""
+
+    def __init__(self, pools: Mapping[str, Pool]) -> None:
+        self.pools = dict(pools)
+
+    @classmethod
+    def build(
+        cls,
+        profiles: Mapping[str, Profile],
+        state_dir: Path,
+        clock: Callable[[], float] = time.time,
+        only: tuple[str, ...] = (),
+    ) -> Channel:
+        """A pool for each keyed profile (``only``: those named, each of which must be one)."""
+        keyed = {n: p for n, p in profiles.items() if p.keyed is not None}
+        for name in only:
+            if name not in keyed:
+                raise ConfigError(
+                    f"profile {name!r} is not a keyed profile of the routes file",
+                    detail=f"keyed profiles: {', '.join(sorted(keyed)) or 'none'}",
+                )
+        chosen = {n: p for n, p in keyed.items() if not only or n in only}
+        return cls({n: Pool(p, Store(state_dir / n), clock) for n, p in chosen.items()})
+
+    def pool(self, name: str) -> Pool:
+        found = self.pools.get(name)
+        if found is None:
+            known = ", ".join(sorted(self.pools)) or "none"
+            raise ChannelError("unknown_profile", f"no keyed profile {name!r}; known: {known}", 404)
+        return found
+
+    def sweep(self) -> None:
+        for pool in self.pools.values():
+            pool.sweep()
+
+
+def _session(profile: str, key: str) -> str:
+    try:
+        return keyed_mod.session(profile, key)
+    except ConfigError as exc:
+        raise ChannelError("invalid_request", exc.message, 400) from None
+
+
+def _invalid(output: Any, schema: Mapping[str, Any]) -> str:
+    if not isinstance(output, dict):
+        return "the answer is not an object"
+    return "; ".join(jsonschema.validate(output, schema)[:5])
+
+
+def _error(code: str, message: str, retryable: bool) -> dict[str, Any]:
+    return {"code": code, "message": message, "retryable": retryable}
+
+
+def _iso(at: float) -> str | None:
+    if not at:
+        return None
+    return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(at))
+
+
+__all__ = ["DORMANT", "LIVE", "NONE", "Channel", "ChannelError", "Pool", "Ticket"]

@@ -1,0 +1,21 @@
+{
+  "name": "unknown-profile",
+  "description": "A profile that is not keyed (or not served): 404 unknown_profile.",
+  "advance": 0,
+  "request": {
+    "method": "GET",
+    "path": "/v1/apps/nope/sessions",
+    "key": true
+  },
+  "response": {
+    "status": 404,
+    "content_type": "application/json",
+    "body": {
+      "error": {
+        "code": "unknown_profile",
+        "message": "no keyed profile 'nope'; known: tutor",
+        "retryable": false
+      }
+    }
+  }
+}

@@ -13,8 +13,9 @@ starts it, where, with which launch keys, and how many live sessions of it may e
 "<name>"``; not ``profile``, which a runtime may use for a launch option of its own). A
 profile of one instance is one session, named after the profile. A profile no route names is a
 worker too: with ``enabled = false`` it is not started when the service starts, only when asked
-for, and it may have several sessions, each started by name (``<profile>-<more>``). A route may
-still carry its
+for, and it may have several sessions, each started by name (``<profile>-<more>``). A profile
+with ``keyed = true`` (:mod:`agent_sessions.keyed`) is a pool of sessions, one per key a channel
+gives: no route names it and the service never starts it. A route may still carry its
 worker keys itself (``session``, ``cwd``, ``worker``…): that is a profile of one instance named
 after its ``session``.
 
@@ -38,6 +39,7 @@ from typing import Any
 from opscore import agentprofile
 from opscore.errors import ConfigError
 
+from agent_sessions import keyed as keyed_mod
 from agent_sessions import legacy
 from agent_sessions import routevalues as values
 from agent_sessions.ports import WorkerRuntime
@@ -51,7 +53,7 @@ TOP_KEYS = frozenset({"workspace_url", "route", "profile", "agents_dir", "mcp_se
 AGENT_KEYS = frozenset({"agent", "mcp_servers"})
 """A profile's agent and the servers its capabilities map to: given to every engine of the
 profile, since the same agent runs on whichever engine starts it."""
-PROFILE_KEYS = frozenset({"engine", "instances", "cwd", "enabled"})
+PROFILE_KEYS = frozenset({"engine", "instances", "cwd", "enabled"}) | keyed_mod.KEYS
 """A profile's own keys; the rest are its runtime's."""
 WORKER_KEYS = frozenset({"session", "cwd", "worker"})
 """A route's keys that a profile holds instead, when the route names one."""
@@ -220,12 +222,15 @@ class Routes:
         found = {r.session: r.worker for r in self.routes}
         routed = {r.profile for r in self.routes}
         for name, profile in sorted(self.profiles.items()):
-            single = name not in routed and profile.instances == 1
+            # A keyed profile's sessions are a channel's to start, one per key, never ours.
+            single = name not in routed and profile.instances == 1 and profile.keyed is None
             if single and (one := _usable(profile, name, chosen.get(name, ""))) is not None:
                 found.setdefault(name, one)
         for session, name in sorted((named or {}).items()):
             mine = self.profiles.get(name)
-            if mine is None or session in found or not mine.may_name(session):
+            if mine is None or mine.keyed is not None:
+                continue
+            if session in found or not mine.may_name(session):
                 continue
             # Started by name, so started by name only, whatever `instances` says now.
             if (one := _usable(mine, session, chosen.get(session, ""))) is not None:
@@ -430,6 +435,8 @@ class Profile:
     ``identify``."""
     signer: Callable[[str], str] | None = field(default=None, compare=False, repr=False)
     """Signs a session's name for those servers (:mod:`agent_sessions.caller`)."""
+    keyed: keyed_mod.Keyed | None = None
+    """Set for a keyed profile: one session per key a channel gives, ``<profile>-<key>``."""
 
     @property
     def engine(self) -> str:
@@ -449,9 +456,25 @@ class Profile:
             session.startswith(self.name + "-") and len(session) > len(self.name) + 1
         )
 
-    def instance(self, session: str, engine: str = "") -> Worker:
+    def instance(self, session: str, engine: str = "", model: str = "") -> Worker:
         """The session ``session`` of this profile on ``engine`` (``""``: its own), its launch
-        keys checked by that engine's runtime."""
+        keys checked by that engine's runtime. ``model`` (``engine:model``, a keyed profile
+        that offers models) chooses the engine and gives it that model, with the overrides
+        its ``[[models]]`` entry has."""
+        offered = self.keyed.models if self.keyed is not None else None
+        extra: dict[str, Any] = {}
+        if model:
+            if offered is None or not offered.allows(model):
+                raise ConfigError(f"{self.where}: does not offer model {model!r}")
+            engine, name = keyed_mod.split(model)
+            choice = offered.choice(model)
+            runtime_of = self.engines.get(engine, (None, {}))[0]
+            extra = {
+                **(choice.keys if choice else {}),
+                str(getattr(runtime_of, "model_key", "") or "model"): name,
+            }
+        elif offered is not None and not engine:
+            return self.instance(session, model=offered.default)
         chosen = engine or self.engine
         if chosen not in self.engines:
             raise ConfigError(
@@ -460,7 +483,7 @@ class Profile:
                 f"[profile.{self.name}.{chosen}]",
             )
         runtime, own = self.engines[chosen]
-        own = self._identified(own, session)
+        own = self._identified({**own, **extra}, session)
         spec, _ = runtime.parse({**own, "session": session}, f"{self.where} ({chosen})")
         several = self.instances > 1
         return Worker(session, self.name, runtime, spec, "", self.enabled, by_name=several)
@@ -585,18 +608,31 @@ def _profile(
                 detail="it takes no 'agent' key; the profile would start without its agent",
             )
 
-    runtime, warnings = _runtime(raw, where, runtimes, default, key="engine")
+    offered: list[str] = []
+    """A profile that offers models: the engines they may run on."""
+    warnings: list[str] = []
+    if keyed_mod.offers_models(raw):
+        keyed = keyed_mod.parse(raw, where, None, runtimes)
+        if keyed is None or keyed.models is None:  # parse refuses that; mypy cannot know
+            raise ConfigError(f"{where}: allow/default/models belong to a keyed profile")
+        offered = [
+            e for e in keyed.models.engines(list(runtimes)) if keyed_mod.conversant(runtimes[e])
+        ]
+        runtime = runtimes[keyed_mod.split(keyed.models.default)[0]]
+    else:
+        runtime, warnings = _runtime(raw, where, runtimes, default, key="engine")
+        keyed = keyed_mod.parse(raw, where, runtime)
     # Only a table named after an installed engine is a section: any other table goes to the
     # runtime's parser, which refuses a launch key of the wrong shape as it always did.
     sections = {k: v for k, v in raw.items() if isinstance(v, dict) and k in runtimes}
-    launch_keys = runtime.keys()
+    launch_keys = runtime.keys().union(*(runtimes[e].keys() for e in offered))
     for key, value in raw.items():
         if isinstance(value, dict) and key not in runtimes and key not in launch_keys:
             warnings.append(
                 f"{where}: [{key}] names no installed engine ({', '.join(sorted(runtimes))}): "
                 "ignored"
             )
-    own_keys = runtime.keys() - ROUTE_KEYS
+    own_keys = launch_keys - ROUTE_KEYS
     warnings += [
         f"{where}: unknown key {key!r} ignored"
         for key in sorted(set(raw) - PROFILE_KEYS - own_keys - set(sections))
@@ -609,6 +645,9 @@ def _profile(
     top = {k: v for k, v in raw.items() if k in own_keys and k not in sections}
     engines: dict[str, tuple[WorkerRuntime, Mapping[str, Any]]] = {}
     more: list[str] = []
+    if offered and keyed is not None and keyed.models is not None:
+        engines, more = _offered(keyed.models, offered, runtimes, raw, top, sections, agent, name)
+        sections = {}
     for key, section in sorted(sections.items()):
         engine = runtimes[key]
         runs_agents(engine)
@@ -642,8 +681,45 @@ def _profile(
         "instances": count,
         "enabled": enabled,
     }
-    profile = Profile(name, runtime, keys, where, engines, identify if agent else (), signer)
+    profile = Profile(name, runtime, keys, where, engines, identify if agent else (), signer, keyed)
     return profile, [*warnings, *more]
+
+
+def _offered(
+    models: keyed_mod.Models,
+    offered: list[str],
+    runtimes: Mapping[str, WorkerRuntime],
+    raw: Mapping[str, Any],
+    top: Mapping[str, Any],
+    sections: Mapping[str, Any],
+    agent: Mapping[str, Any],
+    name: str,
+) -> tuple[dict[str, tuple[WorkerRuntime, Mapping[str, Any]]], list[str]]:
+    """The launch keys of each engine a profile's models may run on: the profile's keys that
+    engine takes, then its ``[<engine>]`` table. Each is checked by its runtime with a model
+    of its own given (the default's, a listed one's, or a stand-in), so a key that is wrong
+    for every model is refused now rather than at a key's first message."""
+    where = f"profile {name!r}"
+    engines: dict[str, tuple[WorkerRuntime, Mapping[str, Any]]] = {}
+    said: list[str] = []
+    for key in offered:
+        engine = runtimes[key]
+        mine = engine.keys() - ROUTE_KEYS
+        section = sections.get(key, {})
+        own = {**{k: v for k, v in top.items() if k in mine}, **section, **agent}
+        own = {k: v for k, v in own.items() if k in mine} | {"cwd": raw["cwd"]}
+        model_key = str(getattr(engine, "model_key", ""))
+        sample = next(
+            (c for c in models.listed if c.engine == key),
+            None,
+        )
+        probe = keyed_mod.split(models.default)[1] if models.default.startswith(key + ":") else ""
+        probe = probe or (sample.model if sample else "any")
+        trial = {**own, **(sample.keys if sample else {}), model_key: probe, "session": name}
+        _, more = engine.parse(trial, f"{where} ({key})")
+        engines[key] = (engine, own)
+        said += more
+    return engines, said
 
 
 def _profiles(
@@ -700,6 +776,11 @@ def _with_profile(
             detail=f"declared: {known}",
         )
     profile = profiles[name]
+    if profile.keyed is not None:
+        raise ConfigError(
+            f"{where}: profile {name!r} is keyed: its sessions answer a channel's keys",
+            detail="a route needs a worker of its own; declare one, or drop keyed = true",
+        )
     if profile.instances > ROUTED_INSTANCES:
         raise ConfigError(
             f"{where}: profile {name!r} has instances = {profile.instances}; a profile that "
@@ -730,6 +811,15 @@ def _label(raw: Any, index: int, source: str) -> str:
     return f"routes file {source}: route #{index + 1}"
 
 
+def _keyed_tables(data: Mapping[str, Any]) -> bool:
+    """The file declares a keyed profile: it needs no route to be of use. Any ``keyed`` counts,
+    so a wrong value is refused by the profile's own check, naming the key."""
+    tables = data.get("profile", {})
+    return isinstance(tables, dict) and any(
+        isinstance(t, dict) and "keyed" in t for t in tables.values()
+    )
+
+
 def _tables(text: str, source: str) -> tuple[dict[str, Any], list[Any]]:
     """The file's data and its ``[[route]]`` tables."""
     try:
@@ -737,6 +827,8 @@ def _tables(text: str, source: str) -> tuple[dict[str, Any], list[Any]]:
     except tomllib.TOMLDecodeError as exc:
         raise ConfigError(f"routes file {source}: not valid TOML: {exc}") from None
     tables = data.get("route", [])
+    if tables == [] and _keyed_tables(data):
+        return data, []
     if not isinstance(tables, list) or not tables:
         raise ConfigError(
             f"routes file {source}: no [[route]] defined",
@@ -770,7 +862,7 @@ def parse(
         f"routes file {source}: profile {name!r} is named by no route and is enabled: the "
         "service starts it and keeps it up; set enabled = false to start it only by name"
         for name, profile in sorted(profiles.items())
-        if name not in routed and profile.enabled and profile.instances == 1
+        if name not in routed and profile.enabled and profile.instances == 1 and not profile.keyed
     ]
     check_unique(tuple(found), source)
     url = data.get("workspace_url", "")

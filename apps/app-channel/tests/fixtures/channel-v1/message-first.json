@@ -1,0 +1,21 @@
+{
+  "name": "message-first",
+  "description": "A key's first message: a new session, start.resumed false, done.output.",
+  "advance": 0,
+  "request": {
+    "method": "POST",
+    "path": "/v1/apps/tutor/sessions/u1/messages",
+    "body": {
+      "text": "Is 'I has a cat' correct?",
+      "context": {
+        "lesson": "l-3"
+      }
+    },
+    "key": true
+  },
+  "response": {
+    "status": 200,
+    "content_type": "text/event-stream",
+    "sse": "event: start\ndata: {\"session_id\":\"sid-tutor-u1-1\",\"resumed\":false,\"key\":\"u1\",\"profile\":\"tutor\"}\n\nevent: json.delta\ndata: {\"partial\":{\"reply\":\"Is 'I has a cat' correct?\"}}\n\nevent: done\ndata: {\"output\":{\"reply\":\"Is 'I has a cat' correct?\"},\"text\":\"\",\"stop_reason\":\"end\"}\n\n"
+  }
+}

@@ -1,0 +1,27 @@
+{
+  "name": "sessions-after-offline",
+  "description": "31 minutes on, no heartbeat for 30: dormant as offline.",
+  "advance": 1860,
+  "request": {
+    "method": "GET",
+    "path": "/v1/apps/tutor/sessions",
+    "key": true
+  },
+  "response": {
+    "status": 200,
+    "content_type": "application/json",
+    "body": {
+      "sessions": [
+        {
+          "key": "u1",
+          "state": "dormant",
+          "last_message_at": "2027-01-15T08:00:00Z",
+          "last_seen_at": "2027-01-15T08:01:00Z",
+          "online": true,
+          "reason": "offline",
+          "model": "talker:default"
+        }
+      ]
+    }
+  }
+}

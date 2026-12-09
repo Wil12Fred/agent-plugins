@@ -1,0 +1,18 @@
+{
+  "name": "message-resumed",
+  "description": "The next message resumes it: same session_id, start.resumed true.",
+  "advance": 0,
+  "request": {
+    "method": "POST",
+    "path": "/v1/apps/tutor/sessions/u1/messages",
+    "body": {
+      "text": "And 'she go'?"
+    },
+    "key": true
+  },
+  "response": {
+    "status": 200,
+    "content_type": "text/event-stream",
+    "sse": "event: start\ndata: {\"session_id\":\"sid-tutor-u1-1\",\"resumed\":true,\"key\":\"u1\",\"profile\":\"tutor\"}\n\nevent: json.delta\ndata: {\"partial\":{\"reply\":\"And 'she go'?\"}}\n\nevent: done\ndata: {\"output\":{\"reply\":\"And 'she go'?\"},\"text\":\"\",\"stop_reason\":\"end\"}\n\n"
+  }
+}

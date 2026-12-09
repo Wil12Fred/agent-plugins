@@ -1,0 +1,21 @@
+{
+  "name": "models-resume-earlier",
+  "description": "Resuming an earlier transcript resumes it on its own model.",
+  "request": {
+    "method": "POST",
+    "path": "/v1/apps/tutor/sessions/u1/resume",
+    "body": {
+      "transcript": "sid-other-tutor-u1-1"
+    },
+    "key": true
+  },
+  "response": {
+    "status": 200,
+    "content_type": "application/json",
+    "body": {
+      "session_id": "sid-other-tutor-u1-1",
+      "previous": "sid-tutor-u1-1",
+      "model": "other:fast"
+    }
+  }
+}

@@ -63,6 +63,7 @@ def test_everything_that_reads_answers_with_nothing_installed(
         ["sessions", "list"],
         ["items", "list"],
         ["workers", "status"],
+        ["models"],
     ):
         assert invoke("--json", *argv) == (0, {"ok": True, "command": " ".join(argv), "data": []})
     code, env = invoke("--json", "health")

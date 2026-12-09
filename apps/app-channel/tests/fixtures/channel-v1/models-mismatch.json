@@ -1,0 +1,24 @@
+{
+  "name": "models-mismatch",
+  "description": "Another model mid-transcript: 409 model_mismatch, before any stream.",
+  "request": {
+    "method": "POST",
+    "path": "/v1/apps/tutor/sessions/u1/messages",
+    "body": {
+      "text": "Hello",
+      "model": "talker:slow"
+    },
+    "key": true
+  },
+  "response": {
+    "status": 409,
+    "content_type": "application/json",
+    "body": {
+      "error": {
+        "code": "model_mismatch",
+        "message": "'u1' is in a transcript on 'other:fast', not 'talker:slow'; start a new one on it with resume {\"transcript\": null, \"model\": ...}",
+        "retryable": false
+      }
+    }
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "name": "resume-unknown",
+  "description": "A transcript the key never had: 404 unknown_transcript.",
+  "advance": 0,
+  "request": {
+    "method": "POST",
+    "path": "/v1/apps/tutor/sessions/u1/resume",
+    "body": {
+      "transcript": "sid-tutor-u2-3"
+    },
+    "key": true
+  },
+  "response": {
+    "status": 404,
+    "content_type": "application/json",
+    "body": {
+      "error": {
+        "code": "unknown_transcript",
+        "message": "'u1' has no conversation 'sid-tutor-u2-3'",
+        "retryable": false
+      }
+    }
+  }
+}

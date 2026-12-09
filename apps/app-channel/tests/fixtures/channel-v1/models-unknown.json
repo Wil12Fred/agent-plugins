@@ -1,0 +1,24 @@
+{
+  "name": "models-unknown",
+  "description": "A model the profile does not offer: 404 unknown_model.",
+  "request": {
+    "method": "POST",
+    "path": "/v1/apps/tutor/sessions/u1/messages",
+    "body": {
+      "text": "Hello",
+      "model": "other:hidden"
+    },
+    "key": true
+  },
+  "response": {
+    "status": 404,
+    "content_type": "application/json",
+    "body": {
+      "error": {
+        "code": "unknown_model",
+        "message": "profile 'tutor' does not offer model 'other:hidden'; GET /v1/apps/tutor/models lists those it does",
+        "retryable": false
+      }
+    }
+  }
+}

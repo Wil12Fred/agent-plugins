@@ -1,0 +1,20 @@
+{
+  "name": "presence-online",
+  "description": "The application's heartbeat: the key's state.",
+  "advance": 60,
+  "request": {
+    "method": "PUT",
+    "path": "/v1/apps/tutor/presence/u1",
+    "body": {
+      "online": true
+    },
+    "key": true
+  },
+  "response": {
+    "status": 200,
+    "content_type": "application/json",
+    "body": {
+      "state": "live"
+    }
+  }
+}

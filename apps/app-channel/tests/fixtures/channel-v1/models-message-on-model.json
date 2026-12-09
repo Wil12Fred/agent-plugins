@@ -1,0 +1,18 @@
+{
+  "name": "models-message-on-model",
+  "description": "A key's first message may name the model its transcript runs on.",
+  "request": {
+    "method": "POST",
+    "path": "/v1/apps/tutor/sessions/u1/messages",
+    "body": {
+      "text": "Hello",
+      "model": "other:fast"
+    },
+    "key": true
+  },
+  "response": {
+    "status": 200,
+    "content_type": "text/event-stream",
+    "sse": "event: start\ndata: {\"session_id\":\"sid-other-tutor-u1-1\",\"resumed\":false,\"key\":\"u1\",\"profile\":\"tutor\"}\n\nevent: json.delta\ndata: {\"partial\":{\"reply\":\"Hello\"}}\n\nevent: done\ndata: {\"output\":{\"reply\":\"Hello\"},\"text\":\"\",\"stop_reason\":\"end\"}\n\n"
+  }
+}

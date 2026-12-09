@@ -124,6 +124,23 @@ class WorkerRuntime(Protocol):
     * ``restartable(spec) -> bool``: whether :meth:`restart` applies to it (absent: it does);
     * ``restarts_fresh: bool``: :meth:`restart` takes ``fresh=True``, an empty conversation;
     * ``session_of(spec, record) -> str | None``: the session the record holds for it;
+    * ``converse(spec, record, exchange, emit) -> Answer``: one message of a keyed session
+      (:mod:`agent_sessions.keyed`), answered with an object for the exchange's schema. It
+      calls ``emit(name, data)`` with ``start`` ``{session_id, resumed}`` once, as soon as the
+      session is known, then any ``json.delta`` ``{partial}``, ``text.delta`` ``{text}`` or
+      ``usage``; never ``done`` or ``error``, which the caller sends from the
+      :class:`Answer` once it has validated it. ``record`` is ``{}`` for a key's first
+      message;
+    * ``switch(spec, record, transcript, home) -> Record | None``: make an earlier
+      conversation of the same key (its id, a ``start.session_id`` it had) current again, the
+      previous one kept; ``None`` when the key never had that conversation; ``""``: none
+      current, so the next message starts a new one;
+    * ``models(keys) -> [{id, label, available, reason}]``: the models it can be given now
+      (discovered: what the installed client or the service says), each with whether it can
+      answer and why not; ``keys`` are a profile's launch keys for it, ``{}`` when none is in
+      question (:mod:`agent_sessions.catalog` keeps the answer a minute);
+    * ``model_key: str``: the launch key a model of ``models`` is given in (``model``…);
+      without it a keyed profile cannot offer it several models;
     * ``texts``, as for :class:`Engine`.
     """
 
@@ -145,6 +162,43 @@ class WorkerRuntime(Protocol):
     def restart(self, spec: Any, record: Record, *, wait: float) -> Outcome: ...
     def doctor(self, specs: Sequence[Any]) -> dict[str, Any]: ...
     def owns(self, record: Record, sid: str) -> bool: ...
+
+
+@dataclass(frozen=True)
+class Exchange:
+    """One message to a keyed session, as :meth:`WorkerRuntime.converse` is given it."""
+
+    key: str
+    """The channel's key: whose session it is."""
+    text: str
+    schema: Mapping[str, Any]
+    """The JSON Schema (draft-07) the answer must be an object of."""
+    schema_file: Path
+    """The same schema, as the file the profile names."""
+    home: Path
+    """A directory of this key's own, kept until the key is forgotten: what the runtime needs
+    to carry the conversation on (a history, a transcript link) may live there."""
+    context: Any = None
+    """What the application adds to this message alone (any JSON value); ``None``: nothing."""
+
+
+@dataclass(frozen=True)
+class Answer:
+    """What :meth:`WorkerRuntime.converse` answers: the object, or why there is none."""
+
+    record: Record | None = None
+    """Store this for the key when it is not ``None``."""
+    output: Any = None
+    session_id: str = ""
+    resumed: bool = False
+    error: str = ""
+    """``""``, or a code of the model gateway contract's table (``schema_mismatch``,
+    ``refusal``, ``unreachable``, ``upstream``…)."""
+    message: str = ""
+    retryable: bool = False
+    text: str = ""
+    """The answer as text, when there is one besides the object."""
+    stop_reason: str = ""
 
 
 @dataclass(frozen=True)

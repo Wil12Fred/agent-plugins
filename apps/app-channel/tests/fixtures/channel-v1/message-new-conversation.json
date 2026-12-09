@@ -1,0 +1,18 @@
+{
+  "name": "message-new-conversation",
+  "description": "That message: a new session_id, start.resumed false.",
+  "advance": 0,
+  "request": {
+    "method": "POST",
+    "path": "/v1/apps/tutor/sessions/u1/messages",
+    "body": {
+      "text": "A new topic."
+    },
+    "key": true
+  },
+  "response": {
+    "status": 200,
+    "content_type": "text/event-stream",
+    "sse": "event: start\ndata: {\"session_id\":\"sid-tutor-u1-4\",\"resumed\":false,\"key\":\"u1\",\"profile\":\"tutor\"}\n\nevent: json.delta\ndata: {\"partial\":{\"reply\":\"A new topic.\"}}\n\nevent: done\ndata: {\"output\":{\"reply\":\"A new topic.\"},\"text\":\"\",\"stop_reason\":\"end\"}\n\n"
+  }
+}

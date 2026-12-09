@@ -1,0 +1,252 @@
+"""none -> live -> dormant -> live, per key, with a clock the test moves (no waiting)."""
+
+from __future__ import annotations
+
+import threading
+from typing import Any
+
+import pytest
+from conftest import World
+
+from app_channel.lifecycle import ChannelError, Pool
+from app_channel.store import DORMANT, LIVE, NONE, Store
+
+
+def say(pool: Pool, key: str, text: str = "hello", context: Any = None) -> list[tuple[str, Any]]:
+    events: list[tuple[str, Any]] = []
+    ticket = pool.begin(key)
+    pool.run(ticket, text, context, lambda n, d: events.append((n, d)))
+    return events
+
+
+def states(pool: Pool) -> dict[str, str]:
+    return {row["key"]: row["state"] for row in pool.rows()}
+
+
+def test_a_key_that_never_writes_has_no_session(world: World) -> None:
+    """Rule: presence alone creates nothing; a message does. Control: after one, it is live."""
+    pool = world.channel.pool("tutor")
+    assert pool.presence("u1", True) == NONE
+    assert pool.rows() == [] and world.talker.exchanges == []
+    say(pool, "u1")
+    assert states(pool) == {"u1": LIVE}
+
+
+def test_writing_keys_get_sessions_and_at_most_instances_are_live(world: World) -> None:
+    """Rule: three writing keys, three sessions; with instances = 2 the least recently
+    written live one goes dormant (evicted) to make room."""
+    pool = world.channel.pool("tutor")
+    for key in ("u1", "u2", "u3"):
+        say(pool, key)
+        world.clock.advance(1)
+    assert states(pool) == {"u1": DORMANT, "u2": LIVE, "u3": LIVE}
+    assert {r["key"]: r["reason"] for r in pool.rows()}["u1"] == "evicted"
+    world.clock.advance(1)
+    say(pool, "u2")  # u2 now written most recently
+    say(pool, "u1")
+    assert states(pool) == {"u1": LIVE, "u2": LIVE, "u3": DORMANT}
+
+
+def test_the_offline_timer_makes_it_dormant_and_the_heartbeat_holds_it_off(world: World) -> None:
+    """Rule: no presence for archive_offline_after (10m) archives. Control: a heartbeat
+    every few minutes keeps it live, up to the idle timer."""
+    pool = world.channel.pool("tutor")
+    say(pool, "away")
+    say(pool, "here")
+    for _ in range(3):
+        world.clock.advance(4 * 60)
+        assert pool.presence("here", True) == LIVE
+    assert states(pool) == {"away": DORMANT, "here": LIVE}
+    assert {r["key"]: r["reason"] for r in pool.rows()}["away"] == "offline"
+
+
+def test_presence_offline_starts_the_timer_at_once(world: World) -> None:
+    pool = world.channel.pool("tutor")
+    say(pool, "u1")
+    world.clock.advance(5 * 60)
+    assert pool.presence("u1", False) == LIVE
+    world.clock.advance(10 * 60 - 1)
+    assert states(pool) == {"u1": LIVE}
+    world.clock.advance(1)
+    assert states(pool) == {"u1": DORMANT}
+
+
+def test_the_idle_timer_makes_it_dormant_a_user_online_but_silent(world: World) -> None:
+    """Rule: online, heartbeating, no message for archive_idle_after (30m): dormant."""
+    pool = world.channel.pool("tutor")
+    say(pool, "u1")
+    for _ in range(6):
+        world.clock.advance(5 * 60)
+        pool.presence("u1", True)
+    assert states(pool) == {"u1": DORMANT}
+    assert pool.rows()[0]["reason"] == "idle"
+
+
+def test_the_next_message_resumes_the_same_conversation(world: World) -> None:
+    """Rule: dormant keeps the record; the next message is resumed with it, the session id
+    unchanged, ``start.resumed`` true. Control: the first message was not resumed."""
+    pool = world.channel.pool("tutor")
+    first = say(pool, "u1")
+    world.clock.advance(31 * 60)
+    assert states(pool) == {"u1": DORMANT}
+    second = say(pool, "u1", "again")
+    assert first[0][1]["resumed"] is False and second[0][1]["resumed"] is True
+    assert first[0][1]["session_id"] == second[0][1]["session_id"]
+    _, record, exchange = world.talker.exchanges[-1]
+    assert record["sid"] == first[0][1]["session_id"]
+    assert exchange.home == world.state / "tutor" / "keys" / "u1"
+    assert states(pool) == {"u1": LIVE}
+
+
+def test_the_state_survives_a_restart(world: World) -> None:
+    pool = world.channel.pool("tutor")
+    say(pool, "u1")
+    again = Pool(pool.profile, Store(world.state / "tutor"), world.clock)
+    assert again.store.get("u1") is not None and again.store.get("u1").record  # type: ignore[union-attr]
+
+
+def test_every_done_validates_and_a_mismatch_is_an_error(world: World) -> None:
+    """Rule: done.output validates against output_schema; an answer that does not is
+    ``error schema_mismatch`` (retryable), never ``done``. Control: a valid one is done."""
+    pool = world.channel.pool("tutor")
+    ok = say(pool, "u1")
+    assert [n for n, _ in ok] == ["start", "json.delta", "done"]
+    assert ok[-1][1]["output"] == {"reply": "hello"}
+    world.talker.reply = lambda spec, record, exchange: {"reply": 3}
+    bad = say(pool, "u1")
+    assert bad[-1][0] == "error"
+    assert bad[-1][1]["code"] == "schema_mismatch" and bad[-1][1]["retryable"] is True
+    assert "done" not in [n for n, _ in bad]
+
+
+def test_an_engine_error_and_an_engine_crash_are_errors_after_start(world: World) -> None:
+    """Rule: ``start`` comes first, exactly once, then one ``error``; the key is free after."""
+    pool = world.channel.pool("tutor")
+    world.talker.error = ("unreachable", "down", True)
+    found = say(pool, "u1")
+    assert [n for n, _ in found] == ["start", "error"] and found[1][1]["code"] == "unreachable"
+    world.talker.error = None
+
+    def crash(*_: Any) -> Any:
+        raise RuntimeError("boom")
+
+    world.talker.reply = crash
+    found = say(pool, "u1")
+    assert [n for n, _ in found] == ["start", "error"] and found[1][1]["code"] == "upstream"
+    assert pool.busy == set()
+
+
+def test_one_turn_at_a_time_and_none_dormant_mid_turn(world: World) -> None:
+    """Rule: a key mid-turn refuses a second message (409 busy), is not dormant by its
+    timers, and is not evicted; when every live session is mid-turn a new key gets 429."""
+    pool = world.channel.pool("tutor")
+    release = threading.Event()
+    inside = threading.Barrier(3)
+
+    def hold() -> None:
+        inside.wait()
+        release.wait(5)
+
+    world.talker.gate = hold
+    threads = [threading.Thread(target=say, args=(pool, key)) for key in ("u1", "u2")]
+    for thread in threads:
+        thread.start()
+    inside.wait()
+    with pytest.raises(ChannelError) as busy:
+        pool.begin("u1")
+    assert (busy.value.code, busy.value.status) == ("busy", 409)
+    world.clock.advance(3600)
+    assert states(pool) == {"u1": LIVE, "u2": LIVE}
+    with pytest.raises(ChannelError) as full:
+        pool.begin("u3")
+    assert (full.value.code, full.value.status, full.value.retryable) == ("capacity", 429, True)
+    release.set()
+    for thread in threads:
+        thread.join(5)
+    world.talker.gate = lambda: None
+    say(pool, "u3")
+    assert sorted(states(pool).values()) == [DORMANT, DORMANT, LIVE]
+
+
+def test_forget_drops_the_key_and_its_conversation(world: World) -> None:
+    pool = world.channel.pool("tutor")
+    say(pool, "u1")
+    home = pool.store.home("u1")
+    home.mkdir(parents=True, exist_ok=True)
+    (home / "history.json").write_text("{}")
+    assert pool.forget("u1") is True and not home.exists()
+    assert pool.rows() == [] and pool.forget("u1") is False
+    say(pool, "u1")
+    assert world.talker.exchanges[-1][1] == {}
+
+
+@pytest.mark.parametrize("key", ["../etc", "a/b", "-x"])
+def test_a_key_that_cannot_be_a_session_is_refused(world: World, key: str) -> None:
+    with pytest.raises(ChannelError) as refused:
+        world.channel.pool("tutor").begin(key)
+    assert refused.value.status == 400
+
+
+def test_an_unknown_profile_is_404(world: World) -> None:
+    with pytest.raises(ChannelError) as refused:
+        world.channel.pool("nope")
+    assert (refused.value.code, refused.value.status) == ("unknown_profile", 404)
+
+
+def test_resume_switches_the_key_to_an_earlier_conversation(world: World) -> None:
+    """Rule: ``resume`` with an earlier transcript of the key makes it the session again; the
+    next message continues it; the one left stays stored (dormant) and can be resumed back;
+    ``null`` starts a new conversation on the next message. The state is unchanged."""
+    pool = world.channel.pool("tutor")
+    first = say(pool, "u1")[0][1]["session_id"]
+    assert pool.resume("u1", None) == {
+        "session_id": None,
+        "previous": first,
+        "model": "talker:default",
+    }
+    second_events = say(pool, "u1", "a new topic")
+    second = second_events[0][1]["session_id"]
+    assert second != first and second_events[0][1]["resumed"] is False
+    assert pool.resume("u1", first) == {
+        "session_id": first,
+        "previous": second,
+        "model": "talker:default",
+    }
+    assert states(pool) == {"u1": LIVE}
+    again = say(pool, "u1", "back to the first")
+    assert again[0][1] == {**again[0][1], "session_id": first, "resumed": True}
+    assert pool.resume("u1", second) == {
+        "session_id": second,
+        "previous": first,
+        "model": "talker:default",
+    }
+
+
+def test_resume_refuses_what_the_key_never_had(world: World) -> None:
+    """Rule: a key reaches its own conversations only (404 unknown_transcript), a key that
+    never wrote has none, and a key mid-turn is not switched (409). Control above."""
+    pool = world.channel.pool("tutor")
+    with pytest.raises(ChannelError) as none:
+        pool.resume("u1", "sid-x")
+    assert (none.value.code, none.value.status) == ("unknown_transcript", 404)
+    say(pool, "u1")
+    other = say(pool, "u2")[0][1]["session_id"]
+    with pytest.raises(ChannelError) as foreign:
+        pool.resume("u1", other)
+    assert foreign.value.code == "unknown_transcript"
+    pool.busy.add("u1")
+    with pytest.raises(ChannelError) as busy:
+        pool.resume("u1", None)
+    assert busy.value.status == 409
+
+
+def test_nothing_is_called_archived(world: World) -> None:
+    """Rule (terminology): a session that is not live is dormant; "archived" is the
+    application's word for its read-only conversations, never a state here."""
+    pool = world.channel.pool("tutor")
+    say(pool, "u1")
+    world.clock.advance(3600)
+    assert [r["state"] for r in pool.rows()] == ["dormant"]
+    import app_channel.store as store_mod
+
+    assert not hasattr(store_mod, "ARCHIVED") and store_mod.DORMANT == "dormant"

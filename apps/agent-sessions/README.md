@@ -61,6 +61,53 @@ that is not running. An enabled profile no route names is started by the service
 `routes check` says so. A profile that routes name still has one session: several sharing
 a route's threads are not implemented, and `instances` above 1 there is refused.
 
+A **keyed** profile is a pool of sessions, one per key a channel gives (an application's user,
+say), named `<profile>-<key>`; `instances` is how many may be live at once. No route names
+it, the service never starts it and `workers start` refuses it: a channel that serves keys
+(`app-channel`) starts a session on its key's first message, through the engine's `converse`,
+and puts it to sleep (dormant: no process, resumable) on the timers below. Every answer is an object validated against the schema.
+
+```toml
+[profile.tutor]
+engine = "<an engine whose runtime has converse>"
+cwd = "/path/to/project"
+instances = 4
+keyed = true
+output_schema = "/path/to/tutor.schema.json"   # draft-07, root "type": "object"
+archive_offline_after = "10m"   # no presence for this long: archived
+archive_idle_after = "30m"      # no message for this long: archived
+# terminal = "headless"         # required when the engine has terminals
+```
+
+The three keys are required (there is no built-in timer); a file whose profiles are all
+keyed needs no `[[route]]`. `agent_sessions.keyed` validates them.
+
+**Several models.** Instead of one `engine`, a keyed profile may offer models, each an
+`engine:model` id; each transcript runs on one:
+
+```toml
+[profile.tutor]
+allow = ["<engine>:*", "<other engine>:<model>"]   # globs over engine:model ids
+default = "<engine>:<model>"                        # required: no built-in choice
+# ...the keyed keys above, and every offered engine's launch keys (each takes its own)
+[[profile.tutor.models]]                            # optional: labels and per-model keys
+id = "<engine>:<model>"
+label = "Shown to the user"
+```
+
+Which models there are is discovered at run time: an engine's runtime may have
+`models(keys)` (and `model_key`, the launch key a model is given in); `agent_sessions.catalog`
+asks it, keeps the answer 60 s, and numbers what it found:
+
+```bash
+agent-sessions models                  # every engine's, numbered, as engine:model, available or why not
+agent-sessions models --engine <e>     # one engine's
+agent-sessions models --profile tutor  # what that keyed profile offers now, its default marked
+```
+
+A model a profile names but its engine does not list (or cannot list now) is offered all the
+same and says so.
+
 ```bash
 agent-sessions plugins                       # what is installed, and why one is not in use
 agent-sessions serve --dry-run               # everything serve would check, without connecting

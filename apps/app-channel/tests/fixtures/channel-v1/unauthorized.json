@@ -1,0 +1,21 @@
+{
+  "name": "unauthorized",
+  "description": "No key: 401 and nothing else.",
+  "advance": 0,
+  "request": {
+    "method": "GET",
+    "path": "/v1/apps/tutor/sessions",
+    "key": false
+  },
+  "response": {
+    "status": 401,
+    "content_type": "application/json",
+    "body": {
+      "error": {
+        "code": "unauthorized",
+        "message": "missing or wrong channel key",
+        "retryable": false
+      }
+    }
+  }
+}

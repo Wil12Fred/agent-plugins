@@ -1,0 +1,81 @@
+{
+  "name": "schema-mismatch",
+  "description": "Both attempts fail the schema: error schema_mismatch (502 / event).",
+  "request": {
+    "method": "POST",
+    "path": "/v1/tasks",
+    "body": {
+      "profile": "local",
+      "instructions": "Judge the sentence.",
+      "input": {
+        "sentence": "She go to school."
+      },
+      "schema": {
+        "type": "object",
+        "properties": {
+          "verdict": {
+            "enum": [
+              "correct",
+              "incorrect"
+            ]
+          },
+          "explanation": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "verdict",
+          "explanation"
+        ],
+        "additionalProperties": false
+      },
+      "max_retries": 1
+    }
+  },
+  "backend": [
+    [
+      {
+        "text": "I think it is wrong."
+      },
+      {
+        "usage": [
+          50,
+          7
+        ]
+      },
+      {
+        "stop": "end"
+      }
+    ],
+    [
+      {
+        "text": "{\"verdict\": \"maybe\"}"
+      },
+      {
+        "usage": [
+          80,
+          6
+        ]
+      },
+      {
+        "stop": "end"
+      }
+    ]
+  ],
+  "stream": {
+    "status": 200,
+    "content_type": "text/event-stream",
+    "sse": "event: start\ndata: {\"id\":\"gw_00000000000000000000000000000000\",\"profile\":\"local\",\"model\":\"fake-model\",\"version\":\"1\"}\n\nevent: json.delta\ndata: {\"partial\":{\"verdict\":\"maybe\"}}\n\nevent: usage\ndata: {\"input_tokens\":130,\"output_tokens\":13,\"cost_estimate\":0.0}\n\nevent: error\ndata: {\"code\":\"schema_mismatch\",\"message\":\"after 2 attempt(s): $.explanation: required; $.verdict: must be one of [\\\"correct\\\", \\\"incorrect\\\"]\",\"retryable\":true}\n\n"
+  },
+  "response": {
+    "status": 502,
+    "content_type": "application/json",
+    "body": {
+      "error": {
+        "code": "schema_mismatch",
+        "message": "after 2 attempt(s): $.explanation: required; $.verdict: must be one of [\"correct\", \"incorrect\"]",
+        "retryable": true
+      }
+    }
+  }
+}

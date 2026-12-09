@@ -1,0 +1,22 @@
+{
+  "name": "resume-new",
+  "description": "Resume with null: the next message starts a new conversation.",
+  "advance": 0,
+  "request": {
+    "method": "POST",
+    "path": "/v1/apps/tutor/sessions/u1/resume",
+    "body": {
+      "transcript": null
+    },
+    "key": true
+  },
+  "response": {
+    "status": 200,
+    "content_type": "application/json",
+    "body": {
+      "session_id": null,
+      "previous": "sid-tutor-u1-1",
+      "model": "talker:default"
+    }
+  }
+}
