@@ -2,7 +2,7 @@
   "name": "gitlab",
   "displayName": "GitLab API",
   "description": "How the GitLab REST API and glab behave, from GitLab's public documentation only: tokens and where each goes, project paths, leaked-token responses, and reading, commenting on and approving a merge request. Every claim cites a public page and the day it was read. No project knowledge.",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "author": {
     "name": "Wil12Fred",
     "url": "https://github.com/Wil12Fred"

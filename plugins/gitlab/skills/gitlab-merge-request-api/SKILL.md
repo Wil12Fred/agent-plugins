@@ -60,6 +60,10 @@ under `/api/v4/projects/:id/merge_requests/:iid`, where `:id` is the project id 
   from the file on disk, and read the note back to confirm where it landed.
 - **Duplicates.** A retried script posts the same note twice. `glab mr note create
   --unique` skips an identical body. [ours] Otherwise list notes first.
+- **Waiting on the author.** [ours] A review asked for in a Slack thread can be watched
+  with the `review-monitor` CLI in this repository (`apps/review-monitor`): one line when a
+  non-system note, a new head sha or a Slack reply arrives, and it exits when you approve,
+  the MR is merged or closed, or you are unassigned. Read-only on both sides.
 - **Approve is not merge.** Approval rules (`approvals_left`, Premium and above) decide
   whether it counts; authors and committers may be barred by project settings.
 
