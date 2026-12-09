@@ -44,7 +44,7 @@ apps/                      services and CLIs, sharing `opscore`
 ├── claude-sessions/       find, drive and supervise Claude Code sessions (engine and worker plugin)
 ├── codex-sessions/        find, drive and supervise Codex sessions (engine and worker plugin)
 ├── agent-sessions/        the session manager: channels, engines and workers joined by routes, a queue and a ledger
-├── slack-bridge/          Slack as a channel of the session manager, and the `slackbridge` command
+├── slack-bridge/          Slack as a channel of the session manager, and the `slack-bridge` command
 ├── mcp-hub/                one local HTTP service for every installed MCP server, each at /<name>/mcp
 ├── cloudprobe/            GKE + Cloudflare forensics, and a deploy watcher
 ├── gpull/                 read-only Gmail attachments and Drive/Sheets exports
@@ -54,7 +54,7 @@ apps/                      services and CLIs, sharing `opscore`
 | Package | Tests |
 |---|---|
 | `plugins/agent-toolkit` | 279 |
-| `apps/slack-bridge` | 258 unit + 25 integration (parity with the code before the split, standalone, e2e) |
+| `apps/slack-bridge` | 262 unit + 26 integration (parity with the code before the split, standalone, e2e) |
 | `apps/agent-sessions` | 501 + 3 integration |
 | `apps/claude-sessions` | 307 + 5 integration |
 | `apps/codex-sessions` | 146 + 2 integration |
@@ -342,12 +342,19 @@ the session survives — so you can pick one up from your phone. It is one chann
 of [`agent-sessions`](apps/agent-sessions); the engines are plugins of their own.
 
 ```bash
-uvx --from 'apps/slack-bridge[agents]' slackbridge health
+uvx --from 'apps/slack-bridge[agents]' slack-bridge health
 ```
 
 Everything is environment-driven; the tokens, the channel, the allowlist and the
 agent binaries are all variables. It needs `tmux` and, on KDE, `qdbus` — which no
 variable fixes, so [its README](apps/slack-bridge/README.md) says so up front.
+
+The command was `slackbridge`; it is `slack-bridge` now, and the old name still runs it for one
+release. Workers are now told to run `slack-bridge`: before restarting the listener on this
+release, make sure it is on their `PATH` (reinstall the tool, or add a `slack-bridge` link next
+to `slackbridge`) or set `SLACKBRIDGE_BIN`. An installed unit keeps working through the alias;
+regenerate it with `slack-bridge service-unit` before the alias is removed. See
+[upgrading](apps/slack-bridge/README.md#upgrading-to-the-slack-bridge-name).
 
 ---
 

@@ -1,4 +1,4 @@
-# slackbridge alert routes — ~/.config/slackbridge/routes.toml
+# slack-bridge alert routes — ~/.config/slackbridge/routes.toml
 # ($XDG_CONFIG_HOME/slackbridge/routes.toml, or wherever SLACKBRIDGE_ROUTES_FILE points)
 #
 # Each [[route]] watches some channels and hands every alert, and every reply in a
@@ -8,7 +8,7 @@
 # every hand-over the bridge reads the worker's live mode and, if someone changed it
 # (Shift+Tab), kills that tmux session and resumes the same conversation in this route's
 # mode. It never types into a session that merely shares the worker's name.
-# The bridge never writes to these channels. Validate with:  slackbridge routes check
+# The bridge never writes to these channels. Validate with:  slack-bridge routes check
 #
 # When this file exists the SLACK_ALERTS_* variables are ignored (one warning says so).
 

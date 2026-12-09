@@ -11,6 +11,7 @@ Integration: it builds environments, and needs the repository's history.
 
 from __future__ import annotations
 
+import json
 import sys
 from pathlib import Path
 from typing import Any
@@ -27,7 +28,7 @@ pytestmark = pytest.mark.integration
 
 
 @pytest.fixture(scope="module")
-def sides(tmp_path_factory: pytest.TempPathFactory) -> tuple[dict[str, Any], dict[str, Any]]:
+def raw(tmp_path_factory: pytest.TempPathFactory) -> tuple[dict[str, Any], dict[str, Any]]:
     work = tmp_path_factory.mktemp("parity")
     old = runner.build(work / "old", runner.export(work / "src"), runner.OLD_PACKAGES)
     new = runner.build(work / "new", runner.ROOT, runner.NEW_PACKAGES)
@@ -35,6 +36,13 @@ def sides(tmp_path_factory: pytest.TempPathFactory) -> tuple[dict[str, Any], dic
         runner.run("old", old, corpus.SCENARIOS, work / "run-old"),
         runner.run("new", new, corpus.SCENARIOS, work / "run-new"),
     )
+
+
+@pytest.fixture(scope="module")
+def sides(raw: tuple[dict[str, Any], dict[str, Any]]) -> tuple[dict[str, Any], dict[str, Any]]:
+    """What is compared: the new side with the command read by its old name (allow.RENAMED)."""
+    before, after = raw
+    return before, allow.renamed(after)
 
 
 Sides = tuple[dict[str, Any], dict[str, Any]]
@@ -79,6 +87,15 @@ def test_the_corpus_makes_the_reference_do_things(sides: Sides) -> None:
         "start_no_routes",
         "start_catch_up_off",
     }
+
+
+def test_the_rename_is_needed_and_only_renames(raw: Sides) -> None:
+    """Control for :func:`allow.renamed`: the new side does tell a worker the new name, so the
+    normalisation is not one nothing needs."""
+    _, after = raw
+    assert "slack-bridge items set" in json.dumps(after)
+    assert allow.renamed(after) != after
+    # What it renames and leaves alone, case by case: test_allow.py, which runs offline.
 
 
 def test_nothing_differs_without_a_reason(sides: Sides) -> None:

@@ -5,7 +5,7 @@ installable and useful without the others. Together they form one system, joined
 entry points. Nothing imports a sibling it could discover.
 
 ```
- channels      slack-bridge (CLI slackbridge)
+ channels      slack-bridge (CLI slack-bridge)
                     │ agent_sessions.channels
  agent-sessions routes · queue · ledger · dispatch           (CLI agent-sessions)
                     │ agent_sessions.engines      │ agent_sessions.workers
@@ -130,8 +130,9 @@ documented default. File: `$XDG_CONFIG_HOME/<product>/config.toml`, or the path 
 `<cli> config example` prints a commented template. The loader is `opscore.config`.
 
 Every old name keeps working: the previous environment variables are aliases (listed by
-`config show` as `deprecated: use X`), the `slackbridge` command and its options, MCP server
-and `routes.toml` location are unchanged, and the state files are read where they are.
+`config show` as `deprecated: use X`), the `slackbridge` command (an alias of `slack-bridge` for
+one release) and its options, the MCP server name and the `routes.toml` location are unchanged,
+and the state files are read where they are.
 
 ## Every CLI
 

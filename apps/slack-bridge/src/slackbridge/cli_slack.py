@@ -1,4 +1,4 @@
-"""``slackbridge replies`` and ``slackbridge channel``: one-shot work in the control channel."""
+"""``slack-bridge replies`` and ``slack-bridge channel``: one-shot work in the control channel."""
 
 from __future__ import annotations
 

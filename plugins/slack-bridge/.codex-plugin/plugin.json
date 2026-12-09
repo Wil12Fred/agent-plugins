@@ -1,6 +1,6 @@
 {
   "name": "slack-bridge",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "What an agent session needs to work a Slack thread the session manager handed it: read only watched threads, answer only through the bridge's own tools, and pass the grounding check with sources. About the channel, not about any project.",
   "author": {
     "name": "Wil12Fred",

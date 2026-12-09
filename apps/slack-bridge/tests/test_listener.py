@@ -212,7 +212,7 @@ def test_listener_routes_an_alert_and_its_replies(routed: Bridge) -> None:
     routed.deliver(answer("ya carga"))
     first, second = routed.prompts
     assert "Ticket: ABC-123. Ticket: ABC-123; Motivo: no carga." in first
-    assert "slackbridge items set C0ALERTS:" in first
+    assert "slack-bridge items set C0ALERTS:" in first
     assert "Respuesta en el hilo de la alerta ABC-123" in second and "«ya carga»" in second
     assert routed.slack.posts == []  # nothing is ever written to a watched channel
 
@@ -334,4 +334,4 @@ def test_a_worker_that_cannot_be_used_is_announced_in_the_control_channel(routed
         f"<https://team.slack.com/archives/{ALERTS}/p{TS.replace('.', '')}|{ALERTS}:{TS}>"
         in post["text"]
     )  # noqa: E501
-    assert post["text"].endswith("`slackbridge worker restart`.")
+    assert post["text"].endswith("`slack-bridge worker restart`.")

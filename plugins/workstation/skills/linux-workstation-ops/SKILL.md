@@ -23,7 +23,7 @@ notification click-activation on KDE).
 **Gap (documented for a future fix).** When the agent runs work in the background (e.g. a `Bash` call
 with `run_in_background`, a CI/deploy wait, a long E2E), the harness injects a `<task-notification>`
 event into the **agent's** conversation when that task finishes. **This event is not forwarded to the
-user's Slack session-control system** (``slackbridge sessions``, channels `#claude-sessions` /
+user's Slack session-control system** (``slack-bridge sessions``, channels `#claude-sessions` /
 `#ia-sessions`). So when monitoring from Slack, the user does not see "background task completed" — the
 agent reacts to it internally, and today the user relays it manually.
 
@@ -399,4 +399,4 @@ then set `origin` on the remote machine.
 - `linux-slack-kde-notifications` — Slack desktop notification click-activation on KDE Plasma.
 - `linux-pipewire-audio-ops` — sound-server profiles, where a setting really lives, silent microphones, Bluetooth audio.
 - `linux-gpu-output-switch` — what breaks when the display cable moves between GPUs.
-- ``slackbridge sessions`` — the Slack session-control toolkit referenced in §1.
+- ``slack-bridge sessions`` — the Slack session-control toolkit referenced in §1.

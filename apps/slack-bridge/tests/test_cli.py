@@ -196,7 +196,7 @@ def test_the_routes_template_is_valid_here(
     with pytest.raises(SystemExit):
         run(cli.app, ["routes", "example"])
     text = capsys.readouterr().out
-    assert "slackbridge routes check" in text and "agent-sessions routes" not in text
+    assert "slack-bridge routes check" in text and "agent-sessions routes" not in text
     (tmp_path / "mine.toml").write_text(text.replace("/path/to/project", str(tmp_path)))
     assert invoke("routes", "check", "--file", str(tmp_path / "mine.toml"))[0] == 0
 
@@ -250,7 +250,7 @@ def test_serve_runs_the_gateway_over_slack_alone(
         run(cli.app, ["--quiet", "serve", "--confirm-prod-write"])
     [core] = served
     assert [c.key for c in core.registry.channels()] == ["slack"]
-    assert core.settings["command"] == "slackbridge"
+    assert core.settings["command"] == "slack-bridge"
 
 
 def test_check_reports_redacted_tokens(
@@ -273,7 +273,7 @@ def test_the_command_a_worker_runs_is_this_one_unless_configured(
         rows = invoke("config", "show")[1]["data"]
         return next(r for r in rows if r["key"] == "command")
 
-    assert (shown()["value"], shown()["source"]) == ("slackbridge", "default")
+    assert (shown()["value"], shown()["source"]) == ("slack-bridge", "default")
     monkeypatch.setenv("SLACKBRIDGE_BIN", "/opt/slackbridge")
     assert shown()["value"] == "/opt/slackbridge"
 
@@ -458,3 +458,35 @@ def test_no_token_is_in_a_repr() -> None:
 
     shown = repr(make_config())
     assert all(ENV[k] not in shown for k in ("SLACK_BOT_TOKEN", "SLACK_APP_TOKEN", "SLACK_TOKEN"))
+
+
+# --- the command's name -----------------------------------------------------------------------
+def test_both_names_of_the_command_are_declared() -> None:
+    """Rule: ``slack-bridge`` is the command and ``slackbridge`` its old name, kept for one
+    release: both run the same entry point. Dropping the alias early breaks every unit and
+    script still typing the old name; the control is that nothing else is declared."""
+    import tomllib
+
+    project = tomllib.loads((Path(__file__).resolve().parents[1] / "pyproject.toml").read_text())
+    scripts = project["project"]["scripts"]
+    assert scripts == {
+        "slack-bridge": "slackbridge.cli:main",
+        "slackbridge": "slackbridge.cli:main",
+    }
+
+
+def test_the_service_unit_runs_the_new_name(
+    invoke: Invoke, world: Callable[..., None], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule: the unit printed runs ``slack-bridge``: one generated with the alias stops working
+    the release the alias is removed. ``--binary`` still wins, and the unit's name is unchanged
+    (an installed ``slackbridge.service`` is not renamed under its owner)."""
+    from slackbridge import cli_app
+
+    world()
+    monkeypatch.setattr(cli_app.shutil, "which", lambda name: f"/opt/bin/{name}")
+    unit = invoke("service-unit")[1]["data"]["unit"]
+    assert "ExecStart=/opt/bin/slack-bridge serve --confirm-prod-write" in unit
+    assert "slack-bridge service-unit > ~/.config/systemd/user/slackbridge.service" in unit
+    unit = invoke("service-unit", "--binary", "/x/slackbridge")[1]["data"]["unit"]
+    assert "ExecStart=/x/slackbridge serve" in unit

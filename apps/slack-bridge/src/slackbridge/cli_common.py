@@ -35,7 +35,7 @@ SidArgument = Annotated[str, typer.Argument(help="Full session id or a unique pr
 KEY = SlackChannel.key
 OPTIONS: Mapping[str, Any] = {"channels": (KEY,)}
 """This command serves Slack alone, whatever other channel plugins are installed."""
-DEFAULTS: Mapping[str, Any] = {"command": "slackbridge"}
+DEFAULTS: Mapping[str, Any] = {"command": "slack-bridge"}
 """The program a worker is told to run to record an item, unless configured."""
 
 

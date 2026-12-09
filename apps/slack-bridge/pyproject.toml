@@ -24,7 +24,8 @@ dependencies = [
 agents = ["claude-sessions", "codex-sessions"]
 
 [project.scripts]
-slackbridge = "slackbridge.cli:main"
+slack-bridge = "slackbridge.cli:main"
+slackbridge = "slackbridge.cli:main"  # the old name, for one release
 
 
 [project.entry-points."agent_plugins.mcp"]

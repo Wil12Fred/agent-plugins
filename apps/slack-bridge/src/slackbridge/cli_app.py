@@ -1,8 +1,8 @@
-"""``slackbridge`` — Slack in front of the session manager.
+"""``slack-bridge`` — Slack in front of the session manager.
 
 * **one-shot commands**: list sessions, read a session's last answer, dispatch an instruction,
   read or process the replies in a Slack thread, purge the control channel;
-* **``slackbridge serve``**: the long-running Socket Mode listener that does all of that as
+* **``slack-bridge serve``**: the long-running Socket Mode listener that does all of that as
   messages arrive. It is a service, not a one-shot: it does not return.
 
 Operational facts that must not be lost:
@@ -39,8 +39,11 @@ from opscore.secrets import redact
 from slackbridge import cli_common, cli_sessions, cli_slack, cli_workers, config
 from slackbridge.cli_common import ConfirmOption, DryRunOption, permitted
 
+COMMAND = "slack-bridge"
+"""What people type; ``slackbridge`` is its old name, kept for one release (pyproject)."""
+
 app = typer.Typer(
-    name="slackbridge",
+    name=COMMAND,
     help="Slack in front of agent sessions: thread dispatch, alert routes, Socket Mode listener.",
     no_args_is_help=True,
 )
@@ -157,8 +160,8 @@ def serve(
     bridge from ever handing an agent a command that never returns.
 
     ``--dry-run`` builds the app and stops before connecting (same check as
-    ``slackbridge check``). Install it as a ``systemd --user`` unit;
-    ``slackbridge service-unit`` prints the unit.
+    ``slack-bridge check``). Install it as a ``systemd --user`` unit;
+    ``slack-bridge service-unit`` prints the unit.
 
     **It refuses to start when something required is missing**, naming all of it: found out one
     message at a time, that is indistinguishable, from Slack, from the agent ignoring you.
@@ -212,7 +215,7 @@ def _program_dirs(engines: tuple[Engine, ...]) -> list[str]:
 @app.command("service-unit")
 def service_unit(
     binary_path: Annotated[
-        str, typer.Option("--binary", help="Absolute path of the `slackbridge` entry point.")
+        str, typer.Option("--binary", help="Absolute path of the `slack-bridge` entry point.")
     ] = "",
     unit_name: Annotated[
         str, typer.Option("--unit-name", help="Name of the systemd unit to print.")
@@ -222,7 +225,7 @@ def service_unit(
         typer.Option("--env-file", help="Absolute path of the .env the service must read."),
     ] = None,
 ) -> None:
-    """Print the ``systemd --user`` unit that runs ``slackbridge serve``.
+    """Print the ``systemd --user`` unit that runs ``slack-bridge serve``.
 
     Emitted rather than written, so you read it before installing it.
 
@@ -232,7 +235,7 @@ def service_unit(
     """
     sessions = cli_common.sessions()
     root = project_root()
-    binary = binary_path or shutil.which("slackbridge") or str(root / ".venv/bin/slackbridge")
+    binary = binary_path or shutil.which(COMMAND) or str(root / ".venv/bin" / COMMAND)
     # Without this the service starts from WorkingDirectory, finds no `.env`
     # there, and dies on a missing token — which looks like a broken build
     # rather than a missing path. Found by generating the unit and reading it.
@@ -245,7 +248,7 @@ def service_unit(
     unit = f"""# systemd --user unit for the Slack Socket Mode listener.
 # Install (one-time):
 #   mkdir -p ~/.config/systemd/user
-#   slackbridge service-unit > ~/.config/systemd/user/{unit_name}
+#   slack-bridge service-unit > ~/.config/systemd/user/{unit_name}
 #   systemctl --user daemon-reload
 #   systemctl --user enable --now {unit_name}
 # Inspect:

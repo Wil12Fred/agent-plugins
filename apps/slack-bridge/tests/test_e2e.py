@@ -21,7 +21,7 @@ import pytest
 
 pytestmark = pytest.mark.integration
 
-BINARY = "slackbridge"
+BINARY = "slack-bridge"
 
 
 def run(*args: str, timeout: int = 120) -> subprocess.CompletedProcess[str]:
@@ -99,6 +99,7 @@ def test_the_service_unit_resolves_paths_on_this_machine() -> None:
     exec_line = next(x for x in result.stdout.splitlines() if x.startswith("ExecStart="))
     binary = exec_line.removeprefix("ExecStart=").split()[0]
     assert Path(binary).is_absolute(), "a relative ExecStart does not survive systemd"
+    assert Path(binary).name == "slack-bridge", "the unit runs the new name, not the alias"
     for program in ("claude", "codex"):
         where = shutil.which(program)
         if where:
