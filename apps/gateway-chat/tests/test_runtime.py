@@ -91,6 +91,32 @@ def test_a_schema_turn_relays_the_gateway_and_keeps_the_history(
     assert [m["role"] for m in kept.messages] == ["user", "assistant"]
 
 
+def test_status_events_are_relayed_unchanged(tmp_path: Path, gateway: FakeGateway) -> None:
+    """Rule (contract v1.1): the gateway's `status` events reach the caller as they came,
+    after `start`, in order."""
+    status, kind, body = streamed("schema-chat-turn")
+    stages = [
+        {"stage": "loading", "elapsed_ms": 1002, "detail": {"model": "m", "load_estimate_ms": 9}},
+        {"stage": "prompt", "elapsed_ms": 2004, "detail": {"model": "m", "messages": 1}},
+        {"stage": "generating", "elapsed_ms": 3000, "detail": {"model": "m", "tokens": 1}},
+    ]
+    said = "".join(f"event: status\ndata: {json.dumps(s)}\n\n" for s in stages).encode()
+    start, rest = body.split(b"\n\n", 1)
+    gateway.script("/v1/chat", (status, kind, start + b"\n\n" + said + rest))
+    answer, events = turn(runtime(), spec_for(tmp_path, gateway.url), tmp_path / "u1")
+    assert [n for n, _ in events] == [
+        "start",
+        "status",
+        "status",
+        "status",
+        "json.delta",
+        "json.delta",
+        "usage",
+    ]
+    assert [d for n, d in events if n == "status"] == stages
+    assert answer.error == ""
+
+
 def test_the_next_turn_resumes_with_the_history(tmp_path: Path, gateway: FakeGateway) -> None:
     """Rule: a second message sends the first exchange back, says ``resumed``, keeps the same
     conversation id; the application's context reaches this message only."""

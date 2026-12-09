@@ -29,9 +29,9 @@ from gateway_chat.spec import ChatSpec
 Record = Mapping[str, Any]
 Emit = Callable[[str, Mapping[str, Any]], None]
 _log = getLogger(__name__)
-RELAYED = frozenset({"text.delta", "json.delta", "usage"})
-"""The gateway's events passed on unchanged; ``start``, ``done`` and ``error`` are the
-caller's to send."""
+RELAYED = frozenset({"status", "text.delta", "json.delta", "usage"})
+"""The gateway's events passed on unchanged (``status``: contract v1.1, the stage a slow
+answer is in); ``start``, ``done`` and ``error`` are the caller's to send."""
 
 
 @dataclass(frozen=True)

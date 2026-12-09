@@ -30,9 +30,9 @@ None has a default: each is refused, naming the key, when missing.
 - `messages` = the last 40 messages of the history (starting with a user one) and the new
   message, with the application's `context` appended to it as JSON;
 - `schema` = the profile's `output_schema`; the gateway validates the answer (one retry);
-- events: the gateway's `start` becomes `start {session_id, resumed, model}`; `json.delta`,
-  `text.delta`, `usage` are relayed unchanged; `done`/`error` are the caller's to send, from
-  the answer this returns.
+- events: the gateway's `start` becomes `start {session_id, resumed, model}`; `status`
+  (contract v1.1: loading, prompt, generating), `json.delta`, `text.delta`, `usage` are
+  relayed unchanged; `done`/`error` are the caller's to send, from the answer this returns.
 
 The history is stored only when the gateway answered (`histories/<conversation_id>.json` in the key's directory,
 written whole and moved into place). When it grows past 40 messages, the older ones are folded
