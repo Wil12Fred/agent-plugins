@@ -219,89 +219,123 @@ def _stream(
     profile = gateway.profile(request.profile)
     backend = gateway.backend(profile)
     ident = f"gw_{uuid.uuid4().hex}"
-    yield "start", {"id": ident, "profile": profile.name, "model": turn.model, "version": VERSION}
     input_tokens = output_tokens = 0
     attempts = 0
     status = "ok"
     final: tuple[str, dict[str, Any]]
-    while True:
-        attempts += 1
-        text, stop, failure = "", "end", None
-        shown: Any = None
-        pending: Event | None = first
-        try:
-            while True:
-                if pending is None:
-                    pending = next(events, None)
+    ended = False
+    try:
+        start = {"id": ident, "profile": profile.name, "model": turn.model, "version": VERSION}
+        yield "start", start
+        while True:
+            attempts += 1
+            text, stop, failure = "", "end", None
+            shown: Any = None
+            pending: Event | None = first
+            try:
+                while True:
                     if pending is None:
-                        break
-                event, pending = pending, None
-                if isinstance(event, TextDelta):
-                    text += event.text
-                    if request.schema is None:
-                        yield "text.delta", {"text": event.text}
-                    else:
-                        found = schemas.partial(text)
-                        if found is not None and found != shown:
-                            shown = found
-                            yield "json.delta", {"partial": found}
-                elif isinstance(event, Usage):
-                    input_tokens += event.input_tokens
-                    output_tokens += event.output_tokens
-                elif isinstance(event, Stop):
-                    stop = event.reason
-        except Unreachable as exc:
-            failure = GatewayError("unreachable", str(exc))
-        except UpstreamFailure as exc:
-            failure = GatewayError("upstream", str(exc), retryable=exc.retryable)
-        if failure is not None:
-            final = ("error", failure.data())
-            status = failure.code
-            break
-        if stop == "refusal":
-            final = ("error", GatewayError("refusal", text or "the model declined").data())
-            status = "refusal"
-            break
-        if request.schema is None:
-            final = ("done", {"output": None, "text": text, "stop_reason": stop})
-            break
-        value, why = schemas.parse_answer(text)
-        problems = (
-            [why]
-            if why
-            else ["$: expected an object"]
-            if not isinstance(value, dict)
-            else schemas.validate(value, request.schema)
+                        pending = next(events, None)
+                        if pending is None:
+                            break
+                    event, pending = pending, None
+                    if isinstance(event, TextDelta):
+                        text += event.text
+                        if request.schema is None:
+                            yield "text.delta", {"text": event.text}
+                        else:
+                            found = schemas.partial(text)
+                            if found is not None and found != shown:
+                                shown = found
+                                yield "json.delta", {"partial": found}
+                    elif isinstance(event, Usage):
+                        input_tokens += event.input_tokens
+                        output_tokens += event.output_tokens
+                    elif isinstance(event, Stop):
+                        stop = event.reason
+            except Unreachable as exc:
+                failure = GatewayError("unreachable", str(exc))
+            except UpstreamFailure as exc:
+                failure = GatewayError("upstream", str(exc), retryable=exc.retryable)
+            if failure is not None:
+                final = ("error", failure.data())
+                status = failure.code
+                break
+            if stop == "refusal":
+                final = ("error", GatewayError("refusal", text or "the model declined").data())
+                status = "refusal"
+                break
+            if request.schema is None:
+                final = ("done", {"output": None, "text": text, "stop_reason": stop})
+                break
+            value, why = schemas.parse_answer(text)
+            problems = (
+                [why]
+                if why
+                else ["$: expected an object"]
+                if not isinstance(value, dict)
+                else schemas.validate(value, request.schema)
+            )
+            if not problems:
+                final = ("done", {"output": value, "text": text, "stop_reason": stop})
+                break
+            if attempts > request.retries:
+                message = f"after {attempts} attempt(s): " + "; ".join(problems[:8])
+                final = ("error", GatewayError("schema_mismatch", message).data())
+                status = "schema_mismatch"
+                break
+            retry = Turn(
+                turn.model,
+                turn.system,
+                (
+                    *turn.messages,
+                    Message("assistant", text),
+                    Message("user", _retry_prompt(problems)),
+                ),
+                turn.max_tokens,
+                turn.schema,
+            )
+            try:
+                first, events = _start(backend.turn(retry))
+            except GatewayError as exc:
+                final, status = ("error", exc.data()), exc.code
+                break
+        ended = True
+        yield (
+            "usage",
+            {
+                "input_tokens": input_tokens,
+                "output_tokens": output_tokens,
+                "cost_estimate": cost(profile.prices, input_tokens, output_tokens),
+            },
         )
-        if not problems:
-            final = ("done", {"output": value, "text": text, "stop_reason": stop})
-            break
-        if attempts > request.retries:
-            message = f"after {attempts} attempt(s): " + "; ".join(problems[:8])
-            final = ("error", GatewayError("schema_mismatch", message).data())
-            status = "schema_mismatch"
-            break
-        retry = Turn(
-            turn.model,
-            turn.system,
-            (*turn.messages, Message("assistant", text), Message("user", _retry_prompt(problems))),
-            turn.max_tokens,
-            turn.schema,
-        )
-        try:
-            first, events = _start(backend.turn(retry))
-        except GatewayError as exc:
-            final, status = ("error", exc.data()), exc.code
-            break
-    spent = cost(profile.prices, input_tokens, output_tokens)
-    yield (
-        "usage",
-        {
-            "input_tokens": input_tokens,
-            "output_tokens": output_tokens,
-            "cost_estimate": spent,
-        },
-    )
+    except GeneratorExit:
+        # The client left (the stream was closed at a yield): what was spent still counts.
+        status = status if ended else "client_closed"
+        raise
+    except Exception:
+        status = "error"
+        raise
+    finally:
+        close = getattr(events, "close", None)
+        if not ended and callable(close):
+            close()
+        _record(gateway, request, turn, began, over, status, attempts, input_tokens, output_tokens)
+    yield final
+
+
+def _record(
+    gateway: Gateway,
+    request: Request,
+    turn: Turn,
+    began: float,
+    over: bool,
+    status: str,
+    attempts: int,
+    input_tokens: int,
+    output_tokens: int,
+) -> None:
+    profile = gateway.profile(request.profile)
     row: dict[str, Any] = {
         "profile": profile.name,
         "backend": profile.backend,
@@ -309,7 +343,7 @@ def _stream(
         "endpoint": request.endpoint,
         "input_tokens": input_tokens,
         "output_tokens": output_tokens,
-        "cost_estimate": spent,
+        "cost_estimate": cost(profile.prices, input_tokens, output_tokens),
         "latency_ms": round((time.monotonic() - began) * 1000),
         "status": status,
         "attempts": attempts,
@@ -319,7 +353,6 @@ def _stream(
     if over:
         row["over_budget"] = True
     gateway.ledger.record(row)
-    yield final
 
 
 def collect(events: Iterator[tuple[str, dict[str, Any]]]) -> tuple[int, dict[str, Any]]:

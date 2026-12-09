@@ -214,3 +214,24 @@ def test_the_usage_log_holds_no_bodies(tmp_path: Path) -> None:
     assert "SECRET" not in text
     row = json.loads(text)
     assert row["input_tokens"] == 3 and row["status"] == "ok" and row["metadata"] == {"app": "t"}
+
+
+def test_a_client_that_leaves_a_streamed_task_is_still_counted(tmp_path: Path) -> None:
+    """Failure: closing the stream (a client gone, heartbeat closing its source) raised
+    GeneratorExit at a yield, so the usage row was never written and the budget never saw
+    the tokens. Rule: the row is written with status ``client_closed`` and the tokens known
+    so far, and it counts toward the budget."""
+    backend = FakeBackend([[{"usage": [10, 10]}, {"text": '{"answer": 1'}, {"text": "}"}]])
+    gateway = make_gateway(tmp_path, backend, profiles=_priced("hard"))
+    stream = service.run(gateway, service.parse_task(task(stream=True)))
+    for name, _ in stream:
+        if name == "json.delta":
+            break
+    stream.close()
+    rows = [json.loads(x) for x in (tmp_path / "usage.jsonl").read_text().splitlines()]
+    assert len(rows) == 1
+    assert rows[0]["status"] == "client_closed"
+    assert rows[0]["input_tokens"] == 10 and rows[0]["output_tokens"] == 10
+    with pytest.raises(GatewayError) as caught:
+        service.run(gateway, service.parse_chat(chat()))
+    assert caught.value.code == "budget"
