@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+import time
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -146,8 +147,9 @@ def serve() -> Iterator[Any]:
 
 @pytest.fixture()
 def stalling() -> Iterator[Any]:
-    """A real upstream that answers one SSE event, then says nothing until the test ends:
-    a model thinking. Yields its base URL."""
+    """A real upstream, keep-alive. Any path: one SSE event, then nothing until the test
+    ends (a model thinking). ``/full``: two events and the end. ``/slow``: an event, a
+    pause, another, the end. Yields its base URL."""
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
     finish = threading.Event()
@@ -165,9 +167,23 @@ def stalling() -> Iterator[Any]:
             self.send_header("transfer-encoding", "chunked")
             self.end_headers()
             first = b'event: message\ndata: {"text": "hel"}\n\n'
-            self.wfile.write(f"{len(first):x}\r\n".encode() + first + b"\r\n")
-            self.wfile.flush()
+            self._chunk(first)
+            if self.path == "/full":
+                self._chunk(b'event: message\ndata: {"text": "lo"}\n\n')
+                self.wfile.write(b"0\r\n\r\n")
+                self.wfile.flush()
+                return
+            if self.path == "/slow":
+                time.sleep(0.3)
+                self._chunk(b'event: message\ndata: {"text": "lo"}\n\n')
+                self.wfile.write(b"0\r\n\r\n")
+                self.wfile.flush()
+                return
             finish.wait(30)
+
+        def _chunk(self, data: bytes) -> None:
+            self.wfile.write(f"{len(data):x}\r\n".encode() + data + b"\r\n")
+            self.wfile.flush()
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Stall)
     server.daemon_threads = True

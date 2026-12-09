@@ -36,105 +36,144 @@ def client(transport: httpx.BaseTransport | None = None, timeout: float = 600.0)
 def forward(
     http: httpx.Client, url: str, exchange: Exchange, credentials: Mapping[str, str]
 ) -> Reply:
-    """POST the exchange's body as it is, with its headers and ``credentials`` on top."""
+    """POST the exchange's body as it is, with its headers and ``credentials`` on top. A
+    streamed exchange gets a connection of its own (:class:`Stream`); the others share
+    ``http``'s pool."""
     headers = {**exchange.headers, **credentials, "accept-encoding": "identity"}
     headers.setdefault("content-type", "application/json")
     target = f"{url}?{exchange.query}" if exchange.query else url
-    request = http.build_request("POST", target, content=exchange.body, headers=headers)
+    own = Stream(http) if exchange.stream else None
+    sender = own.client if own is not None else http
+    request = sender.build_request("POST", target, content=exchange.body, headers=headers)
     try:
-        response = http.send(request, stream=True)
+        response = sender.send(request, stream=True)
     except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+        if own is not None:
+            own.close()
         raise Unreachable(f"{url}: {exc}") from exc
     except httpx.HTTPError as exc:
+        if own is not None:
+            own.close()
         raise UpstreamFailure(f"{url}: {exc}", retryable=True) from exc
     kept = tuple(
         (k, v) for k, v in response.headers.items() if k.lower() not in DROPPED_REPLY_HEADERS
     )
-    return Reply(
-        response.status_code,
-        kept,
-        _bytes(response),
-        _once(response.close),
-        lambda: interrupt(response),
-    )
+    if own is None:
+        return Reply(response.status_code, kept, _bytes(response, response.close), response.close)
+    own.attach(response)
+    return Reply(response.status_code, kept, _bytes(response, own.close), own.close, own.interrupt)
 
 
-def _once(close: Callable[[], None]) -> Callable[[], None]:
-    """``close``, made safe to call again and from several threads: it runs once."""
-    lock = threading.Lock()
-    done = False
-
-    def run() -> None:
-        nonlocal done
-        with lock:
-            if done:
-                return
-            done = True
-        close()
-
-    return run
-
-
-def interrupt(response: httpx.Response) -> None:
-    """Shut the connection under ``response`` down, from any thread: a read blocked on it
-    returns (end of stream or an error) in the thread that reads. The response itself is not
-    closed here - closing it while another thread reads it is not safe - its reader does.
-    A response with no socket of its own (a mock transport) is left alone."""
-    stream = response.extensions.get("network_stream")
-    get = getattr(stream, "get_extra_info", None)
-    found = get("socket") if callable(get) else None
-    if isinstance(found, socket.socket):
-        with contextlib.suppress(OSError):  # already shut, or closed by its reader
-            found.shutdown(socket.SHUT_RDWR)
-
-
-def _bytes(response: httpx.Response) -> Iterator[bytes]:
+def _bytes(response: httpx.Response, close: Callable[[], None]) -> Iterator[bytes]:
     try:
         yield from response.iter_bytes()
     except httpx.HTTPError as exc:
         raise UpstreamFailure(f"the stream broke: {exc}", retryable=True) from exc
     finally:
-        response.close()
+        close()
+
+
+class Stream:
+    """One streamed upstream request on a connection of its own, owned by the stream.
+
+    Its client shares nothing with ``http``'s pool (and keeps no connection alive), so
+    cutting it can never reach another request. ``interrupt`` may come from any thread
+    while another reads: it shuts this connection's socket down at the system level (the
+    plain socket call, never ``SSLSocket.shutdown``, which would change TLS state another
+    thread is using), so a read blocked on a quiet upstream returns in its own thread -
+    closing the client from here would not wake it. The reader then ``close``s. Both are
+    idempotent; ``interrupt`` after ``close`` does nothing. A backend built on a transport
+    of its own (a mock) has nothing to cut and keeps its client."""
+
+    def __init__(self, http: httpx.Client) -> None:
+        self._lock = threading.Lock()
+        self._response: httpx.Response | None = None
+        self._cut = self._closed = False
+        transport = getattr(http, "_transport", None)
+        self._own = isinstance(transport, httpx.HTTPTransport)
+        self.client = (
+            httpx.Client(
+                timeout=http.timeout,
+                headers=http.headers,
+                limits=httpx.Limits(max_connections=1, max_keepalive_connections=0),
+            )
+            if self._own
+            else http
+        )
+
+    def attach(self, response: httpx.Response) -> None:
+        with self._lock:
+            self._response = response
+            late = self._cut and not self._closed
+        if late:
+            _shutdown(response)
+
+    def interrupt(self) -> None:
+        with self._lock:
+            if self._cut or self._closed:
+                return
+            self._cut = True
+            response = self._response
+        if response is not None and self._own:
+            _shutdown(response)
+
+    def close(self) -> None:
+        with self._lock:
+            if self._closed:
+                return
+            self._closed = True
+            response = self._response
+        try:
+            if response is not None:
+                response.close()
+        finally:
+            if self._own:
+                self.client.close()
+
+
+def _shutdown(response: httpx.Response) -> None:
+    stream = response.extensions.get("network_stream")
+    get = getattr(stream, "get_extra_info", None)
+    found = get("socket") if callable(get) else None
+    if isinstance(found, socket.socket):
+        with contextlib.suppress(OSError):  # already shut down, or closed by its reader
+            socket.socket.shutdown(found, socket.SHUT_RDWR)  # the fd, not the TLS layer
 
 
 class Releaser:
-    """The upstream responses one stream opened, to cut from another thread when its client
-    leaves: :func:`opened` adds each to the one :data:`RELEASER` holds in its context."""
+    """The streams one served request opened, to cut when its client leaves: :func:`opened`
+    adds each to the one :data:`RELEASER` holds in its context. A stream released or closed
+    already is left alone (:meth:`Stream.interrupt` is idempotent)."""
 
     def __init__(self) -> None:
         self._lock = threading.Lock()
-        self._open: list[httpx.Response] = []
+        self._streams: list[Stream] = []
         self.released = False
 
-    def add(self, response: httpx.Response) -> None:
+    def add(self, stream: Stream) -> None:
         with self._lock:
-            self._open.append(response)
+            self._streams.append(stream)
             late = self.released
         if late:
-            interrupt(response)
-
-    def discard(self, response: httpx.Response) -> None:
-        with self._lock:
-            if response in self._open:
-                self._open.remove(response)
+            stream.interrupt()
 
     def release(self) -> None:
-        """Safe from any thread: every response still open is interrupted, and any opened
-        later is interrupted at once."""
+        """Safe from any thread: every stream opened so far is cut, and any opened later
+        is cut as soon as it is."""
         with self._lock:
             self.released = True
-            found = list(self._open)
-        for response in found:
-            interrupt(response)
+            found = list(self._streams)
+        for stream in found:
+            stream.interrupt()
 
 
 RELEASER: ContextVar[Releaser | None] = ContextVar("upstream_releaser", default=None)
-"""The releaser of the stream running in this context; a thread that serves the stream
+"""The releaser of the request served in this context; a thread that serves its stream
 runs in a copy of its context (:func:`opscore.sse.heartbeat` does)."""
 
 
 def released() -> bool:
-    """Whether the stream running in this context was cut because its client left."""
+    """Whether the request served in this context was cut because its client left."""
     found = RELEASER.get()
     return found is not None and found.released
 
@@ -143,9 +182,15 @@ def released() -> bool:
 def opened(
     http: httpx.Client, url: str, body: Mapping[str, Any], headers: Mapping[str, str]
 ) -> Iterator[httpx.Response]:
-    """A streaming POST that has answered 2xx, or the failure it is."""
+    """A streaming POST that has answered 2xx, or the failure it is, on a connection of its
+    own (:class:`Stream`) that the served request's releaser can cut."""
+    own = Stream(http)
+    releaser = RELEASER.get()
+    if releaser is not None:
+        releaser.add(own)
     try:
-        with http.stream("POST", url, json=body, headers=dict(headers)) as response:
+        with own.client.stream("POST", url, json=body, headers=dict(headers)) as response:
+            own.attach(response)
             if response.status_code >= 400:
                 text = response.read().decode("utf-8", errors="replace")
                 raise UpstreamFailure(
@@ -154,18 +199,13 @@ def opened(
                     retryable=response.status_code in (408, 409, 429)
                     or response.status_code >= 500,
                 )
-            releaser = RELEASER.get()
-            if releaser is not None:
-                releaser.add(response)
-            try:
-                yield response
-            finally:
-                if releaser is not None:
-                    releaser.discard(response)
+            yield response
     except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
         raise Unreachable(f"{url}: {exc}") from exc
     except httpx.HTTPError as exc:
         raise UpstreamFailure(f"{url}: {exc}", retryable=True) from exc
+    finally:
+        own.close()
 
 
 def reason(text: str) -> str:

@@ -44,3 +44,23 @@ def test_an_interrupted_reply_frees_a_read_blocked_in_another_thread(stalling: s
         closer.join(2.0)
     reply.close()
     http.close()
+
+
+def test_a_late_interrupt_never_touches_another_request(stalling: str) -> None:
+    """Failure: interrupt shut the socket under a response down; once that response was read
+    and its connection went back to the pool, a later request on the same backend reused the
+    socket, and a late interrupt of the first cut the second. Rule: a streamed request has a
+    connection of its own; interrupting it after a full read does nothing, and a concurrent
+    stream on the same backend completes."""
+    http = upstream.client()
+    exchange = Exchange("messages", "generate", b"{}", {}, True)
+    first = upstream.forward(http, stalling + "/full", exchange, {})
+    assert b"lo" in b"".join(first.chunks)  # read whole: its connection is done with
+    second = upstream.forward(http, stalling + "/slow", exchange, {})
+    chunks = iter(second.chunks)
+    assert b"hel" in next(chunks)
+    first.interrupt()  # late: after its full read
+    first.close()
+    assert b"lo" in b"".join(chunks), "a concurrent stream was cut by another's interrupt"
+    second.interrupt()
+    http.close()
