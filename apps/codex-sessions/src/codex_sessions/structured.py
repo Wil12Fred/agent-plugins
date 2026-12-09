@@ -32,6 +32,7 @@ import re
 import subprocess
 import tempfile
 import threading
+import time
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
@@ -161,16 +162,20 @@ class Turn:
 
 
 def relay(lines: Iterable[Mapping[str, Any]], emit: Emit, *, resumed: bool) -> Turn:
-    """Read one turn's lines: ``start`` once the thread is known, ``json.delta`` with the
-    object when the answer arrives (in one piece: the CLI streams no partial message),
-    ``usage`` at the end."""
+    """Read one turn's lines: ``start`` once the thread is known, then one ``status``
+    ``prompt`` (contract v1.1: "thinking" - the CLI says nothing of its stages), ``json.delta``
+    with the object when the answer arrives (in one piece: the CLI streams no partial
+    message), ``usage`` at the end."""
     turn = Turn()
+    began = time.monotonic()
     for line in lines:
         kind = line.get("type")
         if kind == "thread.started" and not turn.thread:
             turn.thread = str(line.get("thread_id") or "")
             if turn.thread:
                 emit("start", {"session_id": turn.thread, "resumed": resumed})
+                elapsed = round((time.monotonic() - began) * 1000)
+                emit("status", {"stage": "prompt", "elapsed_ms": elapsed})
         elif kind == "item.completed":
             item = line.get("item") or {}
             if isinstance(item, Mapping) and item.get("type") == "agent_message":

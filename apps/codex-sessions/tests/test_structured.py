@@ -214,10 +214,12 @@ def test_first_message_starts_a_thread_and_records_it(tmp_path: Path, fake_codex
     assert answer.output == {"reply": "Red", "words": 1}
     assert answer.session_id == THREAD and answer.resumed is False
     assert answer.record == {"sid": THREAD, "transcripts": [THREAD]}
-    assert [n for n, _ in events] == ["start", "json.delta", "usage"]
+    assert [n for n, _ in events] == ["start", "status", "json.delta", "usage"]
     assert events[0][1] == {"session_id": THREAD, "resumed": False}
-    assert events[1][1] == {"partial": {"reply": "Red", "words": 1}}
-    assert events[2][1]["input_tokens"] == 16743 and events[2][1]["output_tokens"] == 19
+    assert events[1][1]["stage"] == "prompt"  # contract v1.1: one "thinking", after start
+    assert isinstance(events[1][1]["elapsed_ms"], int)
+    assert events[2][1] == {"partial": {"reply": "Red", "words": 1}}
+    assert events[3][1]["input_tokens"] == 16743 and events[3][1]["output_tokens"] == 19
     (call,) = calls(fake_codex)
     assert call["stdin"] == "" and call["cwd"] == str(spec.cwd)
     assert call["thread_var"] is None  # not inherited from a session this runs in
