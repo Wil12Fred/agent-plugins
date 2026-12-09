@@ -87,6 +87,7 @@ apps/            services and CLIs, sharing `opscore` through a uv workspace
 ├── gateway-chat/    an engine for keyed sessions: a stored history, each turn one gateway /v1/chat
 ├── app-channel/     an application's end users as keyed sessions, served over HTTP (`app-channel`)
 ├── bookkit/         Markdown books as structured sources: check, EPUB, JSON bundle, scaffolding, MCP
+├── device-watch/  the physical device an agent needs: adb state, asking its owner, one-app screenshots
 ├── ARCHITECTURE.md  the products, the ports that join them, what each may import
 └── tests/       what reads the whole stack as text (`make layers`): no package of its own
 

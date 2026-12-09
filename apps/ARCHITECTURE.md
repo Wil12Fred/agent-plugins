@@ -31,6 +31,7 @@ entry points. Nothing imports a sibling it could discover.
 | `anthropic-models`, `ollama-models`, `openai-models` | `opscore`, `model-gateway` | another provider, a channel, the session manager |
 | `bookkit` (CLI `bookkit`; books, not sessions) | `opscore` | an agent, a channel, the session manager |
 | `review-monitor` (a GitLab review requested in a Slack thread) | `opscore`, `slackctl` | an agent, a terminal, the session manager |
+| `device-watch` (a device an agent needs; adb, KDE Connect) | `opscore` | an agent, a channel, the session manager |
 
 The model gateway is a second, separate system: `model-gateway` finds its backends and
 translators by the entry points `model_gateway.backends` and `model_gateway.translators`

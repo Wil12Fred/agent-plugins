@@ -14,6 +14,8 @@ INTEGRATION := apps/jiractl apps/terminals apps/claude-sessions apps/codex-sessi
                apps/agent-sessions apps/slack-bridge \
                apps/transbank-sandbox apps/mcp-hub \
                apps/anthropic-models apps/ollama-models apps/openai-models
+APPS    += apps/device-watch
+INTEGRATION += apps/device-watch
 PLUGINS := plugins/agent-toolkit
 ALL     := $(APPS) $(PLUGINS)
 

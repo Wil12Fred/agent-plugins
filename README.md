@@ -69,6 +69,7 @@ apps/                      services and CLIs, sharing `opscore`
 | `apps/jiractl` | 80 + 4 integration |
 | `apps/slackctl` | 40 |
 | `apps/review-monitor` | 56 |
+| `apps/device-watch` | 60 + 2 integration |
 
 ---
 

@@ -37,6 +37,7 @@ OURS = {
     "gateway_chat",
     "app_channel",
     "bookkit",
+    "device_watch",
 }
 
 AGENT = r"claude|codex|anthropic|openai|ollama"
@@ -204,6 +205,7 @@ LAYERS = (
         )
         for package, pattern in PROVIDERS.items()
     ),
+    layer("device-watch", "opscore", {"an agent": AGENT, "a channel": CHANNEL, "the session manager": GATEWAY}),  # noqa: E501
     *(
         layer(
             package,
