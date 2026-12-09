@@ -12,11 +12,15 @@ not start two workers.
 
 from __future__ import annotations
 
+import functools
+import json
 import os
+import shutil
 import signal
 import subprocess
 import time
-from collections.abc import Mapping, Sequence
+import uuid
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -24,13 +28,24 @@ from typing import Any
 from opscore.said import Said, said
 from terminals import Tmux
 
-from claude_sessions import cleanenv, config, messages, tmuxworker, worker, workerspec
+from claude_sessions import (
+    cleanenv,
+    config,
+    delivery,
+    messages,
+    paths,
+    structured,
+    tmuxworker,
+    worker,
+    workerspec,
+)
 from claude_sessions import doctor as doctor_module
 from claude_sessions import restart as restart_module
 from claude_sessions import sessions as claude
 from claude_sessions.workerspec import ClaudeWorker
 
 Record = Mapping[str, Any]
+Emit = Callable[[str, Mapping[str, Any]], None]
 
 
 @dataclass(frozen=True)
@@ -55,6 +70,40 @@ class Outcome:
     @property
     def delivered(self) -> bool:
         return self.ok and self.action not in ("busy", "idle")
+
+
+@dataclass(frozen=True)
+class Answer:
+    """One keyed message's answer: the port's own shape, field for field."""
+
+    record: Record | None = None
+    output: Any = None
+    session_id: str = ""
+    resumed: bool = False
+    error: str = ""
+    message: str = ""
+    retryable: bool = False
+    text: str = ""
+    stop_reason: str = ""
+
+
+HEADLESS_ONLY = "a headless worker answers keyed messages only, one `claude -p` each"
+
+
+def _keyed_record(record: Record, sid: str) -> dict[str, Any]:
+    """A keyed session's record: its current session and every session it has had."""
+    known = [str(t) for t in record.get("transcripts") or [] if t]
+    if sid not in known:
+        known.append(sid)
+    return {"sid": sid, "transcripts": known}
+
+
+def content(text: str, context: Any) -> str:
+    """The message as the model reads it: the text, then the application's context."""
+    if context is None:
+        return text
+    block = json.dumps(context, ensure_ascii=False, sort_keys=True)
+    return f"{text}\n\nContext (JSON, from the application):\n{block}"
 
 
 # --- seams ------------------------------------------------------------------
@@ -361,6 +410,8 @@ class ClaudeRuntime:
         """
         if spec.terminal == "tmux":
             return _deliver_tmux(spec, record, prompt, recent=recent)
+        if spec.terminal == workerspec.HEADLESS:
+            return Outcome("error", HEADLESS_ONLY, advice="give its profile keyed = true")
         return _deliver_background(spec, record, prompt, recent=recent)
 
     def ensure(self, spec: ClaudeWorker, record: Record, *, recent: bool) -> Outcome:
@@ -369,6 +420,8 @@ class ClaudeRuntime:
         hand-over to relaunch (``idle``); one that cannot be used is reported now: it used to
         be a log line only, and the first notice came eight hours later, with the alert
         nobody received. A background worker is started by its first hand-over."""
+        if spec.terminal == workerspec.HEADLESS:
+            return Outcome("idle", "headless worker: nothing runs between turns")
         if spec.terminal != "tmux":
             return Outcome("idle", "background worker: started by its first delivery")
         adopted: Record | None = None
@@ -395,6 +448,8 @@ class ClaudeRuntime:
 
     def inspect(self, spec: ClaudeWorker, record: Record) -> Outcome:
         """What the next delivery would do. Changes nothing, so it returns no record."""
+        if spec.terminal == workerspec.HEADLESS:
+            return Outcome("idle", "headless worker: nothing runs between turns")
         if spec.terminal != "tmux":
             found = _decide_background(spec, record, recent=False)
             return Outcome(
@@ -458,5 +513,76 @@ class ClaudeRuntime:
     def owns(self, record: Record, sid: str) -> bool:
         return bool(sid) and record.get("sid") == sid
 
+    def switch(
+        self, spec: ClaudeWorker, record: Record, transcript: str, home: Any
+    ) -> Record | None:
+        """Make an earlier session of this key current again: the next turn ``--resume``s it.
+        ``None`` when the key never had it (one key cannot reach another's conversation).
+        ``""``: no current one, so the next message starts a new session."""
+        known = [str(t) for t in record.get("transcripts") or []]
+        if not transcript:
+            return {"transcripts": known}
+        if transcript not in known and transcript != record.get("sid"):
+            return None
+        return _keyed_record({**record, "transcripts": known}, transcript)
+
+    def converse(self, spec: ClaudeWorker, record: Record, exchange: Any, emit: Emit) -> Answer:
+        """One keyed message: a new headless session (its id chosen here, so it is known at
+        once), or ``--resume`` of the recorded one; the answer the result's
+        ``structured_output``, absent = ``schema_mismatch``. Nothing stays running."""
+        if spec.terminal != workerspec.HEADLESS:
+            return Answer(error="invalid_request", message=HEADLESS_ONLY)
+        sid = str(record.get("sid") or "")
+        fresh = "" if sid else str(uuid.uuid4())
+        command = delivery.structured_command(
+            content(exchange.text, exchange.context),
+            json.dumps(exchange.schema, separators=(",", ":"), ensure_ascii=False),
+            flags=spec.headless_flags(),
+            resume=sid,
+            session_id=fresh,
+        )
+        try:
+            lines = delivery.stream_headless(command, spec.cwd, via=spec.backend)
+            found, result = structured.relay(
+                lines, emit, resumed=bool(sid), session_id=sid or fresh
+            )
+        except Exception as exc:  # noqa: BLE001 - a backend that will not configure is an answer
+            return Answer(error="upstream", message=str(exc), session_id=sid, resumed=bool(sid))
+        kept = _keyed_record(record, found) if found else dict(record)
+        answer = functools.partial(Answer, record=kept, session_id=found, resumed=bool(sid))
+        if not result or result.get("is_error"):
+            why = str(result.get("result") or "") if result else "no result"
+            return answer(error="upstream", message=why)
+        output = result.get("structured_output")
+        if not isinstance(output, dict):
+            return answer(
+                error="schema_mismatch",
+                message="the answer carried no structured output",
+                retryable=True,
+                text=str(result.get("result") or ""),
+            )
+        return answer(output=output, text=str(result.get("result") or ""), stop_reason="end")
+
+    model_key = "model"
+    """The launch key a model of :meth:`models` is given in (a headless worker's)."""
+
+    def models(self, keys: Mapping[str, Any] | None = None) -> list[dict[str, Any]]:
+        """The model aliases the client documents (``claude --model <alias>``; it resolves
+        each to that family's current model), available when the client is installed. The
+        client has no command that lists the models an account may use."""
+        found = shutil.which(paths.CLAUDE_BIN) is not None
+        reason = "" if found else f"{paths.CLAUDE_BIN} is not installed"
+        return [
+            {"id": alias, "label": label, "available": found, "reason": reason}
+            for alias, label in MODEL_ALIASES
+        ]
+
+
+MODEL_ALIASES = (
+    ("sonnet", "Sonnet (latest)"),
+    ("opus", "Opus (latest)"),
+    ("haiku", "Haiku (latest)"),
+)
+"""The aliases ``claude --model`` documents for a model family."""
 
 RUNTIME = ClaudeRuntime()

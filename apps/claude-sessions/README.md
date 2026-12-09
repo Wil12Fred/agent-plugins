@@ -49,6 +49,22 @@ claude-sessions new --name my-worker --cwd /path/to/project --terminal tmux \
   --mcp-config /path/to/mcp.json --setting-sources project --confirm-prod-write
 ```
 
+### A headless worker: one keyed session
+
+`terminal = "headless"` is a worker with no process between turns, for a **keyed** profile of
+the session manager (one session per key a channel gives). The runtime's `converse` runs each
+message as one `claude -p` with `--json-schema '<the profile's schema>'` and `--output-format
+stream-json --include-partial-messages --verbose`: a new session with an id chosen up front
+(`--session-id`), or `--resume` of the recorded one. The answer is the result's
+`structured_output` (absent: `schema_mismatch`); the `StructuredOutput` tool input is relayed
+as `json.delta` while it streams (`structured`, measured on 2.1.340). `backend =
+"claude-code" | "gateway:<profile>"` sets that child's backend alone; it is refused on a tmux or
+background worker. The schema is enforced with the vendor's models; with another model it
+depends on its tool use, so the channel validates every answer again. Handing a headless
+worker a route's prompt is refused. `model` (headless only) is its `--model`; `models()`
+offers the aliases the client documents (`sonnet`, `opus`, `haiku`), available when `claude`
+is installed: the client has no command that lists an account's models.
+
 ### Running a worker as an agent
 
 `agent = "<absolute folder>"` runs the worker as that agent profile (`opscore.agentprofile`):
@@ -76,6 +92,7 @@ file `CLAUDE_SESSIONS_CONFIG` names) → default. Each key's variable is
 | `permission_mode` `model` `terminal` | `auto`, Claude's own, `auto` | terminal: `NEW_SESSION_TERMINAL` |
 | `backend` `worker_model` | `claude-code`, none | `AGENT_BACKEND`, `AGENT_MODEL` |
 | `ollama_url` `ollama_token` `ollama_context` | local Ollama | `AGENT_OLLAMA_BASE_URL`, `AGENT_OLLAMA_AUTH_TOKEN`, `OLLAMA_CONTEXT_LENGTH` |
+| `gateway_url` `gateway_key_env` | none, `MODEL_GATEWAY_KEY` | for `backend = gateway:<profile>` and `new --backend gateway:<profile>`: the child (only) gets the profile's base URL, the key as bearer token, an empty API key, the three tier models, and for models the client was not built for the switches that turn off experimental betas, adaptive thinking and structured outputs (`specs/model-gateway`) |
 | `launch_timeout` `discovery_wait` | 60, 5 s | |
 
 ## Library and plugins
@@ -83,7 +100,8 @@ file `CLAUDE_SESSIONS_CONFIG` names) → default. Each key's variable is
 | Module | Does |
 |---|---|
 | `sessions` | one name for `paths`, `transcripts`, `live`, `archive`, `delivery`, `listing` |
-| `runtime` | `RUNTIME`: deliver / ensure / inspect / restart / doctor (`agent_sessions.workers`) |
+| `runtime` | `RUNTIME`: deliver / ensure / inspect / restart / doctor / converse (`agent_sessions.workers`) |
+| `structured` | a headless keyed turn's stream-json read as `start`, `json.delta`, `usage` |
 | `engine` | `ENGINE`: an agent a session manager can talk to (`agent_sessions.engines`) |
 | `workerspec`, `worker`, `tmuxworker`, `restart`, `cleanenv`, `doctor` | what `RUNTIME` is made of |
 | `scratch` | the guards of `scratch-clean`: own session id, inside its scratchpad, links never followed |

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import MutableMapping
+from collections.abc import Callable, MutableMapping
 from dataclasses import dataclass
 from urllib.error import URLError
 from urllib.request import Request, urlopen
@@ -21,7 +21,29 @@ OLLAMA_CONTEXT_LENGTH_ENV = "OLLAMA_CONTEXT_LENGTH"
 CLAUDE_MAX_CONTEXT_ENV = "CLAUDE_CODE_MAX_CONTEXT_TOKENS"
 CLAUDE_CODE = "claude-code"
 OLLAMA = "ollama"
+GATEWAY_PREFIX = "gateway:"
 BACKENDS = frozenset({CLAUDE_CODE, OLLAMA})
+TIER_VARIABLES = {
+    "large": "ANTHROPIC_DEFAULT_OPUS_MODEL",
+    "medium": "ANTHROPIC_DEFAULT_SONNET_MODEL",
+    "small": "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+}
+"""The client's three model aliases (docs: code.claude.com/docs/en/model-config)."""
+NON_VENDOR_SWITCHES = {
+    "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS": "1",
+    "CLAUDE_CODE_DISABLE_ADAPTIVE_THINKING": "1",
+    "CLAUDE_CODE_DISABLE_STRUCTURED_OUTPUTS": "1",
+}
+"""What stops the client sending what a model it was not built for rejects
+(docs: code.claude.com/docs/en/env-vars, read 2026-12-08)."""
+GATEWAY_ENVIRONMENT = (
+    "ANTHROPIC_BASE_URL",
+    "ANTHROPIC_AUTH_TOKEN",
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_MODEL",
+    *TIER_VARIABLES.values(),
+    *NON_VENDOR_SWITCHES,
+)
 WORKER_ENVIRONMENT = (
     "ANTHROPIC_BASE_URL",
     "ANTHROPIC_AUTH_TOKEN",
@@ -91,6 +113,15 @@ class AgentBackend:
     def uses_ollama(self) -> bool:
         return self.name == OLLAMA
 
+    @property
+    def profile(self) -> str:
+        """The model-gateway profile of a ``gateway:<profile>`` backend, else ``""``."""
+        return self.name.removeprefix(GATEWAY_PREFIX) if self.uses_profile else ""
+
+    @property
+    def uses_profile(self) -> bool:
+        return self.name.startswith(GATEWAY_PREFIX)
+
     def model_option(self) -> tuple[str, str] | None:
         if self.model is None:
             return None
@@ -101,9 +132,16 @@ def current(environ: MutableMapping[str, str] | None = None) -> AgentBackend:
     """Read and validate the backend configuration."""
     values = os.environ if environ is None else environ
     found = config.load(values)
-    name = str(found["backend"]).strip().lower()
-    if name not in BACKENDS:
-        choices = ", ".join(sorted(BACKENDS))
+    name = str(found["backend"]).strip()
+    if not name.startswith(GATEWAY_PREFIX):
+        name = name.lower()
+    elif not name.removeprefix(GATEWAY_PREFIX).strip():
+        raise ConfigError(
+            f"backend ({BACKEND_ENV}) {name!r} names no profile",
+            detail="write gateway:<profile>, a profile of model-gateway's configuration",
+        )
+    if name not in BACKENDS and not name.startswith(GATEWAY_PREFIX):
+        choices = ", ".join(sorted(BACKENDS)) + f", {GATEWAY_PREFIX}<profile>"
         raise ConfigError(
             f"backend ({BACKEND_ENV}) must be one of {choices}, got {name!r}",
             detail="set `backend` in the config file, or CLAUDE_SESSIONS_BACKEND",
@@ -126,6 +164,8 @@ def configure_environment(environ: MutableMapping[str, str] | None = None) -> Ag
     """
     values = os.environ if environ is None else environ
     selected = current(values)
+    if selected.uses_profile:
+        values.update(profile_environment(selected.profile, values))
     if selected.uses_ollama:
         found = config.load(values)
         base_url = str(found["ollama_url"]).strip()
@@ -161,12 +201,75 @@ def configure_environment(environ: MutableMapping[str, str] | None = None) -> Ag
 
 
 def worker_environment(environ: MutableMapping[str, str] | None = None) -> dict[str, str]:
-    """Return only the Ollama variables that belong on a worker child process."""
+    """Return only the backend's variables that belong on a worker child process."""
     values = dict(os.environ if environ is None else environ)
     selected = configure_environment(values)
+    if selected.uses_profile:
+        return {key: values[key] for key in GATEWAY_ENVIRONMENT if key in values}
     if not selected.uses_ollama:
         return {}
     return {key: values[key] for key in WORKER_ENVIRONMENT if key in values}
+
+
+def describe_profile(url: str, key: str, profile: str) -> dict[str, object]:
+    """What model-gateway says about ``profile``: its model, tiers, and whether its models
+    take everything the client sends (``full_fidelity``)."""
+    request = Request(
+        f"{url.rstrip('/')}/profiles/{profile}",
+        headers={"Authorization": f"Bearer {key}"},
+    )
+    try:
+        with urlopen(request, timeout=5) as response:  # noqa: S310 - configured local URL
+            found = json.load(response)
+    except (OSError, URLError, json.JSONDecodeError) as exc:
+        raise ConfigError(
+            f"model-gateway at {url} did not describe profile {profile!r}: {exc}",
+            detail="start `model-gateway serve`, and check the profile name and key",
+        ) from exc
+    if not isinstance(found, dict) or not found.get("model"):
+        raise ConfigError(f"model-gateway at {url}: profile {profile!r} has no model")
+    return found
+
+
+def profile_environment(
+    profile: str,
+    environ: MutableMapping[str, str] | None = None,
+    describe: Callable[[str, str, str], dict[str, object]] | None = None,
+) -> dict[str, str]:
+    """The variables a ``gateway:<profile>`` child gets, and only that child.
+
+    Never applied to the caller's own environment: a plain session started afterwards must
+    reach the client's own backend, not the profile (the same rule as the Ollama worker).
+    """
+    values = os.environ if environ is None else environ
+    found = config.load(values)
+    url = str(found["gateway_url"]).strip().rstrip("/")
+    if not url:
+        raise ConfigError(
+            "gateway_url is not set: set CLAUDE_SESSIONS_GATEWAY_URL (a gateway:<profile> backend "
+            "needs it)",
+            detail="set CLAUDE_SESSIONS_GATEWAY_URL to the address model-gateway serves",
+        )
+    key_env = str(found["gateway_key_env"]).strip()
+    key = values.get(key_env, "").strip()
+    if not key:
+        raise ConfigError(f"{key_env} is not set (the model-gateway key)")
+    # Looked up at call time: a default bound at `def` time could not be replaced.
+    described = (describe or describe_profile)(url, key, profile)
+    child = {
+        "ANTHROPIC_BASE_URL": f"{url}/profiles/{profile}",
+        "ANTHROPIC_AUTH_TOKEN": key,
+        "ANTHROPIC_API_KEY": "",
+        "ANTHROPIC_MODEL": str(described["model"]),
+    }
+    tiers = described.get("tiers")
+    if isinstance(tiers, dict):
+        for tier, variable in TIER_VARIABLES.items():
+            if isinstance(tiers.get(tier), str) and tiers[tier]:
+                child[variable] = tiers[tier]
+    if not described.get("full_fidelity"):
+        child.update(NON_VENDOR_SWITCHES)
+    return child
 
 
 def context_environment(
@@ -213,6 +316,12 @@ def inferred_environment(
 
 def available(selected: AgentBackend, environ: dict[str, str] | None = None) -> bool:
     """Return whether the selected local backend exposes the requested model."""
+    if selected.uses_profile:
+        try:
+            profile_environment(selected.profile, dict(environ or os.environ))
+        except ConfigError:
+            return False
+        return True
     if not selected.uses_ollama:
         return True
     base_url = str(config.get("ollama_url", environ)).strip().rstrip("/")

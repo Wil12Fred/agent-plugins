@@ -10,11 +10,16 @@ import json
 import os
 import shlex
 import subprocess
+import tempfile
+import threading
 import time
 import uuid
+from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import terminals
+from opscore.errors import ValidationError
 from opscore.said import Said, said
 
 from claude_sessions import backend, cleanenv, config, live, paths, transcripts
@@ -166,6 +171,23 @@ def dispatch(
     return resume(full_sid, instruction, fork=fork, suffix=suffix)
 
 
+def _runtime_environment(model: str, via: str) -> dict[str, str]:
+    """The variables this one child gets: a ``gateway:<profile>`` backend's (``via``), or the
+    local provider a model name implies. Never written to this process's environment."""
+    if via and via != backend.CLAUDE_CODE:
+        if not via.startswith(backend.GATEWAY_PREFIX) or not via.removeprefix(
+            backend.GATEWAY_PREFIX
+        ):
+            raise ValidationError(
+                f"--backend must be claude-code or gateway:<profile>, got {via!r}"
+            )
+        return backend.profile_environment(via.removeprefix(backend.GATEWAY_PREFIX))
+    provider_env = backend.inferred_environment(model) if model else {}
+    lookup_environment = {**os.environ, **provider_env}
+    context_env = backend.context_environment(model, lookup_environment) if model else {}
+    return {**provider_env, **context_env}
+
+
 def open_terminal_session(
     prompt: str,
     cwd: Path,
@@ -180,6 +202,7 @@ def open_terminal_session(
     mcp_config: Path | None = None,
     settings: Path | None = None,
     setting_sources: str = "",
+    via: str = "",
 ) -> tuple[str | None, str]:
     """Open a NEW **live** Claude session in a real terminal; returns ``(sid, where)``.
 
@@ -192,10 +215,7 @@ def open_terminal_session(
     sid = str(uuid.uuid4())
     found = config.load()
     model = model or found["model"]
-    provider_env = backend.inferred_environment(model) if model else {}
-    lookup_environment = {**os.environ, **provider_env}
-    context_env = backend.context_environment(model, lookup_environment) if model else {}
-    runtime_environment = {**provider_env, **context_env}
+    runtime_environment = _runtime_environment(model, via)
     arguments = [
         paths.CLAUDE_BIN,
         "--permission-mode",
@@ -255,6 +275,7 @@ def create_headless(
     mcp_config: Path | None = None,
     settings: Path | None = None,
     setting_sources: str = "",
+    via: str = "",
 ) -> tuple[str | None, str]:
     """Create a fresh headless session (``claude -p``); returns ``(session_id, answer)``.
 
@@ -263,10 +284,7 @@ def create_headless(
     visible and injectable.
     """
     model = model or config.get("model")
-    provider_env = backend.inferred_environment(model) if model else {}
-    lookup_environment = {**os.environ, **provider_env}
-    context_env = backend.context_environment(model, lookup_environment) if model else {}
-    runtime_environment = {**provider_env, **context_env}
+    runtime_environment = _runtime_environment(model, via)
     command = [paths.CLAUDE_BIN]
     if mode:
         command += ["--permission-mode", mode]
@@ -302,3 +320,94 @@ def create_headless(
     except (json.JSONDecodeError, OSError, subprocess.TimeoutExpired) as exc:
         return None, said("could not create the session: {why}", "claude.not_created", why=exc)
     return data.get("session_id"), (data.get("result") or NO_OUTPUT)
+
+
+def structured_command(
+    prompt: str,
+    schema: str,
+    *,
+    flags: list[str],
+    resume: str = "",
+    session_id: str = "",
+    model: str = "",
+) -> list[str]:
+    """``claude -p`` for one structured headless turn: a new session (``session_id``, chosen by
+    the caller so it is known before the first byte) or ``resume``, the answer an object for
+    ``schema`` (JSON text), streamed (``stream-json`` with partial messages)."""
+    command = [paths.CLAUDE_BIN, *flags]
+    if resume:
+        command += ["--resume", resume]
+    elif session_id:
+        command += ["--session-id", session_id]
+    command += [
+        "-p",
+        prompt,
+        "--output-format",
+        "stream-json",
+        "--include-partial-messages",
+        "--verbose",
+        "--json-schema",
+        schema,
+    ]
+    if model:
+        command += ["--model", model]
+    return command
+
+
+def stream_headless(
+    command: list[str], cwd: Path, *, via: str = "", timeout: float | None = None
+) -> Iterator[dict[str, Any]]:
+    """The JSON lines of a headless ``claude -p``, as they come. A line that is not JSON is
+    skipped; the process is killed when ``timeout`` (default: the resume limit) passes, and
+    a final ``{"type": "result", "is_error": true, ...}`` says why it ended without one."""
+    limit = paths.RESUME_TIMEOUT if timeout is None else timeout
+    environment = {**os.environ, **_runtime_environment("", via)}
+    with tempfile.TemporaryFile(mode="w+") as errors:  # a pipe nobody reads can fill and stall
+        try:
+            process = subprocess.Popen(
+                command,
+                cwd=cwd,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=errors,
+                text=True,
+                env=environment,
+            )
+        except OSError as exc:
+            yield {"type": "result", "is_error": True, "result": f"claude did not start: {exc}"}
+            return
+        expired = threading.Event()
+
+        def expire() -> None:
+            expired.set()
+            process.kill()
+
+        timer = threading.Timer(limit, expire)
+        timer.start()
+        finished = False
+        try:
+            assert process.stdout is not None
+            for line in process.stdout:
+                try:
+                    found = json.loads(line)
+                except ValueError:
+                    continue
+                if isinstance(found, dict):
+                    finished = finished or found.get("type") == "result"
+                    yield found
+            process.wait()
+        finally:
+            timer.cancel()
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+        if finished:
+            return
+        errors.seek(0)
+        error = errors.read().strip()
+        if expired.is_set():
+            why: str = said("claude timed out ({limit}s)", "claude.timed_out", limit=limit)
+        else:
+            ended = f"claude ended ({process.returncode}) without an answer"
+            why = classify_issue(error) or error or ended
+        yield {"type": "result", "is_error": True, "result": str(why)}

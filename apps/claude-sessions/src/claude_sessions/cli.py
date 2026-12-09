@@ -195,6 +195,13 @@ def new(
         str, typer.Option("--name", help="Claude session name. Default: Claude's generated name.")
     ] = "",
     model: Annotated[str, typer.Option("--model", help="Default: the configured model.")] = "",
+    via: Annotated[
+        str,
+        typer.Option(
+            "--backend",
+            help="claude-code, or gateway:<profile> (model-gateway; this session only).",
+        ),
+    ] = "",
     terminal: Annotated[
         str, typer.Option("--terminal", help="auto | tmux | vscode | konsole. Default: configured.")
     ] = "",
@@ -286,6 +293,7 @@ def new(
             mcp_config=mcp_config,
             settings=settings,
             setting_sources=setting_sources,
+            via=via,
         )
         _finish({"sid": sid, "response": answer}, ok=bool(sid), text=f"{sid or ''}\n{answer}")
         return
@@ -303,6 +311,7 @@ def new(
         mcp_config=mcp_config,
         settings=settings,
         setting_sources=setting_sources,
+        via=via,
     )
     _finish({"sid": sid, "where": info}, ok=bool(sid), text=f"{sid or ''} {info}")
 

@@ -209,7 +209,28 @@ def test_keys_are_the_ones_the_parser_reads(project: Path) -> None:
         "bare",
         "agent",
         "mcp_servers",
+        "backend",
+        "model",
     }
+
+
+def test_a_headless_worker_may_name_its_model(project: Path) -> None:
+    raw = {"session": "s", "cwd": str(project), "terminal": "headless", "model": "haiku"}
+    spec, _ = workerspec.parse(raw, "test")
+    flags = spec.headless_flags()
+    assert flags[flags.index("--model") + 1] == "haiku"
+    with pytest.raises(ConfigError, match="applies to a headless worker"):
+        workerspec.parse({**raw, "terminal": "background"}, "test")
+
+
+def test_models_are_the_documented_aliases(monkeypatch: pytest.MonkeyPatch) -> None:
+    from claude_sessions import runtime
+
+    monkeypatch.setattr(runtime.shutil, "which", lambda name: None)
+    rows = RUNTIME.models({})
+    assert [r["id"] for r in rows] == ["sonnet", "opus", "haiku"]
+    assert not rows[0]["available"] and "not installed" in rows[0]["reason"]
+    assert RUNTIME.model_key == "model"
 
 
 def _plugin(root: Path, name: str) -> Path:

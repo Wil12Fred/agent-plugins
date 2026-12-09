@@ -1,0 +1,199 @@
+"""A headless keyed turn: ``--json-schema`` + stream-json, create and resume, read as it streams.
+
+The fixture is a real run (Claude Code 2.1.340), trimmed: see :mod:`claude_sessions.structured`.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from collections.abc import Iterator
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import pytest
+from opscore.errors import ConfigError
+
+from claude_sessions import delivery, structured, workerspec
+from claude_sessions.runtime import RUNTIME
+from claude_sessions.workerspec import ClaudeWorker
+
+FIXTURE = Path(__file__).parent / "fixtures" / "stream-json-schema-turn.jsonl"
+SID = "00000000-0000-4000-8000-000000000001"
+SCHEMA = {
+    "type": "object",
+    "properties": {"reply": {"type": "string"}, "n": {"type": "integer"}},
+    "required": ["reply", "n"],
+}
+
+
+def lines() -> list[dict[str, Any]]:
+    return [json.loads(line) for line in FIXTURE.read_text(encoding="utf-8").splitlines()]
+
+
+@dataclass(frozen=True)
+class Exchange:
+    key: str
+    text: str
+    schema: dict[str, Any]
+    schema_file: Path
+    home: Path
+    context: Any = None
+
+
+def headless(tmp_path: Path, **keys: Any) -> ClaudeWorker:
+    raw = {"session": "tutor-u1", "cwd": str(tmp_path), "terminal": "headless", **keys}
+    return workerspec.parse(raw, "here")[0]
+
+
+def run(
+    monkeypatch: pytest.MonkeyPatch,
+    spec: ClaudeWorker,
+    record: dict[str, Any],
+    stream: list[dict[str, Any]],
+    context: Any = None,
+) -> tuple[Any, list[tuple[str, Any]], list[str]]:
+    commands: list[list[str]] = []
+
+    def fake(command: list[str], cwd: Path, **_: Any) -> Iterator[dict[str, Any]]:
+        commands.append(command)
+        return iter(stream)
+
+    monkeypatch.setattr(delivery, "stream_headless", fake)
+    events: list[tuple[str, Any]] = []
+    exchange = Exchange("u1", "Greet me", SCHEMA, spec.cwd / "s.json", spec.cwd, context)
+    answer = RUNTIME.converse(spec, record, exchange, lambda n, d: events.append((n, d)))
+    return answer, events, commands[0]
+
+
+def test_the_stream_becomes_start_json_deltas_and_usage() -> None:
+    """Rule: ``start`` comes first with the session id; each growth of the StructuredOutput
+    input is one ``json.delta`` whose partial replaces the last; text before the tool call is
+    not relayed; ``usage`` closes."""
+    events: list[tuple[str, Any]] = []
+    sid, result = structured.relay(lines(), lambda n, d: events.append((n, d)), resumed=False)
+    assert sid == SID and result["structured_output"] == {"reply": "Hello! 3", "n": 3}
+    names = [n for n, _ in events]
+    assert names[0] == "start" and names[-1] == "usage"
+    assert set(names[1:-1]) == {"json.delta"}
+    assert events[0][1] == {"session_id": SID, "resumed": False}
+    assert events[-2][1] == {"partial": {"reply": "Hello! 3", "n": 3}}
+    assert all(d.get("text") != "Hello! 3" for _, d in events)
+
+
+def test_a_first_message_creates_a_session_with_the_schema(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule: no record -> a new session, its id chosen up front (``--session-id``), with
+    ``--json-schema`` and stream-json; the answer is ``structured_output``; the record keeps
+    the id the stream reported."""
+    answer, events, command = run(monkeypatch, headless(tmp_path), {}, lines())
+    assert "--resume" not in command and "--session-id" in command
+    at = command.index("--json-schema")
+    assert json.loads(command[at + 1]) == SCHEMA
+    assert command[command.index("--output-format") + 1] == "stream-json"
+    assert "--include-partial-messages" in command and "--verbose" in command
+    assert "--name" not in command
+    assert answer.error == "" and answer.output == {"reply": "Hello! 3", "n": 3}
+    assert answer.record == {"sid": SID, "transcripts": [SID]} and answer.resumed is False
+    assert events[0][0] == "start"
+
+
+def test_the_next_message_resumes_the_same_session(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule: a record -> ``--resume <sid>`` (no new id), ``resumed`` true; the context is
+    appended to the message as JSON."""
+    answer, events, command = run(
+        monkeypatch, headless(tmp_path), {"sid": SID}, lines(), context={"lesson": 3}
+    )
+    assert command[command.index("--resume") + 1] == SID and "--session-id" not in command
+    assert answer.resumed and answer.record == {"sid": SID, "transcripts": [SID]}
+    assert events[0][1]["resumed"] is True
+    assert '"lesson": 3' in command[command.index("-p") + 1]
+
+
+def test_an_answer_without_structured_output_is_a_schema_mismatch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule: the result carries no object -> ``schema_mismatch`` (retryable); the session is
+    still recorded, so the next message resumes it. Control: the full fixture answers."""
+    stream = lines()
+    stream[-1] = {k: v for k, v in stream[-1].items() if k != "structured_output"}
+    answer, _, _ = run(monkeypatch, headless(tmp_path), {}, stream)
+    assert (answer.error, answer.retryable) == ("schema_mismatch", True)
+    assert answer.record == {"sid": SID, "transcripts": [SID]}
+
+
+def test_an_error_result_is_upstream_with_its_reason(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule: ``is_error`` -> ``upstream`` with the client's own words."""
+    stream = [lines()[0], {"type": "result", "is_error": True, "result": "Please run /login"}]
+    answer, _, _ = run(monkeypatch, headless(tmp_path), {}, stream)
+    assert answer.error == "upstream" and "/login" in answer.message
+
+
+def test_only_a_headless_worker_converses(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Rule: a background worker is not a keyed session; a headless one is never handed a
+    route's prompt (control for each other)."""
+    background = workerspec.parse(
+        {"session": "w", "cwd": str(tmp_path), "terminal": "background"}, "here"
+    )[0]
+    answer = RUNTIME.converse(
+        background, {}, Exchange("u", "x", SCHEMA, tmp_path, tmp_path), lambda n, d: None
+    )
+    assert answer.error == "invalid_request"
+    assert RUNTIME.deliver(headless(tmp_path), {}, "x", recent=False).action == "error"
+    assert RUNTIME.ensure(headless(tmp_path), {}, recent=False).action == "idle"
+
+
+def test_backend_is_for_a_headless_worker_and_names_a_known_one(tmp_path: Path) -> None:
+    """Rule: ``backend`` sets one child's environment, so only a headless worker takes it; a
+    gateway backend drops the configured ``--model``. Control: claude-code is accepted."""
+    assert headless(tmp_path, backend="gateway:local").backend == "gateway:local"
+    assert headless(tmp_path, backend="claude-code").backend == "claude-code"
+    assert "--model" not in headless(tmp_path, backend="gateway:local").headless_flags()
+    with pytest.raises(ConfigError, match="headless"):
+        workerspec.parse(
+            {"session": "w", "cwd": str(tmp_path), "terminal": "background", "backend": "x"}, "h"
+        )
+    for wrong in ("ollama-ish", "gateway:"):
+        with pytest.raises(ConfigError, match="backend"):
+            headless(tmp_path, backend=wrong)
+
+
+def test_the_stream_reader_reads_a_real_process_and_bounds_it(tmp_path: Path) -> None:
+    """Rule: lines are read as the process writes them, non-JSON skipped; a process that
+    never answers is killed at the limit and the last line says it timed out."""
+    script = tmp_path / "fake.py"
+    script.write_text(
+        "import json, sys, time\n"
+        "print(json.dumps({'type': 'system', 'subtype': 'init', 'session_id': 's'}))\n"
+        "print('not json')\n"
+        "sys.stdout.flush()\n"
+        "if sys.argv[1] == 'hang':\n    time.sleep(30)\n"
+        "print(json.dumps({'type': 'result', 'structured_output': {'a': 1}}))\n",
+        encoding="utf-8",
+    )
+    done = list(delivery.stream_headless([sys.executable, str(script), "ok"], tmp_path))
+    assert [d["type"] for d in done] == ["system", "result"]
+    hung = list(
+        delivery.stream_headless([sys.executable, str(script), "hang"], tmp_path, timeout=0.5)
+    )
+    assert hung[-1]["is_error"] and "timed out" in hung[-1]["result"]
+
+
+def test_a_key_switches_to_an_earlier_session_of_its_own_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule: ``switch`` makes an earlier session of the key current, so the next turn resumes
+    it, and keeps the other in the list. Control: a session the key never had is refused."""
+    spec = headless(tmp_path)
+    record = {"sid": "s-new", "transcripts": [SID, "s-new"]}
+    switched = RUNTIME.switch(spec, record, SID, tmp_path)
+    assert switched == {"sid": SID, "transcripts": [SID, "s-new"]}
+    _, _, command = run(monkeypatch, spec, dict(switched), lines())
+    assert command[command.index("--resume") + 1] == SID
+    assert RUNTIME.switch(spec, record, "someone-elses", tmp_path) is None

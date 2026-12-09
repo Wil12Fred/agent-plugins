@@ -66,11 +66,28 @@ def product() -> Product:
             _setting(
                 "terminal", text, "auto", "Where a new session opens: auto|tmux|vscode|konsole."
             ),
-            _setting("backend", text, "claude-code", "Worker backend: claude-code | ollama."),
+            _setting(
+                "backend",
+                text,
+                "claude-code",
+                "Worker backend: claude-code | ollama | gateway:<profile>.",
+            ),
             _setting("worker_model", text, "", "Worker model; required by the ollama backend."),
             _setting("ollama_url", text, DEFAULT_OLLAMA_URL, "Ollama address."),
             _setting("ollama_token", text, "ollama", "Token sent to Ollama.", secret=True),
             _setting("ollama_context", text, "", "Context length when Ollama does not say."),
+            _setting(
+                "gateway_url",
+                text,
+                "",
+                "Address of model-gateway, for a `gateway:<profile>` backend; no default.",
+            ),
+            _setting(
+                "gateway_key_env",
+                text,
+                "MODEL_GATEWAY_KEY",
+                "The variable holding the model-gateway key.",
+            ),
             _setting("launch_timeout", _whole, 60, "Seconds for `claude --bg` to return."),
             _setting(
                 "discovery_wait", opsconfig.seconds, 5.0, "Seconds to wait for a launch's real id."

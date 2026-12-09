@@ -30,9 +30,12 @@ PERMISSION_PROMPTS = frozenset({"host", "none"})
 """What ``claude --permission-prompts`` accepts."""
 SETTING_SOURCES = ("user", "project", "local")
 """What ``claude --setting-sources`` accepts."""
-TERMINALS = ("tmux", "background")
+TERMINALS = ("tmux", "background", "headless")
 """How the worker runs: an interactive session in a detached tmux session (default, visible
-with ``tmux attach -t <session>``), or a ``claude --bg`` background session."""
+with ``tmux attach -t <session>``), a ``claude --bg`` background session, or ``headless``: no
+process between turns, each message one ``claude -p`` that answers and exits (a keyed
+session's, answered through :meth:`~claude_sessions.runtime.ClaudeRuntime.converse`)."""
+HEADLESS = "headless"
 DEFAULT_TERMINAL = "tmux"
 TMUX_NAME = re.compile(r"^[A-Za-z0-9_-]+$")
 """A tmux worker's session name doubles as its tmux session name: ``.``/``:`` are targets."""
@@ -53,6 +56,8 @@ KEYS = frozenset(
         "bare",
         "agent",
         "mcp_servers",
+        "backend",
+        "model",
     }
 )
 AGENT_SETTINGS = "settings.json"
@@ -87,6 +92,12 @@ class ClaudeWorker:
     """The agent profile's name: the session runs as it (``claude --agent``)."""
     agent_json: str | None = None
     """The profile as ``claude --agents`` takes it, built once when the worker is parsed."""
+    model: str = ""
+    """A headless worker's model (``--model``: an alias or a full name); ``""`` = the
+    backend's. A keyed profile that offers models sets it per transcript."""
+    backend: str = ""
+    """A headless worker's backend: ``claude-code`` or ``gateway:<profile>``; ``""`` = the
+    configured one. Set on the child only, never on this process."""
 
     @property
     def prompts(self) -> str | None:
@@ -140,6 +151,24 @@ class ClaudeWorker:
             flags.append("--strict-mcp-config")
         if self.remote_control:
             flags += ["--remote-control", self.session]
+        return flags
+
+    def headless_flags(self) -> list[str]:
+        """``claude -p`` arguments for a headless turn: :meth:`launch_options`, ``--bare``, the
+        plugin directories and ``--strict-mcp-config``; no ``--name`` (each turn is a process
+        of its own) and no ``--remote-control`` (nothing stays to reach)."""
+        flags = ["--bare"] if self.bare else []
+        options = self.launch_options()
+        if self.backend or self.model:
+            options.pop("--model", None)  # the backend's environment names the model
+        if self.model:
+            options["--model"] = self.model
+        for flag, value in options.items():
+            flags += [flag, value]
+        for directory in self.plugin_dirs:
+            flags += ["--plugin-dir", str(directory)]
+        if self.mcp_config or self.agent:
+            flags.append("--strict-mcp-config")
         return flags
 
     def summary(self) -> dict[str, Any]:
@@ -291,6 +320,14 @@ def parse(raw: Mapping[str, Any], where: str) -> tuple[ClaudeWorker, list[str]]:
                 f"{where}: key 'terminal' is 'tmux' but tmux is not installed",
                 detail='install tmux, or set terminal = "background" (a claude --bg worker)',
             )
+    chosen_backend = _backend(raw, where, terminal)
+    model = _text(raw["model"], where, "model") if "model" in raw else ""
+    if model and terminal != HEADLESS:
+        raise ConfigError(
+            f"{where}: key 'model' applies to a headless worker",
+            detail="a tmux or background worker uses the configured backend's model "
+            '(CLAUDE_SESSIONS_BACKEND); drop the key, or set terminal = "headless"',
+        )
     plugins = parse_plugin_dirs(raw["plugin_dirs"], where) if "plugin_dirs" in raw else ()
     if plugins and _flag(raw, "bare", where):
         warnings.append(
@@ -324,8 +361,32 @@ def parse(raw: Mapping[str, Any], where: str) -> tuple[ClaudeWorker, list[str]]:
         bare=_flag(raw, "bare", where),
         agent=agent_name,
         agent_json=agent_json,
+        backend=chosen_backend,
+        model=model,
     )
     return spec, warnings
+
+
+def _backend(raw: Mapping[str, Any], where: str, terminal: str) -> str:
+    """``backend``: for a headless worker only, whose child alone gets its environment."""
+    if "backend" not in raw:
+        return ""
+    value = _text(raw["backend"], where, "backend")
+    if terminal != HEADLESS:
+        raise ConfigError(
+            f"{where}: key 'backend' applies to a headless worker",
+            detail="a tmux or background worker uses the configured backend "
+            '(CLAUDE_SESSIONS_BACKEND); drop the key, or set terminal = "headless"',
+        )
+    profile = value.removeprefix(backend.GATEWAY_PREFIX)
+    if value != backend.CLAUDE_CODE and (
+        not value.startswith(backend.GATEWAY_PREFIX) or not profile.strip()
+    ):
+        raise ConfigError(
+            f"{where}: key 'backend' is {value!r}",
+            detail=f"expected {backend.CLAUDE_CODE} or {backend.GATEWAY_PREFIX}<profile>",
+        )
+    return value
 
 
 def agent_launch(folder: Path, deployment: Any, where: str) -> tuple[str, str, list[str]]:

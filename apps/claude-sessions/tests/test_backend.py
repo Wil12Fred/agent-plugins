@@ -108,3 +108,101 @@ def test_non_ollama_backend_does_not_override_claude_context() -> None:
 def test_unknown_backend_is_refused() -> None:
     with pytest.raises(ConfigError, match="AGENT_BACKEND"):
         backend.current({"AGENT_BACKEND": "qwen"})
+
+
+GATEWAY_ENV = {
+    "AGENT_BACKEND": "gateway:responses",
+    "CLAUDE_SESSIONS_GATEWAY_URL": "http://127.0.0.1:4140",
+    "MODEL_GATEWAY_KEY": "gw-test-key",
+}
+DESCRIBED = {
+    "name": "responses",
+    "model": "model-r",
+    "tiers": {"large": "model-r", "medium": "model-m", "small": "model-s"},
+    "full_fidelity": False,
+}
+
+
+def _describe(seen: list[tuple[str, str, str]]) -> object:
+    def describe(url: str, key: str, profile: str) -> dict[str, object]:
+        seen.append((url, key, profile))
+        return dict(DESCRIBED)
+
+    return describe
+
+
+def test_a_gateway_profile_sets_the_child_variables(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Rule (acceptance 5/6): a gateway:<profile> child gets the base URL with the profile,
+    the gateway key as bearer, an empty API key, the three tiers, and - for a model the
+    client was not built for - the switches that stop what it rejects."""
+    seen: list[tuple[str, str, str]] = []
+    monkeypatch.setattr(backend, "describe_profile", _describe(seen))
+    values = dict(GATEWAY_ENV)
+    child = backend.worker_environment(values)
+    assert seen == [("http://127.0.0.1:4140", "gw-test-key", "responses")]
+    assert child["ANTHROPIC_BASE_URL"] == "http://127.0.0.1:4140/profiles/responses"
+    assert child["ANTHROPIC_AUTH_TOKEN"] == "gw-test-key"
+    assert child["ANTHROPIC_API_KEY"] == ""
+    assert child["ANTHROPIC_MODEL"] == "model-r"
+    assert child["ANTHROPIC_DEFAULT_HAIKU_MODEL"] == "model-s"
+    assert child["ANTHROPIC_DEFAULT_SONNET_MODEL"] == "model-m"
+    assert child["CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS"] == "1"
+
+
+def test_a_full_fidelity_profile_keeps_the_client_features(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Control: the vendor's own models through the gateway keep betas and thinking."""
+    monkeypatch.setattr(
+        backend, "describe_profile", lambda *_: {**DESCRIBED, "full_fidelity": True}
+    )
+    child = backend.worker_environment(dict(GATEWAY_ENV))
+    assert "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS" not in child
+
+
+def test_a_gateway_child_leaves_the_caller_untouched(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Rule (acceptance 6): the variables go to the child only; a plain session started
+    afterwards from the same process has none of them."""
+    monkeypatch.setattr(backend, "describe_profile", _describe([]))
+    for key, value in GATEWAY_ENV.items():
+        monkeypatch.setenv(key, value)
+    child = backend.worker_environment()
+    assert child["ANTHROPIC_BASE_URL"].endswith("/profiles/responses")
+    import os
+
+    assert "ANTHROPIC_BASE_URL" not in os.environ and "ANTHROPIC_MODEL" not in os.environ
+    monkeypatch.delenv("AGENT_BACKEND")
+    assert backend.worker_environment() == {}
+
+
+def test_new_with_a_gateway_backend_sets_only_that_command(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Rule: `new --backend gateway:<profile>` puts the variables on that one command line."""
+    from claude_sessions import delivery
+
+    monkeypatch.setattr(backend, "describe_profile", _describe([]))
+    for key in ("CLAUDE_SESSIONS_GATEWAY_URL", "MODEL_GATEWAY_KEY"):
+        monkeypatch.setenv(key, GATEWAY_ENV[key])
+    found = delivery._runtime_environment("", "gateway:responses")
+    assert found["ANTHROPIC_AUTH_TOKEN"] == "gw-test-key"
+    assert delivery._runtime_environment("", "") == {}
+    with pytest.raises(Exception, match="gateway:<profile>"):
+        delivery._runtime_environment("", "gateway:")
+
+
+@pytest.mark.parametrize(
+    ("env", "said"),
+    [
+        ({"AGENT_BACKEND": "gateway:"}, "names no profile"),
+        ({"AGENT_BACKEND": "gateway:p", "MODEL_GATEWAY_KEY": "k"}, "GATEWAY_URL"),
+        (
+            {"AGENT_BACKEND": "gateway:p", "CLAUDE_SESSIONS_GATEWAY_URL": "http://127.0.0.1:1"},
+            "MODEL_GATEWAY_KEY",
+        ),
+    ],
+)
+def test_a_gateway_backend_refuses_rather_than_guesses(env: dict[str, str], said: str) -> None:
+    """Rule: no default address, key or profile; each refusal names its fix."""
+    with pytest.raises(ConfigError, match=said):
+        backend.configure_environment(dict(env))
