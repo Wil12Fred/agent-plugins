@@ -193,6 +193,32 @@ def test_the_build_refuses_an_output_path_outside_out(tmp_path: Path) -> None:
 
     loaded = read(FIXTURES / "good")
     hostile = dataclasses.replace(loaded, meta=dataclasses.replace(loaded.meta, id="../x"))
-    with pytest.raises(ValueError, match="outside"):
+    with pytest.raises(ValueError, match="not lowercase"):
         epub.build(hostile, tmp_path / "dist")
     assert not (tmp_path / "x").exists() and not (tmp_path / "x.epub").exists()
+
+
+def test_a_book_read_as_dot_is_named_after_its_folder(
+    copy_book: Callable[[str], Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Failure: read as ``.`` with no valid id, the fallback id was ``Path('.').name``, empty,
+    so the build removed ``out/html`` - every book's HTML - and wrote ``out/.epub``. Rule: the
+    fallback is the resolved folder's name; an empty id or one that is not a book id is
+    refused, and the HTML folder is strictly below ``out/html``."""
+    import dataclasses
+
+    book = copy_book("good")
+    edit(book / "book.toml", 'id = "arithmetic"\n', "")
+    out = tmp_path / "dist"
+    other = out / "html" / "other"
+    other.mkdir(parents=True)
+    (other / "keep.xhtml").write_text("keep", encoding="utf-8")
+    monkeypatch.chdir(book)
+    loaded = read(Path("."))
+    assert loaded.meta.id == "good"
+    for bad in ("", "Not An Id", "."):
+        hostile = dataclasses.replace(loaded, meta=dataclasses.replace(loaded.meta, id=bad))
+        with pytest.raises(ValueError):
+            epub.build(hostile, out)
+    assert (other / "keep.xhtml").read_text(encoding="utf-8") == "keep"
+    assert not (out / ".epub").exists()

@@ -32,7 +32,7 @@ from xml.etree import ElementTree
 
 import yaml  # type: ignore[import-untyped]
 
-from bookkit.book import KINDS, Book, Meta, chapter_files
+from bookkit.book import BOOK_ID, KINDS, Book, Meta, chapter_files
 from bookkit.markdown import inline, render_blocks, xhtml_name
 
 LABELS: dict[str, dict[str, str]] = {
@@ -332,7 +332,9 @@ def build(book: Book, out: Path) -> Built:
         'media-type="application/oebps-package+xml"/></rootfiles></container>\n'
     )
 
-    html_dir = _inside(out, out / "html" / meta.id)
+    if not BOOK_ID.match(meta.id):
+        raise ValueError(f"book id {meta.id!r} is not lowercase letters, digits and -")
+    html_dir = _inside(out / "html", out / "html" / meta.id)
     epub = _inside(out, out / f"{meta.id}.epub")
     if html_dir.exists():
         shutil.rmtree(html_dir)

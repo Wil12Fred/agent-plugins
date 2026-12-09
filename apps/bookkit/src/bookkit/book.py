@@ -475,7 +475,8 @@ def _yaml_reason(exc: Exception) -> str:
 
 def read_meta(book: Path, problems: list[Problem]) -> Meta:
     target = book / META_FILE
-    fallback = Meta(book.name, book.name.replace("-", " ").title(), "en")
+    folder = book.resolve().name  # "." has no name of its own
+    fallback = Meta(folder, folder.replace("-", " ").title(), "en")
     if not target.is_file():
         return fallback
     try:
