@@ -32,6 +32,7 @@ from model_gateway.ports import (
     Profile,
     Reply,
     Requirement,
+    Status,
     Stop,
     TextDelta,
     Turn,
@@ -194,6 +195,7 @@ class MessagesBackend:
         headers = {**self.credentials, "anthropic-version": self.api_version}
         url = f"{self.base_url}/v1/messages"
         with upstream.opened(self.http, url, self.body(turn), headers) as response:
+            yield Status("prompt")  # answering; the API says nothing of its stages
             for event in sse.parse(response.iter_bytes()):
                 yield from _events(event.event, event.data)
 

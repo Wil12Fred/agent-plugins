@@ -14,7 +14,16 @@ import httpx
 import pytest
 from model_gateway import service
 from model_gateway.gateway import Gateway
-from model_gateway.ports import Message, Profile, Stop, TextDelta, Turn, UpstreamFailure, Usage
+from model_gateway.ports import (
+    Message,
+    Profile,
+    Status,
+    Stop,
+    TextDelta,
+    Turn,
+    UpstreamFailure,
+    Usage,
+)
 from model_gateway.server import GatewayServer
 from model_gateway.usage import Ledger
 from opscore.errors import ConfigError
@@ -61,7 +70,8 @@ def _sse(body: bytes) -> httpx.Response:
 
 def test_a_recorded_stream_maps_to_neutral_events() -> None:
     """Rule (acceptance 9): the vendor's stream becomes text, usage and a stop - nothing of
-    its own event names is left."""
+    its own event names is left. Rule (contract v1.1): one `prompt` status first, once the
+    API answered: it says nothing of its own stages."""
     seen: list[httpx.Request] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -71,6 +81,7 @@ def test_a_recorded_stream_maps_to_neutral_events() -> None:
     turn = Turn("model-a", "sys", (Message("user", "2+2"),), 100, SCHEMA)
     events = list(_kind(handler).open(PROFILE, ENV).turn(turn))
     assert events == [
+        Status("prompt"),
         Usage(25, 0),
         TextDelta('{"n": 4, '),
         TextDelta('"why": "sum"}'),
