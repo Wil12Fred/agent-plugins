@@ -159,6 +159,8 @@ class Request:
 class Response:
     status: int
     content: bytes = b""
+    headers: Mapping[str, str] = field(default_factory=dict)
+    """Lower-case names. Where an API puts its next page (``x-next-page``, ``link``)."""
 
 
 class NoAnswer(Exception):
@@ -188,7 +190,11 @@ def network(request: Request) -> Response:
         raise NotSent(type(exc).__name__) from None
     except httpx.HTTPError as exc:
         raise NoAnswer(type(exc).__name__) from None
-    return Response(answer.status_code, answer.content)
+    return Response(
+        answer.status_code,
+        answer.content,
+        {name.lower(): value for name, value in answer.headers.items()},
+    )
 
 
 @dataclass
@@ -212,6 +218,28 @@ class Rest:
             GuardError: production, unconfirmed. Checked before anything is sent.
             AuthenticationError, NotFoundError, ApiError, UpstreamTimeoutError.
         """
+        request, hidden = self._request(call, headers)
+        answer = self._send(call, request)
+        self._check(call, answer, hidden)
+        return self._decode(call, answer)
+
+    def exchange(self, call: Call, headers: Mapping[str, str] | None = None) -> Response:
+        """Make the call and return the response itself, its status already checked.
+
+        For an API that pages in its headers, or answers something that is not JSON. The
+        content is as received: a caller that shows it removes its own secrets first.
+
+        Raises:
+            the same as :meth:`perform`, except for an answer that does not decode.
+        """
+        request, hidden = self._request(call, headers)
+        answer = self._send(call, request)
+        self._check(call, answer, hidden)
+        return answer
+
+    def _request(
+        self, call: Call, headers: Mapping[str, str] | None
+    ) -> tuple[Request, tuple[str, ...]]:
         if self.production:
             host = urlsplit(self.base_url).hostname or ""
             check_production(host, confirmed=self.production_confirmed)
@@ -233,7 +261,7 @@ class Rest:
             self.timeout,
         )
         hidden = (*self.secrets, *call.secrets, *extra.values(), *self.headers.values())
-        return self._decode(call, self._send(call, request), hidden)
+        return request, hidden
 
     def _send(self, call: Call, request: Request) -> Response:
         """Only a read is repeated: a write that got no answer may have happened."""
@@ -257,7 +285,10 @@ class Rest:
         raise AssertionError("unreachable")  # pragma: no cover
 
     @staticmethod
-    def _decode(call: Call, answer: Response, hidden: Iterable[str]) -> Any:
+    def _check(call: Call, answer: Response, hidden: Iterable[str]) -> None:
+        """Raise the error a status that is not 2xx means, its body without secrets."""
+        if 200 <= answer.status < 300:
+            return
         text = answer.content.decode("utf-8", "replace")
         shown = scrub(text, [v for h in hidden for v in (h, h.removeprefix("Bearer "))])
         detail = shown[:BODY_LIMIT] or None
@@ -266,8 +297,11 @@ class Rest:
             raise AuthenticationError(failed, detail=detail, status_code=answer.status)
         if answer.status == 404:
             raise NotFoundError(failed, detail=detail)
-        if not 200 <= answer.status < 300:
-            raise ApiError(failed, status_code=answer.status, body=detail)
+        raise ApiError(failed, status_code=answer.status, body=detail)
+
+    @staticmethod
+    def _decode(call: Call, answer: Response) -> Any:
+        text = answer.content.decode("utf-8", "replace")
         if not text.strip():
             return {}
         try:

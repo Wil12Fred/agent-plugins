@@ -249,3 +249,26 @@ def test_waiting_grows() -> None:
     fake = Fake(Response(503), Response(503), Response(200))
     Rest("https://api.test", transport=fake, sleep=record).perform(READ)
     assert waits == [0.5, 1.0]
+
+
+def test_exchange_returns_the_response_with_its_headers_and_still_checks_the_status() -> None:
+    """Rule: `exchange` hands back the response itself (headers are where some APIs put their
+    next page) but a failed status raises exactly as `perform` does, secrets removed.
+    Control: the same 200 through `perform` is decoded JSON, the headers gone."""
+    ok = Response(200, b"[1]", {"x-next-page": "2"})
+    answer = client(Fake(ok)).exchange(READ)
+    assert answer.headers == {"x-next-page": "2"} and answer.content == b"[1]"
+    assert client(Fake(ok)).perform(READ) == [1]
+    with pytest.raises(AuthenticationError) as caught:
+        client(Fake(Response(401, f"bad {SECRET}".encode()))).exchange(READ)
+    assert SECRET not in str(caught.value.detail)
+    with pytest.raises(NotFoundError):
+        client(Fake(Response(404))).exchange(READ)
+
+
+def test_exchange_does_not_decode_so_an_answer_that_is_not_json_is_the_callers() -> None:
+    """Rule: `perform` refuses a body that is not JSON; `exchange` returns it untouched, for a
+    caller that knows it asked for text."""
+    with pytest.raises(ApiError):
+        client(Fake(Response(200, b"plain text"))).perform(READ)
+    assert client(Fake(Response(200, b"plain text"))).exchange(READ).content == b"plain text"
