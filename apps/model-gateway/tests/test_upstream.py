@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+from typing import Any
 
 import httpx
 
@@ -86,6 +87,34 @@ def test_streams_share_one_long_lived_client(stalling: str) -> None:
     assert http.streams.is_closed
 
 
+def test_a_turn_nothing_can_cut_uses_the_pool(monkeypatch: Any) -> None:
+    """Failure: ``opened`` gave every turn a private connection, also a non-streamed contract
+    call that no releaser would ever cut. Rule: a private connection only when a releaser
+    (the served request's, or ``cut``) can cut it; otherwise the backend's own pool."""
+    made: list[upstream.Stream] = []
+    real = upstream.Stream
+
+    def spy(http: httpx.Client) -> upstream.Stream:
+        made.append(real(http))
+        return made[-1]
+
+    monkeypatch.setattr(upstream, "Stream", spy)
+    http = upstream.client(httpx.MockTransport(lambda r: httpx.Response(200, content=b"x")))
+    with upstream.opened(http, "http://up.test/x", {}, {}) as response:
+        assert response.read() == b"x"
+    assert made == []
+    cut = upstream.Releaser()
+    with upstream.opened(http, "http://up.test/x", {}, {}, cut=cut) as response:
+        response.read()
+    token = upstream.RELEASER.set(upstream.Releaser())
+    try:
+        with upstream.opened(http, "http://up.test/x", {}, {}) as response:
+            response.read()
+    finally:
+        upstream.RELEASER.reset(token)
+    assert len(made) == 2
+
+
 def test_a_transport_of_its_own_is_kept_for_streams(stalling: str) -> None:
     """Failure: a stream copied only the timeout and headers of the backend's client and
     sent through a new default transport, dropping what the configured one carried (a
@@ -103,5 +132,7 @@ def test_a_transport_of_its_own_is_kept_for_streams(stalling: str) -> None:
     exchange = Exchange("messages", "generate", b"{}", {}, True)
     reply = upstream.forward(http, stalling + "/full", exchange, {})
     assert b"lo" in b"".join(reply.chunks)
-    assert seen == ["/full"]
+    with upstream.opened(http, stalling + "/full", {}, {}, cut=upstream.Releaser()) as response:
+        response.read()
+    assert seen == ["/full", "/full"]
     http.close()

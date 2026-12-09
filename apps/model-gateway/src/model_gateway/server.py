@@ -204,16 +204,23 @@ class Handler(BaseHTTPRequestHandler):
         except (json.JSONDecodeError, UnicodeDecodeError):
             self._contract_error(GatewayError("invalid_request", "the body is not JSON"))
             return
-        releaser = upstream.Releaser()
+        try:
+            request = parse(body)
+        except GatewayError as exc:
+            self._contract_error(exc)
+            return
+        # Only a stream can lose its client midway, so only a stream's upstream gets a
+        # releaser - and with it a connection of its own (upstream.opened); an answer read
+        # whole goes through the backend's pool.
+        releaser = upstream.Releaser() if request.stream else None
         token = upstream.RELEASER.set(releaser)
         try:
             try:
-                request = parse(body)
                 events = service.run(self.gateway, request)
             except GatewayError as exc:
                 self._contract_error(exc)
                 return
-            if not request.stream:
+            if releaser is None:
                 status, answer = service.collect(events)
                 self._json(status, answer)
                 return

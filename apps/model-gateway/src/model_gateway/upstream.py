@@ -200,17 +200,25 @@ def released() -> bool:
 
 @contextmanager
 def opened(
-    http: httpx.Client, url: str, body: Mapping[str, Any], headers: Mapping[str, str]
+    http: httpx.Client,
+    url: str,
+    body: Mapping[str, Any],
+    headers: Mapping[str, str],
+    cut: Releaser | None = None,
 ) -> Iterator[httpx.Response]:
-    """A streaming POST that has answered 2xx, or the failure it is, on a connection of its
-    own (:class:`Stream`) that the served request's releaser can cut."""
-    own = Stream(http)
+    """A streaming POST that has answered 2xx, or the failure it is. When something can cut
+    it - the served request's releaser, or ``cut`` - it goes on a connection of its own
+    (:class:`Stream`) that each of them is given; otherwise through ``http``'s pool."""
     releaser = RELEASER.get()
-    if releaser is not None:
-        releaser.add(own)
+    own = Stream(http) if releaser is not None or cut is not None else None
+    for one in (releaser, cut):
+        if one is not None and own is not None:
+            one.add(own)
+    sender = own.client if own is not None else http
     try:
-        with own.client.stream("POST", url, json=body, headers=dict(headers)) as response:
-            own.attach(response)
+        with sender.stream("POST", url, json=body, headers=dict(headers)) as response:
+            if own is not None:
+                own.attach(response)
             if response.status_code >= 400:
                 text = response.read().decode("utf-8", errors="replace")
                 raise UpstreamFailure(
@@ -225,7 +233,8 @@ def opened(
     except httpx.HTTPError as exc:
         raise UpstreamFailure(f"{url}: {exc}", retryable=True) from exc
     finally:
-        own.close()
+        if own is not None:
+            own.close()
 
 
 def reason(text: str) -> str:
