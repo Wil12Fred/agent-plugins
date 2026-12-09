@@ -80,7 +80,7 @@ apps/            services and CLIs, sharing `opscore` through a uv workspace
 ├── mobile-release/ 5 skills — Mobile release, from public docs
 ├── browser-automation/3 skills — Browser automation, from public docs
 ├── google-workspace/3 skills — Google Workspace, from public docs
-├── sdlc/           5 skills — Delivery method (SDLC), from public docs
+├── sdlc/           6 skills — Delivery method (SDLC), from public docs
 ├── slack-bridge/  Slack as a channel plugin of the session manager, and the `slack-bridge` command
 ├── transbank-sandbox/  Transbank integration environment
 ├── model-gateway/   a local model gateway: contract-v1 API for applications, the coding agent's frontend
