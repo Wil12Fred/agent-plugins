@@ -48,6 +48,7 @@ apps/                      services and CLIs, sharing `opscore`
 ├── mcp-hub/                one local HTTP service for every installed MCP server, each at /<name>/mcp
 ├── cloudprobe/            GKE + Cloudflare forensics, and a deploy watcher
 ├── gpull/                 read-only Gmail attachments and Drive/Sheets exports
+├── review-monitor/        watch a GitLab review requested in a Slack thread; speak when it is your turn
 ├── transbank-sandbox/     Transbank integration environment: Oneclick Mall, Webpay Plus, test cards
 ```
 
@@ -59,7 +60,7 @@ apps/                      services and CLIs, sharing `opscore`
 | `apps/claude-sessions` | 307 + 5 integration |
 | `apps/codex-sessions` | 146 + 2 integration |
 | `apps/terminals` | 46 + 3 integration |
-| `apps/tests` (`make layers`) | 49 |
+| `apps/tests` (`make layers`) | 53 |
 | `apps/mcp-hub` | 19 + 1 integration |
 | `apps/cloudprobe` | 86 |
 | `apps/opscore` | 203 |
@@ -67,6 +68,7 @@ apps/                      services and CLIs, sharing `opscore`
 | `apps/transbank-sandbox` | 72 + 4 integration |
 | `apps/jiractl` | 80 + 4 integration |
 | `apps/slackctl` | 40 |
+| `apps/review-monitor` | 56 |
 
 ---
 
