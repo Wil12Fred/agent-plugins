@@ -291,20 +291,38 @@ def _dangling(folder: str, names: list[str]) -> set[str]:
     }
 
 
+def _settle_links(book: Path, copy: Path) -> None:
+    """The links of ``copy`` (copied as links from ``book``) made to read as in the book: a
+    file link (a chapter in a shared folder, often by a relative link) becomes a copy of its
+    text, so the changed text is never written through a link; a directory link stays a
+    link, to where the book's own one leads, and is never walked into (``self -> .``)."""
+    for folder, dirs, files in os.walk(copy):  # links to directories are not descended
+        for entry in dirs + files:
+            target = Path(folder) / entry
+            if not target.is_symlink():
+                continue
+            original = book / target.relative_to(copy)
+            resolved = original.resolve()
+            target.unlink()
+            if resolved.is_file():
+                shutil.copy2(resolved, target)
+            else:
+                target.symlink_to(resolved, target_is_directory=True)
+
+
 def _reads_back(path: Path, name: str, updated: str, kind: str, data: Mapping[str, Any]) -> None:
     """Refuse ``updated`` (the new text of ``name``) unless the book, so changed, still passes
-    its check and holds the block exactly as given: read from a copy that follows links,
-    nothing written; a copy that cannot be made is a problem, not a traceback."""
+    its check and holds the block exactly as given: read from a copy (its links settled by
+    :func:`_settle_links`), nothing written; a copy that cannot be made is a problem, not a
+    traceback."""
     from bookkit.rules import check
 
     where = f"{kind} {data.get('id')}: the changed text"
     with tempfile.TemporaryDirectory() as scratch:
         copy = Path(scratch) / (path.resolve().name or "book")
         try:
-            # Links are followed: a chapter linked to a shared folder (often by a relative
-            # link) is copied as the text it is, and a dangling link is left out. The copy
-            # holds no link, so the changed text is never written through one.
-            shutil.copytree(path, copy, symlinks=False, ignore=_dangling)
+            shutil.copytree(path, copy, symlinks=True, ignore=_dangling)
+            _settle_links(path, copy)
             (copy / name).write_text(updated, encoding="utf-8")
             book = read(copy)
         except (OSError, shutil.Error) as exc:

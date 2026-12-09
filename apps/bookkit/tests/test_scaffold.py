@@ -7,6 +7,7 @@ import os
 import shutil
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 from opscore.errors import GuardError, NotFoundError, ValidationError
@@ -184,6 +185,39 @@ def test_a_book_whose_chapters_link_to_a_shared_folder_takes_a_block(
     assert change.id in (book / "01-numbers.md").read_text(encoding="utf-8")
     assert (book / "02-fractions.md").is_symlink()
     assert (shared / "02-fractions.md").read_text(encoding="utf-8") == before
+
+
+@pytest.mark.parametrize("link", ["assets", "self"])
+def test_a_book_holding_a_directory_link_takes_a_block(
+    copy_book: Callable[[str], Path], tmp_path: Path, link: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Failure: the read-back copy followed every link, so ``self -> .`` sent it round a loop
+    and a valid book was refused. Rule: a directory link is kept as a link (pointing where
+    it pointed), never walked into; ``assets -> ../shared`` and ``self -> .`` both take a
+    block."""
+    book = copy_book("good")
+    if link == "assets":
+        shared = tmp_path / "shared"
+        shared.mkdir()
+        (shared / "figure.svg").write_text("<svg/>", encoding="utf-8")
+        os.symlink(Path("..") / ".." / "shared", book / "assets")
+    else:
+        os.symlink(".", book / "self")
+    copies: list[tuple[bool, int]] = []
+    original = scaffold.read
+
+    def seen(path: Path) -> Any:
+        if path != book:  # the read-back copy
+            copies.append((path.joinpath(link).is_symlink(), sum(1 for _ in path.rglob("*"))))
+        return original(path)
+
+    monkeypatch.setattr(scaffold, "read", seen)
+    change = scaffold.add_block(book, "exercise", section="01-numbers.md#1.1", fields=EXERCISE)
+    assert change.id in (book / "01-numbers.md").read_text(encoding="utf-8")
+    assert (book / link).is_symlink()
+    [(kept, files)] = copies
+    assert kept, "the directory link was walked into instead of kept"
+    assert files <= sum(1 for _ in book.rglob("*"))
 
 
 def test_an_invalid_exercise_is_refused_and_nothing_is_written(
