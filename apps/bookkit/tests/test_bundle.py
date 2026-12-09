@@ -95,6 +95,13 @@ def test_blocks_concepts_hints_and_translations_are_carried() -> None:
         "text": '# <a id="1"></a>1 Números\n\n',
     }
     assert len(es["blocks"]) == len(data["blocks"])
+    for chapter in es["chapters"]:
+        files = {n["locator"]: n["file"] for n in data["outline"]}
+        rebuilt = chapter["preamble"] + "".join(
+            n["text"] for n in es["outline"] if files[n["locator"]] == chapter["file"]
+        )
+        translated = FIXTURES / "good" / "translations" / "es" / chapter["file"]
+        assert rebuilt == translated.read_text(encoding="utf-8"), "each section's text, verbatim"
     json.dumps(data)
 
 
@@ -104,4 +111,5 @@ def test_a_book_that_fails_its_check_is_not_exported(copy_book: Callable[[str], 
     edit(book / "01-numbers.md", "answer: b\n", "answer: z\n")
     with pytest.raises(BookProblems) as raised:
         bundle.export(read(book))
-    assert [p.rule for p in raised.value.problems] == ["block-answer"]
+    # The translation still has the old answer, which the book no longer gives.
+    assert sorted(p.rule for p in raised.value.problems) == ["block-answer", "translation"]

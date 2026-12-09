@@ -36,10 +36,18 @@ solution: El `5` está en las decenas, así que vale 5 x 10 = 50.
 
 ## <a id="1.2"></a>1.2 Orden de las operaciones
 
+La multiplicación va antes que la suma:
+
+```python
+print(2 + 3 * 4)
+```
+
 ```theorem
 id: thm-distributive
 name: propiedad distributiva
 statement: Para todos los números a, b y c, a(b + c) = ab + ac.
+proof: |
+  Cuenta de dos maneras las celdas de un rectángulo de ancho a y largo b + c.
 ```
 
 ```example

@@ -7,9 +7,14 @@
 * typed blocks: the fields of their kind and no others; ids unique in the book; an
   exercise's ``concept`` in the concept map and its ``level`` among ``book.toml`` levels;
   a choice answer among the options; every exercise with a solution;
-* a translation has every chapter, the same anchors in the same order and the same code
-  spans in each section; its typed blocks are the book's (same id, kind and section), though
-  it may still lack some.
+* a translation (declared in ``book.toml`` ``[translations]``, else every folder under
+  ``translations/``) has every chapter and the same headings: the same anchors and numbers
+  at the same levels, in the same order. Section by section it keeps what is not prose: every
+  code span, URL and link target of the book (it may add code spans), its code blocks byte
+  for byte and its tables with as many rows. Its typed blocks are the book's (same id, kind
+  and section), though it may still lack some, with the same fields; ``type``, ``level``,
+  ``concept``, ``answer`` and the option ids unchanged, the ``figure`` too but for its
+  captions and labels, and every code span of each text field kept.
 """
 
 from __future__ import annotations
@@ -25,7 +30,9 @@ from bookkit.book import (
     CHAPTER_FILE,
     CONCEPT_MAP,
     CONTENTS,
+    FENCE_OPEN,
     INLINE_CODE,
+    KINDS,
     LINK,
     Block,
     Book,
@@ -60,6 +67,15 @@ TEXT_FIELDS: dict[str, tuple[str, ...]] = {
     "mistake": ("wrong", "right", "why"),
 }
 """The fields that are Markdown, shown to a reader."""
+
+FIXED_FIELDS = ("type", "level", "concept", "answer")
+"""The fields of a typed block a translation copies unchanged (with its id, its option ids
+and its figure's data)."""
+
+FIGURE_TEXT = frozenset({"caption", "alt", "title", "label", "labels", "x_label", "y_label"})
+"""The keys of a figure spec whose text a translation may translate; the rest is data."""
+
+URL = re.compile(r"\bhttps?://[^\s<>()\[\]`\"']+")
 
 
 @dataclass(frozen=True)
@@ -99,7 +115,7 @@ def check(book: Book) -> Report:
     problems = list(book.problems)
     links = _links(book.text, book.text.locators, book, problems, "")
     for lang, text in book.translations.items():
-        _links(text, text.locators, book, problems, f"translations/{lang}/")
+        _links(text, text.locators, book, problems, book.translation_prefix(lang))
     _contents(book, problems)
     _hints(book, problems)
     _concepts(book, problems)
@@ -355,7 +371,7 @@ def _plain_json(value: Any) -> bool:
 def _translations(book: Book, problems: list[Problem]) -> None:
     files = [c.file for c in book.chapters]
     for lang, text in book.translations.items():
-        prefix = f"translations/{lang}/"
+        prefix = book.translation_prefix(lang)
         theirs = [c.file for c in text.chapters]
         for name in files:
             if name not in theirs:
@@ -378,17 +394,13 @@ def _translations(book: Book, problems: list[Problem]) -> None:
             other = own.get(node.locator)
             if other is None:
                 continue
-            if sorted(code_spans(node.text)) != sorted(code_spans(other.text)):
-                problems.append(
-                    Problem(
-                        f"{prefix}{other.file}:{other.line}",
-                        "translation",
-                        f"{node.locator}: code spans differ from the book",
-                    )
-                )
-        known = {(b.locator, b.kind, b.id) for b in book.blocks}
+            where = f"{prefix}{other.file}:{other.line}"
+            for message in _section_differences(node.text, other.text):
+                problems.append(Problem(where, "translation", f"{node.locator}: {message}"))
+        known = {(b.locator, b.kind, b.id): b for b in book.blocks}
         for block in text.blocks:
-            if (block.locator, block.kind, block.id) not in known:
+            source = known.get((block.locator, block.kind, block.id))
+            if source is None:
                 problems.append(
                     Problem(
                         prefix + block.where,
@@ -396,6 +408,151 @@ def _translations(book: Book, problems: list[Problem]) -> None:
                         f"{block.kind} {block.id} is not in the book under {block.locator}",
                     )
                 )
+                continue
+            for message in _block_differences(source, block):
+                problems.append(
+                    Problem(
+                        prefix + block.where, "translation", f"{block.kind} {block.id}: {message}"
+                    )
+                )
         for block in text.blocks:
             for message, rule in block_problems(block, book):
                 problems.append(Problem(prefix + block.where, rule, message))
+
+
+@dataclass
+class _Layout:
+    """What a section's text holds that a translation keeps: everything but its prose."""
+
+    spans: list[str]
+    targets: list[str]
+    """URLs and link targets, outside code."""
+    code: list[str]
+    """Each fenced block that is not a typed block, its fences included."""
+    tables: list[int]
+    """The number of rows of each table, in order."""
+
+
+def _layout(text: str) -> _Layout:
+    found = _Layout(code_spans(text), [], [], [])
+    ticks = ""
+    block: list[str] = []
+    typed = False
+    rows = 0
+    for line in text.splitlines():
+        if ticks:
+            block.append(line)
+            if re.match(rf"^\s*{ticks}`*\s*$", line):
+                if not typed:
+                    found.code.append("\n".join(block))
+                ticks = ""
+            continue
+        opened = FENCE_OPEN.match(line)
+        is_row = not opened and line.lstrip().startswith("|")
+        if rows and not is_row:
+            found.tables.append(rows)
+            rows = 0
+        if opened:
+            ticks = opened.group(1)
+            info = opened.group(2).strip().split()
+            typed = bool(info) and info[0] in KINDS
+            block = [line]
+            continue
+        if is_row:
+            rows += 1
+        prose = INLINE_CODE.sub("", line)
+        found.targets += URL.findall(prose) + LINK.findall(prose)
+    if rows:
+        found.tables.append(rows)
+    if ticks and not typed:
+        found.code.append("\n".join(block))
+    return found
+
+
+def _lost(source: list[str], translated: list[str]) -> list[str]:
+    """What ``source`` has more times than ``translated``, in a stable order."""
+    return sorted((Counter(source) - Counter(translated)).elements())
+
+
+def _section_differences(source: str, translated: str) -> list[str]:
+    mine, theirs = _layout(source), _layout(translated)
+    found: list[str] = []
+    lost = _lost(mine.spans, theirs.spans)
+    if lost:
+        found.append(f"code spans of the book missing: {', '.join(lost[:5])}")
+    lost = _lost(mine.targets, theirs.targets)
+    if lost:
+        found.append(f"URLs or link targets of the book missing: {', '.join(lost[:5])}")
+    if len(mine.code) != len(theirs.code):
+        found.append(f"{len(theirs.code)} code blocks, the book has {len(mine.code)}")
+    else:
+        for index, (a, b) in enumerate(zip(mine.code, theirs.code, strict=True), 1):
+            if a != b:
+                first = next(
+                    (x for x, y in zip(a.splitlines(), b.splitlines(), strict=False) if x != y),
+                    "its length",
+                )
+                found.append(f"code block {index} differs from the book's (at {first[:60]!r})")
+    if mine.tables != theirs.tables:
+        found.append(f"table rows {theirs.tables}, the book has {mine.tables}")
+    return found
+
+
+def _block_differences(source: Block, translated: Block) -> list[str]:
+    """How a translated typed block departs from the book's: its fields, the values it must
+    copy, and the code spans of each text field."""
+    a, b = source.data, translated.data
+    found: list[str] = []
+    missing, extra = sorted(set(a) - set(b)), sorted(set(b) - set(a))
+    if missing or extra:
+        found.append(f"fields differ from the book: missing {missing}, extra {extra}")
+    for name in FIXED_FIELDS:
+        if name in a and name in b and a[name] != b[name]:
+            found.append(f"{name} changed from the book's: {a[name]!r} -> {b[name]!r}")
+    if "figure" in a and "figure" in b:
+        found += [f"figure{m}" for m in _figure_differences(a["figure"], b["figure"], False)]
+    texts: list[tuple[str, Any, Any]] = [
+        (name, a.get(name), b.get(name)) for name in TEXT_FIELDS[source.kind]
+    ]
+    options_a, options_b = a.get("options"), b.get("options")
+    if isinstance(options_a, list) and isinstance(options_b, list):
+        ids_a = [o.get("id") if isinstance(o, dict) else None for o in options_a]
+        ids_b = [o.get("id") if isinstance(o, dict) else None for o in options_b]
+        if ids_a != ids_b:
+            found.append(f"option ids {ids_b}, the book has {ids_a}")
+        else:
+            texts += [
+                (f"option {ident}", x.get("text"), y.get("text"))
+                for ident, x, y in zip(ids_a, options_a, options_b, strict=True)
+                if isinstance(x, dict) and isinstance(y, dict)
+            ]
+    for name, x, y in texts:
+        if isinstance(x, str) and isinstance(y, str):
+            lost = _lost(code_spans(x), code_spans(y))
+            if lost:
+                found.append(f"{name}: code spans of the book missing: {', '.join(lost[:5])}")
+    return found
+
+
+def _figure_differences(a: Any, b: Any, text: bool, path: str = "") -> list[str]:
+    """Where a translated figure spec departs from the book's: the same keys and lengths, the
+    same values, but for text under :data:`FIGURE_TEXT` keys (``text``)."""
+    if isinstance(a, dict):
+        if not isinstance(b, dict) or set(a) != set(b):
+            return [f"{path}: keys differ from the book's"]
+        return [
+            m
+            for key in sorted(a)
+            for m in _figure_differences(a[key], b[key], key in FIGURE_TEXT, f"{path}.{key}")
+        ]
+    if isinstance(a, list):
+        if not isinstance(b, list) or len(a) != len(b):
+            return [f"{path}: length differs from the book's"]
+        return [
+            m
+            for k, (x, y) in enumerate(zip(a, b, strict=True))
+            for m in _figure_differences(x, y, text, f"{path}[{k}]")
+        ]
+    if text and isinstance(a, str) and isinstance(b, str):
+        return []
+    return [] if a == b else [f"{path} changed from the book's: {a!r} -> {b!r}"]

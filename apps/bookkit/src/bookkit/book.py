@@ -10,6 +10,9 @@ Book format v1 — a directory::
       hints/<lang>.json    one hint per section and subsection, in another language
       translations/<lang>/ a full translation, one file per chapter, the same anchors
 
+A translation is declared in ``book.toml`` (``[translations]`` ``es = "translations/es"``);
+a book without that table has the folders under ``translations/`` that exist, as before.
+
 Every heading outside a fenced block carries an anchor equal to its number, and the number's
 depth is the heading level::
 
@@ -51,6 +54,8 @@ CHAPTER_FILE = re.compile(r"^(\d\d)-[a-z0-9-]+\.md$")
 FENCE_OPEN = re.compile(r"^\s*(`{3,})(.*)$")
 BOOK_ID = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 BLOCK_ID = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]*$")
+LANGUAGE = re.compile(r"^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$")
+TRANSLATIONS = "translations"
 CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)")
 
 
@@ -80,6 +85,9 @@ class Meta:
     author: str = ""
     declared: bool = False
     """Whether ``book.toml`` exists. Without it the directory name and English are used."""
+    translations: tuple[tuple[str, str], ...] | None = None
+    """``book.toml`` ``[translations]``: ``(language, folder)`` pairs, the folder relative to
+    the book; ``None`` when the table is absent (the folders under ``translations/`` count)."""
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -191,6 +199,12 @@ class Book:
     problems: list[Problem]
     contents_listed: list[str] | None
     """Locators ``00-contents.md`` links to, in order; ``None`` when it does not exist."""
+    translation_folders: dict[str, str] = field(default_factory=dict)
+    """Each translation's folder, relative to the book (``translations/<lang>`` by default)."""
+
+    def translation_prefix(self, lang: str) -> str:
+        """How problems name a file of the ``lang`` translation: its folder and a slash."""
+        return self.translation_folders.get(lang, f"{TRANSLATIONS}/{lang}") + "/"
 
     @property
     def nodes(self) -> list[Node]:
@@ -495,7 +509,7 @@ def read_meta(book: Path, problems: list[Problem]) -> Meta:
     except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
         problems.append(Problem(META_FILE, "book-toml", f"not valid TOML: {exc}"))
         return fallback
-    known = {"id", "title", "language", "version", "levels", "description", "author"}
+    known = {"id", "title", "language", "version", "levels", "description", "author", TRANSLATIONS}
     for key in sorted(set(data) - known):
         problems.append(Problem(META_FILE, "book-toml", f"unknown key {key!r}"))
     values: dict[str, str] = {}
@@ -522,6 +536,7 @@ def read_meta(book: Path, problems: list[Problem]) -> Meta:
         levels = []
     if len(set(levels)) != len(levels):
         problems.append(Problem(META_FILE, "book-toml", "levels repeats a level"))
+    translations = _declared_translations(data, values["language"], problems)
     return Meta(
         values["id"] or fallback.id,
         values["title"] or fallback.title,
@@ -531,7 +546,47 @@ def read_meta(book: Path, problems: list[Problem]) -> Meta:
         values["description"],
         values["author"],
         declared=True,
+        translations=translations,
     )
+
+
+def _declared_translations(
+    data: dict[str, Any], language: str, problems: list[Problem]
+) -> tuple[tuple[str, str], ...] | None:
+    """``[translations]``: each language code to its folder, a relative path inside the book."""
+    if TRANSLATIONS not in data:
+        return None
+    table = data[TRANSLATIONS]
+    if not isinstance(table, dict):
+        problems.append(
+            Problem(META_FILE, "book-toml", 'translations must be a table: es = "translations/es"')
+        )
+        return ()
+    found: list[tuple[str, str]] = []
+    for lang, folder in sorted(table.items()):
+        if not LANGUAGE.match(lang):
+            problems.append(
+                Problem(META_FILE, "book-toml", f"translations: {lang!r} is not a language code")
+            )
+            continue
+        if lang == language:
+            problems.append(
+                Problem(META_FILE, "book-toml", f"translations: {lang} is the book's own language")
+            )
+            continue
+        parts = Path(folder).parts if isinstance(folder, str) else ()
+        if not parts or Path(folder).is_absolute() or ".." in parts:
+            problems.append(
+                Problem(
+                    META_FILE,
+                    "book-toml",
+                    f"translations: {lang} must name a folder inside the book, "
+                    f'e.g. "translations/{lang}"',
+                )
+            )
+            continue
+        found.append((lang, Path(folder).as_posix()))
+    return tuple(found)
 
 
 def read_concepts(book: Path, problems: list[Problem]) -> list[Concept]:
@@ -609,9 +664,35 @@ def read(book: Path) -> Book:
     meta = read_meta(book, problems)
     text = read_text(book, problems)
     translations: dict[str, Text] = {}
-    folder = book / "translations"
-    for lang in sorted(p for p in folder.iterdir() if p.is_dir()) if folder.is_dir() else []:
-        translations[lang.name] = read_text(lang, problems, prefix=f"translations/{lang.name}/")
+    folder = book / TRANSLATIONS
+    present = sorted(p.name for p in folder.iterdir() if p.is_dir()) if folder.is_dir() else []
+    folders: dict[str, str] = {}
+    declared = meta.translations
+    if declared is None:
+        declared = tuple((lang, f"{TRANSLATIONS}/{lang}") for lang in present)
+    else:
+        named = {where for _, where in declared}
+        for lang in present:
+            if f"{TRANSLATIONS}/{lang}" not in named:
+                problems.append(
+                    Problem(
+                        f"{TRANSLATIONS}/{lang}/",
+                        "translation",
+                        f"not declared in {META_FILE} ([translations] {lang} = "
+                        f'"{TRANSLATIONS}/{lang}")',
+                    )
+                )
+    for lang, where in declared:
+        target = book / where
+        if not target.is_dir():
+            problems.append(
+                Problem(
+                    META_FILE, "translation", f"translations: {lang} -> {where} is not a folder"
+                )
+            )
+            continue
+        translations[lang] = read_text(target, problems, prefix=f"{where}/")
+        folders[lang] = where
     return Book(
         path=book,
         meta=meta,
@@ -621,4 +702,5 @@ def read(book: Path) -> Book:
         translations=translations,
         problems=problems,
         contents_listed=read_contents(book),
+        translation_folders=folders,
     )

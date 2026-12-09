@@ -16,6 +16,7 @@ from bookkit.rules import check
 N1 = "01-numbers.md"
 N2 = "02-fractions.md"
 ES1 = "translations/es/01-numbers.md"
+ES2 = "translations/es/02-fractions.md"
 
 
 def rules_of(book: Path) -> set[str]:
@@ -166,6 +167,47 @@ MUTATIONS: list[tuple[str, str, str, str, str]] = [
     ),
     ("translation", ES1, "en `352` el", "en 352 el", "a code span dropped"),
     ("translation", ES1, "id: eg-order", "id: eg-orden", "a typed block renamed"),
+    (
+        "translation",
+        ES1,
+        "print(2 + 3 * 4)\n```\n\n```theorem",
+        "print(2 + 3 * 5)\n```\n\n```theorem",
+        "a code block changed",
+    ),
+    ("translation", ES1, "[la sección 1.2](#1.2)", "[la sección 1.2](#1.1)", "a link retargeted"),
+    (
+        "translation",
+        N1,
+        "Multiplication comes before addition:",
+        "Multiplication comes before addition (<https://example.org/>):",
+        "a URL the translation lacks",
+    ),
+    (
+        "translation",
+        ES1,
+        "| `352` | trescientos cincuenta y dos |\n",
+        "| `352` | trescientos cincuenta y dos |\n| `352` | otra fila |\n",
+        "a table row added",
+    ),
+    ("translation", ES1, "proof: |\n  Cuenta de dos", "x-proof: |\n  Cuenta de dos", "a field"),
+    ("translation", ES1, "answer: b\n", "answer: c\n", "an answer changed"),
+    ("translation", ES1, "level: beginner\n", "level: advanced\n", "a level changed"),
+    (
+        "translation",
+        ES1,
+        "concept: order-of-operations\nwrong",
+        "concept: place-value\nwrong",
+        "a concept changed",
+    ),
+    (
+        "translation",
+        ES1,
+        '{id: c, text: "quinientos"}',
+        '{id: z, text: "quinientos"}',
+        "an option id",
+    ),
+    ("translation", ES1, "la cifra `5` en", "la cifra 5 en", "a block's code span dropped"),
+    ("translation", ES2, "shaded: 6", "shaded: 5", "a figure's data changed"),
 ]
 
 
@@ -202,6 +244,63 @@ def test_a_translation_must_have_every_chapter(copy_book: Callable[[str], Path])
     (book / "translations/es/02-fractions.md").rename(book / "translations/es/03-extra.md")
     found = {p.where for p in check(read(book)).problems if p.rule == "translation"}
     assert {"translations/es/02-fractions.md", "translations/es/03-extra.md"} <= found
+
+
+def test_a_translation_may_add_code_spans_and_translate_a_figure_caption(
+    copy_book: Callable[[str], Path],
+) -> None:
+    """Control: what a translation keeps is the book's; a code span of its own, and a figure's
+    caption in its language, are not problems."""
+    book = copy_book("good")
+    edit(book / ES1, "La multiplicación va antes", "La `multiplicación` va antes")
+    assert "Seis de ocho partes sombreadas." in (book / ES2).read_text(encoding="utf-8")
+    assert check(read(book)).problems == []
+
+
+DECLARED = '\n[translations]\nes = "translations/es"\n'
+
+
+def test_a_declared_translation_is_read_from_its_folder(copy_book: Callable[[str], Path]) -> None:
+    """Rule: ``[translations]`` in book.toml names each translation's folder; a folder other
+    than ``translations/<lang>`` is read too, and its problems are named under it."""
+    book = copy_book("good")
+    with (book / "book.toml").open("a", encoding="utf-8") as toml:
+        toml.write(DECLARED)
+    found = read(book)
+    assert (found.meta.translations, found.translation_folders) == (
+        (("es", "translations/es"),),
+        {"es": "translations/es"},
+    )
+    assert check(found).problems == []
+    (book / "translations/es").rename(book / "es")
+    edit(book / "book.toml", 'es = "translations/es"', 'es = "es"')
+    edit(book / "es/01-numbers.md", "answer: b\n", "answer: c\n")
+    problems = check(read(book)).problems
+    assert [(p.where, p.rule) for p in problems] == [("es/01-numbers.md:22", "translation")]
+    assert "answer changed from the book's: 'b' -> 'c'" in problems[0].message
+
+
+@pytest.mark.parametrize(
+    ("table", "where", "rule", "message"),
+    [
+        ('fr = "translations/fr"', "translations/es/", "translation", "not declared"),
+        ('fr = "translations/fr"', "book.toml", "translation", "is not a folder"),
+        ('es = "../es"', "book.toml", "book-toml", "a folder inside the book"),
+        ('en = "translations/en"', "book.toml", "book-toml", "the book's own language"),
+        ('"Spanish" = "translations/es"', "book.toml", "book-toml", "not a language code"),
+    ],
+)
+def test_a_declaration_that_does_not_hold_is_refused(
+    copy_book: Callable[[str], Path], table: str, where: str, rule: str, message: str
+) -> None:
+    """Rule: once book.toml declares translations, every folder under ``translations/`` is
+    declared, every declared folder exists inside the book, and a language is a code that is
+    not the book's own."""
+    book = copy_book("good")
+    with (book / "book.toml").open("a", encoding="utf-8") as toml:
+        toml.write(f"\n[translations]\n{table}\n")
+    found = [(p.where, p.rule, p.message) for p in check(read(book)).problems]
+    assert any(w == where and r == rule and message in m for w, r, m in found), found
 
 
 def test_a_book_from_before_format_v1_is_valid(tmp_path: Path) -> None:
