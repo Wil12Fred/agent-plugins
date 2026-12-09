@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from opscore.errors import ApiError, BridgeError, ConfigError, NotFoundError, ValidationError
+from opscore.errors import ApiError, ConfigError, NotFoundError, ValidationError
 from opscore.rest import Call
 
 from gitlabctl.endpoints import PREFIX
@@ -222,12 +222,13 @@ def reviews(
     skipped: list[dict[str, Any]] = []
 
     def read(item: Activity) -> Any:
-        """One merge request, or ``None`` with the reason recorded: one that is gone, hidden
-        or failing must not cost the others their answer."""
+        """One merge request, or ``None`` with the reason recorded: one that is gone or failing
+        must not cost the others their answer. A refused token (401/403), a guard or missing
+        configuration is not about one merge request: it stops the run with its own exit code."""
         path = f"/projects/{item.project_id}/merge_requests/{item.iid}"
         try:
             return fetch(_get(path, f"read merge request !{item.iid}"), False)
-        except BridgeError as exc:
+        except (NotFoundError, ApiError) as exc:  # UpstreamTimeoutError is an ApiError
             reason = "gone or hidden" if isinstance(exc, NotFoundError) else exc.message
             skipped.append({"project_id": item.project_id, "iid": item.iid, "reason": reason})
             warn(f"merge request !{item.iid} of project {item.project_id} skipped: {reason}")
@@ -236,6 +237,11 @@ def reviews(
     # One GET per merge request, and a month of reviews is a hundred of them: a few at once.
     with ThreadPoolExecutor(max_workers=MR_READERS) as pool:
         found_mrs = list(pool.map(read, touched))
+    if touched and len(skipped) == len(touched):
+        raise ApiError(
+            f"none of the {len(touched)} merge requests could be read",
+            body=f"the first: {skipped[0]['reason']}",
+        )
     rows: list[dict[str, Any]] = []
     own = 0
     for item, mr in zip(touched, found_mrs, strict=True):

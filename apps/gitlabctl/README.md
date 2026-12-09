@@ -120,8 +120,11 @@ contribution events (`GET /users/:id/events`, `action=commented` and `action=app
 page): a comment on a merge request, or an approval, counts; a comment on an issue or a commit
 does not. Each merge request is then read once (eight at a time, with one client: the token is
 read once) and **the ones you authored are left out** (counted in `authored_skipped`). One that
-cannot be read (gone, forbidden, failing after its retries) is listed in `skipped` with its
-reason, and the rest are still answered. Each row: project, iid, title, URL, state, the
+cannot be read (gone, or failing after its retries) is listed in `skipped` with its reason,
+and the rest are still answered; when none can be read the command fails. A refused token
+(401/403) stops the run with its own exit code rather than reporting nothing. One read waits
+at most about four minutes (a 60-second timeout, three attempts, and a `Retry-After` of up to
+30 seconds between them) before it is skipped. Each row: project, iid, title, URL, state, the
 first and last activity, which actions, and the ticket keys `--ticket-pattern` finds in the
 title, the source branch and the description. **There is no default pattern**: without one, no
 tickets are extracted. `--since` and `--until` are whole days, both included, **in the GitLab instance's time
@@ -151,7 +154,7 @@ to the command line. There is no `--allow-writes` and no `method` argument.
 
 ```bash
 cd apps/gitlabctl
-uv sync && uv run pytest                  # 59 offline: fake transport, example.com
+uv sync && uv run pytest                  # 61 offline: fake transport, example.com
 uv run pytest -m integration              # 2, need GITLAB_HOST and GITLAB_TOKEN; reads only
 uv run ruff check src tests && uv run mypy src
 ```

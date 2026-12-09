@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 import time
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
@@ -124,7 +125,8 @@ def retry_after(answer: Response) -> float:
     Only the seconds form is read: a date would need this machine's clock to agree.
     """
     value = answer.headers.get("retry-after", "").strip()
-    return min(float(value), RETRY_AFTER_LIMIT) if value.isdigit() else 0.0
+    # ASCII digits only: str.isdigit() takes "²", which float() then refuses.
+    return min(float(value), RETRY_AFTER_LIMIT) if re.fullmatch(r"[0-9]+", value) else 0.0
 
 @dataclass(frozen=True)
 class Call:

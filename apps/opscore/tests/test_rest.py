@@ -297,3 +297,15 @@ def test_a_read_waits_what_retry_after_asks_bounded_and_a_write_still_never_repe
     with pytest.raises(ApiError):
         waiting(write, waited).perform(Call("POST", "/x", "write x", body={}))
     assert len(write.seen) == 1
+
+
+def test_retry_after_reads_ascii_seconds_only_and_never_raises() -> None:
+    """Rule: `Retry-After: ²` passed `str.isdigit()` and then crashed `float()` with a bare
+    ValueError inside every Rest user. Controls: plain seconds are read, and bounded."""
+    for odd in ("²", "１２", "-5", "1.5", "Wed, 21 Oct 2026 07:28:00 GMT", ""):
+        assert rest.retry_after(Response(429, b"", {"retry-after": odd})) == 0.0, odd
+    assert rest.retry_after(Response(429, b"", {"retry-after": "5"})) == 5.0
+    assert rest.retry_after(Response(429, b"", {"retry-after": "99999"})) == rest.RETRY_AFTER_LIMIT
+    waited: list[float] = []
+    fake = Fake(Response(503, b"", {"retry-after": "²"}), Response(200, b"[]"))
+    assert waiting(fake, waited).perform(READ) == []

@@ -530,7 +530,13 @@ def call(op: Operation, args: Arguments, payload: Any = None) -> Call:
                 raise ValidationError(f"--{p.name} is one value")
             # Decoded once, then encoded: a value already written encoded (`group%2Frepo`, as
             # some APIs' docs tell people to) is sent as written, not as `group%252Frepo`.
-            plain = unquote(values[0])
+            try:
+                plain = unquote(values[0], errors="strict")
+            except UnicodeDecodeError:
+                # `a%FFb` would otherwise become U+FFFD and name something else.
+                raise ValidationError(
+                    f"--{p.name} has a %-escape that is not UTF-8: {values[0]!r}"
+                ) from None
             if plain in {"", ".", ".."}:
                 # A client normalises dot segments: `/comment/..` would reach the issue, and
                 # `%2E%2E` decoded is the same segment.

@@ -9,7 +9,13 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from opscore.errors import AuthenticationError, ConfigError, NotFoundError, ValidationError
+from opscore.errors import (
+    ApiError,
+    AuthenticationError,
+    ConfigError,
+    NotFoundError,
+    ValidationError,
+)
 from opscore.output import Output, set_output
 from opscore.rest import Call
 from typer.testing import CliRunner
@@ -244,19 +250,19 @@ def test_the_reviews_command_reads_the_pattern_from_the_project_file(
 
 
 def test_rule_one_failing_merge_request_does_not_cost_the_others_their_answer() -> None:
-    """A 403 on one merge request (or a 5xx that outlasted its retries) used to fail the whole
-    command. It is skipped with its reason; control: the readable ones are all there."""
+    """A 5xx that outlasted its retries on one merge request used to fail the whole command.
+    It is skipped with its reason; control: the readable ones are all there."""
     fetch = review_fetch()
     fetch.table["/api/v4/projects/1/merge_requests/12"] = mr(1, 12, 3)
 
-    def forbidden(made: Call) -> Any:
-        raise AuthenticationError("could not read merge request !10: HTTP 403")
+    def broken(made: Call) -> Any:
+        raise ApiError("could not read merge request !10: HTTP 502", status_code=502)
 
-    fetch.table["/api/v4/projects/1/merge_requests/10"] = forbidden
+    fetch.table["/api/v4/projects/1/merge_requests/10"] = broken
     found = work.reviews(fetch, since=date(2026, 3, 1))
     assert [r["iid"] for r in found["merge_requests"]] == [12]
     assert found["skipped"] == [
-        {"project_id": 1, "iid": 10, "reason": "could not read merge request !10: HTTP 403"}
+        {"project_id": 1, "iid": 10, "reason": "could not read merge request !10: HTTP 502"}
     ]
 
 
@@ -286,3 +292,33 @@ def test_rule_a_command_reads_the_host_and_token_once_however_many_requests(
     assert made == [1]
     with pytest.raises(GuardError):
         send(Call("POST", "/api/v4/x", "x"), False)
+
+
+def test_rule_a_refused_token_stops_reviews_instead_of_reporting_nothing() -> None:
+    """A revoked token answered 401 on every merge request, and `reviews` said "0 reviewed",
+    exit 0. A refused credential is not about one merge request: it stops the run.
+    Control: a 404 on one merge request is still skipped and the others answered."""
+    fetch = review_fetch()
+
+    def revoked(made: Call) -> Any:
+        raise AuthenticationError("HTTP 401", status_code=401)
+
+    fetch.table["/api/v4/projects/1/merge_requests/10"] = revoked
+    with pytest.raises(AuthenticationError):
+        work.reviews(fetch, since=date(2026, 3, 1))
+    found = work.reviews(review_fetch(), since=date(2026, 3, 1))  # control: !12 is a 404
+    assert found["count"] == 1 and [s["iid"] for s in found["skipped"]] == [12]
+
+
+def test_rule_when_every_merge_request_fails_the_command_fails() -> None:
+    """All skipped is not "no reviews". Control: one readable is an answer."""
+    fetch = review_fetch()
+
+    def failing(made: Call) -> Any:
+        raise ApiError("HTTP 500", status_code=500)
+
+    for path in list(fetch.table):
+        if "/merge_requests/" in path:
+            fetch.table[path] = failing
+    with pytest.raises(ApiError, match="none of the"):
+        work.reviews(fetch, since=date(2026, 3, 1))

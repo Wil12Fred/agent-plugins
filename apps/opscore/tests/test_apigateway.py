@@ -278,6 +278,16 @@ def test_rule_an_encoded_dot_segment_is_refused_and_a_climb_stays_one_segment() 
     assert climb.path == "/v1/message/..%2F..%2Fuser"
 
 
+def test_rule_an_escape_that_is_not_utf8_is_refused_not_replaced() -> None:
+    """`a%FFb` decoded leniently became `a\ufffdb` and named another resource. Controls: a
+    valid escape and a literal `%` that escapes nothing still go through."""
+    op = catalog().get("delete-message")
+    with pytest.raises(ValidationError, match="--messageId"):
+        gw.call(op, gw.parse(["--messageId", "a%FFb"]))
+    assert gw.call(op, gw.parse(["--messageId", "caf%C3%A9"])).path == "/v1/message/caf%C3%A9"
+    assert gw.call(op, gw.parse(["--messageId", "50%off"])).path == "/v1/message/50%25off"
+
+
 def test_rule_a_switch_given_a_value_is_refused_rather_than_read_as_yes() -> None:
     """`--confirm-prod-write=false` once confirmed the write."""
     for token in ("--confirm-prod-write=false", "--dry-run=no", "--paginate=0"):
