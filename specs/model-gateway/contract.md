@@ -103,3 +103,31 @@ event. Codes:
 turn, a schema task, `schema_mismatch`, `refusal`, `unreachable`. A consumer
 copies them as its fake gateway; the gateway's own tests replay them against
 itself.
+
+## v1.1 (additive, 2026-12-08): the `status` event
+
+Owner request: say which stage a slow answer is in. A v1 client ignores an
+event it does not know, so this is additive.
+
+```
+event: status
+data: {"stage": "loading" | "prompt" | "generating", "elapsed_ms": int,
+       "detail": {"model": str, "load_estimate_ms": int?, "messages": int?,
+                  "prompt_tokens": int?, "tokens": int?, "tokens_per_s": float?,
+                  "part": str?}}
+```
+
+- `loading`: the backend's model is not resident (Ollama: absent from
+  `/api/ps` before the request); repeated about every second with
+  `elapsed_ms` until it is resident; `load_estimate_ms` from the last measured
+  load of that model, when known.
+- `prompt`: resident, no token yet; `messages` and an estimated
+  `prompt_tokens`; repeated about every second.
+- `generating`: from the first token; about every second with `tokens`,
+  `tokens_per_s` and, for a schema answer, `part` = the top-level field being
+  written (from the partial object).
+- Backends that cannot tell (vendor APIs, codex) emit a single
+  `{"stage": "prompt"}` ("thinking") and then their deltas.
+- `done` gains `timings`: `{"load_ms", "prompt_ms", "generate_ms"}` when the
+  backend reports them (Ollama: load_duration, prompt_eval_duration,
+  eval_duration); the usage log records them too.
