@@ -6,7 +6,9 @@
                                                        resumed}``, ``status {stage, …}``…
                                                        (the engine's, unchanged),
                                                        ``json.delta {partial}``…,
-                                                       ``usage``, then ``done {output}``
+                                                       ``usage`` (with ``context_tokens``
+                                                       and ``context_window`` when the engine
+                                                       knows them), then ``done {output}``
                                                        (validated) or ``error {code, message,
                                                        retryable}``
 ``POST   /v1/apps/<profile>/sessions/<key>/resume``    ``{"transcript": "<id>" | null,
@@ -16,7 +18,8 @@
                                                        again, or none (a new one next, on
                                                        ``model``)
 ``GET    /v1/apps/<profile>/models``                   ``{"models": [{id, label, engine,
-                                                       available, reason}], "default"}``
+                                                       available, reason, context_window}],
+                                                       "default"}``
 ``PUT    /v1/apps/<profile>/presence/<key>``           ``{"online": bool}`` -> ``{"state"}``
 ``GET    /v1/apps/<profile>/sessions``                 ``{"sessions": [{key, state,
                                                        last_message_at, last_seen_at, …}]}``

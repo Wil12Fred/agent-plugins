@@ -1,10 +1,11 @@
 """Which models there are: what each engine discovers at run time, numbered, as ``engine:model``.
 
 An engine that can answer keyed sessions may have ``models(keys) -> [{id, label, available,
-reason}]`` (:class:`agent_sessions.ports.WorkerRuntime`): the models it can be given now, each
-with whether it can answer and why not. ``keys`` are a profile's launch keys for it (an engine
-that asks a service which models there are reads its address there); ``{}`` when no profile is
-in question. One that raises cannot answer at all now: its message is the reason every model
+reason, context_window?}]`` (:class:`agent_sessions.ports.WorkerRuntime`): the models it can be
+given now, each with whether it can answer and why not, and how many tokens it holds at once
+when the engine can say. ``keys`` are a profile's launch keys for it (an engine that asks a
+service which models there are reads its address there); ``{}`` when no profile is in
+question. One that raises cannot answer at all now: its message is the reason every model
 of it is unavailable. What it says is kept :data:`TTL` seconds: a listing asked for on every
 request must not start a process each time.
 
@@ -77,11 +78,18 @@ def discover(runtime: Any, keys: Mapping[str, Any] | None = None) -> Found:
 
 
 def _row(raw: Mapping[str, Any]) -> dict[str, Any]:
+    window = raw.get("context_window")
     return {
         "id": str(raw.get("id") or ""),
         "label": str(raw.get("label") or raw.get("id") or ""),
         "available": bool(raw.get("available", True)),
         "reason": str(raw.get("reason") or ""),
+        # The most tokens the model holds at once as its engine runs it; None: not said.
+        "context_window": (
+            window
+            if isinstance(window, int) and not isinstance(window, bool) and window > 0
+            else None
+        ),
     }
 
 

@@ -16,21 +16,24 @@
           "label": "Slow",
           "engine": "talker",
           "available": true,
-          "reason": ""
+          "reason": "",
+          "context_window": 258400
         },
         {
           "id": "other:fast",
           "label": "Fast one",
           "engine": "other",
           "available": true,
-          "reason": ""
+          "reason": "",
+          "context_window": null
         },
         {
           "id": "talker:quick",
           "label": "Quick",
           "engine": "talker",
           "available": true,
-          "reason": ""
+          "reason": "",
+          "context_window": null
         }
       ],
       "default": "talker:slow"

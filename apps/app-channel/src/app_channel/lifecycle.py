@@ -136,7 +136,7 @@ class Pool:
     def models(self) -> dict[str, Any]:
         """What the profile offers now (discovered, allowed), and its default."""
         rows, default = catalog.profile_models(self.profile)
-        keep = ("id", "label", "engine", "available", "reason")
+        keep = ("id", "label", "engine", "available", "reason", "context_window")
         return {"models": [{k: r.get(k) for k in keep} for r in rows], "default": default}
 
     def _offered(self, model: str) -> str:

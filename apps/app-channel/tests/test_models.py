@@ -51,7 +51,13 @@ class Two:
         self.talker = FakeConversant("talker")
         self.other = FakeConversant("other")
         self.talker.listed = [
-            {"id": "slow", "label": "Slow", "available": True, "reason": ""},
+            {
+                "id": "slow",
+                "label": "Slow",
+                "available": True,
+                "reason": "",
+                "context_window": 258400,
+            },
             {"id": "quick", "label": "Quick", "available": True, "reason": ""},
         ]
         self.other.listed = [

@@ -154,3 +154,31 @@ transcript records the model id it runs on.
   instead of (or besides) an explicit `[[models]]` list; the explicit list
   stays valid for labels/overrides. `GET /v1/apps/<profile>/models` returns the
   discovered, allowed set.
+
+## Amendment 3 (owner, 2026-12-08): the model's context, filled and whole
+
+> "No veo qué modelo estoy usando ... el límite de la sesión y cuánto contexto
+> hemos acumulado?"
+
+- `GET /v1/apps/<profile>/models`: each row gains `context_window` - the most
+  tokens the model holds at once as its engine runs it, or `null` when the
+  engine cannot say. Engines' `models()` rows may carry it.
+- A turn's `usage` event gains `context_tokens` (the size of the context the
+  model held at the end of this turn: the last model call's input, cached input
+  included, plus its output - never a sum over turns, since each turn sends the
+  conversation again) and `context_window`, each when the engine knows it.
+- **codex**: the window is `codex debug models`' `context_window` times its
+  `effective_context_window_percent` - what Codex runs the model with, and what
+  its transcripts report as `model_context_window` (measured, codex-cli
+  0.174.0: 500000 at 95 % -> 475000, 272000 -> 258400, in every transcript on
+  this machine). `turn.completed`'s `usage` is the thread's running total (the
+  recorded resume says `input_tokens` 33513 after turns of 16743 and 16770), so
+  `context_tokens` comes from the thread's transcript under `CODEX_HOME`: the
+  last `token_count` event's `last_token_usage` (input + output) and its
+  `model_context_window`, read once the process has ended. No transcript: the
+  two keys are left out.
+- **gateway-chat**: the window is the gateway's `/v1/health` profile
+  `context_window` (model-gateway contract v1.2); `usage` is the gateway's, and
+  a gateway older than v1.2 gets `context_tokens` = input + output (every turn
+  sends the whole window).
+- **claude**: not measured; it says neither.

@@ -110,6 +110,21 @@ def test_the_catalog_numbers_every_engines_models(project: Path) -> None:
     assert [r["id"] for r in catalog.engine_models(found, ("other",))] == ["other:x"]
 
 
+@pytest.mark.parametrize(
+    ("said", "kept"), [(475000, 475000), (0, None), (True, None), ("1k", None)]
+)
+def test_a_model_s_context_window_is_kept_when_it_is_a_count(said: Any, kept: Any) -> None:
+    """Rule: an engine may say how many tokens a model holds at once; anything but a positive
+    whole number is not a size, and a model that says none has ``None``."""
+    found = engines()
+    listed = found["other"].listed
+    found["other"].listed = [{**listed[0], "context_window": said}]
+    catalog.forget()
+    rows = catalog.engine_models(found, ("other", "talker"))
+    assert [r["context_window"] for r in rows if r["engine"] == "other"] == [kept]
+    assert {r["context_window"] for r in rows if r["engine"] == "talker"} == {None}
+
+
 def test_an_engine_that_cannot_list_is_one_row_saying_why() -> None:
     found = engines()
 
