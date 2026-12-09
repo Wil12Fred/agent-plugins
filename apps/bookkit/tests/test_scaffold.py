@@ -144,6 +144,29 @@ def test_a_field_holding_a_code_fence_does_not_close_the_block(
     assert "solution:" not in page and "x = 1" in page
 
 
+def test_a_block_is_added_to_a_book_given_as_dot_or_holding_a_dangling_link(
+    copy_book: Callable[[str], Path], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Failure: the read-back copy was named ``path.name``, so a book given as ``.`` was
+    copied onto the scratch folder itself (FileExistsError), and a dangling symlink in the
+    book made the copy raise. Rule: both add the block; the copy never writes through a
+    link; a copy that fails is reported as a problem, not a traceback."""
+    book = copy_book("good")
+    os.symlink(tmp_path / "nowhere", book / "stale-link")
+    monkeypatch.chdir(book)
+    change = scaffold.add_block(Path("."), "exercise", section="01-numbers.md#1.1", fields=EXERCISE)
+    assert change.id in (book / "01-numbers.md").read_text(encoding="utf-8")
+    assert check(read(book)).problems == []
+
+    def broken(*_args: object, **_kwargs: object) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(scaffold.shutil, "copytree", broken)
+    with pytest.raises(BookProblems) as raised:
+        scaffold.add_block(book, "exercise", section="01-numbers.md#1.1", fields=EXERCISE)
+    assert "disk full" in raised.value.problems[0].message
+
+
 def test_an_invalid_exercise_is_refused_and_nothing_is_written(
     copy_book: Callable[[str], Path],
 ) -> None:

@@ -15,6 +15,8 @@ from __future__ import annotations
 
 import json
 import re
+import shutil
+import tempfile
 import unicodedata
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -280,17 +282,25 @@ def _dump(data: Mapping[str, Any]) -> str:
 
 def _reads_back(path: Path, name: str, updated: str, kind: str, data: Mapping[str, Any]) -> None:
     """Refuse ``updated`` (the new text of ``name``) unless the book, so changed, still passes
-    its check and holds the block exactly as given: read from a copy, nothing written."""
-    import shutil
-    import tempfile
-
+    its check and holds the block exactly as given: read from a copy, nothing written. Links
+    are copied as links, and the changed file replaces its link rather than writing through
+    it; a copy that cannot be made is a problem, not a traceback."""
     from bookkit.rules import check
 
+    where = f"{kind} {data.get('id')}: the changed text"
     with tempfile.TemporaryDirectory() as scratch:
-        copy = Path(scratch) / path.name
-        shutil.copytree(path, copy, symlinks=False)
-        (copy / name).write_text(updated, encoding="utf-8")
-        book = read(copy)
+        copy = Path(scratch) / (path.resolve().name or "book")
+        try:
+            shutil.copytree(path, copy, symlinks=True)
+            target = copy / name
+            if target.is_symlink():
+                target.unlink()
+            target.write_text(updated, encoding="utf-8")
+            book = read(copy)
+        except (OSError, shutil.Error) as exc:
+            raise BookProblems(
+                where, [Problem(name, "block-recheck", f"could not read it back: {exc}")]
+            ) from None
         report = check(book)
         found = [b for b in book.blocks if b.kind == kind and b.id == data.get("id")]
         problems = list(report.problems)
@@ -299,7 +309,7 @@ def _reads_back(path: Path, name: str, updated: str, kind: str, data: Mapping[st
                 Problem(name, "block-yaml", f"{kind} {data.get('id')} does not read back as given")
             )
         if problems:
-            raise BookProblems(f"{kind} {data.get('id')}: the changed text", problems)
+            raise BookProblems(where, problems)
 
 
 def add_block(
