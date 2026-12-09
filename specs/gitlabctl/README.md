@@ -51,12 +51,11 @@ Tests: gitlabctl 61 + 2 integration, opscore 242. `make check` and `make namegat
 read-only check (GET only) of `api request GET /user`, an operation with `--paginate`, `repos`
 and `reviews` passed; nothing from it is in the repository.
 
-In progress: the review round on PR #42 (two rounds addressed so far).
+In progress: nothing. Three review rounds on PR #42 closed with no open finding; squash-merged.
 
 Remains:
 
-1. Close the review round on PR #42; it is merged by its owner, not by an agent.
-2. A separate PR: remove the remaining mentions of the other GitLab command-line client from
+1. A separate PR: remove the remaining mentions of the other GitLab command-line client from
    `apps/cloudprobe` (which still runs it), `plugins/gitlab` (skills, manifests, the
    marketplace entry) and `apps/review-monitor` (README, `sources.py`), describing each on the
    REST API's terms.
