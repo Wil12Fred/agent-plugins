@@ -82,27 +82,48 @@ def heartbeat(chunks: Iterator[bytes], ping: bytes, every: float) -> Iterator[by
     """``chunks``, with ``ping`` written whenever nothing came for ``every`` seconds.
 
     A client's idle timeout counts on the stream saying something while a model thinks. The
-    producer runs in a thread; an exception it raises is raised here, in the consumer.
+    producer runs in a thread; an exception it raises is raised here, in the consumer. When the
+    consumer stops (the client went away, the generator was closed) the producer stops too and
+    closes ``chunks``, so an upstream response is released and its ``finally`` runs.
     """
     box: queue.Queue[Any] = queue.Queue(maxsize=64)
+    stop = threading.Event()
+
+    def put(item: Any) -> bool:
+        while not stop.is_set():
+            try:
+                box.put(item, timeout=0.05)
+                return True
+            except queue.Full:
+                continue
+        return False
 
     def produce() -> None:
         try:
             for chunk in chunks:
-                box.put(chunk)
+                if not put(chunk):
+                    break
+            else:
+                put(_DONE)
         except BaseException as exc:  # noqa: BLE001 - handed to the consumer
-            box.put(exc)
-        box.put(_DONE)
+            put(exc)
+        finally:
+            close = getattr(chunks, "close", None)
+            if stop.is_set() and callable(close):
+                close()
 
     threading.Thread(target=produce, daemon=True).start()
-    while True:
-        try:
-            item = box.get(timeout=every)
-        except queue.Empty:
-            yield ping
-            continue
-        if item is _DONE:
-            return
-        if isinstance(item, BaseException):
-            raise item
-        yield item
+    try:
+        while True:
+            try:
+                item = box.get(timeout=every)
+            except queue.Empty:
+                yield ping
+                continue
+            if item is _DONE:
+                return
+            if isinstance(item, BaseException):
+                raise item
+            yield item
+    finally:
+        stop.set()

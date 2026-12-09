@@ -30,3 +30,31 @@ def test_a_quiet_stream_says_ping() -> None:
 
     found = list(sse.heartbeat(slow(), b": ping\n\n", 0.05))  # type: ignore[arg-type]
     assert found[-1] == b"x" and b": ping\n\n" in found
+
+
+def test_a_consumer_that_stops_stops_the_producer_and_closes_the_source() -> None:
+    """Failure: the client goes away after three events; the producer was left blocked on a
+    full queue for ever, so the upstream response was never closed. Control: the source's
+    ``finally`` runs and the producer thread exits promptly."""
+    import threading
+
+    closed = threading.Event()
+    produced: list[int] = []
+
+    def source() -> object:
+        try:
+            for index in range(200):
+                produced.append(index)
+                yield b"%d" % index
+        finally:
+            closed.set()
+
+    before = set(threading.enumerate())
+    stream = sse.heartbeat(source(), b": ping\n\n", 5.0)  # type: ignore[arg-type]
+    assert [next(stream) for _ in range(3)] == [b"0", b"1", b"2"]
+    stream.close()
+    assert closed.wait(2.0), "the source was never closed"
+    for thread in set(threading.enumerate()) - before:
+        thread.join(2.0)
+        assert not thread.is_alive(), "the producer is still running"
+    assert len(produced) < 200
