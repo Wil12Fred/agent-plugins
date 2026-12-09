@@ -70,6 +70,23 @@ class Answer:
     stop_reason: str = ""
 
 
+def _count(value: Any) -> int | None:
+    """``value`` when it is a token count (a whole number, not negative), else ``None``."""
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+
+def with_context(usage: Any) -> Any:
+    """The gateway's ``usage``, with ``context_tokens`` (for the caller: the size of the context
+    the model saw on this turn) when the gateway predates its contract v1.2: every turn sends
+    the whole window, so its input and output are that context."""
+    if not isinstance(usage, Mapping) or "context_tokens" in usage:
+        return usage
+    given, taken = _count(usage.get("input_tokens")), _count(usage.get("output_tokens"))
+    if given is None or taken is None:
+        return usage
+    return {**usage, "context_tokens": given + taken}
+
+
 def content(text: str, context: Any) -> str:
     """The user's message as the model reads it: the text, then the application's context."""
     if context is None:
@@ -169,12 +186,15 @@ class GatewayChatRuntime:
                 continue
             structured = bool(one.get("structured"))
             model = str(one.get("model") or "")
+            window = one.get("context_window")
             rows.append(
                 {
                     "id": str(one["name"]),
                     "label": f"{one['name']} ({model})" if model else str(one["name"]),
                     "available": bool(found.get("ok", True)) and structured,
                     "reason": "" if structured else "its backend cannot force a schema",
+                    # Gateway contract v1.2: the model's window as its backend runs it.
+                    "context_window": _count(window) or None,
                 }
             )
         return rows
@@ -226,7 +246,7 @@ class GatewayChatRuntime:
                     start(str(data.get("model") or ""))
                 elif name in RELAYED:
                     start()
-                    emit(name, data)
+                    emit(name, with_context(data) if name == "usage" else data)
                 elif name == "error":
                     start()
                     return Answer(

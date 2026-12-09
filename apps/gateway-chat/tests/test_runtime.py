@@ -81,6 +81,9 @@ def test_a_schema_turn_relays_the_gateway_and_keeps_the_history(
     assert names == ["start", "json.delta", "json.delta", "usage"]
     assert events[0][1]["resumed"] is False and events[0][1]["model"] == "fake-model"
     assert events[2][1] == {"partial": {"verdict": "incorrect", "explanation": "Use have with I."}}
+    # A v1 gateway's usage gains context_tokens: the whole window went, so input + output.
+    usage = events[3][1]
+    assert usage["context_tokens"] == usage["input_tokens"] + usage["output_tokens"]
     assert answer.error == "" and answer.output == {
         "verdict": "incorrect",
         "explanation": "Use have with I.",
@@ -302,19 +305,32 @@ def test_models_are_the_gateways_profiles(
     gateway.script(
         "/v1/health",
         health(
-            {"name": "local", "backend": "b", "model": "m1", "structured": True},
+            {
+                "name": "local",
+                "backend": "b",
+                "model": "m1",
+                "structured": True,
+                "context_window": 131072,
+            },
             {"name": "plain", "backend": "b", "model": "m2", "structured": False},
         ),
     )
     keys = {"gateway_url": gateway.url, "gateway_key_env": "TEST_GATEWAY_KEY"}
     rows = RUNTIME.models(keys)
     assert rows == [
-        {"id": "local", "label": "local (m1)", "available": True, "reason": ""},
+        {
+            "id": "local",
+            "label": "local (m1)",
+            "available": True,
+            "reason": "",
+            "context_window": 131072,
+        },
         {
             "id": "plain",
             "label": "plain (m2)",
             "available": False,
             "reason": "its backend cannot force a schema",
+            "context_window": None,
         },
     ]
     assert gateway.requests[0][2] == f"Bearer {KEY}"
@@ -330,3 +346,15 @@ def test_models_say_why_the_gateway_cannot_be_asked(monkeypatch: pytest.MonkeyPa
     monkeypatch.setenv("TEST_GATEWAY_KEY", KEY)
     with pytest.raises(RuntimeError, match="gateway unreachable"):
         RUNTIME.models(keys)
+
+
+def test_a_gateway_s_own_context_tokens_are_kept(tmp_path: Path, gateway: FakeGateway) -> None:
+    """Rule: a v1.2 gateway's ``context_tokens`` and ``context_window`` pass unchanged."""
+    status, kind, body = streamed("schema-chat-turn")
+    said = b'"cost_estimate":0.0}'
+    assert said in body
+    body = body.replace(said, b'"cost_estimate":0.0,"context_tokens":7,"context_window":99}')
+    gateway.script("/v1/chat", (status, kind, body))
+    _, events = turn(runtime(), spec_for(tmp_path, gateway.url), tmp_path / "u1")
+    usage = dict(events)["usage"]
+    assert usage["context_tokens"] == 7 and usage["context_window"] == 99
