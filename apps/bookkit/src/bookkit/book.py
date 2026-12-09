@@ -31,6 +31,7 @@ from __future__ import annotations
 import json
 import re
 import tomllib
+import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -473,9 +474,19 @@ def _yaml_reason(exc: Exception) -> str:
     return " ".join(str(exc).split())
 
 
+def folder_id(name: str) -> str:
+    """A folder's name made a book id: ``Intro_Course`` -> ``intro-course``; ``book`` when
+    nothing of it is left."""
+    folded = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode()
+    return re.sub(r"[^a-z0-9]+", "-", folded.lower()).strip("-") or "book"
+
+
 def read_meta(book: Path, problems: list[Problem]) -> Meta:
+    """``book.toml``. Without a valid ``id`` (none, or one reported as not a book id) the id
+    is the book folder's name made a book id (:func:`folder_id`): it names files under the
+    build's output folder, so it is never anything else."""
     target = book / META_FILE
-    folder = book.resolve().name  # "." has no name of its own
+    folder = folder_id(book.resolve().name)  # "." has no name of its own
     fallback = Meta(folder, folder.replace("-", " ").title(), "en")
     if not target.is_file():
         return fallback

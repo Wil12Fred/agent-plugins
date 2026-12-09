@@ -114,7 +114,10 @@ def epub_command(
     out.mkdir(parents=True, exist_ok=True)
     for path in books:
         found = _book(path)
-        built = epub.build(found, out)
+        try:
+            built = epub.build(found, out)
+        except ValueError as exc:  # a book the build refuses: an error, not a traceback
+            raise ValidationError(f"{path}: {exc}") from None
         built.problems += epub.epubcheck(built.epub)
         results.append(built)
     lines = []

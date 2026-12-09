@@ -87,7 +87,9 @@ Typed blocks and the rest of v1:
   in chapter prose it closes within its paragraph (the existing books wrap spans across the
   lines of a paragraph, which every renderer here joins);
 - `book.toml`: known keys only; `id`, `title` and `language` required when the file exists;
-  without it the directory name and English are used, so a book from before v1 is valid;
+  without it the directory name and English are used, so a book from before v1 is valid
+  (the name made an id: lowercase, any other run of characters a `-`; `Intro_Course` ->
+  `intro-course`, also when the id given is not a valid one);
 - a translation has every chapter, the same anchors in the same order and the same code spans
   per section; its typed blocks are the book's (same id, kind and section), though it may
   still lack some.

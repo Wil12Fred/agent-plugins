@@ -102,3 +102,34 @@ def test_a_directory_that_is_no_book_is_named(
     """Rule: checking a directory without chapters is "not found" (4), not an empty pass."""
     code, out = run(capsys, "--json", "check", str(tmp_path))
     assert code == 4 and "no chapter files" in json.loads(out)["message"]
+
+
+def test_a_book_without_an_id_in_a_folder_that_is_no_id_still_builds(
+    copy_book: Callable[[str], Path], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Failure: since the build checks the id, a book with no id in a folder such as
+    ``Intro_Course`` crashed with a raw ValueError traceback (it used to build). Rule: the
+    fallback id is the folder name made a book id (``intro-course``); and a build the CLI
+    refuses is a clean error envelope, never a traceback."""
+    from conftest import edit
+
+    from bookkit import epub as epub_mod
+
+    book = copy_book("good").rename(tmp_path / "books" / "Intro_Course")
+    edit(book / "book.toml", 'id = "arithmetic"\n', "")
+    out = tmp_path / "dist"
+    code, printed = run(capsys, "--json", "epub", str(book), "--out", str(out))
+    assert code == 0 and json.loads(printed)["ok"] is True
+    assert (out / "intro-course.epub").is_file()
+
+    def refused(*_args: object) -> object:
+        raise ValueError("book id '' is not lowercase letters, digits and -")
+
+    original = epub_mod.build
+    epub_mod.build = refused  # type: ignore[assignment]
+    try:
+        code, printed = run(capsys, "--json", "epub", str(book), "--out", str(out))
+    finally:
+        epub_mod.build = original
+    envelope = json.loads(printed)
+    assert code != 0 and envelope["ok"] is False and "book id" in json.dumps(envelope)
