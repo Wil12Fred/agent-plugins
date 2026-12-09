@@ -288,6 +288,7 @@ def test_a_declared_translation_is_read_from_its_folder(copy_book: Callable[[str
         ('es = "../es"', "book.toml", "book-toml", "a folder inside the book"),
         ('en = "translations/en"', "book.toml", "book-toml", "the book's own language"),
         ('"Spanish" = "translations/es"', "book.toml", "book-toml", "not a language code"),
+        ('es = "translations/es"\npt = "translations/es"', "book.toml", "book-toml", "shares"),
     ],
 )
 def test_a_declaration_that_does_not_hold_is_refused(
@@ -340,3 +341,15 @@ def test_the_fixtures_are_unchanged_by_reading() -> None:
     before = {p: p.read_bytes() for p in (FIXTURES / "good").rglob("*") if p.is_file()}
     check(read(FIXTURES / "good"))
     assert before == {p: p.read_bytes() for p in (FIXTURES / "good").rglob("*") if p.is_file()}
+
+
+def test_a_url_may_end_a_sentence_in_the_translation(copy_book: Callable[[str], Path]) -> None:
+    """Control: a URL moved to the end of a sentence carries a full stop in the translation;
+    it is still the book's URL, not a missing one."""
+    book = copy_book("good")
+    url = "https://example.org/fractions"
+    english = (book / "01-numbers.md").read_text(encoding="utf-8").rstrip("\n")
+    spanish = (book / ES1).read_text(encoding="utf-8").rstrip("\n")
+    (book / "01-numbers.md").write_text(english + f"\n\nSee {url} for more:\n", encoding="utf-8")
+    (book / ES1).write_text(spanish + f"\n\nMás en {url}.\n", encoding="utf-8")
+    assert [p.message for p in check(read(book)).problems if "URL" in p.message] == []

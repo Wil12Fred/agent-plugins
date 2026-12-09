@@ -585,7 +585,13 @@ def _declared_translations(
                 )
             )
             continue
-        found.append((lang, Path(folder).as_posix()))
+        where = Path(folder).as_posix().rstrip("/")
+        if any(where == seen for _, seen in found):
+            problems.append(
+                Problem(META_FILE, "book-toml", f"translations: {lang} shares its folder {where}")
+            )
+            continue
+        found.append((lang, where))
     return tuple(found)
 
 

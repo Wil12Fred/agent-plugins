@@ -461,7 +461,9 @@ def _layout(text: str) -> _Layout:
         if is_row:
             rows += 1
         prose = INLINE_CODE.sub("", line)
-        found.targets += URL.findall(prose) + LINK.findall(prose)
+        # A URL that ends a sentence carries its punctuation in the match; a translation
+        # moves URLs between clause ends, so compare them without it.
+        found.targets += [u.rstrip(".,;:!?") for u in URL.findall(prose)] + LINK.findall(prose)
     if rows:
         found.tables.append(rows)
     if ticks and not typed:
