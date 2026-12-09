@@ -391,6 +391,11 @@ class ClaudeRuntime:
     texts = {"es": messages.ES}
     """Its sentences in other languages, by the code they carry."""
 
+    def __init__(self) -> None:
+        self._windows: dict[str, int] = {}
+        """The last ``context_window`` a turn reported, by the ``--model`` it ran with (the
+        client says it only in a turn's result: :mod:`claude_sessions.structured`)."""
+
     def parse(self, raw: Mapping[str, Any], where: str) -> tuple[ClaudeWorker, list[str]]:
         return workerspec.parse(raw, where)
 
@@ -541,10 +546,17 @@ class ClaudeRuntime:
             resume=sid,
             session_id=fresh,
         )
+
+        def said(name: str, data: Mapping[str, Any]) -> None:
+            window = data.get("context_window") if name == "usage" else None
+            if isinstance(window, int) and spec.model and not spec.backend:
+                self._windows[spec.model] = window
+            emit(name, data)
+
         try:
             lines = delivery.stream_headless(command, spec.cwd, via=spec.backend)
             found, result = structured.relay(
-                lines, emit, resumed=bool(sid), session_id=sid or fresh
+                lines, said, resumed=bool(sid), session_id=sid or fresh
             )
         except Exception as exc:  # noqa: BLE001 - a backend that will not configure is an answer
             return Answer(error="upstream", message=str(exc), session_id=sid, resumed=bool(sid))
@@ -569,11 +581,19 @@ class ClaudeRuntime:
     def models(self, keys: Mapping[str, Any] | None = None) -> list[dict[str, Any]]:
         """The model aliases the client documents (``claude --model <alias>``; it resolves
         each to that family's current model), available when the client is installed. The
-        client has no command that lists the models an account may use."""
+        client has no command that lists the models an account may use. ``context_window``:
+        the last one a turn on that alias reported (on the vendor's backend), ``None`` before
+        one has run - the client says it only in a turn's result."""
         found = shutil.which(paths.CLAUDE_BIN) is not None
         reason = "" if found else f"{paths.CLAUDE_BIN} is not installed"
         return [
-            {"id": alias, "label": label, "available": found, "reason": reason}
+            {
+                "id": alias,
+                "label": label,
+                "available": found,
+                "reason": reason,
+                "context_window": self._windows.get(alias),
+            }
             for alias, label in MODEL_ALIASES
         ]
 

@@ -63,7 +63,12 @@ background worker. The schema is enforced with the vendor's models; with another
 depends on its tool use, so the channel validates every answer again. Handing a headless
 worker a route's prompt is refused. `model` (headless only) is its `--model`; `models()`
 offers the aliases the client documents (`sonnet`, `opus`, `haiku`), available when `claude`
-is installed: the client has no command that lists an account's models.
+is installed: the client has no command that lists an account's models. A turn's `usage` carries
+`context_tokens` (the last model call's input + cache read + cache creation + output, from its
+`message_delta`; the result's `usage` sums the run and `modelUsage` the session) and
+`context_window` (the result's `modelUsage[<model>].contextWindow`, e.g. 1000000 for `haiku`);
+a `models()` row's `context_window` is the last one a turn on that alias reported on the
+vendor's backend, `null` before (the client says it only in a turn's result).
 
 ### Running a worker as an agent
 

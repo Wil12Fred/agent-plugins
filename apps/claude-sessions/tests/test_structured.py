@@ -258,3 +258,89 @@ def test_a_backend_that_cannot_configure_ends_the_stream_with_a_result(
     assert line["type"] == "result" and line["is_error"] is True
     assert "context length" in line["result"]
     assert not marker.exists()
+
+
+RESUMED = Path(__file__).parent / "fixtures" / "stream-json-resumed-turn.jsonl"
+"""A real resumed turn (Claude Code 2.1.340, ``--model haiku``, 2026-12-09), scrubbed: its two
+model calls end with ``message_delta`` usages of 2 + 22140 + 132 + 36 and 4 + 22247 + 100 + 85
+(input, cache read, cache creation, output); the result's ``usage`` sums the run (6, 44387, 232,
+121) and its ``modelUsage`` the whole session (12 input tokens over two turns)."""
+
+
+def resumed() -> list[dict[str, Any]]:
+    return [json.loads(line) for line in RESUMED.read_text(encoding="utf-8").splitlines()]
+
+
+def test_usage_says_the_last_call_s_context_and_the_model_s_window() -> None:
+    """Rule (app-channel Amendment 3): ``context_tokens`` is the last model call's input,
+    cache read, cache creation and output - not the result's run-wide sum, nor the session's
+    ``modelUsage``; ``context_window`` is ``modelUsage[<init model>].contextWindow``. The v1
+    counts stay the result's."""
+    events: list[tuple[str, Any]] = []
+    structured.relay(resumed(), lambda n, d: events.append((n, d)), resumed=True)
+    usage = events[-1][1]
+    assert events[-1][0] == "usage"
+    assert usage["context_tokens"] == 4 + 22247 + 100 + 85 == 22436
+    assert usage["context_window"] == 1000000
+    assert (usage["input_tokens"], usage["output_tokens"]) == (6, 121)
+
+
+def test_without_partial_messages_the_result_s_last_iteration_counts() -> None:
+    """Rule: no ``message_delta`` -> the result's ``usage.iterations[-1]`` (the same call).
+    Control: a stream with neither, nor ``modelUsage`` (the trimmed fixture) leaves both
+    keys out, never 0."""
+    stream = [
+        line
+        for line in resumed()
+        if (line.get("event") or {}).get("type") != "message_delta"
+    ]
+    events: list[tuple[str, Any]] = []
+    structured.relay(stream, lambda n, d: events.append((n, d)), resumed=True)
+    assert events[-1][1]["context_tokens"] == 22436
+    events.clear()
+    structured.relay(lines(), lambda n, d: events.append((n, d)), resumed=False)
+    assert "context_tokens" not in events[-1][1] and "context_window" not in events[-1][1]
+
+
+def test_the_window_is_the_init_model_s_or_the_only_one() -> None:
+    """Rule: several models in ``modelUsage`` -> the init line's; one -> that one; a model
+    not listed among several, or a window that is not a positive count -> no key."""
+    used = {"claude-haiku-5-5": {"contextWindow": 1000000}, "other": {"contextWindow": 200000}}
+    result = {"modelUsage": used}
+    assert structured.context(result, {}, "other") == {"context_window": 200000}
+    assert structured.context(result, {}, "unknown") == {}
+    assert structured.context({"modelUsage": {"x": {"contextWindow": 7}}}, {}, "") == {
+        "context_window": 7
+    }
+    assert structured.context({"modelUsage": {"x": {"contextWindow": True}}}, {}, "x") == {}
+    assert structured.context({"modelUsage": {"x": {"contextWindow": 0}}}, {}, "x") == {}
+
+
+def test_a_model_s_window_is_remembered_from_its_last_turn(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule: ``models()`` says ``context_window`` null for an alias until a turn on it reports
+    one, then that one (the client has no command that says it). Control: a turn on another
+    backend, or with no ``model``, teaches nothing."""
+    from claude_sessions import runtime as runtime_module
+
+    fresh = runtime_module.ClaudeRuntime()
+
+    def windows() -> dict[str, Any]:
+        return {r["id"]: r["context_window"] for r in fresh.models({})}
+
+    assert windows() == {"sonnet": None, "opus": None, "haiku": None}
+
+    def turn(spec: ClaudeWorker) -> list[tuple[str, Any]]:
+        monkeypatch.setattr(delivery, "stream_headless", lambda *a, **k: iter(resumed()))
+        events: list[tuple[str, Any]] = []
+        exchange = Exchange("u1", "Greet me", SCHEMA, spec.cwd / "s.json", spec.cwd)
+        fresh.converse(spec, {"sid": SID}, exchange, lambda n, d: events.append((n, d)))
+        return events
+
+    turn(headless(tmp_path))
+    turn(headless(tmp_path, model="sonnet", backend="gateway:local"))
+    assert windows() == {"sonnet": None, "opus": None, "haiku": None}
+    events = turn(headless(tmp_path, model="haiku"))
+    assert events[-1][1]["context_window"] == 1000000
+    assert windows() == {"sonnet": None, "opus": None, "haiku": 1000000}
