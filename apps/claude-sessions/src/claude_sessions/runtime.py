@@ -550,9 +550,9 @@ class ClaudeRuntime:
             session_id=fresh,
         )
 
-        # Only a turn on the vendor's own backend teaches a model's window: "" means
-        # "the configured backend", which may be ollama or a gateway (whose window
-        # is that setup's, not the model's), and an explicit "claude-code" counts.
+        # Only a turn on the vendor's own backend teaches a model's window: an empty
+        # backend means the configured one, which may run another model (whose window
+        # is that setup's, not this alias's); an explicit "claude-code" counts.
         vendor = spec.backend == backend_module.CLAUDE_CODE or (
             not spec.backend and _configured_backend() == backend_module.CLAUDE_CODE
         )
