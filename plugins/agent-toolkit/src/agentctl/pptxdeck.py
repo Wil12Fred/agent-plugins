@@ -83,9 +83,7 @@ MEDIA_DIR = "ppt/media/"
 PRESENTATION_PART = "ppt/presentation.xml"
 CONTENT_TYPES_PART = "[Content_Types].xml"
 
-MEASURABLE_SUFFIXES = frozenset(
-    {".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".tif", ".tiff"}
-)
+MEASURABLE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".tif", ".tiff"})
 """What may be handed to ImageMagick for its dimensions.
 
 A deck's media directory is not only images: an embedded video, an EMF drawing
@@ -835,9 +833,7 @@ def export_folder(
     """
     deck = inspect(path)
     if out_dir.exists() and any(out_dir.iterdir()) and not overwrite:
-        raise UsageError(
-            f"not empty: {out_dir}", detail="pass --overwrite to replace its contents"
-        )
+        raise UsageError(f"not empty: {out_dir}", detail="pass --overwrite to replace its contents")
 
     prefix = prefix or path.stem.replace(" ", "_")
     target_dir = images_dir if images_dir is not None else out_dir / "images"
@@ -868,9 +864,7 @@ def export_folder(
             rows.append(
                 {
                     "file": written[name],
-                    "slides": " ".join(
-                        str(s.index) for s in deck.slides if name in s.media
-                    ),
+                    "slides": " ".join(str(s.index) for s in deck.slides if name in s.media),
                     "width": (after[0] if after else (before.width if before else 0)),
                     "height": (after[1] if after else (before.height if before else 0)),
                     "original_width": before.width if before else 0,
@@ -882,9 +876,7 @@ def export_folder(
 
     out_dir.mkdir(parents=True, exist_ok=True)
     index_md = out_dir / "index.md"
-    index_md.write_text(
-        _markdown(deck, written, title or path.stem), encoding="utf-8"
-    )
+    index_md.write_text(_markdown(deck, written, title or path.stem), encoding="utf-8")
 
     manifest = out_dir / "manifest.csv"
     if rows:
@@ -901,9 +893,7 @@ def export_folder(
         "images": len(rows),
         "bytes": total_bytes,
         "skipped_media": [
-            name
-            for name in deck.media
-            if deck.references.get(name) and name not in written
+            name for name in deck.media if deck.references.get(name) and name not in written
         ],
     }
 

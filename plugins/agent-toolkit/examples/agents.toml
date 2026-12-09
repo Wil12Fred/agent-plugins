@@ -1,4 +1,4 @@
-# An agent registry for a fictitious project. Copy it to `<project>/.claude/agents.toml`.
+# An agent registry for a fictitious project. Copy it to `<project>/agents/registry.toml`.
 #
 # Relative `cwd` values resolve against the project root: the parent of `.claude/`
 # when the file lives there, otherwise the file's own directory.

@@ -1,6 +1,6 @@
 {
   "name": "agent-toolkit",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "description": "Making an agent's claims checkable, and the utilities that keep coming up: fourteen ways a check proves nothing, authoring skills and subagents, vetting third-party tooling, a verified-state contract, the debt ratchet, integration patterns for parallel branches, design patterns at authoring time with a design reviewer — plus the `agentctl` CLI, its read-only MCP server, and a SessionStart hook that injects a project's declared agent registry when it has one. No project knowledge.",
   "author": {
     "name": "Wil12Fred",

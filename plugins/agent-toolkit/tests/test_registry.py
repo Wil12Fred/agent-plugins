@@ -199,6 +199,33 @@ def test_relative_cwd_resolves_against_the_project_not_dot_claude(tmp_path: Path
     assert elsewhere.get("alpha").cwd == (tmp_path / "maps").resolve()  # type: ignore[union-attr]
 
 
+def test_agents_folder_registry_resolves_against_the_project(tmp_path: Path) -> None:
+    """Rule: `<project>/agents/registry.toml` is a conventional home too; `cwd = "."` is the
+    project, not `agents/`. Control: an `agents.toml` in any other folder still resolves
+    against that folder."""
+    loaded = registry.load(write(tmp_path, VALID, rel="agents/registry.toml"))
+    assert loaded.get("alpha").cwd == tmp_path.resolve()  # type: ignore[union-attr]
+    other = registry.load(write(tmp_path, VALID, rel="other/registry.toml"))
+    assert other.get("alpha").cwd == (tmp_path / "other").resolve()  # type: ignore[union-attr]
+
+
+def test_find_registry_prefers_the_agents_folder_and_the_nearest_directory(
+    tmp_path: Path,
+) -> None:
+    """Rule: in one directory `agents/registry.toml` wins over `.claude/agents.toml`; a nearer
+    directory wins over a farther one whatever its file is called. Failure it prevents: a
+    project that moved its registry out of `.claude/` kept being served the stale copy."""
+    root = tmp_path.resolve()
+    write(root, VALID, rel=".claude/agents.toml")
+    assert registry.find_registry(root, {}) == root / ".claude" / "agents.toml"
+    write(root, VALID, rel="agents/registry.toml")
+    assert registry.find_registry(root, {}) == root / "agents" / "registry.toml"
+    inner = root / "svc"
+    write(inner, VALID, rel=".claude/agents.toml")
+    (inner / "deep").mkdir()
+    assert registry.find_registry(inner / "deep", {}) == inner / ".claude" / "agents.toml"
+
+
 # --- subagent definitions -----------------------------------------------------
 
 
