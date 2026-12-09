@@ -18,6 +18,7 @@ from typing import Any
 from opscore.errors import ConfigError
 
 from model_gateway import schema as schemas
+from model_gateway import upstream
 from model_gateway.errors import GatewayError
 from model_gateway.gateway import Gateway
 from model_gateway.ports import (
@@ -259,7 +260,8 @@ def _stream(
                 failure = GatewayError("upstream", str(exc), retryable=exc.retryable)
             if failure is not None:
                 final = ("error", failure.data())
-                status = failure.code
+                # A read cut because the client left is not the upstream's failure.
+                status = "client_closed" if upstream.released() else failure.code
                 break
             if stop == "refusal":
                 final = ("error", GatewayError("refusal", text or "the model declined").data())

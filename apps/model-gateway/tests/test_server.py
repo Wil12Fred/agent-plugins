@@ -263,6 +263,44 @@ def test_a_client_that_leaves_a_quiet_stream_closes_the_upstream_at_once(
     assert released.wait(3.0), "the upstream reply was not closed when the client left"
 
 
+def test_a_client_that_leaves_a_quiet_contract_stream_is_counted_at_once(
+    serve: Callable[..., str], stalling: str, tmp_path: Path
+) -> None:
+    """Failure: /v1/chat and /v1/tasks streamed through heartbeat with no on_stop, through a
+    generator expression whose close never reached service._stream, so a client that left
+    while the model thought kept the upstream open and its usage row waited (or was lost).
+    Rule: the upstream is cut as soon as the stream notices, and the row is written with
+    status ``client_closed``."""
+    import time
+
+    from model_gateway import upstream
+
+    class Relay(FakeBackend):
+        def turn(self, turn: Any) -> Iterator[Any]:
+            from model_gateway.ports import TextDelta
+
+            http = upstream.client()
+            with upstream.opened(http, stalling + "/v1/messages", {}, {}) as response:
+                for event in sse.parse(response.iter_bytes()):
+                    yield TextDelta(json.loads(event.data)["text"])
+
+    gateway = make_gateway(tmp_path, Relay([]))
+    gateway.ping_seconds = 0.05
+    base = serve(gateway)
+    body = {"profile": "local", "messages": [{"role": "user", "content": "hi"}], "stream": True}
+    with httpx.stream("POST", base + "/v1/chat", headers=AUTH, json=body) as response:
+        seen = b""
+        for chunk in response.iter_bytes():
+            seen += chunk
+            if b"text.delta" in seen:
+                break
+    deadline = time.monotonic() + 3.0
+    while not _rows(tmp_path) and time.monotonic() < deadline:
+        time.sleep(0.02)
+    [row] = _rows(tmp_path)
+    assert row["status"] == "client_closed"
+
+
 def test_a_translated_backend_cannot_count(serve: Callable[..., str], tmp_path: Path) -> None:
     """Rule: count_tokens without a counting backend is 404, so the client estimates."""
     backend = FakeBackend([], formats=frozenset({"shout"}))

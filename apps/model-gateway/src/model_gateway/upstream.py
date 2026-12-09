@@ -12,6 +12,7 @@ import socket
 import threading
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any
 
 import httpx
@@ -96,6 +97,48 @@ def _bytes(response: httpx.Response) -> Iterator[bytes]:
         response.close()
 
 
+class Releaser:
+    """The upstream responses one stream opened, to cut from another thread when its client
+    leaves: :func:`opened` adds each to the one :data:`RELEASER` holds in its context."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._open: list[httpx.Response] = []
+        self.released = False
+
+    def add(self, response: httpx.Response) -> None:
+        with self._lock:
+            self._open.append(response)
+            late = self.released
+        if late:
+            interrupt(response)
+
+    def discard(self, response: httpx.Response) -> None:
+        with self._lock:
+            if response in self._open:
+                self._open.remove(response)
+
+    def release(self) -> None:
+        """Safe from any thread: every response still open is interrupted, and any opened
+        later is interrupted at once."""
+        with self._lock:
+            self.released = True
+            found = list(self._open)
+        for response in found:
+            interrupt(response)
+
+
+RELEASER: ContextVar[Releaser | None] = ContextVar("upstream_releaser", default=None)
+"""The releaser of the stream running in this context; a thread that serves the stream
+runs in a copy of its context (:func:`opscore.sse.heartbeat` does)."""
+
+
+def released() -> bool:
+    """Whether the stream running in this context was cut because its client left."""
+    found = RELEASER.get()
+    return found is not None and found.released
+
+
 @contextmanager
 def opened(
     http: httpx.Client, url: str, body: Mapping[str, Any], headers: Mapping[str, str]
@@ -111,7 +154,14 @@ def opened(
                     retryable=response.status_code in (408, 409, 429)
                     or response.status_code >= 500,
                 )
-            yield response
+            releaser = RELEASER.get()
+            if releaser is not None:
+                releaser.add(response)
+            try:
+                yield response
+            finally:
+                if releaser is not None:
+                    releaser.discard(response)
     except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
         raise Unreachable(f"{url}: {exc}") from exc
     except httpx.HTTPError as exc:

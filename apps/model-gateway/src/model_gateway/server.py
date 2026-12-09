@@ -24,7 +24,7 @@ from urllib.parse import urlsplit
 
 from opscore.errors import ConfigError
 
-from model_gateway import frontend, service, sse
+from model_gateway import frontend, service, sse, upstream
 from model_gateway.errors import GatewayError
 from model_gateway.gateway import Gateway
 
@@ -204,23 +204,45 @@ class Handler(BaseHTTPRequestHandler):
         except (json.JSONDecodeError, UnicodeDecodeError):
             self._contract_error(GatewayError("invalid_request", "the body is not JSON"))
             return
+        releaser = upstream.Releaser()
+        token = upstream.RELEASER.set(releaser)
         try:
-            request = parse(body)
-            events = service.run(self.gateway, request)
-        except GatewayError as exc:
-            self._contract_error(exc)
-            return
-        if not request.stream:
-            status, answer = service.collect(events)
-            self._json(status, answer)
-            return
-        chunks = (sse.event(name, data) for name, data in events)
-        self._send(
-            200,
-            [("content-type", "text/event-stream")],
-            sse.heartbeat(chunks, COMMENT_PING, self.gateway.ping_seconds),
-            stream=True,
-        )
+            try:
+                request = parse(body)
+                events = service.run(self.gateway, request)
+            except GatewayError as exc:
+                self._contract_error(exc)
+                return
+            if not request.stream:
+                status, answer = service.collect(events)
+                self._json(status, answer)
+                return
+            # A client gone while the model is quiet: the upstream is cut now (on_stop), and
+            # closing the chunks closes service's stream, which writes its usage row.
+            self._send(
+                200,
+                [("content-type", "text/event-stream")],
+                sse.heartbeat(
+                    _framed(events),
+                    COMMENT_PING,
+                    self.gateway.ping_seconds,
+                    on_stop=releaser.release,
+                ),
+                stream=True,
+            )
+        finally:
+            upstream.RELEASER.reset(token)
+
+
+def _framed(events: Iterator[tuple[str, dict[str, Any]]]) -> Iterator[bytes]:
+    """The contract's events as SSE bytes; closing this closes ``events`` too."""
+    try:
+        for name, data in events:
+            yield sse.event(name, data)
+    finally:
+        close = getattr(events, "close", None)
+        if callable(close):
+            close()
 
 
 class GatewayServer(ThreadingHTTPServer):

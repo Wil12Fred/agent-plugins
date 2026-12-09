@@ -6,6 +6,7 @@ line per line of text, a blank line; comment lines (``: ping``) are not events.
 
 from __future__ import annotations
 
+import contextvars
 import json
 import queue
 import threading
@@ -128,7 +129,10 @@ def heartbeat(
             if stop.is_set() and callable(close):
                 close()
 
-    threading.Thread(target=produce, daemon=True).start()
+    # The producer runs in a copy of this context, so what the caller set for its stream
+    # (a releaser of the upstream it opens) holds there too.
+    context = contextvars.copy_context()
+    threading.Thread(target=context.run, args=(produce,), daemon=True).start()
     ended = False
     try:
         while True:
