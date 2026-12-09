@@ -111,9 +111,19 @@ def epub_command(
 ) -> None:
     """An EPUB 3 and an HTML copy of each book, then every check of the built EPUB."""
     results = []
+    found_books = [(path, _book(path)) for path in books]
+    named: dict[str, list[str]] = {}
+    for path, found in found_books:
+        named.setdefault(found.meta.id, []).append(str(path))
+    shared = {i: paths for i, paths in named.items() if len(paths) > 1}
+    if shared:  # one --out: the second would replace the first's EPUB and HTML
+        listed = "; ".join(f"{i}: {', '.join(paths)}" for i, paths in sorted(shared.items()))
+        raise ValidationError(
+            f"books share an id in one --out ({listed})",
+            detail="give each a distinct `id` in its book.toml, or build them separately",
+        )
     out.mkdir(parents=True, exist_ok=True)
-    for path in books:
-        found = _book(path)
+    for path, found in found_books:
         try:
             built = epub.build(found, out)
         except ValueError as exc:  # a book the build refuses: an error, not a traceback

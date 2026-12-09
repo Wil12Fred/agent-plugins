@@ -133,3 +133,24 @@ def test_a_book_without_an_id_in_a_folder_that_is_no_id_still_builds(
         epub_mod.build = original
     envelope = json.loads(printed)
     assert code != 0 and envelope["ok"] is False and "book id" in json.dumps(envelope)
+
+
+def test_two_books_with_one_id_are_refused_before_anything_is_built(
+    copy_book: Callable[[str], Path], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Failure: fallback ids can collide (``Intro_Course`` and ``intro.course`` are both
+    ``intro-course``), and the second build replaced the first's EPUB and HTML in the same
+    --out. Rule: one run refuses books that share an id, naming them, and builds none."""
+    from conftest import edit
+
+    books = []
+    for folder in ("Intro_Course", "intro.course"):
+        book = copy_book("good").rename(tmp_path / "books" / folder)
+        edit(book / "book.toml", 'id = "arithmetic"\n', "")
+        books.append(str(book))
+    out = tmp_path / "dist"
+    code, printed = run(capsys, "--json", "epub", *books, "--out", str(out))
+    envelope = json.loads(printed)
+    assert code != 0 and envelope["ok"] is False
+    assert "intro-course" in json.dumps(envelope)
+    assert not (out / "intro-course.epub").exists()
