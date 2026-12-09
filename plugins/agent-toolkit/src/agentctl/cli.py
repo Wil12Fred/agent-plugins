@@ -1325,7 +1325,7 @@ registry_app = typer.Typer(
 )
 app.add_typer(registry_app, name="registry")
 
-_RegistryFile = Annotated[Path, typer.Argument(help="The registry, e.g. .claude/agents.toml.")]
+_RegistryFile = Annotated[Path, typer.Argument(help="The registry, e.g. agents/registry.toml.")]
 
 
 @registry_app.command("validate")

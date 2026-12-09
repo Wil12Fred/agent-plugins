@@ -305,7 +305,7 @@ def test_a_portable_file_in_the_wrong_language_is_blocked_on_translation(
 
 
 def test_the_number_of_files_weighed_is_always_reported(tmp_path: Path) -> None:
-    """"Nothing portable" over nothing scanned is not a clean repository, and
+    """ "Nothing portable" over nothing scanned is not a clean repository, and
     the two are indistinguishable without the count."""
     root = project(tmp_path)
 
@@ -330,9 +330,7 @@ def test_a_refusal_is_a_message_not_a_traceback() -> None:
     import subprocess
     import sys
 
-    binary = shutil.which("agentctl") or str(
-        Path(sys.executable).parent / "agentctl"
-    )
+    binary = shutil.which("agentctl") or str(Path(sys.executable).parent / "agentctl")
     if not Path(binary).exists():
         pytest.skip("agentctl is not installed in this environment")
 

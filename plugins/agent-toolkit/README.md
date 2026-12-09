@@ -71,7 +71,7 @@ a name nobody holds — or that two sessions hold — is lost without an error. 
 registry is the map, written once by the project:
 
 ```toml
-# <project>/.claude/agents.toml — full example: examples/agents.toml
+# <project>/agents/registry.toml — full example: examples/agents.toml
 version = 1
 project = "example-shop"
 
@@ -106,7 +106,8 @@ objects each with a string `name` and `cwd`), every session is `unknown` and
 `status` exits 2 — never `missing` on a guess.
 
 **The SessionStart hook** (`hooks/hooks.json`) looks for `$AGENT_REGISTRY_FILE`,
-else `.claude/agents.toml` walking up from the session's cwd. No registry: no
+else `agents/registry.toml` or `.claude/agents.toml` (in that order, nearest directory first)
+walking up from the session's cwd. No registry: no
 output, exit 0, nothing paid. A registry: its `context` as
 `hookSpecificOutput.additionalContext`. A named-but-missing or invalid registry:
 one line saying so. It runs on the machine's `python3` (3.11 or later, for

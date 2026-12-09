@@ -42,8 +42,13 @@ from typing import Any
 from agentctl.errors import NotFoundError, ValidationError
 
 SUPPORTED_VERSION = 1
-CONVENTIONAL_PATH = Path(".claude") / "agents.toml"
-"""Where a project keeps its registry unless `AGENT_REGISTRY_FILE` says otherwise."""
+CONVENTIONAL_PATHS = (Path("agents") / "registry.toml", Path(".claude") / "agents.toml")
+"""Where a project keeps its registry unless `AGENT_REGISTRY_FILE` says otherwise.
+
+`agents/registry.toml` first: a folder no vendor owns, beside the agents it describes.
+`.claude/agents.toml` second, for projects that already keep it there — but `.claude/` is
+usually each machine's Claude Code state, not something a project versions."""
+_PROJECT_FOLDERS = frozenset(path.parts[0] for path in CONVENTIONAL_PATHS)
 
 ENV_FILE = "AGENT_REGISTRY_FILE"
 POLICIES = ("ensure", "verify", "manual")
@@ -142,13 +147,14 @@ class Registry:
 def project_root(registry_path: Path) -> Path:
     """The directory relative `cwd` values resolve against.
 
-    The registry conventionally lives at `<project>/.claude/agents.toml`, and a
-    `cwd = "."` there plainly means the project, not its `.claude/` folder. A
-    registry stored anywhere else resolves against its own directory. Two rules,
-    both visible from the file's path — nothing is inferred from the machine.
+    The registry conventionally lives at `<project>/agents/registry.toml` or
+    `<project>/.claude/agents.toml`, and a `cwd = "."` there plainly means the project,
+    not the folder the file sits in. A registry stored anywhere else resolves against
+    its own directory. Two rules, both visible from the file's path — nothing is
+    inferred from the machine.
     """
     parent = registry_path.resolve().parent
-    return parent.parent if parent.name == ".claude" else parent
+    return parent.parent if parent.name in _PROJECT_FOLDERS else parent
 
 
 def validate_data(data: Mapping[str, Any]) -> list[str]:
@@ -294,7 +300,10 @@ def load(path: Path) -> Registry:
 
 
 def find_registry(start: Path, environ: Mapping[str, str]) -> Path | None:
-    """`AGENT_REGISTRY_FILE` when set, else `.claude/agents.toml` walking up from `start`.
+    """`AGENT_REGISTRY_FILE` when set, else a conventional path walking up from `start`.
+
+    In each directory `agents/registry.toml` is tried before `.claude/agents.toml`; the
+    nearest directory with either wins.
 
     The walk is a naming convention the project opts into by creating the file;
     it guesses nothing about the machine. An explicit variable is returned even
@@ -306,9 +315,10 @@ def find_registry(start: Path, environ: Mapping[str, str]) -> Path | None:
         return Path(explicit).expanduser()
     here = start.resolve()
     for directory in (here, *here.parents):
-        candidate = directory / CONVENTIONAL_PATH
-        if candidate.is_file():
-            return candidate
+        for relative in CONVENTIONAL_PATHS:
+            candidate = directory / relative
+            if candidate.is_file():
+                return candidate
     return None
 
 

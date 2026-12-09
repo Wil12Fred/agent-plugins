@@ -54,8 +54,23 @@ DECLARATION_FILES = (".agent-rules.toml", ".agentrules.toml")
 
 CODE_SUFFIXES = frozenset(
     {
-        ".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".go", ".rs",
-        ".rb", ".sh", ".bash", ".zsh", ".java", ".kt", ".lua", ".pl",
+        ".py",
+        ".js",
+        ".mjs",
+        ".cjs",
+        ".ts",
+        ".tsx",
+        ".jsx",
+        ".go",
+        ".rs",
+        ".rb",
+        ".sh",
+        ".bash",
+        ".zsh",
+        ".java",
+        ".kt",
+        ".lua",
+        ".pl",
     }
 )
 """Only executable code. Documentation is about the project by definition, and
@@ -63,8 +78,18 @@ including it turns every report into a list of README files."""
 
 SKIP_DIRECTORIES = frozenset(
     {
-        ".git", ".venv", "venv", "node_modules", "__pycache__", ".mypy_cache",
-        ".pytest_cache", ".ruff_cache", "dist", "build", "target", ".next",
+        ".git",
+        ".venv",
+        "venv",
+        "node_modules",
+        "__pycache__",
+        ".mypy_cache",
+        ".pytest_cache",
+        ".ruff_cache",
+        "dist",
+        "build",
+        "target",
+        ".next",
     }
 )
 
@@ -341,9 +366,7 @@ def survey(
     )
 
 
-def _classify(
-    lines: Sequence[str], pattern: re.Pattern[str]
-) -> tuple[list[str], list[str]]:
+def _classify(lines: Sequence[str], pattern: re.Pattern[str]) -> tuple[list[str], list[str]]:
     """Split the project-mentioning lines into substance and imports."""
     substance: list[str] = []
     imports: list[str] = []
