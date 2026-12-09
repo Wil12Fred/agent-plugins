@@ -131,3 +131,30 @@ data: {"stage": "loading" | "prompt" | "generating", "elapsed_ms": int,
 - `done` gains `timings`: `{"load_ms", "prompt_ms", "generate_ms"}` when the
   backend reports them (Ollama: load_duration, prompt_eval_duration,
   eval_duration); the usage log records them too.
+
+## v1.2 (additive, 2026-12-08): how full the context is
+
+Owner request: an application shows which model answers, how much context the
+conversation has filled and the model's limit. A v1 client ignores keys it does
+not know, so this is additive.
+
+- `usage` (streamed, and the non-streamed body's `usage`) gains
+  `context_tokens`: the input plus the output of the attempt that answered -
+  the size of the context the model held at the end of this turn. A schema
+  retry re-sends the conversation, so the counts of the last attempt are the
+  context; `input_tokens` / `output_tokens` still add every attempt (what was
+  spent). Absent when the backend reported no counts.
+- `usage` gains `context_window` when the backend can say how many tokens the
+  model holds at once as it runs it (a backend's optional
+  `context_window(model)`); absent otherwise.
+- `GET /v1/health`: each profile gains `context_window` (that number for the
+  profile's model, or `null`).
+- Ollama: `context_length` of the model's `/api/ps` entry - the size the
+  server loaded it with, which is not the trained maximum `/api/show` gives
+  (measured, Ollama 0.40.19: a model `/api/show` puts at 262144 runs at
+  131072, the server's `OLLAMA_CONTEXT_LENGTH`). Kept once seen; `null` before
+  the model has been resident since the gateway started. Its
+  `prompt_eval_count` is the whole prompt even when the server reused its
+  cache (measured: 1440 twice for the same 1440-token prompt).
+
+The v1 fixtures are not re-recorded: their replay leaves the two keys out.

@@ -67,9 +67,14 @@ class FakeBackend:
     turns: list[Turn] = field(default_factory=list)
     exchanges: list[Exchange] = field(default_factory=list)
     reply: Reply | None = None
+    window: int | None = None
+    """What :meth:`context_window` says (contract v1.2); ``None``: it cannot tell."""
 
     def models(self) -> list[str]:
         return ["fake-model"]
+
+    def context_window(self, model: str) -> int | None:
+        return self.window
 
     def turn(self, turn: Turn) -> Iterator[Event]:
         self.turns.append(turn)

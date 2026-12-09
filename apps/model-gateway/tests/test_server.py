@@ -66,9 +66,19 @@ def test_health_lists_the_profiles(serve: Callable[..., str], tmp_path: Path) ->
                     "model": "fake-model",
                     "structured": True,
                     "streaming": True,
+                    "context_window": None,
                 }
             ],
         }
+
+
+def test_health_says_a_profile_s_context_window(serve: Callable[..., str], tmp_path: Path) -> None:
+    """Rule (v1.2): a backend that can say its model's context window has it in health."""
+    backend = FakeBackend([])
+    backend.window = 131072
+    base = serve(make_gateway(tmp_path, backend))
+    found = httpx.get(base + "/v1/health", headers=AUTH).json()
+    assert found["profiles"][0]["context_window"] == 131072
 
 
 def test_messages_pass_through_byte_for_byte(serve: Callable[..., str], tmp_path: Path) -> None:

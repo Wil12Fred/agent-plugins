@@ -93,7 +93,12 @@ def test_a_chat_turn_streams_in_contract_order(tmp_path: Path) -> None:
     assert [n for n, _ in found] == ["start", "text.delta", "text.delta", "usage", "done"]
     assert found[0][1]["version"] == "1" and found[0][1]["id"].startswith("gw_")
     assert found[-1][1] == {"output": None, "text": "Hello", "stop_reason": "end"}
-    assert found[-2][1] == {"input_tokens": 5, "output_tokens": 2, "cost_estimate": 0.0}
+    assert found[-2][1] == {
+        "input_tokens": 5,
+        "output_tokens": 2,
+        "cost_estimate": 0.0,
+        "context_tokens": 7,
+    }
 
 
 def test_a_schema_answer_is_validated_and_streams_json_deltas(tmp_path: Path) -> None:
@@ -401,3 +406,32 @@ def test_part_is_the_field_being_written(tmp_path: Path, monkeypatch: pytest.Mon
     details = [d["detail"] for _, d in _status(found)]
     assert "part" not in details[0] and details[1]["part"] == "answer"
     assert details[1]["tokens"] == 2
+
+
+def test_usage_says_the_context_of_the_last_attempt_and_the_window(tmp_path: Path) -> None:
+    """Rule (v1.2): ``context_tokens`` is what the model saw on the attempt that answered (a
+    retry re-sends the conversation: its input is the context, not added to the first's),
+    ``context_window`` the backend's, when it can say; the v1 counts still add up."""
+    backend = FakeBackend(
+        [
+            [{"text": '{"answer": "x"}'}, {"usage": [50, 6]}, {"stop": "end"}],
+            [{"text": '{"answer": 2}'}, {"usage": [90, 5]}, {"stop": "end"}],
+        ]
+    )
+    backend.window = 4096
+    found = events(tmp_path, backend, service.parse_task(task()))
+    usage = dict(found)["usage"]
+    assert usage["input_tokens"] == 140 and usage["output_tokens"] == 11
+    assert usage["context_tokens"] == 95 and usage["context_window"] == 4096
+
+
+def test_a_backend_that_cannot_say_its_window_leaves_it_out(tmp_path: Path) -> None:
+    """Control: no ``context_window(model)``, or one that fails, is no key and no failure."""
+
+    class Failing(FakeBackend):
+        def context_window(self, model: str) -> int | None:
+            raise OSError("down")
+
+    for backend in (FakeBackend([[{"text": "x"}, {"usage": [3, 1]}]]), Failing([[{"text": "x"}]])):
+        usage = dict(events(tmp_path, backend, service.parse_chat(chat())))["usage"]
+        assert "context_window" not in usage

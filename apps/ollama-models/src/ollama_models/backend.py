@@ -8,6 +8,13 @@
 Profile keys: ``base_url_env`` (required: the variable holding Ollama's address; there is no
 default address), ``keep_alive`` (optional, passed to ``/api/chat``).
 
+**Context window** (contract v1.2): ``context_length`` of the model's ``/api/ps`` entry, the
+size the server loaded it with. Measured (Ollama 0.40.19, 2026-12-08): a 30B model whose
+``/api/show`` says ``context_length`` 262144 runs at 131072, the server's
+``OLLAMA_CONTEXT_LENGTH``; ``prompt_eval_count`` is the whole prompt even when the server
+reused its cache (1440 for a 1440-token prompt sent twice), so a turn's input and output are
+the context it filled.
+
 **Stages of a turn** (contract v1.1, the ``status`` event). Measured against a real server
 (2026-12-08, a 30B model, 15 GB on the GPU, not resident): while the model loads,
 ``GET /api/ps`` answers at once and lists **nothing** - for the whole 28 s load (polled every
@@ -88,6 +95,8 @@ class OllamaBackend:
     _http: httpx.Client | None = field(default=None, repr=False)
     _loads: dict[str, int] = field(default_factory=dict, repr=False)
     """The last measured load of each model, in milliseconds."""
+    _windows: dict[str, int] = field(default_factory=dict, repr=False)
+    """The context length each model last ran with, as ``/api/ps`` listed it."""
 
     @property
     def http(self) -> httpx.Client:
@@ -144,6 +153,26 @@ class OllamaBackend:
             for k in ("name", "model")
         }
         return _tagged(model) in names
+
+    def context_window(self, model: str) -> int | None:
+        """The context length ``model`` runs with: ``context_length`` of its ``/api/ps`` entry
+        while it is resident (the server's ``num_ctx``, which may be well under what the model
+        was trained for, the ``/api/show`` figure); the last one seen when it is not; ``None``
+        before it has been seen resident (the server's default cannot be asked for)."""
+        try:
+            response = self.http.get(f"{self.base_url}/api/ps", timeout=5)
+            found = response.json() if response.status_code == 200 else None
+        except (httpx.HTTPError, ValueError):
+            found = None
+        listed = found.get("models") if isinstance(found, dict) else None
+        for entry in listed if isinstance(listed, list) else []:
+            if not isinstance(entry, dict):
+                continue
+            names = {_tagged(str(entry.get(k) or "")) for k in ("name", "model")}
+            length = entry.get("context_length")
+            if _tagged(model) in names and isinstance(length, int) and length > 0:
+                self._windows[_tagged(model)] = length
+        return self._windows.get(_tagged(model))
 
     def turn(self, turn: Turn) -> Iterator[Event]:
         began = time.monotonic()

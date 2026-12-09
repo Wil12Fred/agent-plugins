@@ -237,6 +237,21 @@ class _Stages:
         return "status", data
 
 
+def context_window(backend: Any, model: str) -> int | None:
+    """Contract v1.2: the most tokens ``model`` holds at once as its backend runs it, when the
+    backend can say (an optional ``context_window(model)``); ``None`` otherwise. Never raises."""
+    asker = getattr(backend, "context_window", None)
+    if not callable(asker):
+        return None
+    try:
+        found = asker(model)
+    except Exception:  # noqa: BLE001 - a size it cannot tell is no size, not a failed turn
+        return None
+    if isinstance(found, int) and not isinstance(found, bool) and found > 0:
+        return found
+    return None
+
+
 def _part(shown: Any) -> str | None:
     """The top-level field being written: the last one of the partial object so far (JSON
     is written in order, so only the last can still grow)."""
@@ -258,6 +273,9 @@ def _stream(
     backend = gateway.backend(profile)
     ident = f"gw_{uuid.uuid4().hex}"
     input_tokens = output_tokens = 0
+    context_tokens: int | None = None
+    """Contract v1.2: what the model saw on the last attempt, its input and its answer (a
+    schema retry re-sends the whole conversation, so its counts are the context, not a sum)."""
     timings: dict[str, int] = {}
     stages = _Stages(turn.model, began)
     attempts = 0
@@ -301,6 +319,7 @@ def _stream(
                     elif isinstance(event, Usage):
                         input_tokens += event.input_tokens
                         output_tokens += event.output_tokens
+                        context_tokens = event.input_tokens + event.output_tokens
                     elif isinstance(event, Stop):
                         stop = event.reason
             except Unreachable as exc:
@@ -366,14 +385,16 @@ def _stream(
         ended = True
         if timings and final[0] == "done":
             final = ("done", {**final[1], "timings": dict(timings)})
-        yield (
-            "usage",
-            {
-                "input_tokens": input_tokens,
-                "output_tokens": output_tokens,
-                "cost_estimate": cost(profile.prices, input_tokens, output_tokens),
-            },
-        )
+        usage: dict[str, Any] = {
+            "input_tokens": input_tokens,
+            "output_tokens": output_tokens,
+            "cost_estimate": cost(profile.prices, input_tokens, output_tokens),
+        }
+        if context_tokens is not None:
+            usage["context_tokens"] = context_tokens
+        if (window := context_window(backend, turn.model)) is not None:
+            usage["context_window"] = window
+        yield "usage", usage
     except GeneratorExit:
         # The client left (the stream was closed at a yield): what was spent still counts.
         status = status if ended else "client_closed"

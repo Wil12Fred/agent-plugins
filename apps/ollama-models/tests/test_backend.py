@@ -229,3 +229,34 @@ def test_live_schema_task() -> None:
         status, body = service.collect(service.run(gateway, request))
     assert status == 200, body
     assert isinstance(body["output"]["n"], int)
+
+
+def test_the_context_window_is_the_resident_model_s_context_length() -> None:
+    """Rule (gateway contract v1.2): the window is ``/api/ps``'s ``context_length`` for the
+    model (the size it was loaded with), kept once seen; unknown before it has been seen."""
+    listed: list[Any] = [{"models": []}]
+
+    def route(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/api/ps"
+        return httpx.Response(200, json=listed[0])
+
+    backend = Kind(transport=httpx.MockTransport(route)).open(PROFILE, ENV)
+    assert backend.context_window("small-model") is None
+    listed[0] = {
+        "models": [
+            {"name": "other:latest", "model": "other:latest", "context_length": 8192},
+            {"name": "small-model:latest", "model": "small-model:latest", "context_length": 131072},
+        ]
+    }
+    assert backend.context_window("small-model") == 131072
+    listed[0] = {"models": []}  # unloaded since: the size it ran with is still the answer
+    assert backend.context_window("small-model") == 131072
+    assert backend.context_window("other") is None
+
+
+def test_a_server_without_context_length_says_no_window() -> None:
+    """Control: an older server (no ``context_length``) or one that fails gives ``None``."""
+    backend = _kind(lambda r: httpx.Response(500)).open(PROFILE, ENV)
+    assert backend.context_window("small-model") is None
+    broken = _kind(lambda r: httpx.Response(500), ps=None).open(PROFILE, ENV)
+    assert broken.context_window("small-model") is None

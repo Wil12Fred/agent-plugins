@@ -115,8 +115,11 @@ CASES: dict[str, dict[str, Any]] = {
 
 
 def _normalise(text: str) -> str:
-    """The id, and a status event's clock (contract v1.1), which differ on every run."""
+    """The id, and a status event's clock (contract v1.1), which differ on every run; and the
+    usage keys of contract v1.2 (``context_tokens``, ``context_window``), which these v1
+    recordings predate: a v1 consumer ignores them, so the recordings are not redone."""
     text = re.sub(r"gw_[0-9a-f]{32}", FIXED_ID, text)
+    text = re.sub(r',\s*"context_(?:tokens|window)":\s*(?:\d+|null)', "", text)
     return re.sub(r'"elapsed_ms":\s*\d+', '"elapsed_ms":0', text)
 
 

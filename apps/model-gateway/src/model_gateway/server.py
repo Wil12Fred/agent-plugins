@@ -41,8 +41,10 @@ def health(gateway: Gateway) -> dict[str, Any]:
         try:
             opened = gateway.backend(profile)
             row.update(structured=opened.structured, streaming=opened.streaming)
+            # Contract v1.2: the model's context window as its backend runs it, or null.
+            row["context_window"] = service.context_window(opened, profile.model)
         except ConfigError:
-            row.update(structured=False, streaming=False)
+            row.update(structured=False, streaming=False, context_window=None)
         profiles.append(row)
     return {"ok": True, "version": service.VERSION, "profiles": profiles}
 
