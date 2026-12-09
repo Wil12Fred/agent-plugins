@@ -10,6 +10,8 @@ The Anthropic API (Messages) backend of `model-gateway` (entry point
 - **Turns** stream from `/v1/messages`; a JSON Schema is forced with `output_config.format`.
   The compiler refuses some constraints (bounds, `oneOf`, `not`, ...), so the schema sent is a
   looser, compilable copy; the gateway validates the answer against the caller's full schema.
+  The API wants every object closed (`additionalProperties: false`), so a schema holding a map
+  is not forced: it goes in the system prompt and the gateway's validation with retry holds it.
 
 | Profile key | | |
 |---|---|---|

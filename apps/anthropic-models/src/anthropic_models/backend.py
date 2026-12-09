@@ -8,7 +8,9 @@
   platform.claude.com/docs/en/build-with-claude/structured-outputs). The API refuses
   constraints it cannot compile (numeric and string bounds, ``oneOf``, ``not``...), so the
   schema sent is :func:`compilable`'s simplification; the gateway still validates the answer
-  against the caller's full schema.
+  against the caller's full schema. A schema with a map (an object whose
+  ``additionalProperties`` is not ``false``) cannot be forced (:func:`forceable`): it goes in
+  the system prompt and the gateway's validation with retry holds the answer to it.
 
 Profile keys: ``key_env`` (required: the variable holding the API key), ``base_url_env``
 (optional: a variable holding another address; otherwise the public API host),
@@ -72,8 +74,11 @@ UNSUPPORTED = frozenset(
 
 def compilable(schema: Any) -> Any:
     """``schema`` with what the structured-output compiler refuses taken out: bounds, ``not``,
-    ``oneOf`` (as ``anyOf``), ``minItems`` above 1; every object closed
-    (``additionalProperties: false``). Looser than the original, never stricter."""
+    ``oneOf`` (as ``anyOf``), ``minItems`` above 1. An object that lists its keys and says
+    nothing of others is closed (``additionalProperties: false``); a schema-valued or ``true``
+    ``additionalProperties`` (a map) is kept, compiled, and an object that lists no keys is
+    left open - closing either would leave ``{}`` the only answer. Looser than the original,
+    never stricter. Whether the result can be forced at all is :func:`forceable`'s question."""
     if isinstance(schema, list):
         return [compilable(s) for s in schema]
     if not isinstance(schema, dict):
@@ -88,15 +93,45 @@ def compilable(schema: Any) -> Any:
             out[key] = min(int(value), 1)
         elif key in ("properties", "definitions", "$defs"):
             out[key] = {k: compilable(v) for k, v in value.items()}
-        elif key in ("items", "anyOf", "allOf"):
+        elif key in ("items", "anyOf", "allOf", "additionalProperties"):
             out[key] = compilable(value)
-        elif key == "additionalProperties":
-            continue
         else:
             out[key] = value
-    if out.get("type") == "object" or "properties" in out:
+    if "properties" in out and "additionalProperties" not in out:
         out["additionalProperties"] = False
     return out
+
+
+def forceable(schema: Any) -> bool:
+    """Whether the structured-output compiler takes ``schema`` (as :func:`compilable` gave
+    it): every object closed. The public documentation ("JSON Schema limitations", read
+    2026-12-08) says ``additionalProperties`` must be ``false`` for objects - anything else
+    is a 400 - and that an object listing no keys can only be answered ``{}``. A map is
+    therefore not forced: the schema is put in the system prompt instead, and the gateway
+    validates the answer against the full schema and asks again (validation with retry)."""
+    if isinstance(schema, list):
+        return all(forceable(s) for s in schema)
+    if not isinstance(schema, dict):
+        return True
+    is_object = schema.get("type") == "object" or "properties" in schema
+    if is_object and schema.get("additionalProperties") is not False:
+        return False
+    named = [
+        v
+        for key in ("properties", "definitions", "$defs")
+        if isinstance(schema.get(key), dict)
+        for v in schema[key].values()
+    ]
+    nested = [schema[k] for k in ("items", "anyOf", "allOf") if k in schema]
+    return all(forceable(v) for v in named + nested)
+
+
+def _schema_prompt(system: str, schema: Any) -> str:
+    asked = (
+        "Answer with one JSON object that matches this JSON Schema, and nothing else:\n"
+        + json.dumps(schema, ensure_ascii=False)
+    )
+    return f"{system}\n\n{asked}" if system else asked
 
 
 @dataclass
@@ -134,12 +169,15 @@ class MessagesBackend:
             "stream": True,
             "messages": [{"role": m.role, "content": m.content} for m in turn.messages],
         }
-        if turn.system:
-            body["system"] = turn.system
+        system = turn.system
         if turn.schema is not None:
-            body["output_config"] = {
-                "format": {"type": "json_schema", "schema": compilable(dict(turn.schema))}
-            }
+            sent = compilable(dict(turn.schema))
+            if forceable(sent):
+                body["output_config"] = {"format": {"type": "json_schema", "schema": sent}}
+            else:
+                system = _schema_prompt(system, turn.schema)
+        if system:
+            body["system"] = system
         return body
 
     def turn(self, turn: Turn) -> Iterator[Event]:

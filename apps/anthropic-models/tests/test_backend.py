@@ -248,3 +248,56 @@ def test_live_schema_task() -> None:
         status, body = service.collect(service.run(gateway, request))
     assert status == 200, body
     assert body["output"]["n"] == 5
+
+
+MAP_SCHEMA = {
+    "type": "object",
+    "properties": {"scores": {"type": "object", "additionalProperties": {"type": "number"}}},
+    "required": ["scores"],
+}
+
+
+def test_a_map_keeps_its_value_schema_and_is_not_forced() -> None:
+    """Failure: every additionalProperties was dropped and replaced by false, so a map such as
+    ``scores`` compiled to an object that only ``{}`` satisfies. Rule: a schema-valued or true
+    additionalProperties is kept (compiled), false is added only where the original said
+    nothing, and the result is never stricter than the original.
+
+    Decision (the vendor's structured-outputs documentation, "JSON Schema limitations", read
+    2026-12-08): additionalProperties must be false for every object, anything else is a 400,
+    and an object with no listed keys can only be answered ``{}``. A map cannot be expressed,
+    so a schema holding one is not forced: no output_config, the schema goes in the system
+    prompt, and the gateway validates the answer against the full schema and retries."""
+    found = compilable(
+        {**MAP_SCHEMA, "properties": {**MAP_SCHEMA["properties"], "open": {"type": "object"}}}
+    )
+    assert found["additionalProperties"] is False
+    assert found["properties"]["scores"] == {
+        "type": "object",
+        "additionalProperties": {"type": "number"},
+    }
+    assert found["properties"]["open"] == {"type": "object"}  # no keys listed: left open
+    assert (
+        compilable({"type": "object", "additionalProperties": True})["additionalProperties"] is True
+    )
+    nested = compilable(
+        {"type": "object", "additionalProperties": {"type": "integer", "minimum": 1}}
+    )
+    assert nested["additionalProperties"] == {"type": "integer"}
+
+    seen: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen.append(json.loads(request.content))
+        return _sse(STREAM)
+
+    turn = Turn("model-a", "sys", (Message("user", "rate"),), 100, MAP_SCHEMA)
+    list(_kind(handler).open(PROFILE, ENV).turn(turn))
+    assert "output_config" not in seen[0]
+    assert '"additionalProperties": {"type": "number"}' in seen[0]["system"]
+    assert seen[0]["system"].startswith("sys\n\n")
+
+    closed = Turn("model-a", "sys", (Message("user", "2+2"),), 100, SCHEMA)
+    list(_kind(handler).open(PROFILE, ENV).turn(closed))
+    assert seen[1]["output_config"]["format"]["schema"]["additionalProperties"] is False
+    assert seen[1]["system"] == "sys"
