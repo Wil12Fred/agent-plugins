@@ -502,6 +502,7 @@ def read_meta(book: Path, problems: list[Problem]) -> Meta:
                 f"id {values['id']!r} is not lowercase letters, digits and -",
             )
         )
+        values["id"] = ""  # reported, never used: the id names files under --out
     levels = data.get("levels", [])
     if not isinstance(levels, list) or not all(isinstance(v, str) and v for v in levels):
         problems.append(Problem(META_FILE, "book-toml", "levels must be a list of text"))

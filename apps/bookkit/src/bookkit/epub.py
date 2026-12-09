@@ -330,7 +330,8 @@ def build(book: Book, out: Path) -> Built:
         'media-type="application/oebps-package+xml"/></rootfiles></container>\n'
     )
 
-    html_dir = out / "html" / meta.id
+    html_dir = _inside(out, out / "html" / meta.id)
+    epub = _inside(out, out / f"{meta.id}.epub")
     if html_dir.exists():
         shutil.rmtree(html_dir)
     html_dir.mkdir(parents=True)
@@ -338,7 +339,6 @@ def build(book: Book, out: Path) -> Built:
         (html_dir / name).write_text(page, encoding="utf-8")
     (html_dir / "style.css").write_text(css, encoding="utf-8")
 
-    epub = out / f"{meta.id}.epub"
     stamp = now.timetuple()[:6]
     with zipfile.ZipFile(epub, "w") as z:
         z.writestr(
@@ -357,6 +357,15 @@ def build(book: Book, out: Path) -> Built:
             )
     problems, stats = check(epub, book)
     return Built(epub, html_dir, stats["pages"], problems, stats)
+
+
+def _inside(out: Path, target: Path) -> Path:
+    """``target``, when it resolves inside ``out``; the build removes and writes only there."""
+    root = out.resolve()
+    resolved = target.resolve()
+    if resolved == root or not resolved.is_relative_to(root):
+        raise ValueError(f"{target} is outside the output folder {out}")
+    return target
 
 
 def _nav(

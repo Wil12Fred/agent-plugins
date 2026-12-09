@@ -166,3 +166,33 @@ def test_the_renderer_keeps_the_markdown_subset() -> None:
     assert render_blocks(["- one", "  - two", "- three"]) == (
         "<ul><li>one<ul><li>two</li></ul></li><li>three</li></ul>"
     )
+
+
+def test_a_hostile_book_id_never_reaches_outside_the_output_folder(
+    copy_book: Callable[[str], Path], tmp_path: Path
+) -> None:
+    """Failure: an ``id`` of ``../../..`` was reported but still used, so the build removed
+    ``out/html/../../..``, a folder outside ``--out``. Rule: an id that is not a book id falls
+    back to the folder name. Control: a sibling of ``out`` is untouched."""
+    book = copy_book("good")
+    edit(book / "book.toml", 'id = "arithmetic"', 'id = "../../victim"')
+    victim = tmp_path / "work" / "victim"
+    victim.mkdir(parents=True)
+    (victim / "keep.txt").write_text("keep", encoding="utf-8")
+    loaded = read(book)
+    assert loaded.meta.id == "good"
+    out = tmp_path / "work" / "dist"
+    built = epub.build(loaded, out)
+    assert (victim / "keep.txt").read_text(encoding="utf-8") == "keep"
+    assert built.epub == out / "good.epub" and built.html == out / "html" / "good"
+
+
+def test_the_build_refuses_an_output_path_outside_out(tmp_path: Path) -> None:
+    """Rule: whatever the id, the build writes and removes only inside ``out``."""
+    import dataclasses
+
+    loaded = read(FIXTURES / "good")
+    hostile = dataclasses.replace(loaded, meta=dataclasses.replace(loaded.meta, id="../x"))
+    with pytest.raises(ValueError, match="outside"):
+        epub.build(hostile, tmp_path / "dist")
+    assert not (tmp_path / "x").exists() and not (tmp_path / "x.epub").exists()
