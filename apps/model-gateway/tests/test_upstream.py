@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import threading
 
+import httpx
+
 from model_gateway import upstream
 from model_gateway.ports import Exchange
 
@@ -63,4 +65,43 @@ def test_a_late_interrupt_never_touches_another_request(stalling: str) -> None:
     first.close()
     assert b"lo" in b"".join(chunks), "a concurrent stream was cut by another's interrupt"
     second.interrupt()
+    http.close()
+
+
+def test_streams_share_one_long_lived_client(stalling: str) -> None:
+    """Failure: every streamed request (and every cuttable turn, each schema retry) built an
+    httpx client of its own - a TLS context loaded per turn - and closed it after. Rule: the
+    backend's client keeps one ``streams`` client beside it, built once; each stream still
+    has a connection of its own (no keep-alive), and closing a stream leaves the client
+    open for the next one."""
+    http = upstream.client()
+    assert isinstance(http, upstream.Client) and http.streams is not None
+    exchange = Exchange("messages", "generate", b"{}", {}, True)
+    for _ in range(2):
+        reply = upstream.forward(http, stalling + "/full", exchange, {})
+        assert b"lo" in b"".join(reply.chunks)
+        assert not http.streams.is_closed
+    assert upstream.Stream(http).client is upstream.Stream(http).client is http.streams
+    http.close()
+    assert http.streams.is_closed
+
+
+def test_a_transport_of_its_own_is_kept_for_streams(stalling: str) -> None:
+    """Failure: a stream copied only the timeout and headers of the backend's client and
+    sent through a new default transport, dropping what the configured one carried (a
+    socket path, certificates, a proxy, retries). Rule: with a transport of its own, a
+    stream goes through the backend's client itself."""
+    seen: list[str] = []
+
+    class Recording(httpx.HTTPTransport):
+        def handle_request(self, request: httpx.Request) -> httpx.Response:
+            seen.append(request.url.path)
+            return super().handle_request(request)
+
+    http = upstream.client(Recording(retries=1))
+    assert http.streams is None
+    exchange = Exchange("messages", "generate", b"{}", {}, True)
+    reply = upstream.forward(http, stalling + "/full", exchange, {})
+    assert b"lo" in b"".join(reply.chunks)
+    assert seen == ["/full"]
     http.close()

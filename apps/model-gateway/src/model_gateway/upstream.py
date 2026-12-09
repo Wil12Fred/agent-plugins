@@ -25,12 +25,42 @@ DROPPED_REPLY_HEADERS = frozenset(
 """Removed from a reply: the body is re-framed and arrives decoded."""
 
 
-def client(transport: httpx.BaseTransport | None = None, timeout: float = 600.0) -> httpx.Client:
-    return httpx.Client(
-        transport=transport,
-        timeout=httpx.Timeout(timeout, connect=10.0),
-        headers={"accept-encoding": "identity"},
-    )
+class Client(httpx.Client):
+    """A backend's client, with ``streams`` beside it: the one long-lived client its cuttable
+    streams (:class:`Stream`) go through.
+
+    ``streams`` keeps no connection alive, so each stream has a connection of its own that a
+    cut can shut down without reaching another request, and the client (its TLS context
+    loaded once) outlives every stream. It is built only beside a default transport, from the
+    same arguments; with a transport of its own (a socket path, certificates, a proxy,
+    retries, a mock) there is no copy that would keep those, so ``streams`` is ``None`` and
+    a stream uses the client itself, uncut."""
+
+    def __init__(self, transport: httpx.BaseTransport | None, timeout: float) -> None:
+        settings: dict[str, Any] = {
+            "timeout": httpx.Timeout(timeout, connect=10.0),
+            "headers": {"accept-encoding": "identity"},
+        }
+        super().__init__(transport=transport, **settings)
+        self.streams: httpx.Client | None = (
+            httpx.Client(
+                limits=httpx.Limits(max_connections=None, max_keepalive_connections=0),
+                **settings,
+            )
+            if transport is None
+            else None
+        )
+
+    def close(self) -> None:
+        try:
+            super().close()
+        finally:
+            if self.streams is not None:
+                self.streams.close()
+
+
+def client(transport: httpx.BaseTransport | None = None, timeout: float = 600.0) -> Client:
+    return Client(transport, timeout)
 
 
 def forward(
@@ -76,30 +106,24 @@ def _bytes(response: httpx.Response, close: Callable[[], None]) -> Iterator[byte
 class Stream:
     """One streamed upstream request on a connection of its own, owned by the stream.
 
-    Its client shares nothing with ``http``'s pool (and keeps no connection alive), so
-    cutting it can never reach another request. ``interrupt`` may come from any thread
-    while another reads: it shuts this connection's socket down at the system level (the
-    plain socket call, never ``SSLSocket.shutdown``, which would change TLS state another
-    thread is using), so a read blocked on a quiet upstream returns in its own thread -
-    closing the client from here would not wake it. The reader then ``close``s. Both are
-    idempotent; ``interrupt`` after ``close`` does nothing. A backend built on a transport
-    of its own (a mock) has nothing to cut and keeps its client."""
+    It goes through ``http.streams`` (:class:`Client`), which shares nothing with ``http``'s
+    pool and keeps no connection alive, so cutting it can never reach another request.
+    ``interrupt`` may come from any thread while another reads: it shuts this connection's
+    socket down at the system level (the plain socket call, never ``SSLSocket.shutdown``,
+    which would change TLS state another thread is using), so a read blocked on a quiet
+    upstream returns in its own thread - closing the client from here would not wake it.
+    The reader then ``close``s, which closes the response and leaves the shared client
+    open. Both are idempotent; ``interrupt`` after ``close`` does nothing. A client without
+    ``streams`` (a transport of its own, or not built by :func:`client`) has nothing to
+    cut: the stream uses it as it is, and ``interrupt`` touches none of its sockets."""
 
     def __init__(self, http: httpx.Client) -> None:
         self._lock = threading.Lock()
         self._response: httpx.Response | None = None
         self._cut = self._closed = False
-        transport = getattr(http, "_transport", None)
-        self._own = isinstance(transport, httpx.HTTPTransport)
-        self.client = (
-            httpx.Client(
-                timeout=http.timeout,
-                headers=http.headers,
-                limits=httpx.Limits(max_connections=1, max_keepalive_connections=0),
-            )
-            if self._own
-            else http
-        )
+        streams = getattr(http, "streams", None)
+        self._own = isinstance(streams, httpx.Client)
+        self.client: httpx.Client = streams if isinstance(streams, httpx.Client) else http
 
     def attach(self, response: httpx.Response) -> None:
         with self._lock:
@@ -123,12 +147,8 @@ class Stream:
                 return
             self._closed = True
             response = self._response
-        try:
-            if response is not None:
-                response.close()
-        finally:
-            if self._own:
-                self.client.close()
+        if response is not None:
+            response.close()
 
 
 def _shutdown(response: httpx.Response) -> None:
