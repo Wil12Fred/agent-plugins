@@ -68,15 +68,16 @@ def run(
 
 
 def test_the_stream_becomes_start_json_deltas_and_usage() -> None:
-    """Rule: ``start`` comes first with the session id; each growth of the StructuredOutput
-    input is one ``json.delta`` whose partial replaces the last; text before the tool call is
-    not relayed; ``usage`` closes."""
+    """Rule: ``start`` comes first with the session id, then one ``status`` ``prompt``
+    (contract v1.1); each growth of the StructuredOutput input is one ``json.delta`` whose
+    partial replaces the last; text before the tool call is not relayed; ``usage`` closes."""
     events: list[tuple[str, Any]] = []
     sid, result = structured.relay(lines(), lambda n, d: events.append((n, d)), resumed=False)
     assert sid == SID and result["structured_output"] == {"reply": "Hello! 3", "n": 3}
     names = [n for n, _ in events]
-    assert names[0] == "start" and names[-1] == "usage"
-    assert set(names[1:-1]) == {"json.delta"}
+    assert names[:2] == ["start", "status"] and names[-1] == "usage"
+    assert events[1][1]["stage"] == "prompt" and names.count("status") == 1
+    assert set(names[2:-1]) == {"json.delta"}
     assert events[0][1] == {"session_id": SID, "resumed": False}
     assert events[-2][1] == {"partial": {"reply": "Hello! 3", "n": 3}}
     assert all(d.get("text") != "Hello! 3" for _, d in events)

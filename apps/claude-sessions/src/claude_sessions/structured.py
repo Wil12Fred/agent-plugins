@@ -18,6 +18,7 @@ again either way.
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable, Iterable, Mapping
 from typing import Any
 
@@ -30,10 +31,12 @@ Emit = Callable[[str, Mapping[str, Any]], None]
 def relay(
     lines: Iterable[Mapping[str, Any]], emit: Emit, *, resumed: bool, session_id: str = ""
 ) -> tuple[str, Mapping[str, Any]]:
-    """Read one turn's lines: ``start`` once the session is known, a ``json.delta`` each time
-    the object grows, ``usage`` at the end. Returns ``(session id, the result line)``; the
-    result is ``{}`` when the stream had none."""
+    """Read one turn's lines: ``start`` once the session is known, then one ``status``
+    ``prompt`` (contract v1.1: "thinking" - the client says nothing of the model's stages),
+    a ``json.delta`` each time the object grows, ``usage`` at the end. Returns ``(session
+    id, the result line)``; the result is ``{}`` when the stream had none."""
     started = False
+    began = time.monotonic()
     blocks: dict[int, str] = {}
     """The partial input of each ``StructuredOutput`` block, by its index."""
     shown: Any = None
@@ -45,6 +48,8 @@ def relay(
         if not started and session_id:
             started = True
             emit("start", {"session_id": session_id, "resumed": resumed})
+            elapsed = round((time.monotonic() - began) * 1000)
+            emit("status", {"stage": "prompt", "elapsed_ms": elapsed})
 
     for line in lines:
         kind = line.get("type")
