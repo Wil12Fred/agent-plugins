@@ -197,3 +197,39 @@ def test_a_key_switches_to_an_earlier_session_of_its_own_only(
     _, _, command = run(monkeypatch, spec, dict(switched), lines())
     assert command[command.index("--resume") + 1] == SID
     assert RUNTIME.switch(spec, record, "someone-elses", tmp_path) is None
+
+
+def test_a_headless_worker_gets_the_configured_backend_and_no_session_vars(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Failure: with no ``via`` the headless child got this process's environment as it was,
+    so a keyed worker under ``backend = ollama`` talked to the vendor instead. Rule: the
+    backend's worker variables reach the child, the launching session's variables do not,
+    and nothing is written into the caller's environment."""
+    import json as jsonlib
+    import os
+
+    from claude_sessions import backend as backend_mod
+
+    def offline(*_args: object, **_kwargs: object) -> object:
+        raise OSError("no ollama in unit tests")
+
+    monkeypatch.setattr(backend_mod, "urlopen", offline)
+    monkeypatch.setenv("CLAUDE_SESSIONS_BACKEND", "ollama")
+    monkeypatch.setenv("CLAUDE_SESSIONS_WORKER_MODEL", "qwen3-coder:30b")
+    monkeypatch.setenv("OLLAMA_CONTEXT_LENGTH", "32768")
+    monkeypatch.setenv("CLAUDECODE", "1")
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "the-launching-session")
+    before = dict(os.environ)
+    script = tmp_path / "env.py"
+    script.write_text(
+        "import json, os\nprint(json.dumps({'type': 'result', 'env': dict(os.environ)}))\n",
+        encoding="utf-8",
+    )
+    [line] = list(delivery.stream_headless([sys.executable, str(script)], tmp_path))
+    child = line["env"]
+    assert child["ANTHROPIC_BASE_URL"] == "http://127.0.0.1:11434"
+    assert child["ANTHROPIC_AUTH_TOKEN"] == "ollama" and child["ANTHROPIC_API_KEY"] == ""
+    assert child["CLAUDE_CODE_MAX_CONTEXT_TOKENS"] == "32768"
+    assert "CLAUDECODE" not in child and "CLAUDE_CODE_SESSION_ID" not in child
+    assert dict(os.environ) == before, jsonlib.dumps(sorted(set(os.environ) ^ set(before)))

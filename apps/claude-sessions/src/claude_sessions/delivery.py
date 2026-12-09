@@ -359,9 +359,19 @@ def stream_headless(
 ) -> Iterator[dict[str, Any]]:
     """The JSON lines of a headless ``claude -p``, as they come. A line that is not JSON is
     skipped; the process is killed when ``timeout`` (default: the resume limit) passes, and
-    a final ``{"type": "result", "is_error": true, ...}`` says why it ended without one."""
+    a final ``{"type": "result", "is_error": true, ...}`` says why it ended without one.
+
+    The child's environment is built as a tmux worker's is: this process's without the
+    launching Claude session's variables, then the configured backend's worker variables
+    (none when ``via`` names a backend of its own), then ``via``'s. Nothing is written into
+    this process's environment."""
     limit = paths.RESUME_TIMEOUT if timeout is None else timeout
-    environment = {**os.environ, **_runtime_environment("", via)}
+    configured = {} if via else backend.worker_environment()
+    environment = {
+        **cleanenv.clean_environ(os.environ),
+        **configured,
+        **_runtime_environment("", via),
+    }
     with tempfile.TemporaryFile(mode="w+") as errors:  # a pipe nobody reads can fill and stall
         try:
             process = subprocess.Popen(
