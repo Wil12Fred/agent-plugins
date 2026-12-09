@@ -91,14 +91,11 @@ def test_the_corpus_makes_the_reference_do_things(sides: Sides) -> None:
 
 def test_the_rename_is_needed_and_only_renames(raw: Sides) -> None:
     """Control for :func:`allow.renamed`: the new side does tell a worker the new name, so the
-    normalisation is not one nothing needs; and it touches the command, not paths or names."""
+    normalisation is not one nothing needs."""
     _, after = raw
     assert "slack-bridge items set" in json.dumps(after)
     assert allow.renamed(after) != after
-    sample = {"x": ["run `slack-bridge worker restart`", "/opt/slack-bridge x", "a_slack-bridge b"]}
-    assert allow.renamed(sample) == {
-        "x": ["run `slackbridge worker restart`", "/opt/slack-bridge x", "a_slack-bridge b"]
-    }
+    # What it renames and leaves alone, case by case: test_allow.py, which runs offline.
 
 
 def test_nothing_differs_without_a_reason(sides: Sides) -> None:

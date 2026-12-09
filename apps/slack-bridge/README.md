@@ -271,6 +271,19 @@ the old code cannot say so: it starts, and answers "no agent engine is installed
 Installed as a tool instead of from a checkout: `uv tool install --reinstall
 'apps/slack-bridge[agents]'` in place of the sync.
 
+### Upgrading to the `slack-bridge` name
+
+The command was `slackbridge`; it is `slack-bridge` now, and `slackbridge` still runs it for one
+release. Workers and skills are now told to run `slack-bridge` (to record an item, to restart a
+worker), so **before restarting the listener on this release**, make sure `slack-bridge` is on
+the workers' `PATH`: reinstall the tool (or `uv sync --all-packages` in the checkout), or put a
+`slack-bridge` link or wrapper next to `slackbridge`. Or set `SLACKBRIDGE_BIN` to the program
+they should run.
+
+An installed unit keeps working: its `ExecStart` runs `slackbridge`, the alias. Regenerate it
+with `slack-bridge service-unit` (the unit keeps its name, `slackbridge.service`), then
+`systemctl --user daemon-reload`, before the alias is removed.
+
 ## Development
 
 ```bash

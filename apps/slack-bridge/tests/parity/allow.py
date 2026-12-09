@@ -104,12 +104,25 @@ RENAMED = r"(?<![\w./-])slack-bridge(?= )"
 its old name and still runs it. That one word is in every hand-over, hint and notice, so it is
 read back as the old name in everything the new side did before the two are compared, rather
 than said again by a rule per scenario. Only the command followed by its arguments: a path, a
-unit name or ``plugin_slack-bridge_…`` is not the command, and is compared as it is."""
+unit name or ``plugin_slack-bridge_…`` is not the command, and is compared as it is.
+
+It is applied to each string, not to the JSON text: there a command at the start of a line
+follows an escaped ``\\n``, whose ``n`` the lookbehind takes for part of a word."""
+
+
+def _renamed(value: Any) -> Any:
+    if isinstance(value, str):
+        return re.sub(RENAMED, "slackbridge", value)
+    if isinstance(value, dict):
+        return {_renamed(k): _renamed(v) for k, v in value.items()}
+    if isinstance(value, list | tuple):
+        return [_renamed(v) for v in value]
+    return value
 
 
 def renamed(side: dict[str, Any]) -> dict[str, Any]:
     """The new side, with the command written by its old name."""
-    found: dict[str, Any] = json.loads(re.sub(RENAMED, "slackbridge", json.dumps(side)))
+    found: dict[str, Any] = _renamed(side)
     return found
 
 
