@@ -278,6 +278,30 @@ def _dump(data: Mapping[str, Any]) -> str:
     return dumped
 
 
+def _reads_back(path: Path, name: str, updated: str, kind: str, data: Mapping[str, Any]) -> None:
+    """Refuse ``updated`` (the new text of ``name``) unless the book, so changed, still passes
+    its check and holds the block exactly as given: read from a copy, nothing written."""
+    import shutil
+    import tempfile
+
+    from bookkit.rules import check
+
+    with tempfile.TemporaryDirectory() as scratch:
+        copy = Path(scratch) / path.name
+        shutil.copytree(path, copy, symlinks=False)
+        (copy / name).write_text(updated, encoding="utf-8")
+        book = read(copy)
+        report = check(book)
+        found = [b for b in book.blocks if b.kind == kind and b.id == data.get("id")]
+        problems = list(report.problems)
+        if len(found) != 1 or found[0].data != dict(data):
+            problems.append(
+                Problem(name, "block-yaml", f"{kind} {data.get('id')} does not read back as given")
+            )
+        if problems:
+            raise BookProblems(f"{kind} {data.get('id')}: the changed text", problems)
+
+
 def add_block(
     path: Path,
     kind: str,
@@ -318,13 +342,16 @@ def add_block(
             f"{kind} {block.id or ''}".strip(),
             [Problem(node.locator, rule, message) for message, rule in found],
         )
-    fenced = f"```{kind}\n{_dump(data)}```\n"
+    dumped = _dump(data)
+    ticks = "`" * max(3, 1 + max((len(run) for run in re.findall(r"`+", dumped)), default=0))
+    fenced = f"{ticks}{kind}\n{dumped}{ticks}\n"
     preamble, texts = _file_text(book, node.file)
     nodes = [n for n in book.nodes if n.file == node.file]
     at = next(k for k, n in enumerate(nodes) if n.locator == node.locator)
     own = texts[at].rstrip("\n") + "\n"
     rest = "".join(texts[at + 1 :])
     updated = preamble + "".join(texts[:at]) + _join(own, fenced, rest)
+    _reads_back(path, node.file, updated, kind, data)
     change = Change(
         f"add {kind} {block.id} to {node.locator}",
         locator=node.locator,

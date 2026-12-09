@@ -171,7 +171,9 @@ def indented_code(lines: list[str]) -> list[str]:
                 k += 1
             while code and not code[-1].strip():
                 code.pop()
-            out += ["```", *code, "```", ""]
+            runs = [len(r) for c in code for r in re.findall(r"`+", c)]
+            fence = "`" * max(3, 1 + max(runs, default=0))  # longer than any run inside
+            out += [fence, *code, fence, ""]
             continue
         out.append(line)
         k += 1

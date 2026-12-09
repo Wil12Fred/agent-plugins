@@ -120,6 +120,30 @@ def test_an_exercise_is_added_and_the_book_still_passes(copy_book: Callable[[str
     assert added.data == {"id": "ex-1-1-1", **EXERCISE}, "the fields read back as given"
 
 
+def test_a_field_holding_a_code_fence_does_not_close_the_block(
+    copy_book: Callable[[str], Path], tmp_path: Path
+) -> None:
+    """Failure: the block was always fenced with three backticks, so a solution holding
+    ```` ``` ```` closed it early and the rest of the YAML spilled into the chapter. Rule: the
+    fence is longer than the longest backtick run in the block, and the block reads back as
+    given; the EPUB renders it as one block."""
+    from bookkit import epub
+
+    book = copy_book("good")
+    fields = {**EXERCISE, "solution": "Run:\n```\nx = 1\n```"}
+    change = scaffold.add_block(book, "exercise", section="01-numbers.md#1.1", fields=fields)
+    text = (book / "01-numbers.md").read_text(encoding="utf-8")
+    assert "````exercise\n" in text and "\n````\n" in text
+    found = read(book)
+    assert check(found).problems == []
+    added = next(b for b in found.blocks if b.id == change.id)
+    assert added.data == {"id": change.id, **fields}
+    built = epub.build(found, tmp_path / "dist")
+    assert built.problems == []
+    page = (built.html / "01-numbers.xhtml").read_text(encoding="utf-8")
+    assert "solution:" not in page and "x = 1" in page
+
+
 def test_an_invalid_exercise_is_refused_and_nothing_is_written(
     copy_book: Callable[[str], Path],
 ) -> None:

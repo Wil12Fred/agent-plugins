@@ -32,6 +32,7 @@ from bookkit.book import (
     Problem,
     Text,
     code_spans,
+    fenced_lines,
     unclosed_code_span,
 )
 
@@ -256,8 +257,8 @@ def block_problems(block: Block, book: Book) -> list[tuple[str, str]]:
                 "block-solution" if name == "solution" else "block-field",
             )
             continue
-        for offset, line in enumerate(value.splitlines()):
-            if unclosed_code_span(line) is not None:
+        for offset, (line, fenced) in enumerate(fenced_lines(value)):
+            if not fenced and unclosed_code_span(line) is not None:
                 bad(f"{name}: a code span is not closed on line {offset + 1}", "code-span")
     if kind in ("exercise", "mistake") and "concept" in data:
         concept = data["concept"]

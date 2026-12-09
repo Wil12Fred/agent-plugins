@@ -221,7 +221,7 @@ def clean_title(text: str) -> str:
 def code_spans(text: str) -> list[str]:
     """Every inline code span outside fenced blocks, as written."""
     found: list[str] = []
-    for line, fenced in _lines(text):
+    for line, fenced in fenced_lines(text):
         if not fenced:
             found += [m.group(0) for m in CODE_SPAN.finditer(line)]
     return found
@@ -283,8 +283,9 @@ def _closing_run(line: str, start: int, size: int) -> int | None:
     return None
 
 
-def _lines(text: str) -> list[tuple[str, bool]]:
-    """Every line and whether it is inside (or is) a fenced block."""
+def fenced_lines(text: str) -> list[tuple[str, bool]]:
+    """Every line and whether it is inside (or is) a fenced block. A fence opens with three
+    or more backticks and closes on a line of only backticks, at least as many (CommonMark)."""
     out: list[tuple[str, bool]] = []
     ticks = ""
     for line in text.splitlines():
