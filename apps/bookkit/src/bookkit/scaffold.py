@@ -14,6 +14,7 @@ so the book still passes ``bookkit check`` afterwards.
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import tempfile
@@ -280,22 +281,31 @@ def _dump(data: Mapping[str, Any]) -> str:
     return dumped
 
 
+def _dangling(folder: str, names: list[str]) -> set[str]:
+    """The links in ``folder`` that lead nowhere. (copytree's ``ignore_dangling_symlinks``
+    tests a relative link's target against the working directory, not the link's own.)"""
+    return {
+        n
+        for n in names
+        if os.path.islink(os.path.join(folder, n)) and not os.path.exists(os.path.join(folder, n))
+    }
+
+
 def _reads_back(path: Path, name: str, updated: str, kind: str, data: Mapping[str, Any]) -> None:
     """Refuse ``updated`` (the new text of ``name``) unless the book, so changed, still passes
-    its check and holds the block exactly as given: read from a copy, nothing written. Links
-    are copied as links, and the changed file replaces its link rather than writing through
-    it; a copy that cannot be made is a problem, not a traceback."""
+    its check and holds the block exactly as given: read from a copy that follows links,
+    nothing written; a copy that cannot be made is a problem, not a traceback."""
     from bookkit.rules import check
 
     where = f"{kind} {data.get('id')}: the changed text"
     with tempfile.TemporaryDirectory() as scratch:
         copy = Path(scratch) / (path.resolve().name or "book")
         try:
-            shutil.copytree(path, copy, symlinks=True)
-            target = copy / name
-            if target.is_symlink():
-                target.unlink()
-            target.write_text(updated, encoding="utf-8")
+            # Links are followed: a chapter linked to a shared folder (often by a relative
+            # link) is copied as the text it is, and a dangling link is left out. The copy
+            # holds no link, so the changed text is never written through one.
+            shutil.copytree(path, copy, symlinks=False, ignore=_dangling)
+            (copy / name).write_text(updated, encoding="utf-8")
             book = read(copy)
         except (OSError, shutil.Error) as exc:
             raise BookProblems(

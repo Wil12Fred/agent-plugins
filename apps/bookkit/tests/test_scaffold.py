@@ -167,6 +167,25 @@ def test_a_block_is_added_to_a_book_given_as_dot_or_holding_a_dangling_link(
     assert "disk full" in raised.value.problems[0].message
 
 
+def test_a_book_whose_chapters_link_to_a_shared_folder_takes_a_block(
+    copy_book: Callable[[str], Path], tmp_path: Path
+) -> None:
+    """Failure: the read-back copy kept links as links, so a chapter that is a relative link
+    to a shared folder outside the book dangled in the scratch copy and a valid book was
+    refused. Rule: the copy follows links; the block is added and the linked chapter is
+    left as it was."""
+    book = copy_book("good")
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    (book / "02-fractions.md").rename(shared / "02-fractions.md")
+    os.symlink(Path("..") / ".." / "shared" / "02-fractions.md", book / "02-fractions.md")
+    before = (shared / "02-fractions.md").read_text(encoding="utf-8")
+    change = scaffold.add_block(book, "exercise", section="01-numbers.md#1.1", fields=EXERCISE)
+    assert change.id in (book / "01-numbers.md").read_text(encoding="utf-8")
+    assert (book / "02-fractions.md").is_symlink()
+    assert (shared / "02-fractions.md").read_text(encoding="utf-8") == before
+
+
 def test_an_invalid_exercise_is_refused_and_nothing_is_written(
     copy_book: Callable[[str], Path],
 ) -> None:
