@@ -65,7 +65,7 @@
   "stream": {
     "status": 200,
     "content_type": "text/event-stream",
-    "sse": "event: start\ndata: {\"id\":\"gw_00000000000000000000000000000000\",\"profile\":\"local\",\"model\":\"fake-model\",\"version\":\"1\"}\n\nevent: json.delta\ndata: {\"partial\":{\"verdict\":\"wrong\"}}\n\nevent: json.delta\ndata: {\"partial\":{\"verdict\":\"incorrect\",\"explanation\":\"She goes: third person singular.\"}}\n\nevent: usage\ndata: {\"input_tokens\":140,\"output_tokens\":21,\"cost_estimate\":0.0}\n\nevent: done\ndata: {\"output\":{\"verdict\":\"incorrect\",\"explanation\":\"She goes: third person singular.\"},\"text\":\"{\\\"verdict\\\": \\\"incorrect\\\", \\\"explanation\\\": \\\"She goes: third person singular.\\\"}\",\"stop_reason\":\"end\"}\n\n"
+    "sse": "event: start\ndata: {\"id\":\"gw_00000000000000000000000000000000\",\"profile\":\"local\",\"model\":\"fake-model\",\"version\":\"1\"}\n\nevent: json.delta\ndata: {\"partial\":{\"verdict\":\"wrong\"}}\n\nevent: status\ndata: {\"stage\":\"prompt\",\"elapsed_ms\":0,\"detail\":{\"model\":\"fake-model\",\"messages\":3}}\n\nevent: json.delta\ndata: {\"partial\":{\"verdict\":\"incorrect\",\"explanation\":\"She goes: third person singular.\"}}\n\nevent: usage\ndata: {\"input_tokens\":140,\"output_tokens\":21,\"cost_estimate\":0.0}\n\nevent: done\ndata: {\"output\":{\"verdict\":\"incorrect\",\"explanation\":\"She goes: third person singular.\"},\"text\":\"{\\\"verdict\\\": \\\"incorrect\\\", \\\"explanation\\\": \\\"She goes: third person singular.\\\"}\",\"stop_reason\":\"end\"}\n\n"
   },
   "response": {
     "status": 200,

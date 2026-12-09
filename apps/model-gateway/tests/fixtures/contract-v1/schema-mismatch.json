@@ -65,7 +65,7 @@
   "stream": {
     "status": 200,
     "content_type": "text/event-stream",
-    "sse": "event: start\ndata: {\"id\":\"gw_00000000000000000000000000000000\",\"profile\":\"local\",\"model\":\"fake-model\",\"version\":\"1\"}\n\nevent: json.delta\ndata: {\"partial\":{\"verdict\":\"maybe\"}}\n\nevent: usage\ndata: {\"input_tokens\":130,\"output_tokens\":13,\"cost_estimate\":0.0}\n\nevent: error\ndata: {\"code\":\"schema_mismatch\",\"message\":\"after 2 attempt(s): $.explanation: required; $.verdict: must be one of [\\\"correct\\\", \\\"incorrect\\\"]\",\"retryable\":true}\n\n"
+    "sse": "event: start\ndata: {\"id\":\"gw_00000000000000000000000000000000\",\"profile\":\"local\",\"model\":\"fake-model\",\"version\":\"1\"}\n\nevent: status\ndata: {\"stage\":\"prompt\",\"elapsed_ms\":0,\"detail\":{\"model\":\"fake-model\",\"messages\":3}}\n\nevent: json.delta\ndata: {\"partial\":{\"verdict\":\"maybe\"}}\n\nevent: usage\ndata: {\"input_tokens\":130,\"output_tokens\":13,\"cost_estimate\":0.0}\n\nevent: error\ndata: {\"code\":\"schema_mismatch\",\"message\":\"after 2 attempt(s): $.explanation: required; $.verdict: must be one of [\\\"correct\\\", \\\"incorrect\\\"]\",\"retryable\":true}\n\n"
   },
   "response": {
     "status": 502,

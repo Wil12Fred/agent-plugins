@@ -18,8 +18,10 @@ from model_gateway.ports import (
     Profile,
     Reply,
     Requirement,
+    Status,
     Stop,
     TextDelta,
+    Timings,
     Turn,
     Unreachable,
     UpstreamFailure,
@@ -32,8 +34,15 @@ KEY = "test-gateway-key"
 
 def script(attempt: list[dict[str, Any]]) -> Iterator[Event]:
     """One attempt: ``{"text"}``, ``{"usage": [in, out]}``, ``{"stop"}``, ``{"unreachable"}``,
-    ``{"upstream"}``."""
+    ``{"upstream"}``, ``{"status": [stage, detail]}``, ``{"timings": [load, prompt,
+    generate]}``, ``{"sleep": seconds}``."""
     for step in attempt:
+        if "sleep" in step:
+            time.sleep(step["sleep"])
+        if "status" in step:
+            yield Status(step["status"][0], step["status"][1])
+        if "timings" in step:
+            yield Timings(*step["timings"])
         if "unreachable" in step:
             raise Unreachable(step["unreachable"])
         if "upstream" in step:

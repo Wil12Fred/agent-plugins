@@ -115,7 +115,9 @@ CASES: dict[str, dict[str, Any]] = {
 
 
 def _normalise(text: str) -> str:
-    return re.sub(r"gw_[0-9a-f]{32}", FIXED_ID, text)
+    """The id, and a status event's clock (contract v1.1), which differ on every run."""
+    text = re.sub(r"gw_[0-9a-f]{32}", FIXED_ID, text)
+    return re.sub(r'"elapsed_ms":\s*\d+', '"elapsed_ms":0', text)
 
 
 def _exchange(base: str, case: dict[str, Any], stream: bool) -> dict[str, Any]:
@@ -164,7 +166,8 @@ def test_every_named_case_has_a_fixture() -> None:
     assert sorted(p.stem for p in FIXTURES.glob("*.json")) == sorted(CASES)
 
 
-_EVENTS = ("start", "text.delta", "json.delta", "usage", "done", "error")
+_EVENTS = ("start", "status", "text.delta", "json.delta", "usage", "done", "error")
+"""Contract v1 and the `status` event of v1.1."""
 
 
 def _sse(text: str) -> list[tuple[str, Any]]:

@@ -24,8 +24,10 @@ from model_gateway.gateway import Gateway
 from model_gateway.ports import (
     Event,
     Message,
+    Status,
     Stop,
     TextDelta,
+    Timings,
     Turn,
     Unreachable,
     UpstreamFailure,
@@ -39,6 +41,10 @@ CHAT_KEYS = frozenset(
     {"profile", "system", "messages", "schema", "max_tokens", "stream", "metadata"}
 )
 TASK_KEYS = frozenset({"profile", "instructions", "input", "schema", "max_retries", "stream"})
+STATUS_GAP = 0.9
+"""Seconds between two ``status`` events of one stage (contract v1.1: about one a second).
+Under a second, so a backend that reports every second is never thinned by jitter; a new
+stage is always passed at once."""
 
 
 @dataclass(frozen=True)
@@ -208,6 +214,37 @@ def run(gateway: Gateway, request: Request) -> Iterator[tuple[str, dict[str, Any
     return _stream(gateway, request, turn, first, events, began, over)
 
 
+class _Stages:
+    """The ``status`` events of one request: stamped with the model and the time since the
+    request began, at most one per stage every :data:`STATUS_GAP` seconds."""
+
+    def __init__(self, model: str, began: float) -> None:
+        self.model, self.began = model, began
+        self.stage, self.at = "", 0.0
+
+    def due(self, stage: str) -> bool:
+        """Whether a ``status`` of ``stage`` may go now: a new stage, or the gap passed."""
+        return stage != self.stage or time.monotonic() - self.at >= STATUS_GAP
+
+    def event(self, stage: str, detail: Mapping[str, Any]) -> tuple[str, dict[str, Any]]:
+        now = time.monotonic()
+        self.stage, self.at = stage, now
+        data = {
+            "stage": stage,
+            "elapsed_ms": round((now - self.began) * 1000),
+            "detail": {"model": self.model, **detail},
+        }
+        return "status", data
+
+
+def _part(shown: Any) -> str | None:
+    """The top-level field being written: the last one of the partial object so far (JSON
+    is written in order, so only the last can still grow)."""
+    if isinstance(shown, dict) and shown:
+        return str(list(shown)[-1])
+    return None
+
+
 def _stream(
     gateway: Gateway,
     request: Request,
@@ -221,6 +258,8 @@ def _stream(
     backend = gateway.backend(profile)
     ident = f"gw_{uuid.uuid4().hex}"
     input_tokens = output_tokens = 0
+    timings: dict[str, int] = {}
+    stages = _Stages(turn.model, began)
     attempts = 0
     status = "ok"
     final: tuple[str, dict[str, Any]]
@@ -249,6 +288,16 @@ def _stream(
                             if found is not None and found != shown:
                                 shown = found
                                 yield "json.delta", {"partial": found}
+                    elif isinstance(event, Status):
+                        detail = dict(event.detail)
+                        part = _part(shown) if request.schema is not None else None
+                        if event.stage == "generating" and part is not None:
+                            detail["part"] = part
+                        if stages.due(event.stage):
+                            yield stages.event(event.stage, detail)
+                    elif isinstance(event, Timings):
+                        for key, value in vars(event).items():
+                            timings[key] = timings.get(key, 0) + int(value)
                     elif isinstance(event, Usage):
                         input_tokens += event.input_tokens
                         output_tokens += event.output_tokens
@@ -302,6 +351,8 @@ def _stream(
                 turn.max_tokens,
                 turn.schema,
             )
+            # The retry is a new prompt: the stage goes back to it, said at once.
+            yield stages.event("prompt", {"messages": len(retry.messages)})
             try:
                 first, events = _start(backend.turn(retry))
             except GatewayError as exc:
@@ -313,6 +364,8 @@ def _stream(
                     final, status = ("error", gone.data()), "client_closed"
                 break
         ended = True
+        if timings and final[0] == "done":
+            final = ("done", {**final[1], "timings": dict(timings)})
         yield (
             "usage",
             {
@@ -332,7 +385,18 @@ def _stream(
         close = getattr(events, "close", None)
         if not ended and callable(close):
             close()
-        _record(gateway, request, turn, began, over, status, attempts, input_tokens, output_tokens)
+        _record(
+            gateway,
+            request,
+            turn,
+            began,
+            over,
+            status,
+            attempts,
+            input_tokens,
+            output_tokens,
+            timings,
+        )
     yield final
 
 
@@ -346,6 +410,7 @@ def _record(
     attempts: int,
     input_tokens: int,
     output_tokens: int,
+    timings: Mapping[str, int] | None = None,
 ) -> None:
     profile = gateway.profile(request.profile)
     row: dict[str, Any] = {
@@ -360,6 +425,8 @@ def _record(
         "status": status,
         "attempts": attempts,
     }
+    if timings:
+        row["timings"] = dict(timings)
     if request.metadata:
         row["metadata"] = dict(request.metadata)
     if over:

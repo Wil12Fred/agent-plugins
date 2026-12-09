@@ -312,3 +312,92 @@ def test_a_retry_cut_because_the_client_left_is_client_closed(tmp_path: Path) ->
     assert found[-1][0] == "error" and "client left" in found[-1][1]["message"]
     rows = [json.loads(x) for x in (tmp_path / "usage.jsonl").read_text().splitlines()]
     assert [r["status"] for r in rows] == ["client_closed"]
+
+
+# --- contract v1.1: the status event -------------------------------------------------------
+def _status(found: list[Any]) -> list[tuple[str, dict[str, Any]]]:
+    return [(d["stage"], d) for n, d in found if n == "status"]
+
+
+def test_status_is_relayed_with_the_model_and_the_time_since_the_request(
+    tmp_path: Path,
+) -> None:
+    """Rule (v1.1): a backend's stage reaches the stream as `status`, stamped with the model
+    and elapsed_ms; `done` carries the backend's timings, and the usage row records them."""
+    backend = FakeBackend(
+        [
+            [
+                {"status": ["loading", {"load_estimate_ms": 900}]},
+                {"status": ["prompt", {"messages": 1, "prompt_tokens": 3}]},
+                {"status": ["generating", {"tokens": 0}]},
+                {"text": "hi"},
+                {"usage": [3, 1]},
+                {"timings": [900, 40, 10]},
+                {"stop": "end"},
+            ]
+        ]
+    )
+    found = events(tmp_path, backend, service.parse_chat(chat(stream=True)))
+    names = [n for n, _ in found]
+    assert names == ["start", "status", "status", "status", "text.delta", "usage", "done"]
+    stages = _status(found)
+    assert [s for s, _ in stages] == ["loading", "prompt", "generating"]
+    first = stages[0][1]
+    assert first["detail"] == {"model": "fake-model", "load_estimate_ms": 900}
+    assert isinstance(first["elapsed_ms"], int) and first["elapsed_ms"] >= 0
+    assert found[-1][1]["timings"] == {"load_ms": 900, "prompt_ms": 40, "generate_ms": 10}
+    rows = [json.loads(x) for x in (tmp_path / "usage.jsonl").read_text().splitlines()]
+    assert rows[0]["timings"] == {"load_ms": 900, "prompt_ms": 40, "generate_ms": 10}
+
+
+def test_a_stage_is_said_at_most_about_once_a_second(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule: one `status` per stage every STATUS_GAP seconds, however often the backend
+    reports; a new stage always goes at once."""
+    monkeypatch.setattr(service, "STATUS_GAP", 0.2)
+    steps: list[dict[str, Any]] = [{"status": ["prompt", {}]}] * 5  # a burst: one passes
+    steps += [{"sleep": 0.25}, {"status": ["prompt", {}]}]  # the gap passed: it goes
+    steps += [{"status": ["generating", {"tokens": 1}]}, {"text": "a"}]  # a new stage: at once
+    steps += [{"status": ["generating", {"tokens": 2}]}, {"text": "b"}, {"stop": "end"}]
+    found = events(tmp_path, FakeBackend([steps]), service.parse_chat(chat(stream=True)))
+    assert [s for s, _ in _status(found)] == ["prompt", "prompt", "generating"]
+
+
+def test_a_schema_retry_goes_back_to_prompt_and_names_the_part(tmp_path: Path) -> None:
+    """Rule: while a schema answer is written, `generating` names the top-level field being
+    written (the partial's last key); a retry says `prompt` again at once."""
+    first = [
+        {"status": ["generating", {"tokens": 1}]},
+        {"text": '{"answer": "x", '},
+        {"status": ["generating", {"tokens": 2}]},
+        {"stop": "end"},
+    ]
+    second = [
+        {"status": ["prompt", {}]},
+        {"status": ["generating", {"tokens": 1}]},
+        {"text": '{"answer": 2}'},
+        {"stop": "end"},
+    ]
+    found = events(tmp_path, FakeBackend([first, second]), service.parse_task(task(stream=True)))
+    stages = _status(found)
+    assert [s for s, _ in stages] == ["generating", "prompt", "generating"]
+    assert "part" not in stages[0][1]["detail"]  # nothing written yet
+    assert stages[1][1]["detail"]["messages"] == 3  # the retry's: answer and correction added
+    assert found[-1][0] == "done"
+
+
+def test_part_is_the_field_being_written(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Rule: `part` is the last top-level key of the partial object so far."""
+    monkeypatch.setattr(service, "STATUS_GAP", 0.0)
+    steps = [
+        {"status": ["generating", {"tokens": 1}]},
+        {"text": '{"answer": 4'},
+        {"status": ["generating", {"tokens": 2}]},
+        {"text": "}"},
+        {"stop": "end"},
+    ]
+    found = events(tmp_path, FakeBackend([steps]), service.parse_task(task(stream=True)))
+    details = [d["detail"] for _, d in _status(found)]
+    assert "part" not in details[0] and details[1]["part"] == "answer"
+    assert details[1]["tokens"] == 2

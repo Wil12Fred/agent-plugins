@@ -339,3 +339,33 @@ def test_a_translator_refusal_is_a_400(serve: Callable[..., str], tmp_path: Path
     base = serve(make_gateway(tmp_path, backend, translators=[Upper()], active="local"))
     found = httpx.post(base + "/v1/messages", headers=AUTH, json={"refuse": True})
     assert found.status_code == 400 and "unsupported" in found.text and not backend.exchanges
+
+
+@pytest.mark.parametrize("path", ["/v1/chat", "/v1/tasks"])
+def test_both_contract_streams_carry_status(
+    path: str, serve: Callable[..., str], tmp_path: Path
+) -> None:
+    """Rule (v1.1): `status` is an SSE event of /v1/chat and /v1/tasks streams alike, after
+    `start`; an answer read whole leaves it out and keeps the timings in its body."""
+    attempt = [
+        {"status": ["prompt", {"messages": 1}]},
+        {"status": ["generating", {"tokens": 1}]},
+        {"text": '{"answer": 1}'},
+        {"timings": [0, 5, 7]},
+        {"stop": "end"},
+    ]
+    schema = {"type": "object", "properties": {"answer": {"type": "integer"}}}
+    body: dict[str, Any] = (
+        {"profile": "local", "messages": [{"role": "user", "content": "hi"}]}
+        if path == "/v1/chat"
+        else {"profile": "local", "instructions": "x", "input": "y", "schema": schema}
+    )
+    base = serve(make_gateway(tmp_path / "s", FakeBackend([list(attempt)])))
+    text = httpx.post(base + path, headers=AUTH, json={**body, "stream": True}).text
+    names = [e.event for e in sse.parse([text.encode()])]
+    assert names[:3] == ["start", "status", "status"]
+    stages = [json.loads(e.data)["stage"] for e in sse.parse([text.encode()]) if e.event == "status"]
+    assert stages == ["prompt", "generating"]
+    base = serve(make_gateway(tmp_path / "w", FakeBackend([list(attempt)])))
+    whole = httpx.post(base + path, headers=AUTH, json=body).json()
+    assert whole["timings"] == {"load_ms": 0, "prompt_ms": 5, "generate_ms": 7}

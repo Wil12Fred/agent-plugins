@@ -77,6 +77,14 @@ Every route needs the key (`Authorization: Bearer` or `x-api-key`), compared in 
   while streaming it is the `error` event with code `refusal`.
 - A backend that cannot be configured (missing variable) answers `upstream` with
   `unconfigured: <reason>`: contract v1 has no `unconfigured` code.
+- **Stages (contract v1.1).** A backend reports which stage a slow answer is in (`Status`
+  in the ports: `loading`, `prompt`, `generating`) and where the time went (`Timings`); the
+  gateway relays it as the `status` event on `/v1/chat` and `/v1/tasks` streams, adds
+  `model`, `elapsed_ms` (since the request arrived) and, for a schema answer, `part` (the
+  top-level field being written), and passes at most one per stage about every second
+  (`STATUS_GAP`) - a new stage goes at once, and a schema retry says `prompt` again. `done`
+  carries the summed `timings` when the backend reported them, and so does the usage row.
+  A backend that cannot tell the stages (a vendor API) says `prompt` once it is answering.
 
 ## Tests
 

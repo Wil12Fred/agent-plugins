@@ -64,7 +64,29 @@ class Stop:
     """``end``, ``max_tokens`` or ``refusal``."""
 
 
-Event = TextDelta | Usage | Stop
+@dataclass(frozen=True)
+class Status:
+    """Which stage a slow answer is in (contract v1.1): ``loading`` (the model is not
+    resident), ``prompt`` (resident, no token yet) or ``generating``. ``detail`` holds what
+    the backend knows of it (``load_estimate_ms``, ``messages``, ``prompt_tokens``,
+    ``tokens``, ``tokens_per_s``); the gateway adds ``model``, ``elapsed_ms`` and, for a
+    schema answer, ``part``. A backend that cannot tell yields one ``prompt`` once it is
+    answering, before its first delta."""
+
+    stage: str
+    detail: Mapping[str, Any] = field(default_factory=dict, hash=False)
+
+
+@dataclass(frozen=True)
+class Timings:
+    """Where the time of one attempt went, as the backend measured it."""
+
+    load_ms: int
+    prompt_ms: int
+    generate_ms: int
+
+
+Event = TextDelta | Usage | Stop | Status | Timings
 
 
 # --- the raw exchange ------------------------------------------------------------------
