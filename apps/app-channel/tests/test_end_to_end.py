@@ -138,3 +138,75 @@ gateway_profile = "local"
     assert back == {"session_id": first_id, "previous": third_id, "model": "gateway-chat:local"}
     assert events(fourth.text)[0][1]["session_id"] == first_id
     assert len(seen[3]["messages"]) == 5  # the first conversation's two turns, then this one
+
+
+STAGES = [
+    {"stage": "loading", "elapsed_ms": 1002, "detail": {"model": "m", "load_estimate_ms": 25179}},
+    {"stage": "prompt", "elapsed_ms": 26032, "detail": {"model": "m", "messages": 1}},
+    {"stage": "generating", "elapsed_ms": 39092, "detail": {"model": "m", "tokens": 1}},
+]
+
+
+def test_the_gateways_status_reaches_the_application(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule (contract v1.1): `status` events (loading, prompt, generating) pass from the
+    gateway through the engine to the channel's stream unchanged, after `start`."""
+    said = "".join(f"event: status\ndata: {json.dumps(s)}\n\n" for s in STAGES)
+    start, rest = TURN["stream"]["sse"].split("\n\n", 1)
+    payload = (start + "\n\n" + said + rest).encode("utf-8")
+
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+            return
+
+        def do_POST(self) -> None:  # noqa: N802
+            self.rfile.read(int(self.headers["content-length"]))
+            self.send_response(200)
+            self.send_header("content-type", "text/event-stream")
+            self.send_header("content-length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+    upstream = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=upstream.serve_forever, daemon=True).start()
+    monkeypatch.setenv("TEST_GATEWAY_KEY", GATEWAY_KEY)
+    schema = tmp_path / "verdict.schema.json"
+    schema.write_text(json.dumps(TURN["request"]["body"]["schema"]), encoding="utf-8")
+    (tmp_path / "tutor.md").write_text("You are a patient tutor.", encoding="utf-8")
+    text = f"""
+[profile.tutor]
+engine = "gateway-chat"
+cwd = "{tmp_path}"
+instances = 1
+keyed = true
+output_schema = "{schema}"
+archive_offline_after = "10m"
+archive_idle_after = "30m"
+instructions_file = "{tmp_path / "tutor.md"}"
+gateway_url = "http://127.0.0.1:{upstream.server_address[1]}"
+gateway_key_env = "TEST_GATEWAY_KEY"
+gateway_profile = "local"
+"""
+    loaded = routes.parse(text, "r.toml", {"gateway-chat": GatewayChatRuntime()})
+    channel = Channel.build(loaded.profiles, tmp_path / "state", Clock())
+    server = ChannelServer(("127.0.0.1", 0), channel, KEY, ping_seconds=60)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        answer = httpx.post(
+            f"http://127.0.0.1:{server.server_address[1]}/v1/apps/tutor/sessions/u/messages",
+            json={"text": "Is 'I has a cat' correct?"},
+            headers={"Authorization": f"Bearer {KEY}"},
+            timeout=10,
+        )
+    finally:
+        server.shutdown()
+        server.server_close()
+        upstream.shutdown()
+        upstream.server_close()
+    found = events(answer.text)
+    assert [n for n, _ in found][:4] == ["start", "status", "status", "status"]
+    assert [d for n, d in found if n == "status"] == STAGES
+    assert found[0][1]["session_id"] and found[-1][0] == "done"

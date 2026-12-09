@@ -3,7 +3,9 @@
 =====================================================  =========================================
 ``POST   /v1/apps/<profile>/sessions/<key>/messages``  ``{"text", "context"?, "model"?}`` -> an
                                                        event stream: ``start {session_id,
-                                                       resumed}``, ``json.delta {partial}``…,
+                                                       resumed}``, ``status {stage, …}``…
+                                                       (the engine's, unchanged),
+                                                       ``json.delta {partial}``…,
                                                        ``usage``, then ``done {output}``
                                                        (validated) or ``error {code, message,
                                                        retryable}``

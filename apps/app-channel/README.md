@@ -138,7 +138,10 @@ next message starts a new conversation. A key reaches its own transcripts only.
 
 The stream has the model gateway contract's framing (`event: <name>`, one `data:` line of
 compact JSON, a blank line; `: ping` comments): `start {session_id, resumed, key, profile}`,
-then `json.delta {partial}` / `text.delta` / `usage` as the engine sends them, then exactly
+then `status {stage, elapsed_ms, detail}` (contract v1.1: `loading`, `prompt`,
+`generating`; a gateway-chat engine relays the gateway's, a Codex or Claude engine says
+`prompt` once at the turn's start) / `json.delta {partial}` / `text.delta` / `usage` as the
+engine sends them, then exactly
 one of `done {output, text, stop_reason}` - `output` validated against `output_schema` - or
 `error {code, message, retryable}` (`schema_mismatch` when it does not validate). A refusal
 before the stream is `{"error": {"code", "message", "retryable"}}` with `400
