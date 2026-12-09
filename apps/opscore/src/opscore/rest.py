@@ -114,6 +114,18 @@ def mask(value: Any, keys: frozenset[str]) -> Any:
 
 
 # --- one call ---------------------------------------------------------------
+RETRY_AFTER_LIMIT = 30.0
+"""The longest a ``Retry-After`` is waited: a read that must wait longer fails instead."""
+
+
+def retry_after(answer: Response) -> float:
+    """The seconds a 429 or 503 asks for in ``Retry-After``, bounded; 0 when it asks none.
+
+    Only the seconds form is read: a date would need this machine's clock to agree.
+    """
+    value = answer.headers.get("retry-after", "").strip()
+    return min(float(value), RETRY_AFTER_LIMIT) if value.isdigit() else 0.0
+
 @dataclass(frozen=True)
 class Call:
     """A request, validated and not yet made."""
@@ -268,10 +280,12 @@ class Rest:
         attempts = 1 + (self.retries if call.reads else 0)
         for attempt in range(1, attempts + 1):
             last = attempt == attempts
+            wait = 0.5 * 2 ** (attempt - 1)
             try:
                 answer = self.transport(request)
                 if last or answer.status not in RETRIED:
                     return answer
+                wait = max(wait, retry_after(answer))
             except NotSent as exc:
                 if last:
                     raise ApiError(f"could not {call.what}: no connection ({exc})") from None
@@ -281,7 +295,7 @@ class Rest:
                         f"could not {call.what}: no answer ({exc})",
                         body=None if call.reads else "it may have happened: look before repeating",
                     ) from None
-            self.sleep(0.5 * 2 ** (attempt - 1))
+            self.sleep(wait)
         raise AssertionError("unreachable")  # pragma: no cover
 
     @staticmethod

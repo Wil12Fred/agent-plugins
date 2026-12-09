@@ -272,3 +272,28 @@ def test_exchange_does_not_decode_so_an_answer_that_is_not_json_is_the_callers()
     with pytest.raises(ApiError):
         client(Fake(Response(200, b"plain text"))).perform(READ)
     assert client(Fake(Response(200, b"plain text"))).exchange(READ).content == b"plain text"
+
+
+def waiting(fake: Fake, waited: list[float]) -> Rest:
+    return Rest("https://api.test", transport=fake, sleep=waited.append)
+
+
+def test_a_read_waits_what_retry_after_asks_bounded_and_a_write_still_never_repeats() -> None:
+    """Rule: a 429 with `Retry-After: 7` is waited 7 seconds before the read is repeated, never
+    more than the bound. Controls: without the header the backoff is the usual one, and a
+    write that gets a 429 is not repeated at all."""
+    waited: list[float] = []
+    fake = Fake(Response(429, b"", {"retry-after": "7"}), Response(200, b"[]"))
+    assert waiting(fake, waited).perform(READ) == []
+    assert waited == [7.0]
+    waited.clear()
+    fake = Fake(Response(429, b"", {"retry-after": "3600"}), Response(200, b"[]"))
+    waiting(fake, waited).perform(READ)
+    assert waited == [rest.RETRY_AFTER_LIMIT]
+    waited.clear()
+    waiting(Fake(Response(429), Response(200, b"[]")), waited).perform(READ)
+    assert waited == [0.5]
+    write = Fake(Response(429, b"", {"retry-after": "1"}))
+    with pytest.raises(ApiError):
+        waiting(write, waited).perform(Call("POST", "/x", "write x", body={}))
+    assert len(write.seen) == 1
