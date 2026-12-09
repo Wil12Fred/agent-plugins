@@ -235,6 +235,34 @@ def test_a_translated_stream_that_ends_in_an_error_is_logged_as_failed(
     assert row["status"] == "stream_error" and row["input_tokens"] == 3
 
 
+def test_a_client_that_leaves_a_quiet_stream_closes_the_upstream_at_once(
+    serve: Callable[..., str], tmp_path: Path
+) -> None:
+    """Failure: a client that left while the upstream was quiet (a model thinking) was
+    noticed only at the upstream's next chunk, so the upstream response stayed open. Rule:
+    the reply is closed as soon as the stream notices the client is gone (its next ping)."""
+    import threading
+
+    released = threading.Event()
+
+    def upstream() -> Iterator[bytes]:
+        yield b"event: x\ndata: a\n\n"
+        released.wait(30)  # a read that returns only when the response is closed
+        yield b"event: x\ndata: b\n\n"
+
+    backend = FakeBackend([], formats=frozenset({"shout"}))
+    backend.reply = Reply(
+        200, (("content-type", "text/event-stream"),), upstream(), close=released.set
+    )
+    gateway = make_gateway(tmp_path, backend, translators=[Upper()], active="local")
+    gateway.ping_seconds = 0.05
+    base = serve(gateway)
+    body = {"model": "fake-model", "stream": True, "messages": []}
+    with httpx.stream("POST", base + "/v1/messages", headers=AUTH, json=body) as response:
+        next(response.iter_bytes())
+    assert released.wait(3.0), "the upstream reply was not closed when the client left"
+
+
 def test_a_translated_backend_cannot_count(serve: Callable[..., str], tmp_path: Path) -> None:
     """Rule: count_tokens without a counting backend is 404, so the client estimates."""
     backend = FakeBackend([], formats=frozenset({"shout"}))

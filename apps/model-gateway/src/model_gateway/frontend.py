@@ -221,6 +221,7 @@ def handle(
             _translated(gateway, profile, row, began, reply, events),
             PING,
             gateway.ping_seconds,
+            on_stop=reply.close,  # a client gone while the upstream is quiet frees it now
         ),
     )
 

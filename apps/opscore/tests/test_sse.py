@@ -58,3 +58,30 @@ def test_a_consumer_that_stops_stops_the_producer_and_closes_the_source() -> Non
         thread.join(2.0)
         assert not thread.is_alive(), "the producer is still running"
     assert len(produced) < 200
+
+
+def test_a_producer_blocked_on_a_quiet_upstream_is_released_when_the_client_leaves() -> None:
+    """Failure: the stop was only seen inside put, so a producer blocked in ``next(chunks)``
+    on a quiet upstream held it until its next chunk. Rule: when the consumer stops,
+    ``on_stop`` (the server passes the reply's close) runs at once; it releases the read,
+    and the source's ``finally`` runs."""
+    import threading
+
+    released = threading.Event()
+    closed = threading.Event()
+
+    def quiet() -> object:
+        try:
+            yield b"first"
+            released.wait(30)  # a read that returns only when the response is closed
+            if released.is_set():
+                raise OSError("the response was closed")
+            yield b"late"
+        finally:
+            closed.set()
+
+    stream = sse.heartbeat(quiet(), b": ping\n\n", 5.0, on_stop=released.set)  # type: ignore[arg-type]
+    assert next(stream) == b"first"
+    stream.close()
+    assert released.is_set(), "on_stop did not run when the consumer stopped"
+    assert closed.wait(2.0), "the source was never released"

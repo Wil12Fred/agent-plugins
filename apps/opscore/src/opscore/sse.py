@@ -9,9 +9,12 @@ from __future__ import annotations
 import json
 import queue
 import threading
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
+from logging import getLogger
 from typing import Any
+
+_log = getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -78,13 +81,23 @@ def event(name: str, data: Any) -> bytes:
 _DONE = object()
 
 
-def heartbeat(chunks: Iterator[bytes], ping: bytes, every: float) -> Iterator[bytes]:
+def heartbeat(
+    chunks: Iterator[bytes],
+    ping: bytes,
+    every: float,
+    on_stop: Callable[[], object] | None = None,
+) -> Iterator[bytes]:
     """``chunks``, with ``ping`` written whenever nothing came for ``every`` seconds.
 
     A client's idle timeout counts on the stream saying something while a model thinks. The
     producer runs in a thread; an exception it raises is raised here, in the consumer. When the
     consumer stops (the client went away, the generator was closed) the producer stops too and
     closes ``chunks``, so an upstream response is released and its ``finally`` runs.
+
+    A producer blocked in ``next(chunks)`` on a quiet upstream sees the stop only when its
+    next chunk comes; ``on_stop`` (a server passes the upstream reply's ``close``) is called
+    at once, from the consumer's side, when the consumer stops before the stream ended, so
+    the read is released now.
     """
     box: queue.Queue[Any] = queue.Queue(maxsize=64)
     stop = threading.Event()
@@ -113,6 +126,7 @@ def heartbeat(chunks: Iterator[bytes], ping: bytes, every: float) -> Iterator[by
                 close()
 
     threading.Thread(target=produce, daemon=True).start()
+    ended = False
     try:
         while True:
             try:
@@ -121,9 +135,16 @@ def heartbeat(chunks: Iterator[bytes], ping: bytes, every: float) -> Iterator[by
                 yield ping
                 continue
             if item is _DONE:
+                ended = True
                 return
             if isinstance(item, BaseException):
+                ended = True
                 raise item
             yield item
     finally:
         stop.set()
+        if on_stop is not None and not ended:
+            try:
+                on_stop()
+            except Exception:  # noqa: BLE001 - the client is gone; closing is best effort
+                _log.warning("closing the upstream of a stopped stream failed", exc_info=True)
