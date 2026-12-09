@@ -48,6 +48,42 @@ Rules: ids unique in the book; `concept` in the concept map; `level` in
 `book.toml`; a choice answer among the options; every exercise has a solution;
 an inline code span never runs over a line break.
 
+### v1 addition: translations declared in book.toml (2026-12-09)
+
+A full translation travels with its book, so that an application importing the
+bundle gets the translated sections too:
+
+```
+<book>/
+  book.toml                    [translations]
+                               es = "translations/es"
+  translations/es/NN-<slug>.md the book's chapter files, translated
+```
+
+- `[translations]` maps a language code (not the book's own language) to a
+  folder inside the book; `translations/<lang>` is the convention. A book
+  without the table keeps the v1 reading (every folder under `translations/` is
+  a translation), so every v1 book stays valid; once the table is there, a
+  folder under `translations/` it does not name is a problem.
+- A translation has every chapter, with the book's file names. What it
+  translates is prose: heading titles, paragraphs, table cells, and the text
+  fields of typed blocks (`term`, `text`, `name`, `statement`, `proof`,
+  `problem`, `solution`, `prompt`, option `text`, `hint`, `wrong`, `right`,
+  `why`, a figure's `caption`/`alt`/`title`/labels).
+- What it keeps, section by section, and `bookkit check` verifies: the same
+  headings (anchor, number, level, order); every code span (it may add its
+  own), URL and link target; code blocks byte for byte; tables with as many
+  rows; typed blocks with the same id, kind and section and the same fields,
+  `type`, `level`, `concept`, `answer` and option ids unchanged, the figure's
+  data unchanged, every code span of each text field kept. It may still lack a
+  typed block, never invent one.
+- `bookkit export` already carried translations in bundle v1:
+  `translations.<lang>` holds the translation's `chapters`, its `outline`
+  (`locator`, `title`, `text`: each section's own text, byte for byte, so a
+  chapter file is its preamble plus its sections' text) and its `blocks`. The
+  schema does not change; a consumer joins a translated section to the book's
+  by `locator`.
+
 ## Commands (package `bookkit`, CLI `bookkit`)
 
 - `bookkit check <book>` - anchors, numbering, links, blocks, the rules above,
