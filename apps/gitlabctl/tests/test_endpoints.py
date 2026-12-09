@@ -194,6 +194,14 @@ def test_rule_an_operation_fills_its_path_encoded_and_runs(
     assert gitlab.seen[0].url == f"{HOST}/api/v4/projects/group%2Fproject/merge_requests"
     assert gitlab.seen[0].params == {"state": "opened"}
     assert json.loads(capsys.readouterr().out)["data"] == [{"iid": 1}]
+    # GitLab's docs write the path encoded; it must not be encoded twice (a false 404).
+    args = ["--id", "group%2Fproject"]
+    endpoints.run_operation("get-api-v4-projects-id-merge-requests", args)
+    assert gitlab.seen[1].url == gitlab.seen[0].url
+    endpoints.run_operation("get-api-v4-projects-id-merge-requests", ["--id", "../../user"])
+    assert gitlab.seen[2].url == f"{HOST}/api/v4/projects/..%2F..%2Fuser/merge_requests"
+    with pytest.raises(ValidationError):
+        endpoints.run_operation("get-api-v4-projects-id-merge-requests", ["--id", "%2E%2E"])
     with pytest.raises(ValidationError):  # control: an unknown parameter is named, not dropped
         endpoints.run_operation(
             "get-api-v4-projects-id-merge-requests", ["--id", "1", "--nope", "x"]

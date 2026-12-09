@@ -26,7 +26,7 @@ from dataclasses import dataclass, field
 from difflib import get_close_matches
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, unquote
 
 from opscore.errors import NotFoundError, ValidationError
 from opscore.rest import Call
@@ -528,10 +528,14 @@ def call(op: Operation, args: Arguments, payload: Any = None) -> Call:
         if p.location == "path":
             if len(values) != 1:
                 raise ValidationError(f"--{p.name} is one value")
-            if values[0] in {"", ".", ".."}:
-                # A client normalises dot segments: `/comment/..` would reach the issue.
+            # Decoded once, then encoded: a value already written encoded (`group%2Frepo`, as
+            # some APIs' docs tell people to) is sent as written, not as `group%252Frepo`.
+            plain = unquote(values[0])
+            if plain in {"", ".", ".."}:
+                # A client normalises dot segments: `/comment/..` would reach the issue, and
+                # `%2E%2E` decoded is the same segment.
                 raise ValidationError(f"--{p.name} cannot be {values[0]!r}")
-            path = path.replace("{" + p.name + "}", quote(values[0], safe=""))
+            path = path.replace("{" + p.name + "}", quote(plain, safe=""))
         elif p.location == "query":
             query[p.name] = values if p.many or len(values) > 1 else values[0]
         else:

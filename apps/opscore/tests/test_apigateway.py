@@ -258,6 +258,26 @@ def test_rule_a_dot_segment_is_refused_because_the_client_would_climb_the_path()
     assert gw.call(op, gw.parse(["--messageId", "..x"])).path == "/v1/message/..x"  # control
 
 
+def test_rule_a_path_value_already_encoded_is_sent_as_written_not_encoded_twice() -> None:
+    """`--id group%2Frepo` (the form GitLab's docs give) went out as `group%252Frepo` and
+    answered a false 404. Control: the plain `group/repo` reaches the same path."""
+    op = catalog().get("delete-message")
+    for given in ("a%2Fb", "a/b", "a%2fb"):
+        assert gw.call(op, gw.parse(["--messageId", given])).path == "/v1/message/a%2Fb", given
+    assert gw.call(op, gw.parse(["--messageId", "100%"])).path == "/v1/message/100%25"
+
+
+def test_rule_an_encoded_dot_segment_is_refused_and_a_climb_stays_one_segment() -> None:
+    """Decoding first must not let `%2E%2E` through as a real `..`. Control: `../../user` is
+    one encoded segment, never two steps up."""
+    op = catalog().get("delete-message")
+    for bad in ("%2E%2E", "%2e", "%2E."):
+        with pytest.raises(ValidationError, match="cannot be"):
+            gw.call(op, gw.parse(["--messageId", bad]))
+    climb = gw.call(op, gw.parse(["--messageId", "../../user"]))
+    assert climb.path == "/v1/message/..%2F..%2Fuser"
+
+
 def test_rule_a_switch_given_a_value_is_refused_rather_than_read_as_yes() -> None:
     """`--confirm-prod-write=false` once confirmed the write."""
     for token in ("--confirm-prod-write=false", "--dry-run=no", "--paginate=0"):
