@@ -19,7 +19,7 @@ from model_gateway.server import GatewayServer
 from model_gateway.usage import Ledger
 from opscore.errors import ConfigError
 
-from anthropic_models.backend import Kind, compilable
+from anthropic_models.backend import Kind, compilable, forceable
 
 KEY_ENV = "TEST_MESSAGES_KEY"
 PROFILE = Profile("vendor", "anthropic", "model-a", options={"key_env": KEY_ENV})
@@ -301,3 +301,15 @@ def test_a_map_keeps_its_value_schema_and_is_not_forced() -> None:
     list(_kind(handler).open(PROFILE, ENV).turn(closed))
     assert seen[1]["output_config"]["format"]["schema"]["additionalProperties"] is False
     assert seen[1]["system"] == "sys"
+
+
+def test_a_map_typed_as_a_list_is_an_object_too() -> None:
+    """Failure: ``"type": ["object", "null"]`` was not taken for an object, so a nullable map
+    was forced natively and refused (400), and a nullable record was not closed. Rule: a type
+    list holding ``object`` is an object for both compilable and forceable."""
+    nullable_map = {"type": ["object", "null"], "additionalProperties": {"type": "number"}}
+    assert not forceable(compilable(nullable_map))
+    record = {"type": ["object", "null"], "properties": {"a": {"type": "string"}}}
+    assert compilable(record)["additionalProperties"] is False
+    assert not forceable({"type": ["null", "object"]})
+    assert forceable(compilable(record))

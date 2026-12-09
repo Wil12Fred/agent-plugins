@@ -102,6 +102,16 @@ def compilable(schema: Any) -> Any:
     return out
 
 
+def _is_object(schema: Mapping[str, Any]) -> bool:
+    """An object schema: ``type`` ``object`` or a type list holding it, or ``properties``."""
+    kind = schema.get("type")
+    return (
+        kind == "object"
+        or (isinstance(kind, list) and "object" in kind)
+        or ("properties" in schema)
+    )
+
+
 def forceable(schema: Any) -> bool:
     """Whether the structured-output compiler takes ``schema`` (as :func:`compilable` gave
     it): every object closed. The public documentation ("JSON Schema limitations", read
@@ -113,7 +123,7 @@ def forceable(schema: Any) -> bool:
         return all(forceable(s) for s in schema)
     if not isinstance(schema, dict):
         return True
-    is_object = schema.get("type") == "object" or "properties" in schema
+    is_object = _is_object(schema)
     if is_object and schema.get("additionalProperties") is not False:
         return False
     named = [
