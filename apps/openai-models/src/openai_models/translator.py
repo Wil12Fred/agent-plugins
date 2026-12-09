@@ -733,7 +733,9 @@ def _text_format(body: Mapping[str, Any], out: dict[str, Any]) -> None:
         and isinstance(found.get("schema"), dict)
     ):
         return
-    strict = found.get("strict") is not False and not misses_required(found["schema"])
+    # The same rule as OpenAIBackend.body: strict only where strict mode can hold the schema
+    # (every object closed, every property required); otherwise the gateway validates.
+    strict = found.get("strict") is not False and strict_compatible(found["schema"])
     out["text"] = {
         "format": {
             "type": "json_schema",
