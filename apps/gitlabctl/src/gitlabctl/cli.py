@@ -11,12 +11,11 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated
 
 import typer
 from opscore.errors import ValidationError
 from opscore.output import get_output
-from opscore.rest import Call
 
 from gitlabctl import endpoints, work
 from gitlabctl import project as project_module
@@ -51,9 +50,10 @@ def _root(
     set_output(Output(json_mode=json_mode, quiet=quiet))
 
 
-def fetch(made: Call, paginate: bool) -> Any:
-    """A read, for `repos` and `reviews`. Tests replace it."""
-    return endpoints.send(made, paginate=paginate)
+def reader() -> endpoints.Reader:
+    """The reads `repos` and `reviews` make: one client for the whole command. Tests replace
+    it with a fake GitLab."""
+    return endpoints.reader()
 
 
 @app.command("repos")
@@ -84,7 +84,7 @@ def repos(
     groups = list(group or settings.groups)
     chosen = workspace or (Path(settings.workspace) if settings.workspace else None)
     rows = work.repos(
-        fetch,
+        reader(),
         groups,
         workspace=chosen.expanduser() if chosen else None,
         include_archived=include_archived,
@@ -122,10 +122,18 @@ def reviews(
     """
     start = work.day(since, "--since")
     end = work.day(until, "--until") if until else None
-    pattern = ticket_pattern or project_module.load().ticket_pattern
+    settings = project_module.load()
+    pattern, source = (
+        (ticket_pattern, "--ticket-pattern")
+        if ticket_pattern
+        else (
+            settings.ticket_pattern,
+            f"{settings.source}: [reviews] ticket_pattern",
+        )
+    )
     out = get_output()
     found = work.reviews(
-        fetch, since=start, until=end, pattern=work.ticket_regex(pattern), warn=out.warn
+        reader(), since=start, until=end, pattern=work.ticket_regex(pattern, source), warn=out.warn
     )
     if out.json_mode:
         out.result(found)

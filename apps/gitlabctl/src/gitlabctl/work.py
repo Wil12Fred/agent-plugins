@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from opscore.errors import ApiError, ConfigError, NotFoundError, ValidationError
+from opscore.errors import ApiError, BridgeError, ConfigError, NotFoundError, ValidationError
 from opscore.rest import Call
 
 from gitlabctl.endpoints import PREFIX
@@ -69,7 +69,13 @@ def repos(
     local = clones(workspace) if workspace is not None else None
     rows: dict[int, dict[str, Any]] = {}
     for group in groups:
-        params = {"include_subgroups": "true", "order_by": "path", "sort": "asc"}
+        # with_shared defaults to true: projects of other namespaces shared into the group.
+        params = {
+            "include_subgroups": "true",
+            "with_shared": "false",
+            "order_by": "path",
+            "sort": "asc",
+        }
         if not include_archived:
             params["archived"] = "false"
         found = fetch(
@@ -120,13 +126,14 @@ def day(value: str, flag: str) -> date:
         raise ValidationError(f"{flag} is a date, YYYY-MM-DD: {value!r}") from None
 
 
-def ticket_regex(pattern: str | None) -> re.Pattern[str] | None:
+def ticket_regex(pattern: str | None, source: str = "--ticket-pattern") -> re.Pattern[str] | None:
+    """``pattern`` compiled; ``source`` says where it came from, for the error that fixes it."""
     if pattern is None:
         return None
     try:
         return re.compile(pattern)
     except re.error as exc:
-        raise ValidationError(f"--ticket-pattern does not compile: {exc}") from None
+        raise ValidationError(f"the ticket pattern from {source} does not compile: {exc}") from None
 
 
 def tickets(regex: re.Pattern[str] | None, *texts: Any) -> list[str]:
@@ -212,12 +219,18 @@ def reviews(
         events.extend(e for e in found if isinstance(e, Mapping))
     touched = list(activity(events).values())
 
+    skipped: list[dict[str, Any]] = []
+
     def read(item: Activity) -> Any:
+        """One merge request, or ``None`` with the reason recorded: one that is gone, hidden
+        or failing must not cost the others their answer."""
         path = f"/projects/{item.project_id}/merge_requests/{item.iid}"
         try:
             return fetch(_get(path, f"read merge request !{item.iid}"), False)
-        except NotFoundError:
-            warn(f"merge request !{item.iid} of project {item.project_id} is gone or hidden")
+        except BridgeError as exc:
+            reason = "gone or hidden" if isinstance(exc, NotFoundError) else exc.message
+            skipped.append({"project_id": item.project_id, "iid": item.iid, "reason": reason})
+            warn(f"merge request !{item.iid} of project {item.project_id} skipped: {reason}")
             return None
 
     # One GET per merge request, and a month of reviews is a hundred of them: a few at once.
@@ -254,5 +267,6 @@ def reviews(
         "until": until.isoformat() if until else None,
         "count": len(rows),
         "authored_skipped": own,
+        "skipped": sorted(skipped, key=lambda r: (r["project_id"], r["iid"])),
         "merge_requests": rows,
     }

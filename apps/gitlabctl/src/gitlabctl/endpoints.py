@@ -21,13 +21,14 @@ import json
 import os
 import re
 import sys
+import threading
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, unquote, urlsplit
 
 from opscore import apigateway as gw
-from opscore.errors import ApiError, ValidationError
+from opscore.errors import ApiError, GuardError, ValidationError
 from opscore.guard import Consequence, WriteIntent, check_write
 from opscore.output import get_output
 from opscore.rest import Call, Response, Rest, scrub
@@ -233,6 +234,31 @@ def send(made: Call, *, paginate: bool = False, client: Rest | None = None) -> A
     if paginate:
         return every_page(found, made)
     return decode(found.exchange(made), made.method, found.secrets)
+
+
+Reader = Callable[[Call, bool], Any]
+"""Sends a GET; ``True`` follows every page and joins them."""
+
+
+def reader() -> Reader:
+    """A sender of reads that loads the host and token once, on its first request.
+
+    ``repos`` and ``reviews`` make a request per group or per merge request, some at once; a
+    keyring lookup per request would start a process each time. A call that writes is refused:
+    nothing that takes a reader may write.
+    """
+    held: list[Rest] = []
+    lock = threading.Lock()
+
+    def send_read(made: Call, paginate: bool) -> Any:
+        if not reads(made.method):
+            raise GuardError(f"{made.method} {made.path} writes; this only reads")
+        with lock:
+            if not held:
+                held.append(rest())
+        return send(made, paginate=paginate, client=held[0])
+
+    return send_read
 
 
 # --- the gate ---------------------------------------------------------------

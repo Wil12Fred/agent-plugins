@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from opscore.errors import ConfigError, NotFoundError, ValidationError
+from opscore.errors import AuthenticationError, ConfigError, NotFoundError, ValidationError
 from opscore.output import Output, set_output
 from opscore.rest import Call
 from typer.testing import CliRunner
@@ -52,6 +52,7 @@ def test_rule_repos_lists_a_group_with_its_subgroups_paged(tmp_path: Path) -> No
     made, paged = fetch.calls[0]
     assert paged and made.params["include_subgroups"] == "true"
     assert made.params["archived"] == "false"
+    assert made.params["with_shared"] == "false"  # GitLab's default adds other namespaces'
     assert rows[0]["ssh_url"] == "git@gitlab.example.com:team/sub/api.git"  # as reported
     assert "cloned" not in rows[0]  # no workspace, no claim either way
     work.repos(fetch, ["team/sub"], include_archived=True)
@@ -109,7 +110,7 @@ def test_the_repos_command_takes_its_defaults_from_the_project_file(
         asked.append(made.path)
         return [project(1, "api")]
 
-    monkeypatch.setattr(cli, "fetch", fetch)
+    monkeypatch.setattr(cli, "reader", lambda: fetch)
     runner = CliRunner()
     refused = runner.invoke(cli.app, ["--json", "repos"])
     assert refused.exit_code != 0 and isinstance(refused.exception, ConfigError)
@@ -196,6 +197,7 @@ def test_rule_reviews_are_comments_and_approvals_on_others_merge_requests() -> N
     assert row["actions"] == ["approved", "commented"]
     assert row["tickets"] == []  # no pattern, no tickets: none is guessed
     assert "!12" in warned[0]
+    assert found["skipped"] == [{"project_id": 1, "iid": 12, "reason": "gone or hidden"}]
     assert not any("/merge_requests/5" in c.path for c, _ in fetch.calls)  # the issue's note
 
 
@@ -205,8 +207,10 @@ def test_rule_tickets_come_from_the_pattern_given_once_each() -> None:
     )
     assert found["merge_requests"][0]["tickets"] == ["ABC-12", "XYZ-9"]
     assert work.tickets(re.compile("Q-1"), "Q-1 and Q-1", None) == ["Q-1"]
-    with pytest.raises(ValidationError):
+    with pytest.raises(ValidationError, match="from --ticket-pattern"):
         work.ticket_regex("[unclosed")
+    with pytest.raises(ValidationError, match=r"from p\.toml: \[reviews\]"):
+        work.ticket_regex("[unclosed", "p.toml: [reviews] ticket_pattern")
 
 
 def test_rule_the_window_includes_both_days_given() -> None:
@@ -229,10 +233,56 @@ def test_rule_the_window_includes_both_days_given() -> None:
 def test_the_reviews_command_reads_the_pattern_from_the_project_file(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setattr(cli, "fetch", review_fetch())
+    fake_fetch = review_fetch()
+    monkeypatch.setattr(cli, "reader", lambda: fake_fetch)
     (tmp_path / "p.toml").write_text('[reviews]\nticket_pattern = "ABC-[0-9]+"\n')
     monkeypatch.setenv("GITLABCTL_CONFIG", str(tmp_path / "p.toml"))
     set_output(Output(json_mode=True))
     cli.reviews(since="2026-03-01", until=None, ticket_pattern=None)
     data = json.loads(capsys.readouterr().out)["data"]
     assert data["merge_requests"][0]["tickets"] == ["ABC-12"]
+
+
+def test_rule_one_failing_merge_request_does_not_cost_the_others_their_answer() -> None:
+    """A 403 on one merge request (or a 5xx that outlasted its retries) used to fail the whole
+    command. It is skipped with its reason; control: the readable ones are all there."""
+    fetch = review_fetch()
+    fetch.table["/api/v4/projects/1/merge_requests/12"] = mr(1, 12, 3)
+
+    def forbidden(made: Call) -> Any:
+        raise AuthenticationError("could not read merge request !10: HTTP 403")
+
+    fetch.table["/api/v4/projects/1/merge_requests/10"] = forbidden
+    found = work.reviews(fetch, since=date(2026, 3, 1))
+    assert [r["iid"] for r in found["merge_requests"]] == [12]
+    assert found["skipped"] == [
+        {"project_id": 1, "iid": 10, "reason": "could not read merge request !10: HTTP 403"}
+    ]
+
+
+def test_rule_a_command_reads_the_host_and_token_once_however_many_requests(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A keyring token started a `secret-tool` per merge request. Control: the reader still
+    refuses a write, so nothing that takes one can send it."""
+    from opscore.errors import GuardError
+    from opscore.rest import Response, Rest
+
+    from gitlabctl import endpoints
+
+    made: list[int] = []
+
+    def answer(request: Any) -> Response:
+        return Response(200, b"[]", {"content-type": "application/json"})
+
+    def rest(settings: Any = None) -> Rest:
+        made.append(1)
+        return Rest("https://gitlab.example.com", transport=answer, sleep=lambda _: None)
+
+    monkeypatch.setattr(endpoints, "rest", rest)
+    send = endpoints.reader()
+    for _ in range(5):
+        send(Call("GET", "/api/v4/x", "x"), False)
+    assert made == [1]
+    with pytest.raises(GuardError):
+        send(Call("POST", "/api/v4/x", "x"), False)

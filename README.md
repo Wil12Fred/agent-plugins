@@ -63,12 +63,12 @@ apps/                      services and CLIs, sharing `opscore`
 | `apps/tests` (`make layers`) | 91 |
 | `apps/mcp-hub` | 19 + 1 integration |
 | `apps/cloudprobe` | 86 |
-| `apps/opscore` | 237 |
+| `apps/opscore` | 240 |
 | `apps/gpull` | 10 |
 | `apps/transbank-sandbox` | 72 + 4 integration |
 | `apps/jiractl` | 80 + 4 integration |
 | `apps/slackctl` | 40 |
-| `apps/gitlabctl` | 57 + 2 integration |
+| `apps/gitlabctl` | 59 + 2 integration |
 | `apps/review-monitor` | 56 |
 | `apps/device-watch` | 60 + 2 integration |
 

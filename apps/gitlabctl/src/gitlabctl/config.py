@@ -1,8 +1,8 @@
 """Where the GitLab host and the token come from. Neither has a default.
 
 A client that guessed a host would answer "project not found" for a project that exists on
-another one, which reads exactly like a real answer. ``GITLAB_HOST`` and ``GITLAB_TOKEN`` are
-the names ``glab`` reads too, so one configuration serves both.
+another one, which reads exactly like a real answer. So ``GITLAB_HOST`` and ``GITLAB_TOKEN``
+are both required, and each missing one is named in the error.
 
 The token is sent as the ``PRIVATE-TOKEN`` header and is never printed; every error message
 has it removed.

@@ -1,8 +1,8 @@
 # gitlabctl
 
-The whole GitLab REST API v4 from the terminal, the way `glab api` reaches it and the way
-`jiractl` and `slackctl` reach theirs: every operation of GitLab's published OpenAPI document by
-its own name, anything else by method and path, pages joined, writes guarded.
+The whole GitLab REST API v4 from the terminal, configured by `GITLAB_HOST` and `GITLAB_TOKEN`
+and shaped like `jiractl` and `slackctl`: every operation of GitLab's published OpenAPI document
+by its own name, anything else by method and path, pages joined, writes guarded.
 
 ```bash
 gitlabctl api list merge requests notes            # find an operation
@@ -32,8 +32,10 @@ Our own commands win a name over an operation. `--json` goes before the subcomma
 ## Arguments
 
 - `--name value`: a path or query parameter by the API's name (`--id`, `--merge_request_iid`,
-  `--state`). A project's `--id` may be its full path, `group/sub/project`: it is sent as one
-  encoded segment. A repeated parameter is a list.
+  `--state`). A project's `--id` may be its full path, `group/sub/project`, or that path
+  already encoded as GitLab's docs write it, `group%2Fsub%2Fproject`: either is sent as one
+  encoded segment, never encoded twice. A value that decodes to `.` or `..` is refused. A
+  repeated parameter is a list.
 - `-f key=value` (text) and `-F key=value` (typed: `true`, numbers, JSON, `@file`) build the
   JSON body; `a[b]=` nests, `a[]=` appends. Or `--input body.json` whole (`-` is stdin).
 - `--paginate` follows every page and joins the results into one list (100 a page unless
@@ -50,7 +52,7 @@ control character. Query parameters go as `--name value`.
 The HTTP method decides, because this is REST and every GitLab `operationId` begins with its
 method: **GET and HEAD read; POST, PUT, PATCH and DELETE write** and need
 `--confirm-prod-write` (1 087 of the 1 973 operations). A read that fails with 429 or 5xx is
-retried; **a write is never repeated**, because one that got no answer may have happened.
+retried (waiting what a `Retry-After` asks, up to 30 seconds); **a write is never repeated**, because one that got no answer may have happened.
 `--paginate` is refused on a write.
 
 GETs that are reads but are not innocent, so look before you run one in a loop:
@@ -82,8 +84,7 @@ taken, so a header cannot send the token somewhere else.
 | `GITLAB_TOKEN` | a personal access token: `read_api` to read, `api` to write. Or name a keyring entry with `GITLAB_KEYRING_SERVICE` and `GITLAB_KEYRING_ACCOUNT` |
 
 **Neither has a default**, and each error names the variable that fixes it: a guessed host
-answers "project not found" for a project that exists elsewhere. The names are the ones `glab`
-reads. The token goes in the `PRIVATE-TOKEN` header, is never printed, and is removed from every
+answers "project not found" for a project that exists elsewhere. The token goes in the `PRIVATE-TOKEN` header, is never printed, and is removed from every
 error message.
 
 ### A project's own values: `.gitlabctl.toml`
@@ -104,7 +105,8 @@ ticket_pattern = "[A-Z][A-Z0-9]+-[0-9]+"
 
 ## `repos`
 
-`GET /groups/:id/projects` with `include_subgroups=true` (and `archived=false` unless
+`GET /groups/:id/projects` with `include_subgroups=true` and `with_shared=false` (GitLab's
+default would add projects of other namespaces shared into the group), and `archived=false` unless
 `--include-archived`), every page, for each group; a project in two listed groups is one row.
 Each row: the full path, name, default branch, archived, the SSH clone URL **as GitLab reports
 it** (`ssh_url_to_repo`, never rewritten) and the web URL. With a workspace, `cloned` says
@@ -116,12 +118,16 @@ whether a git clone sits directly under it named like the project's path, compar
 GitLab keeps no list of the merge requests you reviewed, so this rebuilds one from your
 contribution events (`GET /users/:id/events`, `action=commented` and `action=approved`, every
 page): a comment on a merge request, or an approval, counts; a comment on an issue or a commit
-does not. Each merge request is then read once (eight at a time) and **the ones you authored
-are left out** (counted in `authored_skipped`). Each row: project, iid, title, URL, state, the
+does not. Each merge request is then read once (eight at a time, with one client: the token is
+read once) and **the ones you authored are left out** (counted in `authored_skipped`). One that
+cannot be read (gone, forbidden, failing after its retries) is listed in `skipped` with its
+reason, and the rest are still answered. Each row: project, iid, title, URL, state, the
 first and last activity, which actions, and the ticket keys `--ticket-pattern` finds in the
 title, the source branch and the description. **There is no default pattern**: without one, no
-tickets are extracted. `--since` and `--until` are both included (GitLab's `after` and `before`
-exclude the day they name, so each is moved one day out). Events reach back as far as the
+tickets are extracted. `--since` and `--until` are whole days, both included, **in the GitLab instance's time
+zone**, which is how GitLab reads `after` and `before` (each excludes the day it names, so each
+is moved one day out). An invalid pattern is reported with where it came from: the option,
+the `.gitlabctl.toml` file, or the MCP argument. Events reach back as far as the
 instance keeps them.
 
 ## MCP: reads only
@@ -145,7 +151,7 @@ to the command line. There is no `--allow-writes` and no `method` argument.
 
 ```bash
 cd apps/gitlabctl
-uv sync && uv run pytest                  # 57 offline: fake transport, example.com
+uv sync && uv run pytest                  # 59 offline: fake transport, example.com
 uv run pytest -m integration              # 2, need GITLAB_HOST and GITLAB_TOKEN; reads only
 uv run ruff check src tests && uv run mypy src
 ```

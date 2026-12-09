@@ -22,7 +22,6 @@ from typing import Any
 
 from opscore import apigateway as gw
 from opscore.errors import BridgeError, GuardError, ValidationError
-from opscore.rest import Call
 
 from gitlabctl import endpoints, work
 from gitlabctl import project as project_module
@@ -120,11 +119,9 @@ TOOLS: tuple[Tool, ...] = (
 BY_NAME = {tool.name: tool for tool in TOOLS}
 
 
-def _send(made: Call, paginate: bool) -> Any:
-    """Every request this server makes, all GETs. Tests replace it with a fake GitLab."""
-    if not endpoints.reads(made.method):  # the last line: nothing above should get here
-        raise GuardError(f"{made.method} writes", detail=WRITES_ELSEWHERE)
-    return endpoints.send(made, paginate=paginate)
+def _reader() -> endpoints.Reader:
+    """Every request one tool call makes, all GETs, through one client. Tests replace it."""
+    return endpoints.reader()
 
 
 def _limit(values: Mapping[str, Any]) -> int:
@@ -157,6 +154,7 @@ def answer(name: str, values: Mapping[str, Any]) -> Any:
     if missing := [n for n in tool.required if values.get(n) in (None, "")]:
         raise ValidationError(f"missing argument(s): {', '.join(missing)}")
     paginate = values.get("paginate") is True
+    send = _reader()
 
     if name == "gitlab_api_list":
         found = [
@@ -179,12 +177,12 @@ def answer(name: str, values: Mapping[str, Any]) -> Any:
                 f"{op.name} writes; gitlab_api_call only reads", detail=WRITES_ELSEWHERE
             )
         made = gw.call(op, gw.Arguments(params=_params(values)))
-        return _send(made, paginate)
+        return send(made, paginate)
     if name == "gitlab_api_request":
         made = gw.raw_call(
             "GET", endpoints.api_path(str(values["path"])), gw.Arguments(params=_params(values))
         )
-        return _send(made, paginate)
+        return send(made, paginate)
     settings = project_module.load()
     if name == "gitlab_repos":
         groups = values.get("groups") or list(settings.groups)
@@ -192,17 +190,22 @@ def answer(name: str, values: Mapping[str, Any]) -> Any:
             raise ValidationError("groups is a list of group paths")
         where = values.get("workspace") or settings.workspace
         return work.repos(
-            _send,
+            send,
             [str(g) for g in groups],
             workspace=Path(str(where)).expanduser() if where else None,
             include_archived=values.get("include_archived") is True,
         )
     until = values.get("until")
     return work.reviews(
-        _send,
+        send,
         since=work.day(str(values["since"]), "since"),
         until=work.day(str(until), "until") if until else None,
-        pattern=work.ticket_regex(values.get("ticket_pattern") or settings.ticket_pattern),
+        pattern=work.ticket_regex(
+            values.get("ticket_pattern") or settings.ticket_pattern,
+            "the ticket_pattern argument"
+            if values.get("ticket_pattern")
+            else f"{settings.source}: [reviews] ticket_pattern",
+        ),
     )
 
 
