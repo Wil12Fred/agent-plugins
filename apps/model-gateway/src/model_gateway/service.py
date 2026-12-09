@@ -258,10 +258,15 @@ def _stream(
                 failure = GatewayError("unreachable", str(exc))
             except UpstreamFailure as exc:
                 failure = GatewayError("upstream", str(exc), retryable=exc.retryable)
+            if upstream.released():
+                # The client left and its upstream was cut (cleanly or not): what came is
+                # not an answer to judge, and nobody would read a retry.
+                gone = GatewayError("upstream", "the client left before the answer ended")
+                final, status = ("error", gone.data()), "client_closed"
+                break
             if failure is not None:
                 final = ("error", failure.data())
-                # A read cut because the client left is not the upstream's failure.
-                status = "client_closed" if upstream.released() else failure.code
+                status = failure.code
                 break
             if stop == "refusal":
                 final = ("error", GatewayError("refusal", text or "the model declined").data())

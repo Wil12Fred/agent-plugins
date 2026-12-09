@@ -235,3 +235,44 @@ def test_a_client_that_leaves_a_streamed_task_is_still_counted(tmp_path: Path) -
     with pytest.raises(GatewayError) as caught:
         service.run(gateway, service.parse_chat(chat()))
     assert caught.value.code == "budget"
+
+
+@pytest.mark.parametrize("kind", ["task", "chat"])
+def test_a_stream_whose_client_left_is_never_retried_nor_logged_ok(
+    tmp_path: Path, kind: str
+) -> None:
+    """Failure: when the client left, its upstream was cut, and a cut upstream may end
+    cleanly; the answer was then judged as if whole - a task started a schema retry nobody
+    would read, a chat was logged ``ok``. Rule: once the request is released, the stream
+    stops at once: one attempt, status ``client_closed``."""
+    from collections.abc import Iterator
+
+    from model_gateway import upstream
+    from model_gateway.ports import Event, TextDelta, Turn
+
+    releaser = upstream.Releaser()
+
+    class Cut(FakeBackend):
+        def turn(self, turn: Turn) -> Iterator[Event]:
+            self.turns.append(turn)
+            return self._events()
+
+        def _events(self) -> Iterator[Event]:
+            yield TextDelta('{"answer": ')
+            releaser.release()  # the client left; the cut upstream ends without an error
+
+    backend = Cut([])
+    gateway = make_gateway(tmp_path, backend)
+    request = (
+        service.parse_task(task(stream=True))
+        if kind == "task"
+        else service.parse_chat(chat(stream=True))
+    )
+    token = upstream.RELEASER.set(releaser)
+    try:
+        list(service.run(gateway, request))
+    finally:
+        upstream.RELEASER.reset(token)
+    rows = [json.loads(x) for x in (tmp_path / "usage.jsonl").read_text().splitlines()]
+    assert [r["status"] for r in rows] == ["client_closed"]
+    assert len(backend.turns) == 1 and rows[0]["attempts"] == 1
