@@ -95,9 +95,11 @@ def heartbeat(
     closes ``chunks``, so an upstream response is released and its ``finally`` runs.
 
     A producer blocked in ``next(chunks)`` on a quiet upstream sees the stop only when its
-    next chunk comes; ``on_stop`` (a server passes the upstream reply's ``close``) is called
-    at once, from the consumer's side, when the consumer stops before the stream ended, so
-    the read is released now.
+    next chunk comes; ``on_stop`` is called at once, from the consumer's thread, when the
+    consumer stops before the stream ended, so the read is released now. It runs while the
+    producer may be inside that read: it must be safe from another thread (shut the
+    connection down; never close a response another thread reads). The read then fails or
+    ends in the producer, which sees the stop and exits without a word.
     """
     box: queue.Queue[Any] = queue.Queue(maxsize=64)
     stop = threading.Event()
@@ -119,7 +121,8 @@ def heartbeat(
             else:
                 put(_DONE)
         except BaseException as exc:  # noqa: BLE001 - handed to the consumer
-            put(exc)
+            if not stop.is_set():  # after a stop, the error is the interrupted read: quiet
+                put(exc)
         finally:
             close = getattr(chunks, "close", None)
             if stop.is_set() and callable(close):

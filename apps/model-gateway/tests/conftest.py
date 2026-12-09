@@ -142,3 +142,37 @@ def serve() -> Iterator[Any]:
     for server in started:
         server.shutdown()
         server.server_close()
+
+
+@pytest.fixture()
+def stalling() -> Iterator[Any]:
+    """A real upstream that answers one SSE event, then says nothing until the test ends:
+    a model thinking. Yields its base URL."""
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    finish = threading.Event()
+
+    class Stall(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, *_: Any) -> None:
+            return None
+
+        def do_POST(self) -> None:  # noqa: N802 - the base's name
+            self.rfile.read(int(self.headers.get("content-length", "0")))
+            self.send_response(200)
+            self.send_header("content-type", "text/event-stream")
+            self.send_header("transfer-encoding", "chunked")
+            self.end_headers()
+            first = b'event: message\ndata: {"text": "hel"}\n\n'
+            self.wfile.write(f"{len(first):x}\r\n".encode() + first + b"\r\n")
+            self.wfile.flush()
+            finish.wait(30)
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Stall)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_address[1]}"
+    finish.set()
+    server.shutdown()
+    server.server_close()

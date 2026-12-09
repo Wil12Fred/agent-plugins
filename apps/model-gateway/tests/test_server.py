@@ -252,7 +252,7 @@ def test_a_client_that_leaves_a_quiet_stream_closes_the_upstream_at_once(
 
     backend = FakeBackend([], formats=frozenset({"shout"}))
     backend.reply = Reply(
-        200, (("content-type", "text/event-stream"),), upstream(), close=released.set
+        200, (("content-type", "text/event-stream"),), upstream(), interrupt=released.set
     )
     gateway = make_gateway(tmp_path, backend, translators=[Upper()], active="local")
     gateway.ping_seconds = 0.05

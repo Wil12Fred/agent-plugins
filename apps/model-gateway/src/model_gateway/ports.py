@@ -90,6 +90,9 @@ class Reply:
     headers: tuple[tuple[str, str], ...]
     chunks: Iterable[bytes]
     close: Callable[[], None] = lambda: None
+    interrupt: Callable[[], None] = lambda: None
+    """Safe from any thread while another reads ``chunks``: cuts the connection so a read
+    blocked on a quiet upstream returns now; the reader then closes the reply itself."""
 
     def read(self) -> bytes:
         try:

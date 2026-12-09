@@ -6,8 +6,11 @@ A backend package may use this instead of writing it again; it names no provider
 
 from __future__ import annotations
 
+import contextlib
 import json
-from collections.abc import Iterator, Mapping
+import socket
+import threading
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from typing import Any
 
@@ -46,7 +49,42 @@ def forward(
     kept = tuple(
         (k, v) for k, v in response.headers.items() if k.lower() not in DROPPED_REPLY_HEADERS
     )
-    return Reply(response.status_code, kept, _bytes(response), response.close)
+    return Reply(
+        response.status_code,
+        kept,
+        _bytes(response),
+        _once(response.close),
+        lambda: interrupt(response),
+    )
+
+
+def _once(close: Callable[[], None]) -> Callable[[], None]:
+    """``close``, made safe to call again and from several threads: it runs once."""
+    lock = threading.Lock()
+    done = False
+
+    def run() -> None:
+        nonlocal done
+        with lock:
+            if done:
+                return
+            done = True
+        close()
+
+    return run
+
+
+def interrupt(response: httpx.Response) -> None:
+    """Shut the connection under ``response`` down, from any thread: a read blocked on it
+    returns (end of stream or an error) in the thread that reads. The response itself is not
+    closed here - closing it while another thread reads it is not safe - its reader does.
+    A response with no socket of its own (a mock transport) is left alone."""
+    stream = response.extensions.get("network_stream")
+    get = getattr(stream, "get_extra_info", None)
+    found = get("socket") if callable(get) else None
+    if isinstance(found, socket.socket):
+        with contextlib.suppress(OSError):  # already shut, or closed by its reader
+            found.shutdown(socket.SHUT_RDWR)
 
 
 def _bytes(response: httpx.Response) -> Iterator[bytes]:
