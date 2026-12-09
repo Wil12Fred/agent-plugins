@@ -305,7 +305,12 @@ def _stream(
             try:
                 first, events = _start(backend.turn(retry))
             except GatewayError as exc:
+                # A retry cut because the client left fails like any refused connection:
+                # it is the client that is gone, not the backend.
                 final, status = ("error", exc.data()), exc.code
+                if upstream.released():
+                    gone = GatewayError("upstream", "the client left before the answer ended")
+                    final, status = ("error", gone.data()), "client_closed"
                 break
         ended = True
         yield (

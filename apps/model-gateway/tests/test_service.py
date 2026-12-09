@@ -276,3 +276,39 @@ def test_a_stream_whose_client_left_is_never_retried_nor_logged_ok(
     rows = [json.loads(x) for x in (tmp_path / "usage.jsonl").read_text().splitlines()]
     assert [r["status"] for r in rows] == ["client_closed"]
     assert len(backend.turns) == 1 and rows[0]["attempts"] == 1
+
+
+def test_a_retry_cut_because_the_client_left_is_client_closed(tmp_path: Path) -> None:
+    """Failure: when the client left while a schema retry was being opened, the cut retry
+    failed as ``unreachable`` and the usage row blamed the backend. Rule: a retry that fails
+    once the request is released is logged ``client_closed``."""
+    from collections.abc import Iterator
+
+    from model_gateway import upstream
+    from model_gateway.ports import Event, TextDelta, Turn, Unreachable
+
+    releaser = upstream.Releaser()
+
+    class LeavesAtRetry(FakeBackend):
+        def turn(self, turn: Turn) -> Iterator[Event]:
+            self.turns.append(turn)
+            return self._first() if len(self.turns) == 1 else self._cut()
+
+        def _first(self) -> Iterator[Event]:
+            yield TextDelta('{"answer": "no"}')
+
+        def _cut(self) -> Iterator[Event]:
+            releaser.release()  # the client left as the retry was opened: its connect fails
+            raise Unreachable("connection shut down")
+            yield TextDelta("")  # pragma: no cover - makes this a generator
+
+    backend = LeavesAtRetry([])
+    token = upstream.RELEASER.set(releaser)
+    try:
+        found = list(service.run(make_gateway(tmp_path, backend), service.parse_task(task())))
+    finally:
+        upstream.RELEASER.reset(token)
+    assert len(backend.turns) == 2
+    assert found[-1][0] == "error" and "client left" in found[-1][1]["message"]
+    rows = [json.loads(x) for x in (tmp_path / "usage.jsonl").read_text().splitlines()]
+    assert [r["status"] for r in rows] == ["client_closed"]
