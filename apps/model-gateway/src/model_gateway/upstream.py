@@ -115,7 +115,8 @@ class Stream:
     The reader then ``close``s, which closes the response and leaves the shared client
     open. Both are idempotent; ``interrupt`` after ``close`` does nothing. A client without
     ``streams`` (a transport of its own, or not built by :func:`client`) has nothing to
-    cut: the stream uses it as it is, and ``interrupt`` touches none of its sockets."""
+    cut: the stream uses it as it is, and neither ``interrupt`` nor a late ``attach`` touches its
+    sockets."""
 
     def __init__(self, http: httpx.Client) -> None:
         self._lock = threading.Lock()
@@ -129,7 +130,7 @@ class Stream:
         with self._lock:
             self._response = response
             late = self._cut and not self._closed
-        if late:
+        if late and self._own:
             _shutdown(response)
 
     def interrupt(self) -> None:

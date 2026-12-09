@@ -136,3 +136,21 @@ def test_a_transport_of_its_own_is_kept_for_streams(stalling: str) -> None:
         response.read()
     assert seen == ["/full", "/full"]
     http.close()
+
+
+def test_a_late_interrupt_never_cuts_a_socket_it_does_not_own(monkeypatch: Any) -> None:
+    """Failure: ``attach`` after an ``interrupt`` shut the response's socket down without
+    asking whether the stream owned its connection (``interrupt`` did ask), so through a
+    transport of its own a late cut could reach a pooled socket. Rule: neither touches a
+    socket the stream does not own."""
+    shut: list[Any] = []
+    monkeypatch.setattr(upstream, "_shutdown", shut.append)
+    pooled = upstream.client(httpx.MockTransport(lambda r: httpx.Response(200)))
+    stream = upstream.Stream(pooled)
+    stream.interrupt()
+    stream.attach(httpx.Response(200))
+    assert shut == []
+    owned = upstream.Stream(upstream.client())
+    owned.interrupt()
+    owned.attach(httpx.Response(200))
+    assert len(shut) == 1
