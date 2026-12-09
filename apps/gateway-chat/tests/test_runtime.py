@@ -358,3 +358,13 @@ def test_a_gateway_s_own_context_tokens_are_kept(tmp_path: Path, gateway: FakeGa
     _, events = turn(runtime(), spec_for(tmp_path, gateway.url), tmp_path / "u1")
     usage = dict(events)["usage"]
     assert usage["context_tokens"] == 7 and usage["context_window"] == 99
+
+
+def test_no_counts_is_unknown_not_zero() -> None:
+    """Failure it prevents: a v1.2 gateway whose backend reported no counts sends 0/0
+    without context_tokens; the old-gateway fallback turned that into "0 in context"."""
+    from gateway_chat.runtime import with_context
+
+    usage = {"input_tokens": 0, "output_tokens": 0}
+    assert "context_tokens" not in with_context(usage)
+    assert with_context({"input_tokens": 5, "output_tokens": 2})["context_tokens"] == 7

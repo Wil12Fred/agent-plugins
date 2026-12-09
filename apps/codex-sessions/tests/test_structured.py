@@ -411,3 +411,13 @@ def test_live_first_turn_and_resume(tmp_path: Path, monkeypatch: pytest.MonkeyPa
     again, _ = converse(spec, first.record, "Name another one, different from before.")
     assert again.error == "", again.message
     assert again.resumed and again.session_id == first.session_id
+
+
+def test_a_line_of_another_shape_is_skipped_not_fatal(tmp_path: Path) -> None:
+    """Failure it prevents: a ``payload`` that is not an object (``"token_count"`` as a
+    string) raised AttributeError, failing a turn that had already answered."""
+    path = rollout(tmp_path)
+    expected = structured.rollout_context(tmp_path, THREAD)
+    with path.open("a", encoding="utf-8") as out:
+        out.write('{"type":"x","payload":"token_count"}\n')
+    assert structured.rollout_context(tmp_path, THREAD) == expected

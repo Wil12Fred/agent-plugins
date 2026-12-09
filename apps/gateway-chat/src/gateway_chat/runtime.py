@@ -82,7 +82,9 @@ def with_context(usage: Any) -> Any:
     if not isinstance(usage, Mapping) or "context_tokens" in usage:
         return usage
     given, taken = _count(usage.get("input_tokens")), _count(usage.get("output_tokens"))
-    if given is None or taken is None:
+    # No counts at all (a v1.2 gateway whose backend reported none sends 0/0 and no
+    # context_tokens): unknown, never "0 tokens in context".
+    if given is None or taken is None or given + taken == 0:
         return usage
     return {**usage, "context_tokens": given + taken}
 

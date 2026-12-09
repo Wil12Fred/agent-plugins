@@ -244,7 +244,10 @@ def rollout_context(home: Path, thread: str) -> dict[str, int]:
                         payload = json.loads(raw).get("payload") or {}
                     except (ValueError, AttributeError):
                         continue
-                    info = payload.get("info") if isinstance(payload, Mapping) else None
+                    # A line of another shape is skipped, never fatal: the turn has answered.
+                    if not isinstance(payload, Mapping):
+                        continue
+                    info = payload.get("info")
                     if payload.get("type") == "token_count" and isinstance(info, Mapping):
                         found = info
     except OSError:
