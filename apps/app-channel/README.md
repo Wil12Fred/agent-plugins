@@ -143,7 +143,8 @@ one of `done {output, text, stop_reason}` - `output` validated against `output_s
 `error {code, message, retryable}` (`schema_mismatch` when it does not validate). A refusal
 before the stream is `{"error": {"code", "message", "retryable"}}` with `400
 invalid_request`, `401 unauthorized`, `404 unknown_profile` / `unknown_transcript` /
-`unknown_model`, `409 busy` / `model_mismatch` or `429 capacity`.
+`unknown_model`, `409 busy` / `model_mismatch`, `429 capacity`, `400 unconfigured` (the
+routes file cannot serve it, e.g. an engine with no launch keys) or `500 internal`.
 `tests/fixtures/channel-v1/` holds recorded exchanges.
 
 ## Configuration

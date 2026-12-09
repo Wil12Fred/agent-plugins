@@ -336,3 +336,65 @@ def test_the_recorded_model_exchanges_replay(served_two: tuple[Two, str]) -> Non
         assert found == expected["response"], step["name"]
         if "sse" in found:
             assert [n for n, _ in events(found["sse"])][-1] == "done"
+
+
+# --- a model the profile allows but has no engine for -----------------------------------
+@pytest.fixture
+def served_any(tmp_path: Path) -> Iterator[tuple[Two, str]]:
+    """``allow = ["*:*"]``: the glob passes models of engines the profile has no keys for."""
+    two = Two(tmp_path)
+    text = models_toml(tmp_path, 'allow = ["*:*"]\ndefault = "talker:slow"\n', "\n")
+    loaded = routes.parse(text, "r.toml", two.runtimes)
+    two.channel = Channel.build(loaded.profiles, tmp_path / "state-any", two.clock)
+    two.pool = two.channel.pool("tutor")
+    server = ChannelServer(("127.0.0.1", 0), two.channel, KEY, ping_seconds=60)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        yield two, f"http://127.0.0.1:{server.server_address[1]}"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_a_model_of_an_engine_the_profile_lacks_is_a_json_refusal(
+    served_any: tuple[Two, str],
+) -> None:
+    """Failure: with ``allow = ["*:*"]`` a model of an engine the profile has no keys for was
+    admitted, and the ConfigError the worker raised later killed the handler thread (the
+    connection was reset). Rule: it is refused before any stream, as JSON, and an entry left
+    on such a model answers a 4xx JSON instead of a reset."""
+    from dataclasses import replace
+
+    two, base = served_any
+    auth = {"authorization": f"Bearer {KEY}"}
+    say(two.pool, "u1")
+    sessions = f"{base}/v1/apps/tutor/sessions/u1"
+    fresh = f"{base}/v1/apps/tutor/sessions/u2/messages"
+    asked = httpx.post(fresh, headers=auth, json={"text": "hi", "model": "x:y"})
+    assert asked.status_code == 404 and asked.json()["error"]["code"] == "unknown_model"
+    moved = httpx.post(
+        f"{sessions}/resume", headers=auth, json={"transcript": None, "model": "x:y"}
+    )
+    assert moved.status_code == 404 and moved.json()["error"]["code"] == "unknown_model"
+    entry = two.pool.store.get("u1")
+    assert entry is not None and entry.model == "talker:slow"
+    two.pool.store.put(replace(entry, model="x:y"))  # written by an older channel
+    left = httpx.post(f"{sessions}/resume", headers=auth, json={"transcript": None})
+    assert 400 <= left.status_code < 500
+    assert left.json()["error"]["code"] == "unconfigured"
+
+
+def test_an_unexpected_failure_is_a_500_json_and_logged(
+    served_any: tuple[Two, str], monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Rule: whatever breaks inside a route answers JSON, never a reset connection."""
+    two, base = served_any
+
+    def broken() -> Any:
+        raise RuntimeError("the catalogue fell over")
+
+    monkeypatch.setattr(two.pool, "models", broken)
+    found = httpx.get(f"{base}/v1/apps/tutor/models", headers={"authorization": f"Bearer {KEY}"})
+    assert found.status_code == 500
+    assert found.json()["error"]["code"] == "internal"
+    assert "the catalogue fell over" in caplog.text

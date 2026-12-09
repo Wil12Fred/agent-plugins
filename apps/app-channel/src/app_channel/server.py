@@ -40,6 +40,7 @@ from typing import Any
 from urllib.parse import unquote, urlsplit
 
 from opscore import sse
+from opscore.errors import ConfigError
 
 from app_channel.lifecycle import Channel, ChannelError, Pool, Ticket
 
@@ -120,6 +121,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(payload)
 
     def _stream(self, chunks: Iterator[bytes]) -> None:
+        self.streaming = True
         self.send_response(200)
         self.send_header("content-type", "text/event-stream")
         self.send_header("cache-control", "no-cache")
@@ -147,13 +149,30 @@ class Handler(BaseHTTPRequestHandler):
 
     def _route(self, method: str) -> None:
         path = unquote(urlsplit(self.path).path).rstrip("/")
+        self.streaming = False
         try:
             raw = self._raw()
             if not self._authorised():
                 raise ChannelError("unauthorized", "missing or wrong channel key", 401)
             self._dispatch(method, path, self._parsed(raw) if method in ("POST", "PUT") else None)
         except ChannelError as exc:
-            self._json(exc.status, exc.body())
+            self._refuse(exc)
+        except ConfigError as exc:
+            # The routes file cannot serve what was asked (an engine with no launch keys...).
+            _log.warning("%s %s: %s", method, path, exc.message)
+            message = f"{exc.message} ({exc.detail})" if exc.detail else exc.message
+            self._refuse(ChannelError("unconfigured", message, 400))
+        except Exception as exc:  # noqa: BLE001 - a broken route answers, it does not reset
+            _log.exception("%s %s failed", method, path)
+            self._refuse(ChannelError("internal", f"the channel failed: {exc}", 500))
+
+    def _refuse(self, exc: ChannelError) -> None:
+        """The error as JSON; once a stream has begun its status is spent, so the connection
+        is closed instead."""
+        if self.streaming:
+            self.close_connection = True
+            return
+        self._json(exc.status, exc.body())
 
     def _dispatch(self, method: str, path: str, body: Any) -> None:
         channel = self.server.channel

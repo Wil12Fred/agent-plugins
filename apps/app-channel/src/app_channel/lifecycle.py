@@ -140,7 +140,10 @@ class Pool:
         return {"models": [{k: r.get(k) for k in keep} for r in rows], "default": default}
 
     def _offered(self, model: str) -> str:
-        if not catalog.offers(self.profile, model):
+        """``model``, when the profile allows it and has launch keys for its engine (a glob
+        such as ``*:*`` allows models of engines the profile cannot run)."""
+        engine = model.partition(":")[0]
+        if not catalog.offers(self.profile, model) or engine not in self.profile.engines:
             raise ChannelError(
                 "unknown_model",
                 f"profile {self.name!r} does not offer model {model!r}; "
