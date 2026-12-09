@@ -1,0 +1,324 @@
+"""``bookkit``: check a Markdown book, build its EPUB, export its bundle, scaffold it, serve it.
+
+``--json`` and ``--quiet`` go before the subcommand. The scaffolding commands write files in
+the book's working tree, so they are guarded like every write here: ``--dry-run`` shows what
+would change, ``--confirm-prod-write`` writes.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from collections.abc import Callable
+from pathlib import Path
+from typing import Annotated, Any
+
+import typer
+import yaml  # type: ignore[import-untyped]
+from opscore.errors import NotFoundError, ValidationError
+from opscore.guard import Consequence, WriteIntent, check_write
+from opscore.output import Output, get_output, set_output
+
+from bookkit import bundle, config, contents, epub, rules, scaffold
+from bookkit.book import Book, chapter_files, read
+
+app = typer.Typer(
+    name="bookkit",
+    help="Books as structured sources: check, EPUB, bundle, scaffolding, MCP.",
+    no_args_is_help=True,
+    add_completion=False,
+)
+config_app = typer.Typer(help="The resolved configuration.", no_args_is_help=True)
+app.add_typer(config_app, name="config")
+
+BookArg = Annotated[Path, typer.Argument(help="The book's directory.")]
+DryRun = Annotated[bool, typer.Option("--dry-run", help="Show what would be written.")]
+Confirm = Annotated[bool, typer.Option("--confirm-prod-write", help="Really write the files.")]
+
+
+@app.callback()
+def _root(
+    json_mode: Annotated[
+        bool, typer.Option("--json", help="Emit exactly one JSON envelope on stdout.")
+    ] = False,
+    quiet: Annotated[bool, typer.Option("--quiet", help="Suppress progress on stderr.")] = False,
+) -> None:
+    """Options every command shares. `--json` goes before the subcommand."""
+    set_output(Output(json_mode=json_mode, quiet=quiet))
+
+
+def _report(data: Any, human: str, failed: list[str]) -> None:
+    """A gate's result: the envelope, or one problem per line (never wrapped, so it greps)."""
+    out = get_output()
+    if out.json_mode:
+        message = f"problems in {', '.join(failed)}" if failed else None
+        out.result(data, ok=not failed, message=message)
+    else:
+        typer.echo(human)
+
+
+def _book(path: Path) -> Book:
+    if not path.is_dir():
+        raise NotFoundError(f"{path} is not a directory")
+    if not chapter_files(path):
+        raise NotFoundError(f"{path} has no chapter files (NN-slug.md)")
+    return read(path)
+
+
+@app.command()
+def check(
+    books: Annotated[list[Path], typer.Argument(help="One or more book directories.")],
+) -> None:
+    """Every problem of each book: anchors, numbering, links, contents, hints, concept map,
+    typed blocks, translations. Exits non-zero when there is one."""
+    reports = [rules.check(_book(path)) for path in books]
+    lines = []
+    for report in reports:
+        lines += [f"ERROR {p.render()}" for p in report.problems]
+        lines += [report.summary(), "OK" if report.ok else f"{len(report.problems)} error(s)"]
+    failed = [r.book for r in reports if not r.ok]
+    _report({"books": [r.as_dict() for r in reports]}, "\n".join(lines), failed)
+    if failed:
+        total = sum(len(r.problems) for r in reports)
+        raise ValidationError(f"{total} problem(s) in {', '.join(failed)}")
+
+
+@app.command("contents")
+def contents_command(
+    book: BookArg,
+    write: Annotated[bool, typer.Option("--write", help="Write 00-contents.md.")] = False,
+) -> None:
+    """The generated `00-contents.md`: chapters, sections, subsections. A `Studied` column is
+    carried over by locator."""
+    found = _book(book)
+    text = contents.render(found)
+    if not write:
+        get_output().result({"contents": text}, human=text.rstrip("\n"))
+        return
+    changed = contents.write(found)
+    get_output().result(
+        {"written": str(book / "00-contents.md"), "changed": changed},
+        human=f"{'wrote' if changed else 'unchanged:'} {book / '00-contents.md'}",
+    )
+
+
+@app.command("epub")
+def epub_command(
+    books: Annotated[list[Path], typer.Argument(help="One or more book directories.")],
+    out: Annotated[
+        Path, typer.Option("--out", help="Where <id>.epub and html/<id>/ are written.")
+    ] = Path("dist"),
+) -> None:
+    """An EPUB 3 and an HTML copy of each book, then every check of the built EPUB."""
+    results = []
+    out.mkdir(parents=True, exist_ok=True)
+    for path in books:
+        found = _book(path)
+        built = epub.build(found, out)
+        built.problems += epub.epubcheck(built.epub)
+        results.append(built)
+    lines = []
+    for built in results:
+        status = "ok" if not built.problems else f"{len(built.problems)} problem(s)"
+        lines.append(
+            f"wrote {built.epub} ({built.epub.stat().st_size / 1024:.0f} KB, {built.pages} "
+            f"pages) - checks {status}"
+        )
+        lines += [f"  PROBLEM: {p}" for p in built.problems[:20]]
+    failed = [str(b.epub) for b in results if b.problems]
+    _report({"books": [b.as_dict() for b in results]}, "\n".join(lines), failed)
+    if failed:
+        raise ValidationError(f"the built EPUB fails its checks: {', '.join(failed)}")
+
+
+@app.command()
+def export(
+    book: BookArg,
+    target: Annotated[
+        str, typer.Option("--json", "--out", help="Where to write the bundle; - for stdout.")
+    ],
+) -> None:
+    """The book bundle (bundle-v1.schema.json). Refused for a book that fails its check."""
+    data = bundle.export(_book(book))
+    text = bundle.dumps(data)
+    if target == "-":
+        sys.stdout.write(text)
+        return
+    Path(target).write_text(text, encoding="utf-8")
+    get_output().result(
+        {
+            "written": target,
+            "bytes": len(text.encode()),
+            "outline": len(data["outline"]),
+            "blocks": len(data["blocks"]),
+        },
+        human=f"wrote {target}: {len(data['outline'])} sections, {len(data['blocks'])} blocks",
+    )
+
+
+@app.command()
+def schema() -> None:
+    """The bundle's JSON Schema, as shipped."""
+    sys.stdout.write(json.dumps(bundle.schema(), ensure_ascii=False, indent=2) + "\n")
+
+
+def _guarded(change: Callable[[bool], scaffold.Change], dry_run: bool, confirm: bool) -> None:
+    planned = change(True)
+    intent = WriteIntent(planned.summary, ", ".join(sorted(planned.files)), Consequence.REPOSITORY)
+    done = change(False) if check_write(intent, dry_run=dry_run, confirmed=confirm) else planned
+    get_output().result(done.as_dict(), human=("would " if done.dry_run else "") + done.summary)
+
+
+@app.command("new-book")
+def new_book(
+    target: Annotated[Path, typer.Argument(help="The new book's directory.")],
+    title: Annotated[str, typer.Option("--title", help="The book's title.")],
+    language: Annotated[str, typer.Option("--language", help="Its language, e.g. en.")],
+    chapter: Annotated[str, typer.Option("--chapter", help="The first chapter's title.")],
+    book_id: Annotated[
+        str | None, typer.Option("--id", help="Defaults to the directory name.")
+    ] = None,
+    level: Annotated[
+        list[str] | None, typer.Option("--level", help="An exercise level. Repeatable.")
+    ] = None,
+    dry_run: DryRun = False,
+    confirm: Confirm = False,
+) -> None:
+    """A new book that passes its check: book.toml, a first chapter, concept map, contents."""
+    _guarded(
+        lambda dry: scaffold.new_book(
+            target,
+            book_id=book_id or target.name,
+            title=title,
+            language=language,
+            levels=list(level or []),
+            chapter=chapter,
+            dry_run=dry,
+        ),
+        dry_run,
+        confirm,
+    )
+
+
+def _hints(given: list[str] | None) -> dict[str, str]:
+    found = {}
+    for item in given or []:
+        lang, sep, text = item.partition("=")
+        if not sep or not lang.strip():
+            raise ValidationError(f"--hint {item!r}: expected LANG=TEXT")
+        found[lang.strip()] = text
+    return found
+
+
+@app.command("add-section")
+def add_section(
+    book: BookArg,
+    title: Annotated[str, typer.Option("--title", help="The heading's title.")],
+    parent: Annotated[
+        str, typer.Option("--parent", help="The parent's locator; none for a new chapter.")
+    ] = "",
+    body: Annotated[str, typer.Option("--body", help="Markdown under the heading.")] = "",
+    hint: Annotated[
+        list[str] | None, typer.Option("--hint", help="LANG=TEXT, for each hints file.")
+    ] = None,
+    dry_run: DryRun = False,
+    confirm: Confirm = False,
+) -> None:
+    """A heading with the next free number, as a new chapter or the last child of --parent."""
+    hints = _hints(hint)
+    _guarded(
+        lambda dry: scaffold.add_section(
+            book, title=title, parent=parent, body=body, hints=hints, dry_run=dry
+        ),
+        dry_run,
+        confirm,
+    )
+
+
+def _mapping(source: str) -> dict[str, Any]:
+    text = sys.stdin.read() if source == "-" else Path(source).read_text(encoding="utf-8")
+    try:
+        data = yaml.safe_load(text)
+    except yaml.YAMLError as exc:
+        raise ValidationError(f"{source}: not YAML or JSON: {' '.join(str(exc).split())}") from exc
+    if not isinstance(data, dict):
+        raise ValidationError(f"{source}: expected a mapping of fields")
+    return data
+
+
+@app.command("add-exercise")
+def add_exercise(
+    book: BookArg,
+    section: Annotated[str, typer.Option("--section", help="The section's locator.")],
+    source: Annotated[
+        str,
+        typer.Option("--from", help="A YAML or JSON file of the exercise's fields; - reads stdin."),
+    ],
+    dry_run: DryRun = False,
+    confirm: Confirm = False,
+) -> None:
+    """An exercise at the end of a section, checked by the book's rules before it is written."""
+    fields = _mapping(source)
+    _guarded(
+        lambda dry: scaffold.add_block(
+            book, "exercise", section=section, fields=fields, dry_run=dry
+        ),
+        dry_run,
+        confirm,
+    )
+
+
+@app.command("add-concept")
+def add_concept(
+    book: BookArg,
+    concept: Annotated[str, typer.Option("--id", help="The concept's id.")],
+    title: Annotated[str, typer.Option("--title", help="The concept's title.")],
+    section: Annotated[list[str], typer.Option("--section", help="A locator. Repeatable.")],
+    level: Annotated[str, typer.Option("--level", help="One of book.toml levels.")] = "",
+    dry_run: DryRun = False,
+    confirm: Confirm = False,
+) -> None:
+    """A concept in concept-map.json, with the sections that teach it."""
+    _guarded(
+        lambda dry: scaffold.add_concept(
+            book, concept=concept, title=title, sections=list(section), level=level, dry_run=dry
+        ),
+        dry_run,
+        confirm,
+    )
+
+
+@app.command()
+def mcp(
+    root: Annotated[
+        Path | None, typer.Option("--root", help="The books root (else BOOKKIT_ROOT).")
+    ] = None,
+) -> None:
+    """Serve the books under the root over MCP (stdio). Nothing outside it is written."""
+    from bookkit import mcp_server
+
+    found = config.books_root(root)
+    if not found.is_dir():
+        raise NotFoundError(f"the books root {found} is not a directory")
+    mcp_server.serve(found)
+
+
+@config_app.command("show")
+def config_show() -> None:
+    """Every value in use and where it came from."""
+    found = config.load()
+    for warning in found.warnings:
+        get_output().warn(warning)
+    get_output().table(found.show())
+
+
+@config_app.command("example")
+def config_example() -> None:
+    """A commented config.toml."""
+    get_output().result({"example": config.PRODUCT.example()}, human=config.PRODUCT.example())
+
+
+def main() -> None:
+    from opscore.cli import run
+
+    run(app)

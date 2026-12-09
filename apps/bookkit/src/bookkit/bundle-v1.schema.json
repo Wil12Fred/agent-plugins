@@ -1,0 +1,192 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "bundle-v1.schema.json",
+  "title": "bookkit book bundle, version 1",
+  "description": "One book as data: metadata, chapters, outline with each section's own text, concepts, typed blocks, hints and translations. A chapter's file is its preamble followed by the text of each of its outline nodes, byte for byte.",
+  "type": "object",
+  "required": ["format", "version", "book", "chapters", "outline", "concepts", "blocks", "hints", "translations"],
+  "additionalProperties": false,
+  "properties": {
+    "format": {"const": "bookkit.bundle"},
+    "version": {"const": 1},
+    "book": {
+      "type": "object",
+      "required": ["id", "title", "language", "version", "levels", "description", "author"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]*$"},
+        "title": {"type": "string", "minLength": 1},
+        "language": {"type": "string", "minLength": 1},
+        "version": {"type": "string"},
+        "levels": {"type": "array", "items": {"type": "string", "minLength": 1}, "uniqueItems": true},
+        "description": {"type": "string"},
+        "author": {"type": "string"}
+      }
+    },
+    "chapters": {"type": "array", "items": {"$ref": "#/definitions/chapter"}},
+    "outline": {"type": "array", "minItems": 1, "items": {"$ref": "#/definitions/node"}},
+    "concepts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "title", "level", "sections"],
+        "additionalProperties": false,
+        "properties": {
+          "id": {"type": "string", "minLength": 1},
+          "title": {"type": ["string", "null"]},
+          "level": {"type": ["string", "null"]},
+          "sections": {"type": "array", "minItems": 1, "items": {"$ref": "#/definitions/locator"}}
+        }
+      }
+    },
+    "blocks": {"type": "array", "items": {"$ref": "#/definitions/block"}},
+    "hints": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "propertyNames": {"$ref": "#/definitions/locator"},
+        "additionalProperties": {"type": "string", "minLength": 1}
+      }
+    },
+    "translations": {
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["chapters", "outline", "blocks"],
+        "additionalProperties": false,
+        "properties": {
+          "chapters": {"type": "array", "items": {"$ref": "#/definitions/chapter"}},
+          "outline": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["locator", "title", "text"],
+              "additionalProperties": false,
+              "properties": {
+                "locator": {"$ref": "#/definitions/locator"},
+                "title": {"type": "string", "minLength": 1},
+                "text": {"type": "string"}
+              }
+            }
+          },
+          "blocks": {"type": "array", "items": {"$ref": "#/definitions/block"}}
+        }
+      }
+    }
+  },
+  "definitions": {
+    "locator": {"type": "string", "pattern": "^\\d\\d-[a-z0-9-]+\\.md#\\d+(\\.\\d+){0,3}$"},
+    "text": {"type": "string", "minLength": 1},
+    "chapter": {
+      "type": "object",
+      "required": ["file", "number", "title", "preamble"],
+      "additionalProperties": false,
+      "properties": {
+        "file": {"type": "string", "pattern": "^\\d\\d-[a-z0-9-]+\\.md$"},
+        "number": {"type": "integer", "minimum": 1},
+        "title": {"type": "string"},
+        "preamble": {"type": "string"}
+      }
+    },
+    "node": {
+      "type": "object",
+      "required": ["locator", "file", "anchor", "depth", "title", "parent", "text"],
+      "additionalProperties": false,
+      "properties": {
+        "locator": {"$ref": "#/definitions/locator"},
+        "file": {"type": "string"},
+        "anchor": {"type": "string", "pattern": "^\\d+(\\.\\d+){0,3}$"},
+        "depth": {"type": "integer", "minimum": 1, "maximum": 4},
+        "title": {"type": "string", "minLength": 1},
+        "parent": {"anyOf": [{"type": "null"}, {"$ref": "#/definitions/locator"}]},
+        "text": {"type": "string", "minLength": 1}
+      }
+    },
+    "block": {
+      "type": "object",
+      "required": ["kind", "id", "locator", "fields"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {"enum": ["definition", "theorem", "example", "exercise", "mistake"]},
+        "id": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_.-]*$"},
+        "locator": {"$ref": "#/definitions/locator"},
+        "fields": {"type": "object"}
+      },
+      "oneOf": [
+        {"properties": {"kind": {"const": "definition"}, "fields": {"$ref": "#/definitions/definition"}}},
+        {"properties": {"kind": {"const": "theorem"}, "fields": {"$ref": "#/definitions/theorem"}}},
+        {"properties": {"kind": {"const": "example"}, "fields": {"$ref": "#/definitions/example"}}},
+        {"properties": {"kind": {"const": "exercise"}, "fields": {"$ref": "#/definitions/exercise"}}},
+        {"properties": {"kind": {"const": "mistake"}, "fields": {"$ref": "#/definitions/mistake"}}}
+      ]
+    },
+    "definition": {
+      "type": "object",
+      "required": ["term", "text"],
+      "additionalProperties": false,
+      "properties": {"term": {"$ref": "#/definitions/text"}, "text": {"$ref": "#/definitions/text"}}
+    },
+    "theorem": {
+      "type": "object",
+      "required": ["statement"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {"$ref": "#/definitions/text"},
+        "statement": {"$ref": "#/definitions/text"},
+        "proof": {"$ref": "#/definitions/text"}
+      }
+    },
+    "example": {
+      "type": "object",
+      "required": ["problem", "solution"],
+      "additionalProperties": false,
+      "properties": {"problem": {"$ref": "#/definitions/text"}, "solution": {"$ref": "#/definitions/text"}}
+    },
+    "mistake": {
+      "type": "object",
+      "required": ["concept", "wrong", "right", "why"],
+      "additionalProperties": false,
+      "properties": {
+        "concept": {"$ref": "#/definitions/text"},
+        "wrong": {"$ref": "#/definitions/text"},
+        "right": {"$ref": "#/definitions/text"},
+        "why": {"$ref": "#/definitions/text"}
+      }
+    },
+    "exercise": {
+      "type": "object",
+      "required": ["type", "level", "concept", "prompt", "answer", "hint", "solution"],
+      "additionalProperties": false,
+      "properties": {
+        "type": {"enum": ["choice", "multi-choice", "short-answer", "fill-blank"]},
+        "level": {"$ref": "#/definitions/text"},
+        "concept": {"$ref": "#/definitions/text"},
+        "prompt": {"$ref": "#/definitions/text"},
+        "options": {
+          "type": "array",
+          "minItems": 2,
+          "items": {
+            "type": "object",
+            "required": ["id", "text"],
+            "additionalProperties": false,
+            "properties": {"id": {"$ref": "#/definitions/text"}, "text": {"$ref": "#/definitions/text"}}
+          }
+        },
+        "answer": {
+          "anyOf": [
+            {"$ref": "#/definitions/text"},
+            {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/definitions/text"}}
+          ]
+        },
+        "hint": {"$ref": "#/definitions/text"},
+        "solution": {"$ref": "#/definitions/text"},
+        "figure": {
+          "type": "object",
+          "required": ["kind"],
+          "properties": {"kind": {"$ref": "#/definitions/text"}},
+          "description": "A figure spec. Its keys beyond kind belong to the application that renders it."
+        }
+      }
+    }
+  }
+}

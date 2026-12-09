@@ -1,0 +1,610 @@
+"""Reading a book: its metadata, chapters, outline, typed blocks, concepts, hints, translations.
+
+Book format v1 — a directory::
+
+    <book>/
+      book.toml            id, title, language, version, levels, description, author
+      00-contents.md       generated: chapters, sections and subsections (``bookkit contents``)
+      NN-<slug>.md         chapters
+      concept-map.json     concepts and the sections that teach them
+      hints/<lang>.json    one hint per section and subsection, in another language
+      translations/<lang>/ a full translation, one file per chapter, the same anchors
+
+Every heading outside a fenced block carries an anchor equal to its number, and the number's
+depth is the heading level::
+
+    # <a id="3"></a>3 Chapter
+    ## <a id="3.6"></a>3.6 Section
+    ### <a id="3.6.1"></a>3.6.1 Subsection
+    #### <a id="3.6.1.2"></a>3.6.1.2 Item
+
+A **locator** is ``<file>#<number>``. A fenced block whose info string is ``definition``,
+``theorem``, ``example``, ``exercise`` or ``mistake`` is a **typed block**: a YAML mapping
+that belongs to the heading above it.
+
+Reading never raises on a broken book: every problem is collected, so ``bookkit check`` can
+list all of them at once. :mod:`bookkit.rules` adds the rules that need the whole book.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import yaml  # type: ignore[import-untyped]
+
+KINDS = ("definition", "theorem", "example", "exercise", "mistake")
+CONTENTS = "00-contents.md"
+META_FILE = "book.toml"
+CONCEPT_MAP = "concept-map.json"
+
+HEADING = re.compile(r"^(#{1,6})\s")
+ANCHORED = re.compile(r'^(#{1,4}) <a id="(\d+(?:\.\d+)*)"></a>(\d+(?:\.\d+)*) (\S.*)$')
+LINK = re.compile(r"\]\(([^)\s]+)\)")
+INLINE_CODE = re.compile(r"`[^`]*`")
+CHAPTER_FILE = re.compile(r"^(\d\d)-[a-z0-9-]+\.md$")
+FENCE_OPEN = re.compile(r"^\s*(`{3,})(.*)$")
+BOOK_ID = re.compile(r"^[a-z0-9][a-z0-9-]*$")
+BLOCK_ID = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]*$")
+CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)")
+
+
+@dataclass(frozen=True)
+class Problem:
+    """One thing wrong with a book, where it is, and which rule it breaks."""
+
+    where: str
+    rule: str
+    message: str
+
+    def render(self) -> str:
+        return f"{self.where}: {self.message}" if self.where else self.message
+
+    def as_dict(self) -> dict[str, str]:
+        return {"where": self.where, "rule": self.rule, "message": self.message}
+
+
+@dataclass(frozen=True)
+class Meta:
+    id: str
+    title: str
+    language: str
+    version: str = ""
+    levels: tuple[str, ...] = ()
+    description: str = ""
+    author: str = ""
+    declared: bool = False
+    """Whether ``book.toml`` exists. Without it the directory name and English are used."""
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "title": self.title,
+            "language": self.language,
+            "version": self.version,
+            "levels": list(self.levels),
+            "description": self.description,
+            "author": self.author,
+        }
+
+
+@dataclass
+class Node:
+    """One anchored heading and the text it owns, up to the next heading."""
+
+    locator: str
+    file: str
+    anchor: str
+    depth: int
+    title: str
+    """Without ``*`` and backticks: what an outline shows."""
+    heading: str
+    """The heading's text after its number, as written."""
+    line: int
+    text: str = ""
+    """The Markdown from this heading's line up to the next heading, byte for byte."""
+
+    @property
+    def parent(self) -> str:
+        if self.depth == 1:
+            return ""
+        return f"{self.file}#{self.anchor.rsplit('.', 1)[0]}"
+
+
+@dataclass
+class Block:
+    """A typed block: a fenced YAML mapping under a heading."""
+
+    kind: str
+    file: str
+    line: int
+    locator: str
+    data: dict[str, Any]
+    body: str
+
+    @property
+    def id(self) -> str:
+        found = self.data.get("id")
+        return found if isinstance(found, str) else ""
+
+    @property
+    def where(self) -> str:
+        return f"{self.file}:{self.line}"
+
+
+@dataclass
+class Chapter:
+    file: str
+    number: int
+    title: str
+    preamble: str
+    """Text before the chapter heading. The file is this plus every node's text."""
+
+
+@dataclass
+class Concept:
+    id: str
+    title: str
+    level: str
+    sections: list[str]
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "title": self.title or None,
+            "level": self.level or None,
+            "sections": list(self.sections),
+        }
+
+
+@dataclass
+class Text:
+    """The chapters of one language: the book itself, or one translation."""
+
+    chapters: list[Chapter] = field(default_factory=list)
+    nodes: list[Node] = field(default_factory=list)
+    blocks: list[Block] = field(default_factory=list)
+    links: list[tuple[str, int, str]] = field(default_factory=list)
+    """``(file, line, target)`` of every internal link outside fenced blocks."""
+
+    def node(self, locator: str) -> Node | None:
+        return next((n for n in self.nodes if n.locator == locator), None)
+
+    @property
+    def locators(self) -> dict[str, Node]:
+        return {n.locator: n for n in self.nodes}
+
+
+@dataclass
+class Book:
+    path: Path
+    meta: Meta
+    text: Text
+    concepts: list[Concept]
+    hints: dict[str, dict[str, str]]
+    translations: dict[str, Text]
+    problems: list[Problem]
+    contents_listed: list[str] | None
+    """Locators ``00-contents.md`` links to, in order; ``None`` when it does not exist."""
+
+    @property
+    def nodes(self) -> list[Node]:
+        return self.text.nodes
+
+    @property
+    def blocks(self) -> list[Block]:
+        return self.text.blocks
+
+    @property
+    def chapters(self) -> list[Chapter]:
+        return self.text.chapters
+
+    @property
+    def concept_ids(self) -> set[str]:
+        return {c.id for c in self.concepts}
+
+
+def chapter_files(folder: Path) -> list[Path]:
+    """``NN-*.md`` in name order, the contents file excluded."""
+    return sorted(p for p in folder.glob("[0-9][0-9]-*.md") if not p.name.startswith("00-"))
+
+
+def clean_title(text: str) -> str:
+    """An outline's title: the heading without ``*`` and backticks."""
+    return re.sub(r"[*`]", "", text).strip()
+
+
+def code_spans(text: str) -> list[str]:
+    """Every inline code span outside fenced blocks, as written."""
+    found: list[str] = []
+    for line, fenced in _lines(text):
+        if not fenced:
+            found += [m.group(0) for m in CODE_SPAN.finditer(line)]
+    return found
+
+
+def unclosed_code_span(line: str) -> int | None:
+    """The column where a code span opens and is not closed on the same line, if any.
+
+    The rule for a typed block's text and for hints: a consuming app may render them line by
+    line, and there a span left open prints the backtick and the rest of the text as code.
+    """
+    left_open, column = span_state(line)
+    return column if left_open else None
+
+
+def span_state(line: str, open_size: int = 0) -> tuple[int, int | None]:
+    """Code spans through one line: the size of the backtick run still open at its end (0 for
+    none), and the column where that span opened on this line (``None`` when it opened on an
+    earlier line). ``open_size`` is the run left open by the previous line."""
+    i = 0
+    opened_at: int | None = None
+    if open_size:
+        closing = _closing_run(line, 0, open_size)
+        if closing is None:
+            return open_size, None
+        i = closing
+    while i < len(line):
+        c = line[i]
+        if c == "\\":
+            i += 2
+            continue
+        if c != "`":
+            i += 1
+            continue
+        j = i
+        while j < len(line) and line[j] == "`":
+            j += 1
+        closing = _closing_run(line, j, j - i)
+        if closing is None:
+            opened_at = i
+            return j - i, opened_at
+        i = closing
+    return 0, None
+
+
+def _closing_run(line: str, start: int, size: int) -> int | None:
+    """Where the first run of exactly ``size`` backticks from ``start`` ends, if there is one."""
+    k = start
+    while k < len(line):
+        if line[k] != "`":
+            k += 1
+            continue
+        m = k
+        while m < len(line) and line[m] == "`":
+            m += 1
+        if m - k == size:
+            return m
+        k = m
+    return None
+
+
+def _lines(text: str) -> list[tuple[str, bool]]:
+    """Every line and whether it is inside (or is) a fenced block."""
+    out: list[tuple[str, bool]] = []
+    ticks = ""
+    for line in text.splitlines():
+        if ticks:
+            out.append((line, True))
+            if re.match(rf"^\s*{ticks}`*\s*$", line):
+                ticks = ""
+            continue
+        opened = FENCE_OPEN.match(line)
+        if opened:
+            ticks = opened.group(1)
+            out.append((line, True))
+            continue
+        out.append((line, False))
+    return out
+
+
+def read_text(folder: Path, problems: list[Problem], *, prefix: str = "") -> Text:
+    """Read the chapters of ``folder``; ``prefix`` names a translation's folder in problems."""
+    found = Text()
+    seen: dict[str, str] = {}
+    for path in chapter_files(folder):
+        _read_chapter(path, found, seen, problems, prefix)
+    return found
+
+
+def _read_chapter(
+    path: Path, found: Text, seen: dict[str, str], problems: list[Problem], prefix: str
+) -> None:
+    name = path.name
+    shown = prefix + name
+
+    def problem(line: int, rule: str, message: str) -> None:
+        problems.append(Problem(f"{shown}:{line}" if line else shown, rule, message))
+
+    matched = CHAPTER_FILE.match(name)
+    if not matched:
+        problem(0, "file-name", "file name is not NN-slug.md")
+        return
+    chapter = str(int(matched.group(1)))
+    raw_lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+    preamble: list[str] = []
+    current: Node | None = None
+    own: list[str] = []
+    last_child: dict[str, tuple[int, ...]] = {}
+    chapter_title = ""
+    first = True
+    ticks = ""
+    fence_line = 0
+    fence_kind = ""
+    fence_body: list[str] = []
+    span_open = span_line = span_column = 0
+
+    def close_node() -> None:
+        if current is not None:
+            current.text = "".join(own)
+
+    for number, raw in enumerate(raw_lines, 1):
+        line = raw.rstrip("\r\n")
+        if ticks:
+            (own if current else preamble).append(raw)
+            if re.match(rf"^\s*{ticks}`*\s*$", line):
+                if fence_kind:
+                    _typed_block(fence_kind, fence_body, name, fence_line, current, found, problem)
+                ticks = ""
+            else:
+                fence_body.append(line)
+            continue
+        opened = FENCE_OPEN.match(line)
+        if opened:
+            if span_open:
+                problem(
+                    span_line,
+                    "code-span",
+                    f"a code span opened at column {span_column} is not closed in its paragraph",
+                )
+                span_open = 0
+            ticks = opened.group(1)
+            info = opened.group(2).strip().split()
+            fence_kind = info[0] if info and info[0] in KINDS else ""
+            fence_line = number
+            fence_body = []
+            (own if current else preamble).append(raw)
+            continue
+        if not line.strip() or HEADING.match(line):
+            if span_open:
+                problem(
+                    span_line,
+                    "code-span",
+                    f"a code span opened at column {span_column} is not closed in its paragraph",
+                )
+            span_open = 0
+        else:
+            span_open, column = span_state(line, span_open)
+            if column is not None:
+                span_line, span_column = number, column + 1
+        for target in LINK.findall(INLINE_CODE.sub("", line)):
+            found.links.append((name, number, target))
+        if not HEADING.match(line):
+            (own if current else preamble).append(raw)
+            continue
+        heading = ANCHORED.match(line)
+        if not heading:
+            problem(number, "heading-anchor", f"heading without a valid anchor: {line[:70]}")
+            (own if current else preamble).append(raw)
+            continue
+        hashes, anchor, written, title = heading.groups()
+        depth = len(hashes)
+        if anchor != written:
+            problem(number, "anchor-number", f"anchor {anchor} differs from number {written}")
+        parts = anchor.split(".")
+        if len(parts) != depth:
+            problem(number, "depth", f"{anchor} has {len(parts)} parts but heading level {depth}")
+        if parts[0] != chapter:
+            problem(number, "chapter", f"{anchor} does not belong to chapter {chapter}")
+        if first and anchor != chapter:
+            problem(
+                number,
+                "first-heading",
+                f'first heading must be the chapter # <a id="{chapter}"></a>',
+            )
+        first = False
+        where = f"{shown}:{number}"
+        if anchor in seen:
+            problem(number, "duplicate-number", f"number {anchor} already used at {seen[anchor]}")
+            (own if current else preamble).append(raw)
+            continue
+        seen[anchor] = where
+        parent = ".".join(parts[:-1]) if depth > 1 else ""
+        if depth > 1 and parent not in seen:
+            problem(number, "parent", f"parent {parent} of {anchor} is missing or comes later")
+        key = tuple(int(x) for x in parts)
+        if parent in last_child and key <= last_child[parent]:
+            problem(
+                number,
+                "order",
+                f"{anchor} is out of order after {'.'.join(map(str, last_child[parent]))}",
+            )
+        last_child[parent] = key
+        close_node()
+        current = Node(f"{name}#{anchor}", name, anchor, depth, clean_title(title), title, number)
+        own = [raw]
+        found.nodes.append(current)
+        if depth == 1 and not chapter_title:
+            chapter_title = clean_title(title)
+    close_node()
+    if span_open:
+        problem(
+            span_line,
+            "code-span",
+            f"a code span opened at column {span_column} is not closed in its paragraph",
+        )
+    if first:
+        problem(0, "first-heading", "no chapter heading")
+    if ticks:
+        problem(fence_line, "fence", "a code fence is never closed")
+    found.chapters.append(Chapter(name, int(chapter), chapter_title, "".join(preamble)))
+
+
+def _typed_block(
+    kind: str,
+    body: list[str],
+    name: str,
+    line: int,
+    current: Node | None,
+    found: Text,
+    problem: Any,
+) -> None:
+    if current is None:
+        problem(line, "block-location", f"{kind} block comes before the chapter heading")
+        return
+    text = "\n".join(body)
+    try:
+        data = yaml.safe_load(text) if text.strip() else None
+    except yaml.YAMLError as exc:
+        problem(line, "block-yaml", f"{kind} block is not valid YAML: {_yaml_reason(exc)}")
+        return
+    if not isinstance(data, dict):
+        problem(line, "block-yaml", f"{kind} block is not a YAML mapping")
+        return
+    found.blocks.append(Block(kind, name, line, current.locator, data, text))
+
+
+def _yaml_reason(exc: Exception) -> str:
+    return " ".join(str(exc).split())
+
+
+def read_meta(book: Path, problems: list[Problem]) -> Meta:
+    target = book / META_FILE
+    fallback = Meta(book.name, book.name.replace("-", " ").title(), "en")
+    if not target.is_file():
+        return fallback
+    try:
+        data = tomllib.loads(target.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
+        problems.append(Problem(META_FILE, "book-toml", f"not valid TOML: {exc}"))
+        return fallback
+    known = {"id", "title", "language", "version", "levels", "description", "author"}
+    for key in sorted(set(data) - known):
+        problems.append(Problem(META_FILE, "book-toml", f"unknown key {key!r}"))
+    values: dict[str, str] = {}
+    for key in ("id", "title", "language", "version", "description", "author"):
+        value = data.get(key, "")
+        if not isinstance(value, str):
+            problems.append(Problem(META_FILE, "book-toml", f"{key} must be text"))
+            value = ""
+        values[key] = value.strip()
+        if key in ("id", "title", "language") and not values[key]:
+            problems.append(Problem(META_FILE, "book-toml", f"{key} is required"))
+    if values["id"] and not BOOK_ID.match(values["id"]):
+        problems.append(
+            Problem(
+                META_FILE,
+                "book-toml",
+                f"id {values['id']!r} is not lowercase letters, digits and -",
+            )
+        )
+    levels = data.get("levels", [])
+    if not isinstance(levels, list) or not all(isinstance(v, str) and v for v in levels):
+        problems.append(Problem(META_FILE, "book-toml", "levels must be a list of text"))
+        levels = []
+    if len(set(levels)) != len(levels):
+        problems.append(Problem(META_FILE, "book-toml", "levels repeats a level"))
+    return Meta(
+        values["id"] or fallback.id,
+        values["title"] or fallback.title,
+        values["language"] or fallback.language,
+        values["version"],
+        tuple(levels),
+        values["description"],
+        values["author"],
+        declared=True,
+    )
+
+
+def read_concepts(book: Path, problems: list[Problem]) -> list[Concept]:
+    """``concept-map.json``: ``{id: [locator, ...]}`` or ``{id: {title, level, sections}}``.
+
+    The list form is the one books written before format v1 carry; both may be mixed.
+    """
+    target = book / CONCEPT_MAP
+    if not target.is_file():
+        return []
+    try:
+        data = json.loads(target.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        problems.append(Problem(CONCEPT_MAP, "concept-map", f"invalid JSON: {exc}"))
+        return []
+    if not isinstance(data, dict):
+        problems.append(Problem(CONCEPT_MAP, "concept-map", "must be an object of concepts"))
+        return []
+    found: list[Concept] = []
+    for concept, value in data.items():
+        title = level = ""
+        if isinstance(value, dict):
+            extra = sorted(set(value) - {"title", "level", "sections"})
+            if extra:
+                problems.append(
+                    Problem(CONCEPT_MAP, "concept-map", f"{concept} has unknown keys {extra}")
+                )
+            title = value.get("title", "")
+            level = value.get("level", "")
+            if not isinstance(title, str) or not isinstance(level, str):
+                problems.append(
+                    Problem(CONCEPT_MAP, "concept-map", f"{concept}: title and level must be text")
+                )
+                title = level = ""
+            sections = value.get("sections")
+        else:
+            sections = value
+        if not isinstance(sections, list) or not sections:
+            problems.append(Problem(CONCEPT_MAP, "concept-map", f"{concept} maps to no locator"))
+            sections = []
+        found.append(Concept(concept, title, level, [str(s) for s in sections]))
+    return found
+
+
+def read_hints(book: Path, problems: list[Problem]) -> dict[str, dict[str, str]]:
+    folder = book / "hints"
+    found: dict[str, dict[str, str]] = {}
+    for target in sorted(folder.glob("*.json")) if folder.is_dir() else []:
+        shown = f"hints/{target.name}"
+        try:
+            data = json.loads(target.read_text(encoding="utf-8"))
+        except json.JSONDecodeError as exc:
+            problems.append(Problem(shown, "hints", f"invalid JSON: {exc}"))
+            continue
+        if not isinstance(data, dict):
+            problems.append(Problem(shown, "hints", "must be an object of locators"))
+            continue
+        for key, value in data.items():
+            if not isinstance(value, str) or not value.strip():
+                problems.append(Problem(shown, "hints", f"{key} has no text"))
+        found[target.stem] = {k: v for k, v in data.items() if isinstance(v, str)}
+    return found
+
+
+def read_contents(book: Path) -> list[str] | None:
+    target = book / CONTENTS
+    if not target.is_file():
+        return None
+    return re.findall(r"\]\((\d\d-[a-z0-9-]+\.md#[\d.]+)\)", target.read_text(encoding="utf-8"))
+
+
+def read(book: Path) -> Book:
+    """Everything in ``book``, and every problem met while reading it."""
+    problems: list[Problem] = []
+    meta = read_meta(book, problems)
+    text = read_text(book, problems)
+    translations: dict[str, Text] = {}
+    folder = book / "translations"
+    for lang in sorted(p for p in folder.iterdir() if p.is_dir()) if folder.is_dir() else []:
+        translations[lang.name] = read_text(lang, problems, prefix=f"translations/{lang.name}/")
+    return Book(
+        path=book,
+        meta=meta,
+        text=text,
+        concepts=read_concepts(book, problems),
+        hints=read_hints(book, problems),
+        translations=translations,
+        problems=problems,
+        contents_listed=read_contents(book),
+    )

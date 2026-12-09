@@ -1,0 +1,6 @@
+id = "arithmetic"
+title = "Arithmetic"
+language = "en"
+version = "1.0.0"
+levels = ["beginner", "intermediate", "advanced"]
+description = "Numbers and fractions, a fixture for bookkit."

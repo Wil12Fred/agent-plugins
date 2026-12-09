@@ -1,0 +1,20 @@
+{
+  "place-value": {
+    "title": "Place value",
+    "level": "beginner",
+    "sections": [
+      "01-numbers.md#1.1",
+      "01-numbers.md#1.1.1"
+    ]
+  },
+  "order-of-operations": [
+    "01-numbers.md#1.2"
+  ],
+  "equivalent-fractions": {
+    "title": "Equivalent fractions",
+    "sections": [
+      "02-fractions.md#2.1",
+      "02-fractions.md#2.1.1"
+    ]
+  }
+}
