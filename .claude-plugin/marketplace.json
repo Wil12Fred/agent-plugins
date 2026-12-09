@@ -136,7 +136,7 @@
     {
       "name": "sdlc",
       "source": "./plugins/sdlc",
-      "description": "The delivery method for projects that work through tickets and merge requests: intaking a ticket, sizing spec-driven artifacts to it, reviewing a merge request by the repository's own law and by the origin of each finding, reconstructing an incident, and the ISO/IEC 25010 and 25012 quality characteristics as a checklist. Published practice cites its public source; the plugin's own method is marked [ours]. No project knowledge.",
+      "description": "The delivery method for projects that work through tickets and merge requests: intaking a ticket, sizing spec-driven artifacts to it, choosing who reviews a merge request, reviewing it by the repository's own law and by the origin of each finding, reconstructing an incident, and the ISO/IEC 25010 and 25012 quality characteristics as a checklist. Published practice cites its public source; the plugin's own method is marked [ours]. No project knowledge.",
       "author": {
         "name": "Wil12Fred"
       }
