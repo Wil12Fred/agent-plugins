@@ -181,4 +181,26 @@ transcript records the model id it runs on.
   `context_window` (model-gateway contract v1.2); `usage` is the gateway's, and
   a gateway older than v1.2 gets `context_tokens` = input + output (every turn
   sends the whole window).
-- **claude**: not measured; it says neither.
+- **claude** (measured, Claude Code 2.1.340, 2026-12-09): the stream-json
+  `result` carries `modelUsage[<model>].contextWindow` (`claude-haiku-5-5`:
+  1000000) and `maxOutputTokens`, but sums every call of the run in `usage` and
+  the whole session in `modelUsage`; so `context_tokens` is the last call's
+  `message_delta` `usage` (`input_tokens` + `cache_read_input_tokens` +
+  `cache_creation_input_tokens` + `output_tokens`; the result's
+  `usage.iterations[-1]` when there is none) and `context_window` that
+  `contextWindow` (the init line's `model`). The client has no command that
+  says a window before a turn, so a `claude:*` row's `context_window` is the
+  last one a turn on that alias reported (vendor backend only, kept in the
+  engine's memory as ollama's is), `null` before.
+
+## Progress
+
+- 2026-12-09 (feat/claude-context): claude engine context done.
+  `claude_sessions.structured.context()` adds `context_tokens`/`context_window`
+  to every turn's `usage`; `ClaudeRuntime.models()` rows carry `context_window`
+  (last seen per alias, `null` before). Fixture
+  `apps/claude-sessions/tests/fixtures/stream-json-resumed-turn.jsonl` (real
+  resumed `haiku` turn, scrubbed); `make check` green. Live, worktree engine,
+  two `haiku` turns: `context_tokens` 22258 then 22441, `context_window`
+  1000000; `models()` haiku null -> 1000000. The running channel picks it up
+  once this lands and it restarts.
