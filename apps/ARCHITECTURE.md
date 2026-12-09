@@ -24,6 +24,7 @@ entry points. Nothing imports a sibling it could discover.
 | `agent-sessions` | `opscore` | any engine, worker, channel or terminal |
 | `slack-bridge` (configuration product `slack-channel`) | `opscore`, `agent-sessions` | any engine, worker or terminal |
 | `slackctl` (the Slack Web API, every method) | `opscore` | an agent, a terminal, the session manager |
+| `gitlabctl` (the GitLab REST API v4, every operation) | `opscore` | an agent, a channel, a terminal, the session manager |
 | `transbank-sandbox` | `opscore` | an agent, a channel, the session manager |
 | `app-channel` (CLI `app-channel`) | `opscore`, `agent-sessions` | any engine (`gateway-chat` included), worker or terminal, another channel, the model gateway |
 | `gateway-chat` (engine `gateway-chat`, keyed sessions only) | `opscore` | an agent or provider, a channel, the session manager |

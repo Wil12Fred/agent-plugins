@@ -60,14 +60,15 @@ apps/                      services and CLIs, sharing `opscore`
 | `apps/claude-sessions` | 307 + 5 integration |
 | `apps/codex-sessions` | 146 + 2 integration |
 | `apps/terminals` | 46 + 3 integration |
-| `apps/tests` (`make layers`) | 53 |
+| `apps/tests` (`make layers`) | 91 |
 | `apps/mcp-hub` | 19 + 1 integration |
 | `apps/cloudprobe` | 86 |
-| `apps/opscore` | 203 |
+| `apps/opscore` | 242 |
 | `apps/gpull` | 10 |
 | `apps/transbank-sandbox` | 72 + 4 integration |
 | `apps/jiractl` | 80 + 4 integration |
 | `apps/slackctl` | 40 |
+| `apps/gitlabctl` | 61 + 2 integration |
 | `apps/review-monitor` | 56 |
 | `apps/device-watch` | 60 + 2 integration |
 
@@ -334,7 +335,14 @@ documents (platform v3/v2, Software, Service Management): `jiractl add-comment
 description lacks), cursor pages joined with `--paginate`, file uploads in Slack's three calls.
 `slackctl mcp` (and mcp-hub at `/slack-api/mcp`) offers the reading methods to an agent;
 writes stay with the channel's tools and the terminal.
-Both run on `opscore.apigateway`, which turns any OpenAPI document into commands.
+
+**[`gitlabctl`](apps/gitlabctl)** — the whole GitLab REST API v4: all 1973 operations of
+GitLab's published OpenAPI document by name (`gitlabctl get-api-v4-projects-id-merge-requests
+--id group/project --paginate`), anything else by `api request GET /path`, pages joined from
+`X-Next-Page` or a keyset `Link`, every write behind `--confirm-prod-write`. Plus `repos` (a
+group's projects and which are cloned locally) and `reviews` (the merge requests you reviewed,
+rebuilt from your events). `gitlabctl mcp` (mcp-hub at `/gitlab/mcp`) offers the reads only.
+All three run on `opscore.apigateway`, which turns any OpenAPI document into commands.
 
 ## The Slack bridge
 

@@ -20,6 +20,7 @@ members = [
     "codex-sessions",
     "device-watch",
     "gateway-chat",
+    "gitlabctl",
     "gpull",
     "jiractl",
     "mcp-hub",
@@ -668,6 +669,41 @@ dev = [
 requires-dist = [
     { name = "httpx", specifier = ">=0.27" },
     { name = "opscore", editable = "apps/opscore" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "mypy", specifier = ">=1.14" },
+    { name = "pytest", specifier = ">=8" },
+    { name = "ruff", specifier = ">=0.9" },
+]
+
+[[package]]
+name = "gitlabctl"
+version = "0.1.0"
+source = { editable = "apps/gitlabctl" }
+dependencies = [
+    { name = "httpx" },
+    { name = "mcp" },
+    { name = "opscore" },
+    { name = "pyyaml" },
+    { name = "typer" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "mypy" },
+    { name = "pytest" },
+    { name = "ruff" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "httpx", specifier = ">=0.27" },
+    { name = "mcp", specifier = ">=2.0" },
+    { name = "opscore", editable = "apps/opscore" },
+    { name = "pyyaml", specifier = ">=6.0" },
+    { name = "typer", specifier = ">=0.15" },
 ]
 
 [package.metadata.requires-dev]

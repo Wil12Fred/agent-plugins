@@ -28,6 +28,7 @@ OURS = {
     "mcphub",
     "jiractl",
     "slackctl",
+    "gitlabctl",
     "review_monitor",
     "agentctl",
     "model_gateway",
@@ -149,6 +150,16 @@ LAYERS = (
         "slackctl",
         "opscore",
         {"an engine or worker": AGENT, "a terminal": TERMINAL, "the session manager": GATEWAY},
+    ),
+    layer(
+        "gitlabctl",
+        "opscore",
+        {
+            "an engine or worker": AGENT,
+            "a channel": CHANNEL,
+            "a terminal": TERMINAL,
+            "the session manager": GATEWAY,
+        },
     ),
     layer(
         "review-monitor",

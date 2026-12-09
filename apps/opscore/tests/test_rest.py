@@ -249,3 +249,63 @@ def test_waiting_grows() -> None:
     fake = Fake(Response(503), Response(503), Response(200))
     Rest("https://api.test", transport=fake, sleep=record).perform(READ)
     assert waits == [0.5, 1.0]
+
+
+def test_exchange_returns_the_response_with_its_headers_and_still_checks_the_status() -> None:
+    """Rule: `exchange` hands back the response itself (headers are where some APIs put their
+    next page) but a failed status raises exactly as `perform` does, secrets removed.
+    Control: the same 200 through `perform` is decoded JSON, the headers gone."""
+    ok = Response(200, b"[1]", {"x-next-page": "2"})
+    answer = client(Fake(ok)).exchange(READ)
+    assert answer.headers == {"x-next-page": "2"} and answer.content == b"[1]"
+    assert client(Fake(ok)).perform(READ) == [1]
+    with pytest.raises(AuthenticationError) as caught:
+        client(Fake(Response(401, f"bad {SECRET}".encode()))).exchange(READ)
+    assert SECRET not in str(caught.value.detail)
+    with pytest.raises(NotFoundError):
+        client(Fake(Response(404))).exchange(READ)
+
+
+def test_exchange_does_not_decode_so_an_answer_that_is_not_json_is_the_callers() -> None:
+    """Rule: `perform` refuses a body that is not JSON; `exchange` returns it untouched, for a
+    caller that knows it asked for text."""
+    with pytest.raises(ApiError):
+        client(Fake(Response(200, b"plain text"))).perform(READ)
+    assert client(Fake(Response(200, b"plain text"))).exchange(READ).content == b"plain text"
+
+
+def waiting(fake: Fake, waited: list[float]) -> Rest:
+    return Rest("https://api.test", transport=fake, sleep=waited.append)
+
+
+def test_a_read_waits_what_retry_after_asks_bounded_and_a_write_still_never_repeats() -> None:
+    """Rule: a 429 with `Retry-After: 7` is waited 7 seconds before the read is repeated, never
+    more than the bound. Controls: without the header the backoff is the usual one, and a
+    write that gets a 429 is not repeated at all."""
+    waited: list[float] = []
+    fake = Fake(Response(429, b"", {"retry-after": "7"}), Response(200, b"[]"))
+    assert waiting(fake, waited).perform(READ) == []
+    assert waited == [7.0]
+    waited.clear()
+    fake = Fake(Response(429, b"", {"retry-after": "3600"}), Response(200, b"[]"))
+    waiting(fake, waited).perform(READ)
+    assert waited == [rest.RETRY_AFTER_LIMIT]
+    waited.clear()
+    waiting(Fake(Response(429), Response(200, b"[]")), waited).perform(READ)
+    assert waited == [0.5]
+    write = Fake(Response(429, b"", {"retry-after": "1"}))
+    with pytest.raises(ApiError):
+        waiting(write, waited).perform(Call("POST", "/x", "write x", body={}))
+    assert len(write.seen) == 1
+
+
+def test_retry_after_reads_ascii_seconds_only_and_never_raises() -> None:
+    """Rule: `Retry-After: ²` passed `str.isdigit()` and then crashed `float()` with a bare
+    ValueError inside every Rest user. Controls: plain seconds are read, and bounded."""
+    for odd in ("²", "１２", "-5", "1.5", "Wed, 21 Oct 2026 07:28:00 GMT", ""):
+        assert rest.retry_after(Response(429, b"", {"retry-after": odd})) == 0.0, odd
+    assert rest.retry_after(Response(429, b"", {"retry-after": "5"})) == 5.0
+    assert rest.retry_after(Response(429, b"", {"retry-after": "99999"})) == rest.RETRY_AFTER_LIMIT
+    waited: list[float] = []
+    fake = Fake(Response(503, b"", {"retry-after": "²"}), Response(200, b"[]"))
+    assert waiting(fake, waited).perform(READ) == []
