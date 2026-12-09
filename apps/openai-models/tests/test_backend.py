@@ -12,6 +12,7 @@ from model_gateway.ports import (
     Exchange,
     Message,
     Profile,
+    Status,
     Stop,
     TextDelta,
     Turn,
@@ -80,7 +81,8 @@ def test_open_uses_the_public_host_unless_told_otherwise() -> None:
 
 def test_turn_streams_text_usage_and_end() -> None:
     """Rule: text deltas, usage and the stop reason come out as neutral events, and the
-    request carries the system text as instructions, the key as a bearer token."""
+    request carries the system text as instructions, the key as a bearer token. Contract
+    v1.1: one `prompt` status first, once the API answered."""
     seen: list[httpx.Request] = []
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -93,7 +95,13 @@ def test_turn_streams_text_usage_and_end() -> None:
         return httpx.Response(200, content=body, headers={"content-type": "text/event-stream"})
 
     events = list(opened(handler).turn(turn()))
-    assert events == [TextDelta("Hel"), TextDelta("lo"), Usage(7, 3), Stop("end")]
+    assert events == [
+        Status("prompt"),
+        TextDelta("Hel"),
+        TextDelta("lo"),
+        Usage(7, 3),
+        Stop("end"),
+    ]
     sent = json.loads(seen[0].content)
     assert seen[0].url.path == "/v1/responses"
     assert seen[0].headers["authorization"] == f"Bearer {KEY}"

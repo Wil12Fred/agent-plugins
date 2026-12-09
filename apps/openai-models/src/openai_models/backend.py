@@ -27,6 +27,7 @@ from model_gateway.ports import (
     Profile,
     Reply,
     Requirement,
+    Status,
     Stop,
     TextDelta,
     Turn,
@@ -96,6 +97,7 @@ class OpenAIBackend:
     def turn(self, turn: Turn) -> Iterator[Event]:
         url = f"{self.base_url}/v1/responses"
         with upstream.opened(self.http, url, self.body(turn), self._auth) as response:
+            yield Status("prompt")  # answering; the API says nothing of its stages
             yield from events(sse.parse(_bytes(response)))
 
     def send(self, exchange: Exchange) -> Reply:
