@@ -146,6 +146,19 @@ def test_watch_human_line(fake: Any, capsys: pytest.CaptureFixture[str]) -> None
     assert code == 0 and out.rstrip().endswith("wireless debugging on, screen on, locked")
 
 
+def test_watch_emits_ready_action_once(fake: Any, capsys: pytest.CaptureFixture[str]) -> None:
+    fake(phone(), READY_MESSAGE="check installs; then specs; then worktrees")
+    code, out, _ = call(capsys, "watch", "--count", "1")
+    assert code == 0 and "action: check installs; then specs; then worktrees" in out
+
+
+def test_watch_json_attaches_ready_action(fake: Any, capsys: pytest.CaptureFixture[str]) -> None:
+    fake(phone(), READY_MESSAGE="check installs")
+    code, out, _ = call(capsys, "--json", "watch", "--count", "1")
+    event = json.loads(out)
+    assert code == 0 and event["action"] == "check installs"
+
+
 def test_shot_through_the_cli(
     fake: Any, capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:

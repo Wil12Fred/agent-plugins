@@ -161,13 +161,27 @@ def watch(
     device = _device(found)
     notifier = _notifier(found, required=False)
     json_mode = get_output().json_mode
+    ready_message = found["ready_message"]
+    previous: State | None = None
 
     def emit(state: State) -> None:
+        nonlocal previous
+        became_ready = state.satisfies("adb") and (previous is None or not previous.satisfies("adb"))
+        became_screen_ready = state.satisfies("screen") and (
+            previous is None or not previous.satisfies("screen")
+        )
+        action = ready_message if ready_message and (became_ready or became_screen_ready) else None
         if json_mode:
-            line = json.dumps({"time": time.strftime("%Y-%m-%dT%H:%M:%S%z"), **state.as_dict()})
+            event: dict[str, Any] = {"time": time.strftime("%Y-%m-%dT%H:%M:%S%z"), **state.as_dict()}
+            if action:
+                event["action"] = action
+            line = json.dumps(event)
         else:
             line = f"{time.strftime('%H:%M:%S')} {_line(state)}"
         print(line, flush=True)
+        if action and not json_mode:
+            print(f"action: {action}", flush=True)
+        previous = state
 
     watchers.watch(device, notifier, emit, poll=found["poll_seconds"], count=count)
 

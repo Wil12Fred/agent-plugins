@@ -81,6 +81,12 @@ PRODUCT = Product(
             "For notifier = command: a shell command; the message is $1.",
         ),
         _s("prefix", config.text, "device-watch", "The first words of every push."),
+        _s(
+            "ready_message",
+            optional,
+            None,
+            "Optional instruction emitted by `watch` when the device becomes ready.",
+        ),
         _s("poll_seconds", config.period, 3.0, "Seconds between probes."),
         _s("remind_seconds", config.period, 600.0, "Seconds between reminder pushes."),
         _s("timeout_seconds", config.period, 3600.0, "Seconds `need` waits before giving up."),
