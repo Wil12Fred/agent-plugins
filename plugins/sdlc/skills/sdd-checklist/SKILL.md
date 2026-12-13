@@ -23,8 +23,11 @@ branch; else the only one not done under `specs/`. Two candidates: ask. Say whic
 
 ## 1. Choose the area
 
-The one named in the request. If none is, propose the one or two where this change could do most harm,
-and ask only if it is not clear. One file per area.
+The one named in the request. If none is, go through the characteristics of `iso-quality-model` (and its
+data-quality ones when data is written, moved or imported), so that none is forgotten: for each, one
+line on whether this change could do harm there. Propose the one or two where it could do most, and
+ask only if it is not clear. One file per area, named in plain words (`security`, `data`), not one
+per characteristic.
 
 ## 2. Write the questions
 

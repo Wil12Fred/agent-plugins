@@ -6,7 +6,7 @@ Rewritten from both projects' public repositories (MIT), not copied.
 |---|---|
 | Spec Kit `checklist` | checklists as unit tests for requirements; one file per area; numbers that continue; boxes that belong to the reviewer |
 | OpenSpec | no equivalent in the pages read |
-| [ours] | ten to twenty questions instead of up to forty; at most one question before writing |
+| [ours] | the area chosen by going through the ISO quality characteristics; ten to twenty questions instead of up to forty; at most one question before writing |
 
 ## Sources (read on 2026-12-13)
 

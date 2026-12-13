@@ -7,7 +7,7 @@ decisions and traps; `references/` holds the sourced facts.
 
 | Skill | Answers |
 |---|---|
-| `intaking-a-ticket` | from a raw ticket to a placed, estimated one: snapshot, reproduce or locate, read data read-only, gaps and questions, plan; when to split, when to escalate |
+| `intaking-a-ticket` | from a raw ticket to a placed, estimated one: snapshot, reproduce or locate, read data read-only, gaps and questions, estimate; when to split, when to escalate |
 | `requesting-a-merge-request-review` | who reviews: the ticket's project, not the repository; one reviewer at a time; the fallback; a rework asks again; related merge requests to one reviewer; names only in the repository's team document |
 | `reviewing-a-merge-request` | the repository's own review flow first, else its own law plus a default rubric; severity by the origin of each finding; edge cases of touched inputs; the note |
 | `reconstructing-an-incident` | blameless postmortem and timeline, evidence order, correlation by id, trigger against root cause, impact against a baseline, remediation by owner |
@@ -34,7 +34,8 @@ the repository: the result of each phase is Markdown in `specs/<change>/`.
 The usual path is specify, plan, tasks, implement, archive; a small bug needs only specify, implement and
 archive. The others are used when the change deserves them. The user approves the spec: no command does.
 A repository that already uses Spec Kit or OpenSpec keeps that tool's own commands. Each skill's
-`references/origin.md` says what was taken, what was left out and where to read the original.
+`references/origin.md` says what was taken, what was left out and where to read the original. What the three
+ship, side by side, and what was left for later: [`docs/sdd-comparison.md`](docs/sdd-comparison.md).
 
 `[ours]` marks this plugin's own method; what is not marked is the cited source's published
 statement, rewritten rather than quoted. A published page changes without notice: a reference

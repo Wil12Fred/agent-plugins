@@ -3,12 +3,11 @@ name: intaking-a-ticket
 description: >
   Use when a raw ticket arrives and must become a placed, estimated one before anyone
   writes code: snapshotting what the ticket says, reproducing the problem or locating the
-  code, reading data read-only, listing gaps and questions, writing a plan and an estimate,
-  and deciding whether to split a ticket that exceeds its time box or to escalate it. Works
-  with any tracker. Do not use once implementation has started (the plan is then the
-  input), to write the spec of the change
-  (`sdd-specify`), for an incident in progress or after the fact
-  (`reconstructing-an-incident`), or for a tracker's API.
+  code, reading data read-only, listing gaps and questions, estimating, and deciding whether
+  to split a ticket that exceeds its time box or to escalate it. Works with any tracker. Do
+  not use once implementation has started, to write the spec or the technical plan of the
+  change (`sdd-specify`, `sdd-plan`), for an incident (`reconstructing-an-incident`), or for a
+  tracker's API.
 ---
 
 # Intaking a ticket
@@ -16,13 +15,13 @@ description: >
 Everything here is **[ours]** unless it links a reference.
 
 **Intake writes no product code.** Not a quick fix, not a branch with "just the obvious part".
-Code written before the plan is agreed becomes the plan, and it is reviewed as if it had been.
+Code written before the change is agreed becomes the plan, and it is reviewed as if it had been.
 Throwaway scripts to reproduce or to read data are fine; they are not committed to the product.
 
 ## 1. Snapshot the ticket
 
 Copy, into your working notes, what the ticket says **now**: title, description, acceptance
-criteria, attachments, the last comments, links, reporter, date. Tickets get edited; the plan
+criteria, attachments, the last comments, links, reporter, date. Tickets get edited; the estimate
 must say which version it answered. Note what is **not** there (no criteria, no steps to
 reproduce, no environment).
 
@@ -51,15 +50,19 @@ List what you do not know, each as a question with who can answer it:
 - ambiguous behaviour: flag it as needing clarification rather than choosing silently;
 - dependencies on other teams, repositories or releases.
 
-## 5. Plan and estimate
+## 5. Estimate
 
-The plan: the approach, files and data changes, tests to add (and which one fails first), the
-rollout and rollback, and the deploy order if more than one repository moves. Estimate against
-the plan, not the title. Give a range and the assumption that would break it.
+Estimate against what step 2 located, not against the title: which code and data move, which
+tests are missing, how many repositories, whether something cannot be undone. Give a range and the
+assumption that would break it.
+
+**The technical plan is not written here.** Choosing the approach belongs to `sdd-plan`, once the
+spec is approved: two plans for one ticket end up disagreeing. If the size depends on which
+approach is taken, say so and give a range for each.
 
 ## 6. Split or escalate
 
-**Split** when the plan exceeds the team's time box for one ticket, or the change would be too
+**Split** when the estimate exceeds the team's time box for one ticket, or the change would be too
 large to review in one sitting. Split into pieces that each ship and keep the build green:
 vertical slices, a preparatory refactor first, shared stubs first. The published splitting
 strategies: [`references/splitting-and-clarifying.md`](references/splitting-and-clarifying.md).
@@ -71,10 +74,13 @@ strategies: [`references/splitting-and-clarifying.md`](references/splitting-and-
 - the fix needs a decision you cannot make (product behaviour, cost, data deletion, a contract
   with a third party);
 - reproducing or reading data needs access you do not have; ask for it, do not borrow it;
-- the questions have been open longer than the time box and the plan depends on them.
+- the questions have been open longer than the time box and the estimate depends on them.
 
 ## The output
 
 One comment on the ticket: the snapshot date, reproduction or location, data read (queries),
-questions with owners, the plan, the estimate with its assumption, and split or escalation if
+questions with owners, the estimate with its assumption, and split or escalation if
 any. Status stays where the team's workflow puts an unstarted, estimated ticket.
+
+Next: `sdd-specify`, which starts from this comment instead of asking again; `sdd-explore` first if it
+is not clear that the change is worth making.

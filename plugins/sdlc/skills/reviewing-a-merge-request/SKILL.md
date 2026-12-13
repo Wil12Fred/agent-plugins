@@ -45,6 +45,13 @@ Read the ticket and the description first; decide whether the change should exis
 the main files; then the rest, tests early. Running order and reasons:
 [`references/default-rubric.md`](references/default-rubric.md).
 
+**If the change has a spec** (`specs/<change>/spec.md`, or the repository's own layout), whether it does
+what was agreed is `sdd-analyze`'s question. Start from its report if it was made on this commit;
+otherwise run it. Take its *missing*, *different* and *unproven* findings into the note, with their
+severity decided here by steps 1 and 3, and spend the review on what it does not look at: risk, the
+repository's law, inputs, design. Do not compare the criteria a second time. An *extra* it finds is a
+question to the author, not a fault by itself. With no spec, the ticket's criteria are checked here.
+
 Get the base: `git merge-base <base> HEAD`, then `git diff <merge-base>...HEAD`. Judging the
 diff against a moved base attributes other people's work to this change.
 
