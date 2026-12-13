@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 from agent_sessions.testing import FakeEngine
-from conftest import CONTROL, HUMAN, Bridge, FakeSlack
+from conftest import CONTROL, HUMAN, Bridge, FakeSlack, bolt_client
 
 from slackbridge import purge
 from slackbridge.blocks import result_blocks, session_card, sessions_blocks
@@ -287,7 +287,7 @@ def menu(tmp_path: Path, slack: FakeSlack, monkeypatch: pytest.MonkeyPatch) -> A
                 "message": {"ts": "1.1"},
                 "actions": [{"action_id": "sess_menu", "selected_option": {"value": value}}],
             },
-            client=bridge.channel.api.client,
+            client=bolt_client(),
             respond=answers.append,
             logger=getLogger("t"),
         )

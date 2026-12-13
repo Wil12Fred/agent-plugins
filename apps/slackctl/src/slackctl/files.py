@@ -12,6 +12,17 @@ import httpx
 from opscore.errors import ApiError, BridgeError, UpstreamTimeoutError, ValidationError
 
 MAX_HOPS = 5
+
+
+class OutsideSlack(ValidationError):
+    """The file is not served by Slack, so the token is not sent for it."""
+
+
+class TooLarge(ValidationError):
+    """The file is larger than the caller accepts."""
+
+
+
 Fetch = Callable[[str, str, int], bytes]
 
 
@@ -34,7 +45,7 @@ def fetch(
         with httpx.Client(timeout=60, follow_redirects=False, transport=transport) as client:
             for _ in range(MAX_HOPS):
                 if not is_slack_url(url):
-                    raise ValidationError("served outside Slack: the token is not sent there")
+                    raise OutsideSlack("served outside Slack: the token is not sent there")
                 headers = {"Authorization": f"Bearer {token}"}
                 with client.stream("GET", url, headers=headers) as answer:
                     if answer.is_redirect:
@@ -46,7 +57,7 @@ def fetch(
                     for chunk in answer.iter_bytes():
                         data += chunk
                         if len(data) > limit:
-                            raise ValidationError(f"larger than {limit / 1_000_000:g} MB")
+                            raise TooLarge(f"larger than {limit / 1_000_000:g} MB")
                     return bytes(data)
     except httpx.HTTPError as exc:
         raise UpstreamTimeoutError(f"no answer ({type(exc).__name__})") from None

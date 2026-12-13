@@ -130,7 +130,7 @@ choose it, in every tool that calls Slack. The `app` and `config` tokens are not
 
 ## From Python
 
-`review-monitor` uses it as a library: `client.Slack(config.token("bot", "support"))`, then `.call(method, args,
+`slack-bridge` and `review-monitor` use it as a library: `client.Slack(config.token("bot", "support"))`, then `.call(method, args,
 reads=…)`, `client.every_page(…)` or the functions of `slackctl.work`. One `Slack` keeps one connection.
 
 ## Not done

@@ -1924,6 +1924,7 @@ dependencies = [
     { name = "rich" },
     { name = "slack-bolt" },
     { name = "slack-sdk" },
+    { name = "slackctl" },
     { name = "typer" },
 ]
 
@@ -1952,6 +1953,7 @@ requires-dist = [
     { name = "rich", specifier = ">=13.9" },
     { name = "slack-bolt", specifier = ">=1.21" },
     { name = "slack-sdk", specifier = ">=3.33" },
+    { name = "slackctl", editable = "apps/slackctl" },
     { name = "typer", specifier = ">=0.15" },
 ]
 provides-extras = ["agents"]

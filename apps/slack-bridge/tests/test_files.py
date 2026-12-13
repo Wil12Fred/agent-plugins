@@ -4,13 +4,13 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
-from urllib.request import Request
 
 import pytest
 from agent_sessions import threads
 from agent_sessions.texts import Texts
 from agent_sessions.threads import Instruction
 from conftest import PARENT_TS, make_config, reply
+from slackctl import files as slack_files
 
 from slackbridge import files, inbound
 from slackbridge.config import SlackConfig
@@ -99,25 +99,33 @@ class TestTheTokenStaysOnSlack:
     ) -> None:
         assert "enlace externo" in attach([{**SHOT, **change}], config, never).text
 
-    def test_a_redirect_out_of_slack_is_refused(self) -> None:
-        source = Request("https://files.slack.com/x", headers={"Authorization": "Bearer t"})
-        follow = files.SlackOnlyRedirects().redirect_request
-        with pytest.raises(ValueError, match="fuera de Slack"):
-            follow(source, None, 302, "Found", {}, "https://evil.example/x")
-        assert follow(source, None, 302, "Found", {}, "https://a.slack.com/x") is not None
+    def test_what_slackctl_refuses_is_said_in_the_thread(self, config: SlackConfig) -> None:
+        """The checks themselves, redirects included, are slackctl's and tested there."""
 
-    def test_a_file_above_the_limit_is_refused(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        import contextlib
-        import io
+        def refusing(error: Exception) -> Any:
+            def get(*_: Any) -> bytes:
+                raise error
 
-        class Opener:
-            def open(self, *_: Any, **__: Any) -> Any:
-                return contextlib.closing(io.BytesIO(b"x" * 2_000_001))
+            return get
 
-        monkeypatch.setattr(files.urllib.request, "build_opener", lambda *_: Opener())
-        with pytest.raises(ValueError, match="pesa más de 2 MB"):
-            files.download("https://files.slack.com/x", "t", 2_000_000)
-        assert len(files.download("https://files.slack.com/x", "t", 3_000_000)) == 2_000_001
+        out = attach([SHOT], config, refusing(slack_files.OutsideSlack("x")))
+        assert "no descargado: redirección fuera de Slack" in out.text
+        out = attach([SHOT], config, refusing(slack_files.TooLarge("x")))
+        assert "no descargado: pesa más de 25 MB" in out.text
+
+    def test_slackctl_is_what_fetches(
+        self, config: SlackConfig, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Rule: one place decides where a token goes; nothing here opens an address itself."""
+        asked: list[tuple[str, str, int]] = []
+
+        def fetch(url: str, token: str, limit: int) -> bytes:
+            asked.append((url, token, limit))
+            return b"x"
+
+        monkeypatch.setattr(slack_files, "fetch", fetch)
+        files.fetched(inbound.message(reply("m", files=[SHOT]), "U0BOT"), config)
+        assert asked == [("https://files.slack.com/x", "xoxp-test-token", 25_000_000)]
 
 
 def test_attachments_stay_where_they_were(tmp_path: Path) -> None:

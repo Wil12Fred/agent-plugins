@@ -12,6 +12,7 @@ license = { text = "MIT" }
 dependencies = [
     "opscore",
     "agent-sessions",
+    "slackctl",
     "slack-bolt>=1.21",
     "slack-sdk>=3.33",
     "mcp>=2.0",
@@ -66,5 +67,6 @@ markers = ["integration: exercises the real machine; run with -m integration"]
 [tool.uv.sources]
 opscore = { workspace = true }
 agent-sessions = { workspace = true }
+slackctl = { workspace = true }
 claude-sessions = { workspace = true }
 codex-sessions = { workspace = true }

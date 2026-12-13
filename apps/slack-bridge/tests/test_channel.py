@@ -156,7 +156,7 @@ def test_history_reads_every_page_since_the_time(bridge: Bridge, slack: FakeSlac
 
 def test_a_slack_error_names_the_call(bridge: Bridge) -> None:
     bridge.slack.failing = {"chat.postMessage"}
-    with pytest.raises(Exception, match="chat_postMessage: scripted_failure"):
+    with pytest.raises(Exception, match="chat.postMessage: scripted_failure"):
         bridge.channel.post(CONTROL, "x")
 
 

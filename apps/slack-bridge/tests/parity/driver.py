@@ -160,8 +160,34 @@ def apply(world: Path, change: dict[str, Any]) -> None:
             os.utime(path, (NOW - 3600, NOW - 3600))
 
 
+def patch_slackctl(trace: Trace, slack: Slack, scenario: dict[str, Any]) -> None:
+    """The same fake Slack behind the new side's client, at the same two boundaries: a method
+    called and a file fetched."""
+    from opscore.errors import ApiError
+    from slackctl import client, files
+
+    def call(self: Any, method: str, args: dict[str, Any], *, reads: bool) -> dict[str, Any]:
+        try:
+            return dict(slack.call(self, method, params=args).data)  # type: ignore[arg-type]
+        except SlackApiError as exc:
+            raise ApiError(f"{method}: {exc.response['error']}") from None
+
+    def fetch(url: str, token: str, limit: int) -> bytes:
+        trace.add("downloads", url, bool(token))
+        body = scenario.get("downloads", {}).get(url)
+        if body is None:
+            raise OSError("HTTP Error 404")
+        return str(body).encode()
+
+    client.Slack.call = call  # type: ignore[method-assign, assignment]
+    files.fetch = fetch  # type: ignore[assignment]
+
+
 def patch(trace: Trace, slack: Slack, clock: Clock, scenario: dict[str, Any]) -> None:
     slack_sdk.web.client.WebClient.api_call = lambda self, m, **kw: slack.call(self, m, **kw)  # type: ignore[method-assign]
+
+    with contextlib.suppress(ImportError):  # the reference has no slackctl
+        patch_slackctl(trace, slack, scenario)
 
     def respond(self: Any, body: dict[str, Any], *_: Any, **__: Any) -> Any:
         trace.add("answers", "respond", body)

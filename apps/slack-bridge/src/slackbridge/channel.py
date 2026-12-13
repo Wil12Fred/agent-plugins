@@ -35,6 +35,7 @@ class SlackChannel:
     def __init__(self, settings: SlackConfig | None = None) -> None:
         self._settings = settings
         self._core: Core | None = None
+        self._api: SlackAPI | None = None
         self.logger = getLogger("slackbridge")
 
     # --- wiring -----------------------------------------------------------------
@@ -57,7 +58,10 @@ class SlackChannel:
 
     @property
     def api(self) -> SlackAPI:
-        return SlackAPI.bot(self.config)
+        """Kept, and with it its connection: a running answer is edited every few seconds."""
+        if self._api is None:
+            self._api = SlackAPI.bot(self.config)
+        return self._api
 
     @property
     def workspace_url(self) -> str:

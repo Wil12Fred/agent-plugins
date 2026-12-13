@@ -4,8 +4,8 @@ Drive agent sessions from a private Slack channel. You reply in a thread; the ag
 that thread. Sessions survive, so you can pick one up from your phone and keep going.
 
 This package is Slack alone: a **channel plugin** of [`agent-sessions`](../agent-sessions) (entry point
-`agent_sessions.channels`: `slack`) and the `slack-bridge` command. It imports `opscore` and `agent-sessions`
-and names no agent: Claude Code and Codex are engine plugins of their own.
+`agent_sessions.channels`: `slack`) and the `slack-bridge` command. It imports `opscore`, `agent-sessions` and
+[`slackctl`](../slackctl), which makes its calls to Slack, and names no agent: Claude Code and Codex are engine plugins of their own.
 
 ```bash
 uv tool install 'apps/slack-bridge[agents]'     # with Claude Code and Codex

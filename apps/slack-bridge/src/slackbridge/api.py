@@ -1,4 +1,4 @@
-"""Thin Slack Web API wrapper used by everything in this package.
+"""The Slack calls the bridge makes, through ``slackctl``: the one client of this repository.
 
 Identity rules (load-bearing, see :mod:`slackbridge.config`):
 
@@ -7,7 +7,8 @@ Identity rules (load-bearing, see :mod:`slackbridge.config`):
 * the **user** token (``SLACK_TOKEN``, ``xoxp-…``) is only used where Slack requires the
   original author: ``chat.delete`` can only remove messages the calling identity wrote.
 
-Nothing in this module prints or returns a token.
+Nothing in this module prints or returns a token. What is repeated after a rate limit or a lost
+connection is ``slackctl``'s rule: never a write that may have happened.
 """
 
 from __future__ import annotations
@@ -15,9 +16,9 @@ from __future__ import annotations
 from collections.abc import Iterator
 from typing import Any
 
-from opscore.errors import ApiError, ConfigError
-from slack_sdk import WebClient
-from slack_sdk.errors import SlackApiError
+from opscore.errors import ApiError, AuthenticationError, ConfigError
+from slackctl.client import Slack
+from slackctl.methods import Method
 
 from slackbridge.config import SlackConfig
 
@@ -33,7 +34,7 @@ class SlackAPI:
         token: an ``xoxb-``/``xoxp-`` token. Never logged.
         identity: ``"bot"`` or ``"user"``, used only in error messages.
         """
-        self._client = WebClient(token=token)
+        self._slack = Slack(token)
         self.identity = identity
 
     @classmethod
@@ -45,11 +46,6 @@ class SlackAPI:
     def user(cls, config: SlackConfig) -> SlackAPI:
         """Client acting as the human, where the human must be the author."""
         return cls(config.require_user_token(), identity="user")
-
-    @property
-    def client(self) -> WebClient:
-        """The underlying ``WebClient`` (the Bolt listeners want the raw object)."""
-        return self._client
 
     # --- reads -------------------------------------------------------------
     def history(
@@ -63,7 +59,7 @@ class SlackAPI:
     ) -> tuple[list[dict[str, Any]], bool]:
         """One page of :meth:`history`, and whether Slack has more after it."""
         since = {"oldest": oldest} if oldest else {}
-        resp = self._call("conversations_history", channel=channel, limit=limit, **since)
+        resp = self._call("conversations.history", channel=channel, limit=limit, **since)
         more = bool(
             resp.get("has_more") or (resp.get("response_metadata") or {}).get("next_cursor")
         )
@@ -74,7 +70,7 @@ class SlackAPI:
         cursor: str | None = None
         while True:
             resp = self._call(
-                "conversations_history",
+                "conversations.history",
                 channel=channel,
                 limit=_HISTORY_PAGE,
                 **since,
@@ -87,7 +83,7 @@ class SlackAPI:
 
     def replies(self, channel: str, ts: str, *, limit: int = _REPLY_PAGE) -> list[dict[str, Any]]:
         """A thread's messages. Index 0 is the parent; the rest are the replies."""
-        return self._messages("conversations_replies", channel=channel, ts=ts, limit=limit)
+        return self._messages("conversations.replies", channel=channel, ts=ts, limit=limit)
 
     def dm_channel(self, *, email: str = "", user_id: str = "") -> str:
         """Resolve a DM channel id from a user id, or from an email as a last resort.
@@ -99,8 +95,8 @@ class SlackAPI:
         if not uid:
             if not email:
                 raise ConfigError("no Slack recipient: pass a user id or set SLACK_PRIVATE_EMAIL")
-            uid = self._call("users_lookupByEmail", email=email)["user"]["id"]
-        return str(self._call("conversations_open", users=uid)["channel"]["id"])
+            uid = self._call("users.lookupByEmail", email=email)["user"]["id"]
+        return str(self._call("conversations.open", users=uid)["channel"]["id"])
 
     # --- writes ------------------------------------------------------------
     def post(
@@ -117,7 +113,7 @@ class SlackAPI:
             kwargs["thread_ts"] = thread_ts
         if blocks:
             kwargs["blocks"] = blocks
-        return str(self._call("chat_postMessage", **kwargs)["ts"])
+        return str(self._call("chat.postMessage", **kwargs)["ts"])
 
     def edit(
         self, channel: str, ts: str, text: str, *, blocks: list[dict[str, Any]] | None = None
@@ -126,11 +122,11 @@ class SlackAPI:
         kwargs: dict[str, Any] = {"channel": channel, "ts": ts, "text": text}
         if blocks:
             kwargs["blocks"] = blocks
-        return str(self._call("chat_update", **kwargs)["ts"])
+        return str(self._call("chat.update", **kwargs)["ts"])
 
     def auth_user_id(self) -> str:
         """Return the user id belonging to this token."""
-        return str(self._call("auth_test").get("user_id") or "")
+        return str(self._call("auth.test").get("user_id") or "")
 
     def delete(self, channel: str, ts: str) -> bool:
         """Delete one message. ``True`` when it is gone (already-deleted counts as gone).
@@ -139,8 +135,8 @@ class SlackAPI:
         purge path tries the bot client and then the user client.
         """
         try:
-            self._call("chat_delete", channel=channel, ts=ts)
-        except ApiError as exc:
+            self._call("chat.delete", channel=channel, ts=ts)
+        except (ApiError, AuthenticationError) as exc:
             return "message_not_found" in exc.message
         return True
 
@@ -148,13 +144,5 @@ class SlackAPI:
     def _messages(self, method: str, **kwargs: Any) -> list[dict[str, Any]]:
         return list(self._call(method, **kwargs).get("messages", []))
 
-    def _call(self, method: str, **kwargs: Any) -> dict[str, Any]:
-        try:
-            response = getattr(self._client, method)(**kwargs)
-        except SlackApiError as exc:
-            error = (exc.response or {}).get("error", str(exc))
-            raise ApiError(f"{method}: {error}") from exc
-        data = response.data
-        if isinstance(data, dict) and not data.get("ok", True):
-            raise ApiError(f"{method}: {data.get('error')}")
-        return dict(data) if isinstance(data, dict) else {}
+    def _call(self, method: str, **args: Any) -> dict[str, Any]:
+        return self._slack.call(method, args, reads=Method(method).reads)

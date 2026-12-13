@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 from agent_sessions.testing import FakeEngine
-from conftest import CONTROL, HUMAN, SID, STRANGER, TS, Bridge, FakeSlack
+from conftest import CONTROL, HUMAN, SID, STRANGER, TS, Bridge, FakeSlack, bolt_client
 
 from slackbridge.listeners import commands, views
 from slackbridge.ui import stream_dispatch
@@ -47,7 +47,7 @@ def bridge(tmp_path: Path, slack: FakeSlack, monkeypatch: pytest.MonkeyPatch) ->
 
 def run(fn: Any, bridge: Bridge, text: str = "", user: str = HUMAN, **more: Any) -> list[Any]:
     answers: list[Any] = []
-    extra = {"client": bridge.channel.api.client} if fn is commands.sessions_command else {}
+    extra = {"client": bolt_client()} if fn is commands.sessions_command else {}
     fn(
         ack=lambda *a: None,
         command={"text": text, "user_id": user, "channel_id": CONTROL, **more},
@@ -133,7 +133,7 @@ def test_the_new_modal_answers_without_a_terminal(
 
     def submit() -> str:
         body = {"user": {"id": HUMAN}}
-        client = bridge.channel.api.client
+        client = bolt_client()
         app.views["new_modal"](ack=lambda: None, body=body, view=view, client=client, logger=LOG)
         return str(bridge.slack.of("chat.update")[-1]["text"])
 
@@ -147,7 +147,7 @@ def test_a_running_instruction_is_streamed_and_its_answer_is_a_new_message(
     bridge: Bridge,
 ) -> None:
     """Rule: the final post raises a notification; the progress note goes away."""
-    client = bridge.channel.api.client
+    client = bolt_client()
     stream_dispatch(client, bridge.surface, CONTROL, SID, "haz", LOG, mention=HUMAN, thread_ts=TS)
     pending, final = bridge.slack.posts
     assert pending["text"] == f"⏳ `{SID[:8]}` ▶️ haz"
@@ -190,7 +190,7 @@ def test_a_slow_progress_update_never_overwrites_the_answer(
     monkeypatch.setattr(bridge.slack, "call", slow)
     for _ in range(5):
         bridge.slack.calls.clear()
-        client = bridge.channel.api.client
+        client = bolt_client()
         stream_dispatch(client, bridge.surface, CONTROL, SID, "haz", LOG, thread_ts=TS)
         time.sleep(0.05)
         methods = [m for m, _, _ in bridge.slack.calls]
@@ -211,7 +211,7 @@ def test_what_the_wait_left_running_keeps_its_message_up_to_date(
     monkeypatch.setattr(engine, "pid", 7)
     read = lambda sid, turn="": turns.pop(0) if len(turns) > 1 else turns[0]  # noqa: E731
     monkeypatch.setattr(engine, "turn", read, raising=False)
-    client = bridge.channel.api.client
+    client = bolt_client()
     stream_dispatch(client, bridge.surface, CONTROL, SID, "haz", LOG, mention=HUMAN, thread_ts=TS)
     updates = [u["text"] for u in bridge.slack.of("chat.update")]
     assert [("uno" in u, "dos" in u) for u in updates] == [(True, False), (False, True)]

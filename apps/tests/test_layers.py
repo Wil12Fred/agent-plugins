@@ -168,7 +168,7 @@ LAYERS = (
     ),
     layer(
         "slack-bridge",
-        "opscore agent_sessions",
+        "opscore agent_sessions slackctl",
         {"an engine or worker": AGENT, "a terminal": TERMINAL},
     ),
     layer(

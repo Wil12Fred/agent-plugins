@@ -11,11 +11,14 @@ from typing import Any
 
 import pytest
 import slack_sdk.web.client
+import slackctl.client
 from agent_sessions.conversation import handle
 from agent_sessions.core import Core
 from agent_sessions.ports import Message
 from agent_sessions.testing import FakeEngine, FakeWorker, make_core
+from opscore.errors import ApiError
 from opscore.output import Output, set_output
+from slack_sdk import WebClient
 from slack_sdk.errors import SlackApiError
 from slack_sdk.web.slack_response import SlackResponse
 
@@ -94,7 +97,20 @@ def slack(monkeypatch: pytest.MonkeyPatch) -> FakeSlack:
         "api_call",
         lambda self, method, **kw: fake.call(self, method, **kw),
     )
+
+    def call(self: Any, method: str, args: dict[str, Any], *, reads: bool) -> dict[str, Any]:
+        try:
+            return dict(fake.call(self, method, params=args).data)  # type: ignore[arg-type]
+        except SlackApiError as exc:
+            raise ApiError(f"{method}: {exc.response['error']}") from None
+
+    monkeypatch.setattr(slackctl.client.Slack, "call", call)
     return fake
+
+
+def bolt_client() -> WebClient:
+    """What Bolt hands a button or a command."""
+    return WebClient(token=ENV["SLACK_BOT_TOKEN"])
 
 
 @pytest.fixture(autouse=True)

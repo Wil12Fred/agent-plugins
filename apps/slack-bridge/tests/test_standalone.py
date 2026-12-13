@@ -20,7 +20,7 @@ pytestmark = pytest.mark.integration
 
 APPS = Path(__file__).resolve().parents[2]
 REAL = {k: v for k, v in os.environ.items() if k not in ("VIRTUAL_ENV", "PYTHONPATH")}
-ALONE = ("opscore", "agent-sessions", "slack-bridge")
+ALONE = ("opscore", "agent-sessions", "slackctl", "slack-bridge")
 TOGETHER = (*ALONE, "terminals", "claude-sessions", "codex-sessions")
 
 
