@@ -60,57 +60,16 @@ an accident the day the configured value goes missing.
 ## Layout
 
 ```
-apps/            services and CLIs, sharing `opscore` through a uv workspace
-├── opscore/     errors, output, secrets, env, guard, http, the SQL read-only guard
-├── cloudprobe/  GKE + Cloudflare forensics
-├── gpull/       Gmail attachments, Drive/Sheets exports
-├── jiractl/     JIRA Cloud: every REST operation by name, markdown → ADF, and an MCP server
-├── slackctl/    the Slack Web API: every method by name, pages followed, writes guarded
-├── gitlabctl/   the GitLab REST API v4: every operation by name, repos and reviews, a read-only MCP server
-├── review-monitor/  a GitLab review requested in a Slack thread: one line when it is your turn
-├── terminals/   tmux, Konsole, VS Code behind one interface; knows no agent
-├── claude-sessions/  Claude Code sessions, engine and worker plugin; knows no channel
-├── codex-sessions/   Codex sessions, engine and worker plugin; knows no channel
-├── agent-sessions/  the session manager: routes, queue, ledger, dispatch; finds every plugin by entry point
-├── cloudflare/     3 skills — Cloudflare, from public docs
-├── datastores/     4 skills — Datastores and messaging, from public docs
-├── cloud-ops/      6 skills — Cloud operations, from public docs
-├── gitlab/         2 skills — GitLab API, from public docs
-├── jira/           2 skills — JIRA Cloud API, from public docs
-├── mobile-release/ 5 skills — Mobile release, from public docs
-├── browser-automation/3 skills — Browser automation, from public docs
-├── google-workspace/3 skills — Google Workspace, from public docs
-├── sdlc/           6 skills — Delivery method (SDLC), from public docs
-├── slack-bridge/  Slack as a channel plugin of the session manager, and the `slack-bridge` command
-├── transbank-sandbox/  Transbank integration environment
-├── model-gateway/   a local model gateway: contract-v1 API for applications, the coding agent's frontend
-├── anthropic-models/ ollama-models/ openai-models/  its backends (and the messages <-> responses translator)
-├── gateway-chat/    an engine for keyed sessions: a stored history, each turn one gateway /v1/chat
-├── app-channel/     an application's end users as keyed sessions, served over HTTP (`app-channel`)
-├── bookkit/         Markdown books as structured sources: check, EPUB, JSON bundle, scaffolding, MCP
-├── device-watch/  the physical device an agent needs: adb state, asking its owner, one-app screenshots
-├── ARCHITECTURE.md  the products, the ports that join them, what each may import
-└── tests/       what reads the whole stack as text (`make layers`): no package of its own
-
-plugins/         Claude Code and Codex plugins, installed by copying their directory
-├── agent-toolkit/  8 skills, 3 subagents, the `agentctl` CLI + MCP server
-├── workstation/    5 skills about Arch machines (KDE and XFCE)
-├── payments/       3 skills about payment gateways, from public docs only
-├── booking-partners/ 1 skill about a booking aggregator's partner API, from public docs only
-├── e-invoicing/    1 skill about electronic receipts, from the tax authority's public rules
-├── web-analytics/  1 skill about web tracking, from public docs only
-├── agent-sessions/ 2 skills: a dispatched item, and talking to other sessions (Claude Code and Codex)
-└── slack-bridge/   1 skill for a session working a handed-over Slack thread (Claude Code and Codex)
-
-tools/           things that are not packages
-├── vscode-terminal-bridge/  a VS Code extension
-├── namegate.py  the name-leak gate: stdlib only, its denylist is SHA-256 digests
-└── skillcheck.py  both vendors' manifest rules and skill limits; skills route, link and cite
-
-specs/           designs not built yet, and the few that outlive their code (see *Specs*)
-
-.github/         CI (`ci` job), CODEOWNERS, the pull-request template
+apps/       services and CLIs sharing `opscore` through a uv workspace; `apps/tests` is `make layers`
+plugins/    Claude Code and Codex plugins, installed by copying their directory
+            (agent-toolkit: 8 skills, 3 subagents, the `agentctl` CLI + MCP server)
+tools/      what is not a package: the name gate, the skill checker, a VS Code extension
+specs/      designs not built yet, and the few that outlive their code (see *Specs*)
+.github/    CI (`ci` job), CODEOWNERS, the pull-request template
 ```
+
+What each package and plugin is: [`README.md`](README.md). What each package of the session
+stack may import, and must never name: [`apps/ARCHITECTURE.md`](apps/ARCHITECTURE.md).
 
 **`plugins/agent-toolkit` is deliberately not a workspace member.** A plugin is
 installed by copying its directory, so it must carry its own dependencies; the
@@ -175,20 +134,15 @@ Claude Code frontmatter.
 Where one plugin ends and the next begins, and what each vendor loads from one:
 [`plugins/README.md`](plugins/README.md).
 
-## Specs
+## Documentation and specs
 
-A spec in `specs/<name>/README.md` says what will be built and why, before it is. Its first
-lines carry a `Status:`. **The package's README is the living document**, so when the work
-lands, in the same change:
-
-1. move what is still true and useful into that README: decisions, limits, what is not done;
-2. delete the spec. Git keeps it.
-
-Two exceptions stay: a **contract** others build against (`specs/model-gateway/contract.md`),
-and a spec that code or a README still cites for its reasons. One that stays says
-`implemented` and is corrected when the behaviour changes. A postponed proposal stays too, and
-says so. Two descriptions of one behaviour end up disagreeing: several specs here said
-"not committed" about code that was already on `main`.
+- This file is read in every session: only rules, and short. A package's `README.md` is its
+  front door and its living document; long reference goes to its `docs/<topic>.md`, linked.
+- A spec in `specs/<name>/README.md` opens with a `Status:`. When the work lands, the same
+  change moves what is still useful (decisions, limits, what is not done) into the package's
+  README or `docs/`, and deletes the spec.
+- Kept: a contract others build against, a spec that code or a README still cites, and a
+  postponed proposal that says so.
 
 ## Declaring a rule
 

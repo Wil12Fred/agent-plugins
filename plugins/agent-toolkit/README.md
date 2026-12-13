@@ -47,6 +47,10 @@ and `codex exec` cancels the call because it cannot ask.
 plugin; its own format is `.codex/agents/*.toml` per project) and the SessionStart hook (it
 uses `${CLAUDE_PLUGIN_ROOT}`, and a Codex plugin hook only runs once trusted in `/hooks`).
 
+## The CLI
+
+Every `agentctl` command, and why each one works as it does: [`docs/agentctl.md`](docs/agentctl.md).
+
 ## The MCP server
 
 `agentctl` is a read-only MCP server. The plugin connects to it **through `mcp-hub`**, the
