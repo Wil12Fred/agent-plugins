@@ -33,7 +33,6 @@ import subprocess
 import sys
 import threading
 import time
-import tomllib
 import uuid
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
@@ -574,13 +573,8 @@ def world() -> World:
         for name, profile in sorted(loaded.profiles.items())
         if profile.keyed is None and (runs_folder := agent_folder(name)) is not None
     )
-    folder: Path | None = None
-    if settings.routes_file.is_file():
-        raw = tomllib.loads(settings.routes_file.read_text(encoding="utf-8"))
-        if isinstance(raw.get("agents_dir"), str):
-            folder = Path(raw["agents_dir"]).expanduser()
     secret = caller_mod.key(caller_mod.key_path(settings.state_file), create=False)
-    directory = Directory(managed, folder, runs)
+    directory = Directory(managed, loaded.agents_dir, runs)
     return World(core.sessions_only(settings), directory, secret, start=start_with_cli)
 
 

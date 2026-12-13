@@ -81,6 +81,10 @@ def routes_path(env: Mapping[str, str]) -> Path:
     return config_base(env) / DIRECTORY / "routes.toml"
 
 
+def projects_path(env: Mapping[str, str]) -> Path:
+    return config_base(env) / "agent-sessions" / "projects.toml"
+
+
 def ledger_path(env: Mapping[str, str]) -> Path:
     state = env.get("XDG_STATE_HOME", "").strip()
     base = Path(state).expanduser() if state else Path.home() / ".local" / "state"

@@ -170,6 +170,30 @@ under the current names). With several worker runtimes installed, a route that n
 `default_worker`, else the first by name, and `routes check` says so. The ledger, the queue and
 `routes.toml` are read where they always were.
 
+### Workers of several projects
+
+Each project keeps its workers in its own repository. `$XDG_CONFIG_HOME/agent-sessions/projects.toml`
+(or `AGENT_SESSIONS_PROJECTS_FILE`) lists the checkouts, and their files are read in place, with
+nothing to install or copy:
+
+```toml
+[shop]
+path = "~/src/shop"                      # reads its workers/routes.toml
+
+[library]
+path = "~/src/library"
+routes = ["workers/desk/profile.toml"]   # other files, relative to path
+```
+
+- A project's file is an ordinary routes file. `{project}` in any value is the checkout's path:
+  `instructions_file = "{project}/workers/desk/desk.md"`.
+- A profile, a route name or a channel belongs to one project: a second one is refused.
+  `workspace_url` and `agents_dir` may be set by several only if they agree.
+- A broken or missing project stops the load, naming it, as a broken routes file does.
+- Order: a `routes_file` set by name (option, environment, `config.toml`) alone; else the
+  projects; else the default `routes.toml`. With projects, the default one is not read and
+  `routes check` says so.
+
 ## Profiles that run an agent
 
 A `[profile.<name>]` with `agent = "<name or absolute folder>"` runs that agent profile on

@@ -7,6 +7,11 @@ is absent, the variables from before the file existed are one equivalent route
 ignored.
 A routes file somebody asked for that does not exist is an error, not a quiet fall back.
 
+Several projects may declare workers on one machine: the ``projects_file``
+(:mod:`agent_sessions.projects`) lists their checkouts and each one's own routes files are read
+in place, each validated by itself and then together. It is used unless a ``routes_file`` is set
+by name, and then the default ``routes.toml`` is not read.
+
 A worker is declared once, as a **profile** (``[profile.<name>]``): which runtime (``engine``)
 starts it, where, with which launch keys, and how many live sessions of it may exist
 (``instances``). A route names the profile it hands its alerts to (``worker_profile =
@@ -41,6 +46,7 @@ from opscore.errors import ConfigError
 
 from agent_sessions import keyed as keyed_mod
 from agent_sessions import legacy
+from agent_sessions import projects as projects_mod
 from agent_sessions import routevalues as values
 from agent_sessions.ports import WorkerRuntime
 from agent_sessions.settings import Settings
@@ -206,6 +212,8 @@ class Routes:
     """The file's own ``workspace_url``, for a channel that builds links with it."""
     warnings: tuple[str, ...] = ()
     profiles: Mapping[str, Profile] = field(default_factory=dict)
+    agents_dir: Path | None = None
+    """Where agent profiles are looked up by name."""
 
     def find(self, channel: str, plugin: str) -> Route | None:
         """The route watching ``channel`` of that channel plugin, or ``None``."""
@@ -820,12 +828,16 @@ def _keyed_tables(data: Mapping[str, Any]) -> bool:
     )
 
 
-def _tables(text: str, source: str) -> tuple[dict[str, Any], list[Any]]:
-    """The file's data and its ``[[route]]`` tables."""
+def _tables(
+    text: str, source: str, project: Path | None = None
+) -> tuple[dict[str, Any], list[Any]]:
+    """The file's data and its ``[[route]]`` tables; ``{project}`` filled in for a project's."""
     try:
         data = tomllib.loads(text)
     except tomllib.TOMLDecodeError as exc:
         raise ConfigError(f"routes file {source}: not valid TOML: {exc}") from None
+    if project is not None:
+        data = projects_mod.fill(data, project)
     tables = data.get("route", [])
     if tables == [] and _keyed_tables(data):
         return data, []
@@ -843,9 +855,11 @@ def parse(
     runtimes: Mapping[str, WorkerRuntime],
     default: str = "",
     signer: Callable[[str], str] | None = None,
+    project: Path | None = None,
 ) -> Routes:
-    """Parse and validate a routes file's text. ``source`` names it in every error."""
-    data, tables = _tables(text, source)
+    """Parse and validate a routes file's text. ``source`` names it in every error; ``project``
+    is the checkout it belongs to, when the projects file named it."""
+    data, tables = _tables(text, source, project)
     warnings = [
         f"routes file {source}: unknown key {k!r} ignored" for k in sorted(set(data) - TOP_KEYS)
     ]
@@ -868,7 +882,9 @@ def parse(
     url = data.get("workspace_url", "")
     if not isinstance(url, str):
         raise ConfigError(f"routes file {source}: key 'workspace_url' must be a string")
-    return Routes(tuple(found), source, url.strip(), tuple(warnings), profiles)
+    folder = data.get("agents_dir")
+    agents_dir = Path(folder).expanduser() if isinstance(folder, str) else None
+    return Routes(tuple(found), source, url.strip(), tuple(warnings), profiles, agents_dir)
 
 
 def _read(path: Path) -> str:
@@ -888,12 +904,78 @@ def load_file(
     """Read and validate one routes file; warn about the old variables it overrides."""
     text = _read(path)
     loaded = parse(text, str(path), runtimes, default, signer)
-    if ignored := [v for v in legacy.ROUTE_VARIABLES if environ.get(v, "").strip()]:
-        warning = (
-            f"routes file {path} is present: the env alert vars are ignored ({', '.join(ignored)})"
+    said = _variables_ignored(f"routes file {path}", environ)
+    return replace(loaded, warnings=(*loaded.warnings, *said))
+
+
+def _variables_ignored(present: str, environ: Mapping[str, str]) -> list[str]:
+    ignored = [v for v in legacy.ROUTE_VARIABLES if environ.get(v, "").strip()]
+    if not ignored:
+        return []
+    return [f"{present} is present: the env alert vars are ignored ({', '.join(ignored)})"]
+
+
+def _index(settings: Settings) -> Path | None:
+    """The projects file in use; ``None`` when there is none, or a routes file was asked for."""
+    if settings.routes_origin:
+        return None
+    target, origin = settings.projects_file, settings.projects_origin
+    if target.is_file():
+        return target
+    if origin:
+        raise ConfigError(
+            f"projects file {target}: does not exist ({origin} points at it)",
+            detail=f"fix the path, or unset {origin} to use the default location",
         )
-        return replace(loaded, warnings=(*loaded.warnings, warning))
-    return loaded
+    return None
+
+
+def _only(found: list[Any], key: str, source: str) -> Any:
+    """The one value the projects give to a key that is the whole machine's."""
+    distinct = list(dict.fromkeys(v for v in found if v))
+    if len(distinct) > 1:
+        raise ConfigError(
+            f"projects file {source}: two projects set {key!r} differently",
+            detail=f"{distinct[0]} and {distinct[1]}: one listener has one; make them agree",
+        )
+    return distinct[0] if distinct else None
+
+
+def load_projects(
+    index: Path,
+    runtimes: Mapping[str, WorkerRuntime],
+    default: str = "",
+    signer: Callable[[str], str] | None = None,
+) -> Routes:
+    """Every project's routes files, each validated by itself, then together: a profile, a route
+    or a channel belongs to one project only."""
+    source = str(index)
+    parts = [
+        parse(_read(file), str(file), runtimes, default, signer, project.path)
+        for project in projects_mod.load(index)
+        for file in project.files
+    ]
+    profiles: dict[str, Profile] = {}
+    owner: dict[str, str] = {}
+    for part in parts:
+        for name, profile in part.profiles.items():
+            if name in profiles:
+                raise ConfigError(
+                    f"projects file {source}: profile {name!r} is declared twice",
+                    detail=f"in {owner[name]} and {part.source}: a session is named after its "
+                    "profile, so the name must be unique on this machine",
+                )
+            profiles[name], owner[name] = profile, part.source
+    routes = tuple(route for part in parts for route in part.routes)
+    check_unique(routes, source)
+    return Routes(
+        routes,
+        source,
+        _only([p.workspace_url for p in parts], "workspace_url", source) or "",
+        tuple(w for p in parts for w in p.warnings),
+        profiles,
+        _only([p.agents_dir for p in parts], "agents_dir", source),
+    )
 
 
 def _source(settings: Settings) -> Path | None:
@@ -931,8 +1013,19 @@ def signer(settings: Settings) -> Callable[[str], str]:
 
 
 def load(settings: Settings, runtimes: Mapping[str, WorkerRuntime]) -> Routes:
-    """The routes in use: the file's, else the old variables' one, else none."""
-    target, default = _source(settings), settings["default_worker"]
+    """The routes in use: a routes file's asked for by name, else the projects', else the
+    default file's, else the old variables' one, else none."""
+    default = settings["default_worker"]
+    if (index := _index(settings)) is not None:
+        loaded = load_projects(index, runtimes, default, signer(settings))
+        said = _variables_ignored(f"projects file {index}", settings.environ)
+        if settings.routes_file.is_file():
+            said.append(
+                f"projects file {index} is present: {settings.routes_file} is not read; remove "
+                "it, or set routes_file to use it instead"
+            )
+        return replace(loaded, warnings=(*loaded.warnings, *said))
+    target = _source(settings)
     if target is not None:
         return load_file(target, runtimes, settings.environ, default, signer(settings))
     table = _old_table(settings)
@@ -945,17 +1038,19 @@ def load(settings: Settings, runtimes: Mapping[str, WorkerRuntime]) -> Routes:
 
 def watched(settings: Settings, plugin: str) -> frozenset[str]:
     """Every channel of ``plugin`` some route watches, with no worker runtime needed to know."""
-    target = _source(settings)
-    if target is None:
-        table = _old_table(settings)
-        tables = [table] if table else []
-        source = legacy.ENV_ROUTE_NAME
-    else:
-        source = str(target)
-        tables = _tables(_read(target), source)[1]
+    labelled: list[tuple[Any, str]] = []
+    if (index := _index(settings)) is not None:
+        for project in projects_mod.load(index):
+            for file in project.files:
+                tables = _tables(_read(file), str(file), project.path)[1]
+                labelled += [(raw, _label(raw, i, str(file))) for i, raw in enumerate(tables)]
+    elif (target := _source(settings)) is not None:
+        tables = _tables(_read(target), str(target))[1]
+        labelled = [(raw, _label(raw, i, str(target))) for i, raw in enumerate(tables)]
+    elif table := _old_table(settings):
+        labelled = [(table, _label(table, 0, legacy.ENV_ROUTE_NAME))]
     found: frozenset[str] = frozenset()
-    for index, raw in enumerate(tables):
-        where = _label(raw, index, source)
+    for raw, where in labelled:
         via = values.text(raw["via"], where, "via") if "via" in raw else ""
         if via in ("", plugin):
             mine = _channels(raw, where)

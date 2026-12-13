@@ -123,6 +123,12 @@ SETTINGS = (
     _s("ledger_file", optional_path, None, "The items ledger.", legacy.LEDGER_FILE),
     _s("routes_file", optional_path, None, "The alert routes.", legacy.ROUTES_FILE),
     _s(
+        "projects_file",
+        optional_path,
+        None,
+        "The index of projects that declare workers; a routes_file set by name wins over it.",
+    ),
+    _s(
         "command",
         text,
         "agent-sessions",
@@ -232,6 +238,17 @@ class Settings:
         return source.removeprefix("env ")
 
     @property
+    def projects_file(self) -> Path:
+        return self["projects_file"] or legacy.projects_path(self.environ)
+
+    @property
+    def projects_origin(self) -> str:
+        """Who asked for that projects file, ``""`` when nobody did (the default location)."""
+        if self["projects_file"] is None:
+            return ""
+        return self.config.values["projects_file"].source.removeprefix("env ")
+
+    @property
     def new_session_cwd(self) -> Path:
         return self["new_session_cwd"] or Path.cwd()
 
@@ -248,6 +265,7 @@ class Settings:
             "state_file": self.state_file,
             "ledger_file": self.ledger_file,
             "routes_file": self.routes_file,
+            "projects_file": self.projects_file,
             "new_session_cwd": self.new_session_cwd,
         }
         rows = self.config.show()

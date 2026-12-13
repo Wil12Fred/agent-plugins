@@ -73,8 +73,9 @@ def routes_check(
 ) -> None:
     """Validate the alert routes exactly as ``serve`` would, and show what they resolve to.
 
-    Without ``--file`` this is the listener's own resolution: the routes file when present
-    (``SLACKBRIDGE_ROUTES_FILE`` or ``$XDG_CONFIG_HOME/slackbridge/routes.toml``), else the
+    Without ``--file`` this is the listener's own resolution: ``SLACKBRIDGE_ROUTES_FILE``, else
+    the projects file (``$XDG_CONFIG_HOME/agent-sessions/projects.toml``) when present, else the
+    default routes file (``$XDG_CONFIG_HOME/slackbridge/routes.toml``), else the
     legacy ``SLACK_ALERTS_*`` variables as one route. An invalid file is an error here, as it
     is at startup. Instructions are shown truncated.
     """
