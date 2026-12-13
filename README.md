@@ -12,11 +12,11 @@ tools/skillcheck.py             both vendors' plugin rules; skills route, link a
 
 plugins/agent-toolkit/     Claude Code and Codex (Codex: skills and MCP, not the subagents or hook)
 ├── src/agentctl/          the CLI and the MCP server
-├── skills/                8 skills — SKILL.md, so Claude Code, Codex, Gemini and Cursor all read them
+├── skills/                9 skills — SKILL.md, so Claude Code, Codex, Gemini and Cursor all read them
 ├── agents/                3 subagents — Claude Code only
 ├── hooks/                 a SessionStart hook: injects the project's agent registry, if it has one
 ├── examples/              an agent registry for a fictitious project
-└── tests/                 281 tests
+└── tests/                 288 tests
 
 plugins/workstation/       Claude Code and Codex
 └── skills/                5 skills — Arch machines' own operations (KDE and XFCE)
@@ -64,7 +64,7 @@ apps/                      services and CLIs, sharing `opscore`
 
 | Package | Tests |
 |---|---|
-| `plugins/agent-toolkit` | 281 |
+| `plugins/agent-toolkit` | 288 |
 | `apps/slack-bridge` | 262 unit + 26 integration (parity with the code before the split, standalone, e2e) |
 | `apps/agent-sessions` | 552 + 3 integration |
 | `apps/claude-sessions` | 335 + 5 integration |
@@ -174,6 +174,7 @@ Codex CLI, Gemini CLI and Cursor.
 | `integration-patterns` | when a gate or a merge pushes toward a workaround: the symptom, the established pattern, what not to do |
 | `measuring-technical-debt` | the ratchet, and how a debt signal ends up unable to observe what it names |
 | `design-patterns` | before writing or restructuring code: the project's design profile or a default one, and a catalog of when each pattern is needed and when it is over-engineering |
+| `choosing-connectors-and-apps` | which account connectors and apps a session loads, and how a project switches one on |
 | `closing-a-review-loop` | why only a Stop hook cannot be skipped, and six ways a convergence gate fails closed while its header says it fails open |
 
 ## Third-party integrations

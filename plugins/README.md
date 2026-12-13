@@ -66,6 +66,8 @@ enabled = true
 - **`codex plugin add` writes `enabled = true` for the user again**, and it is also how an installed
   plugin is refreshed. Set it back to `false` afterwards.
 - `codex debug prompt-input hi`, run in the project, shows the skills that load, with no model call.
+- Account connectors and apps are not plugins, and have their own switches:
+  [`choosing-connectors-and-apps`](agent-toolkit/skills/choosing-connectors-and-apps/SKILL.md).
 - Probed with skills only, not with a plugin's MCP servers or hooks.
 
 Sources, read 2026-12-06: Claude Code [plugins](https://code.claude.com/docs/en/plugins-reference),

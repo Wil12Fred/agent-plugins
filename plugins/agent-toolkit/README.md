@@ -1,6 +1,6 @@
 # agent-toolkit
 
-Eight skills and three subagents about **making an agent's claims checkable**, and
+Nine skills and three subagents about **making an agent's claims checkable**, and
 its code well structured. No project knowledge, no company knowledge, no host names, no ticket keys.
 
 | | |
@@ -13,13 +13,14 @@ its code well structured. No project knowledge, no company knowledge, no host na
 | `integration-patterns` | ten symptoms of parallel branches and gates that push toward the wrong fix, each mapped to the established pattern, what not to do, and its source |
 | `design-patterns` | before writing or restructuring code: the project's own design profile, or a default (MUST / SHOULD / AVOID with thresholds), and a catalog giving each pattern's signal, its over-engineering signal and a Python and TypeScript shape |
 | `closing-a-review-loop` | why only a Stop hook cannot be forgotten, and six ways a convergence gate fails closed while its header says it fails open |
+| `choosing-connectors-and-apps` | which account connectors (Claude Code) and apps (Codex) a session loads: off for the user, on per project; a script that lists them, and the settings that look right and do nothing |
 | `@agent-repo-auditor` | audits a repository against the rules it wrote for itself. No Write/Edit tools; Bash limited by instruction only (`permissionMode` is ignored for plugin agents) |
 | `@agent-design-reviewer` | reviews a diff or a path against the effective design profile; ranked findings with file:line, rule id and the smallest fix, and an honest "no finding". No Write/Edit tools; Bash is limited by instruction only — Claude Code ignores `permissionMode` for plugin agents |
 | `@agent-research-analyst` | evaluates external tooling by cloning and reading it. Never installs, never executes a candidate |
 
 ## Install
 
-**`SKILL.md` is a cross-vendor standard**, so the eight skills run unmodified on
+**`SKILL.md` is a cross-vendor standard**, so the nine skills run unmodified on
 Claude Code, Codex CLI, Gemini CLI and Cursor. The *packaging* is what differs.
 
 **Claude Code** — the plugin, which carries the skills *and* the three subagents:
@@ -37,7 +38,7 @@ codex plugin marketplace add https://<host>/<user>/agent-plugins.git
 codex plugin add agent-toolkit@agent-plugins            # per user; on or off per project in .codex/config.toml
 ```
 
-It carries the eight skills and the `agentctl` MCP server (`.codex-mcp.json`: Codex does
+It carries the nine skills and the `agentctl` MCP server (`.codex-mcp.json`: Codex does
 not expand `${VAR:-default}`, so the URL is written out). Codex asks before each MCP call,
 and `codex exec` cancels the call because it cannot ask.
 
