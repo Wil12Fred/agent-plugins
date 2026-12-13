@@ -1,6 +1,10 @@
 # Splitting the plugins by where they are switched on
 
-Status: **proposal**. Nothing moves until each plugin below has its first skill written.
+Status: **implemented** (#21 to #25): every plugin below exists with its first skills. The table
+is the plan as written on 2026-12-06; `plugins/` is what exists. Not built, and added only when
+a project needs them: more payment sandbox drivers, a partner-API client and other booking
+aggregators, receipts for other countries, GA4, Sentry symbol upload, a Play Developer API
+client and commands for browser automation.
 
 ## The rule
 

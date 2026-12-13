@@ -1,6 +1,6 @@
 # gitlabctl
 
-Status: **in review** (PR #42, branch `feat/gitlabctl`). Updated 2026-12-09.
+Status: **implemented** (#42). One follow-up is open, under "Remains". Updated 2026-12-13.
 
 ## Goal
 
@@ -36,7 +36,7 @@ path, pages joined, writes guarded; plus two commands a project needs every week
 
 ## Status
 
-Done (branch `feat/gitlabctl`, all signed):
+Done (squash-merged as #42; the commits below are the pull request's):
 
 | Commit | What |
 |---|---|

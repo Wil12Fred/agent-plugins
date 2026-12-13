@@ -1,8 +1,8 @@
 # What a plugin repository can ship to Claude Code and to Codex
 
-Status: **analysis**. Nothing in this folder changes code yet; it records what was
-measured so the next step (shipping these plugins to Codex too, and enabling them
-per project instead of per user) starts from facts.
+Status: **analysis, closed**. It records what was measured. Its next step was taken: every
+plugin carries a Codex manifest (#26, #30). Generating `.codex/agents/*.toml` from the
+Claude subagents (consequence 3) was a candidate and is not built.
 
 ```yaml
 verified_at: 2026-12-06

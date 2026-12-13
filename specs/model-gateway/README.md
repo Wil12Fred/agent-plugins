@@ -1,6 +1,6 @@
 # A local model gateway: one coding agent, several model backends
 
-Status: **built, not committed** (2026-12-08). `apps/model-gateway` (core, contract v1,
+Status: **implemented** (2026-12-08); its live acceptance is still to be run. `apps/model-gateway` (core, contract v1,
 frontend), `apps/anthropic-models`, `apps/ollama-models`, `apps/openai-models` (backend and
 the messages <-> responses translator), and `gateway:<profile>` in `claude-sessions`. Offline
 suites green; the live legs (acceptance 4, 8 against real backends) are opt-in tests that skip

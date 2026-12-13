@@ -1,6 +1,6 @@
 # bookkit: books as structured sources - check, ebook, bundle, MCP
 
-Status: **implemented** (2026-12-08), not yet committed: `apps/bookkit`. Neutral: names no
+Status: **implemented** (2026-12-09): `apps/bookkit`. Neutral: names no
 application. Measured against the owner's knowledge base (read-only, on a snapshot):
 `bookkit check` gives the previous checker's results on every book (the books written
 before v1 all pass; books still being written fail on the same unwritten chapters as before);
@@ -120,3 +120,9 @@ book (existing books have no typed blocks yet; that is valid).
    the bundle is deterministic (byte-identical across runs).
 4. The MCP tools round-trip: `book_exercise_add` then `book_check` passes.
 5. `make check`, `make namegate` green.
+
+## Future work
+
+- Let a `mistake` block carry extra wrong/right pairs (for example an optional
+  `more: [{wrong, right}]`). Bundle v1 gives a mistake exactly one pair, so a consumer that
+  wants two examples of each mistake cannot get them from the book.

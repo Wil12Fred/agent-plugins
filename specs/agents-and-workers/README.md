@@ -1,6 +1,6 @@
 # Agents and workers
 
-Status: **proposal**. Measured on Claude Code 2.1.337 and Codex 0.174.0, 2026-12-07.
+Status: **implemented** (#33, #34) except item 4 of "What changes here". Measured on Claude Code 2.1.337 and Codex 0.174.0, 2026-12-07.
 
 ## The rule
 
@@ -102,7 +102,7 @@ must be rewritten when the implementation changes.
    `[profile.*]` keeps working during the move.
 2. `claude-sessions`: build the `--agents` JSON from the agent folder and launch with `--agent`.
 3. `codex-sessions`: translate the same agent into `-c` overrides.
-4. A command that opens an agent by hand the same way, without the session manager.
+4. *Not built:* a command that opens an agent by hand the same way, without the session manager.
 
 ## Open questions
 
@@ -113,8 +113,8 @@ must be rewritten when the implementation changes.
   plugin is loaded with `--plugin-dir` in the same launch.
 - Whether `model_instructions_file` replaces Codex's base instructions or adds to them; the
   measurement above shows only that the text arrives.
-- The neutral `agent.toml` schema itself: which fields, and how a field one engine lacks is
-  reported rather than dropped.
+- ~~The neutral `agent.toml` schema itself.~~ Settled: `opscore.agentprofile` refuses unknown keys,
+  and the Codex package reports what it cannot take per session.
 
 ## Sources
 

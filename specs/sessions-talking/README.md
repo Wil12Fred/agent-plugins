@@ -1,5 +1,7 @@
 # Sessions talking to sessions
 
+Status: **implemented** (#36, #37).
+
 A worker often needs another session: the support worker asks the session that owns a ticket,
 a reviewer asks the author's session what a change meant. The session manager can already give
 any session a message (`agent-sessions sessions send`). What was missing is a way for a
