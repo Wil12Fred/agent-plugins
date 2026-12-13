@@ -198,3 +198,12 @@ def test_models_lists_them_numbered_and_by_profile(
     ]
     code, env = invoke("models", "--profile", "nope", "--json")
     assert code != 0 and "no keyed profile 'nope'" in env["message"]
+
+
+@pytest.mark.parametrize(("said", "kept"), [("Group", {"Group"}), ("", set()), (3, set())])
+def test_a_model_s_category_is_its_engine_s_word(said: Any, kept: set[str]) -> None:
+    """Rule: the catalog passes the group on and never infers one: it knows no engine."""
+    found = engines()
+    found["other"].listed = [{"id": "x", "label": "X", "category": said}]
+    rows = catalog.engine_models(found)
+    assert {r["category"] for r in rows if "category" in r} == kept

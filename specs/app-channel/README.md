@@ -1,6 +1,6 @@
 # An application channel: one keyed session per end user
 
-Status: **implemented, not released** (2026-12-08; uncommitted in the main checkout).
+Status: **implemented** (2026-12-09), amendments 1 to 3 included.
 `agent_sessions.keyed` (profile keys and validation), `apps/gateway-chat` (the light engine,
 several histories per key), `apps/app-channel` (none/live/dormant lifecycle, the four routes
 and `resume`), `claude-sessions` `terminal = "headless"` with `converse` and `switch`
@@ -192,6 +192,14 @@ transcript records the model id it runs on.
   says a window before a turn, so a `claude:*` row's `context_window` is the
   last one a turn on that alias reported (vendor backend only, kept in the
   engine's memory as ollama's is), `null` before.
+
+## Amendment 4 (2026-12-09): a model's category
+
+`GET /v1/apps/<profile>/models` rows may carry `category` - `GPT`, `Claude` or
+`Ollama (Local GPU)` - so an application can group its model picker. Each engine says its
+own in its `models()` rows (`codex`: always; `claude`: by the backend in use) and the
+session manager, which names no engine, passes it on. The key is left out when the engine
+cannot tell (`gateway-chat`, a gateway backend): the application then groups it itself.
 
 ## Progress
 

@@ -314,6 +314,29 @@ def test_the_window_is_the_init_model_s_or_the_only_one() -> None:
     assert structured.context({"modelUsage": {"x": {"contextWindow": 0}}}, {}, "x") == {}
 
 
+@pytest.mark.parametrize(
+    ("configured", "asked", "said"),
+    [
+        ("claude-code", "", {"Claude"}),
+        ("ollama", "", {"Ollama (Local GPU)"}),
+        ("ollama", "claude-code", {"Claude"}),
+        ("claude-code", "gateway:local", set()),
+    ],
+)
+def test_a_model_s_category_is_who_answers_it(
+    monkeypatch: pytest.MonkeyPatch, configured: str, asked: str, said: set[str]
+) -> None:
+    """Rule: the alias ``sonnet`` on a local backend is not the vendor's model, so the group
+    follows the backend; a gateway serves several, so it has none."""
+    from claude_sessions.backend import BACKEND_ENV
+    from claude_sessions.runtime import ClaudeRuntime
+
+    monkeypatch.setenv(BACKEND_ENV, configured)
+    monkeypatch.setenv("AGENT_MODEL", "some-model")  # ollama is refused without one
+    rows = ClaudeRuntime().models({"backend": asked} if asked else {})
+    assert {r["category"] for r in rows if "category" in r} == said
+
+
 def test_a_model_s_window_is_remembered_from_its_last_turn(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

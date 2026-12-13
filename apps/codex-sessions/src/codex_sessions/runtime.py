@@ -861,6 +861,7 @@ class CodexRuntime:
                     "available": signed_in,
                     "reason": reason,
                     "context_window": one.get("context_window"),
+                    "category": "GPT",
                 }
             )
         return rows

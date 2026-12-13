@@ -404,3 +404,12 @@ def test_an_unexpected_failure_is_a_500_json_and_logged(
     assert found.status_code == 500
     assert found.json()["error"]["code"] == "internal"
     assert "the catalogue fell over" in caplog.text
+
+
+def test_a_row_carries_its_category_only_when_the_engine_says_one(two: Two) -> None:
+    """Rule: ``category`` is left out, never null, so an application can group by itself."""
+    two.talker.listed[0]["category"] = "Group"
+    rows = {r["id"]: r for r in two.pool.models()["models"]}
+    assert rows["talker:slow"]["category"] == "Group"
+    assert "category" not in rows["talker:quick"]
+    assert rows["talker:quick"]["context_window"] is None  # control: this one stays, null

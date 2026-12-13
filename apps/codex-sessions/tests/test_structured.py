@@ -365,6 +365,7 @@ def test_models_are_the_catalog_the_cli_lists(fake_codex: Path) -> None:
         "available": True,
         "reason": "",
         "context_window": None,  # the catalog gives it no window
+        "category": "GPT",
     }
     assert rows[1]["context_window"] == 258400  # 272000 at 95 %, as codex runs it
 

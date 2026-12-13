@@ -136,8 +136,9 @@ class Pool:
     def models(self) -> dict[str, Any]:
         """What the profile offers now (discovered, allowed), and its default."""
         rows, default = catalog.profile_models(self.profile)
-        keep = ("id", "label", "engine", "available", "reason", "context_window")
-        return {"models": [{k: r.get(k) for k in keep} for r in rows], "default": default}
+        keep = ("id", "label", "engine", "category", "available", "reason", "context_window")
+        said = [{k: r.get(k) for k in keep if k != "category" or k in r} for r in rows]
+        return {"models": said, "default": default}
 
     def _offered(self, model: str) -> str:
         """``model``, when the profile allows it and has launch keys for its engine (a glob

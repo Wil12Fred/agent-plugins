@@ -78,8 +78,8 @@ def discover(runtime: Any, keys: Mapping[str, Any] | None = None) -> Found:
 
 
 def _row(raw: Mapping[str, Any]) -> dict[str, Any]:
-    window = raw.get("context_window")
-    return {
+    window, category = raw.get("context_window"), raw.get("category")
+    row = {
         "id": str(raw.get("id") or ""),
         "label": str(raw.get("label") or raw.get("id") or ""),
         "available": bool(raw.get("available", True)),
@@ -91,11 +91,11 @@ def _row(raw: Mapping[str, Any]) -> dict[str, Any]:
             else None
         ),
     }
+    # The engine's own word for the group; never guessed here, where no engine is known.
+    return {**row, "category": category} if isinstance(category, str) and category else row
 
 
-def engine_models(
-    runtimes: Mapping[str, Any], engines: Sequence[str] = ()
-) -> list[dict[str, Any]]:
+def engine_models(runtimes: Mapping[str, Any], engines: Sequence[str] = ()) -> list[dict[str, Any]]:
     """Every model the conversing engines (or those named) list, as ``engine:model`` rows,
     numbered from 1 in that order; an engine that cannot answer is one row, ``<engine>:*``."""
     rows: list[dict[str, Any]] = []

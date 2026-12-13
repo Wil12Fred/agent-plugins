@@ -131,7 +131,7 @@ next message starts a new conversation. A key reaches its own transcripts only.
 |---|---|
 | `POST /v1/apps/<profile>/sessions/<key>/messages` | `{"text", "context"?, "model"?}` -> event stream (`404 unknown_model`, `409 model_mismatch`) |
 | `POST /v1/apps/<profile>/sessions/<key>/resume` | `{"transcript": "<id>" \| null, "model"?}` -> `{"session_id", "previous", "model"}` (`404 unknown_transcript` for one the key never had; `model` only with `null`) |
-| `GET /v1/apps/<profile>/models` | `{"models": [{id, label, engine, available, reason}], "default"}` |
+| `GET /v1/apps/<profile>/models` | `{"models": [{id, label, engine, category?, available, reason, context_window}], "default"}` |
 | `PUT /v1/apps/<profile>/presence/<key>` | `{"online": true\|false}` -> `{"state"}` |
 | `GET /v1/apps/<profile>/sessions` | `{"sessions": [{key, state, last_message_at, last_seen_at, online, reason, model}]}` |
 | `DELETE /v1/apps/<profile>/sessions/<key>` | forget (its conversation too) -> `{"state": "none", "forgotten"}` |

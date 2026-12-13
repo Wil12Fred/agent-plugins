@@ -593,9 +593,11 @@ class ClaudeRuntime:
         each to that family's current model), available when the client is installed. The
         client has no command that lists the models an account may use. ``context_window``:
         the last one a turn on that alias reported (on the vendor's backend), ``None`` before
-        one has run - the client says it only in a turn's result."""
+        one has run - the client says it only in a turn's result. ``category``: who answers
+        on the backend in use, left out for ``gateway:<profile>``, which serves several."""
         found = shutil.which(paths.CLAUDE_BIN) is not None
         reason = "" if found else f"{paths.CLAUDE_BIN} is not installed"
+        category = CATEGORIES.get(str((keys or {}).get("backend") or _configured_backend()))
         return [
             {
                 "id": alias,
@@ -603,6 +605,7 @@ class ClaudeRuntime:
                 "available": found,
                 "reason": reason,
                 "context_window": self._windows.get(alias),
+                **({"category": category} if category else {}),
             }
             for alias, label in MODEL_ALIASES
         ]
@@ -614,6 +617,9 @@ MODEL_ALIASES = (
     ("haiku", "Haiku (latest)"),
 )
 """The aliases ``claude --model`` documents for a model family."""
+
+CATEGORIES = {"claude-code": "Claude", "ollama": "Ollama (Local GPU)"}
+"""The group a person picks a model from, by the backend that answers."""
 
 RUNTIME = ClaudeRuntime()
 

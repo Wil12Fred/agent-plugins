@@ -135,7 +135,9 @@ class WorkerRuntime(Protocol):
       conversation of the same key (its id, a ``start.session_id`` it had) current again, the
       previous one kept; ``None`` when the key never had that conversation; ``""``: none
       current, so the next message starts a new one;
-    * ``models(keys) -> [{id, label, available, reason}]``: the models it can be given now
+    * ``models(keys) -> [{id, label, available, reason, category?}]``: the models it can be given
+      now; ``category`` is the group a person picks it from, in the engine's own words, left
+      out when the engine cannot say
       (discovered: what the installed client or the service says), each with whether it can
       answer and why not; ``keys`` are a profile's launch keys for it, ``{}`` when none is in
       question (:mod:`agent_sessions.catalog` keeps the answer a minute);
