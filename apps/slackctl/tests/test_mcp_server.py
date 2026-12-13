@@ -50,7 +50,9 @@ def sent(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, dict[str, str]]]:
 
     monkeypatch.setattr(methods, "table", lambda **k: methods.Table(methods.methods(DOC)))
     monkeypatch.setattr(
-        mcp_server, "_slack", lambda identity: client.Slack(f"tok-{identity}", transport=transport)
+        mcp_server,
+        "_slack",
+        lambda identity, app="": client.Slack(f"tok-{identity}{app}", transport=transport),
     )
     return requests
 
@@ -147,7 +149,7 @@ def test_the_entry_point_serves_it_for_the_host() -> None:
 
 
 def test_the_server_answers_over_stdio() -> None:
-    """Rule: a client speaking the protocol sees the three tools, each marked read-only."""
+    """Rule: a client speaking the protocol sees every tool, each marked read-only."""
     server = subprocess.Popen(
         [sys.executable, "-m", "slackctl", "mcp"],
         stdin=subprocess.PIPE,
@@ -239,3 +241,16 @@ def test_a_method_named_like_a_read_that_mints_or_reserves_is_a_write(
     assert sent == []
     for read in ("files.getInfo", "team.accessLogs", "auth.test", "users.info"):
         assert methods.Method(read).reads, read
+
+
+def test_a_thread_is_read_from_a_link_and_only_by_who_may_read(sent: list[Any]) -> None:
+    """Rule: the app-level and configuration tokens manage the app; no tool offers them."""
+    link = "https://example.slack.com/archives/C1/p1712345678000100"
+    data, is_error = _call("slack_thread", {"link": link})
+    assert not is_error and data["data"]["channel"] == "C1"
+    method, args = sent[0]
+    assert method == "conversations.replies" and args["ts"] == "1712345678.000100"
+    sent.clear()
+    for who in ("app", "config"):
+        data, is_error = _call("slack_thread", {"link": link, "as": who})
+        assert is_error and sent == []

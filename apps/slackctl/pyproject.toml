@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "slackctl"
-version = "0.1.0"
+version = "0.2.0"
 description = "The whole Slack Web API from the terminal: every method by its own name, arguments as flags, pages followed, writes guarded."
 readme = "README.md"
 requires-python = ">=3.11"

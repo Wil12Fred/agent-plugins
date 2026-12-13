@@ -9,7 +9,13 @@ from typing import Any
 import httpx
 import pytest
 from opscore import apigateway as gw
-from opscore.errors import ApiError, AuthenticationError, GuardError, NotFoundError
+from opscore.errors import (
+    ApiError,
+    AuthenticationError,
+    GuardError,
+    NotFoundError,
+    UpstreamTimeoutError,
+)
 
 from slackctl import cli, client, config, methods
 
@@ -79,7 +85,8 @@ def test_rule_ok_false_is_an_error_whatever_the_status_and_scopes_are_named() ->
         client.Slack("t", transport=failed).call("chat.postMessage", {}, reads=False)
 
 
-def test_rule_a_read_waits_out_a_rate_limit_and_a_write_is_never_repeated() -> None:
+def test_rule_a_rate_limit_is_waited_out_by_reads_and_writes() -> None:
+    """Slack refused a 429 before doing anything, so repeating a write is safe."""
     calls: list[str] = []
 
     def limited(url: str, headers: dict[str, str], data: dict[str, str]) -> httpx.Response:
@@ -94,11 +101,40 @@ def test_rule_a_read_waits_out_a_rate_limit_and_a_write_is_never_repeated() -> N
     assert waits == [2.0]
 
     calls.clear()
-    with pytest.raises(ApiError):
-        client.Slack("t", transport=limited, sleep=waits.append).call(
-            "chat.postMessage", {}, reads=False
-        )
-    assert len(calls) == 1
+    assert slack.call("chat.delete", {}, reads=False) == {"ok": True} and len(calls) == 2
+
+
+def test_rule_a_wait_that_is_too_long_is_told_not_slept() -> None:
+    waits: list[float] = []
+
+    def limited(url: str, headers: dict[str, str], data: dict[str, str]) -> httpx.Response:
+        return answer({"ok": False, "error": "ratelimited"}, 429, {"Retry-After": "600"})
+
+    with pytest.raises(ApiError, match="wait 600 s"):
+        client.Slack("t", transport=limited, sleep=waits.append).call("a.b", {}, reads=True)
+    assert waits == []
+
+
+@pytest.mark.parametrize(
+    ("error", "reads", "calls"),
+    [
+        (httpx.ReadTimeout("x"), False, 1),  # it may have happened
+        (httpx.ReadTimeout("x"), True, 4),  # control
+        (httpx.ConnectError("x"), False, 4),  # nothing was sent
+    ],
+)
+def test_rule_a_write_is_repeated_only_when_it_was_never_sent(
+    error: httpx.HTTPError, reads: bool, calls: int
+) -> None:
+    sent: list[str] = []
+
+    def silent(url: str, headers: dict[str, str], data: dict[str, str]) -> httpx.Response:
+        sent.append(url)
+        raise error
+
+    with pytest.raises(UpstreamTimeoutError):
+        client.Slack("t", transport=silent, sleep=lambda s: None).call("a.b", {}, reads=reads)
+    assert len(sent) == calls
 
 
 def test_rule_the_token_is_sent_as_a_bearer_and_never_shown() -> None:
@@ -152,10 +188,12 @@ def test_rule_a_write_needs_confirmation_and_a_dry_run_sends_nothing(
     def never(*_: Any) -> httpx.Response:
         raise AssertionError("nothing may be sent")
 
-    monkeypatch.setattr(client, "_post", never)
+    monkeypatch.setattr(client.Connection, "__call__", never)
     with pytest.raises(GuardError):
         cli.run("chat.postMessage", ["--channel", "C1", "--text", "hi"])
     cli.run("chat.postMessage", ["--channel", "C1", "--text", "hi", "--dry-run"])  # control
+    with pytest.raises(AssertionError, match="nothing may be sent"):  # control: it would be
+        cli.run("chat.postMessage", ["--channel", "C1", "--text", "hi", "--confirm-prod-write"])
 
 
 def test_rule_fields_and_input_become_arguments(tmp_path: Path) -> None:
@@ -209,3 +247,68 @@ def test_rule_later_pages_are_read_where_the_first_kept_its_results() -> None:
 
     merged = client.every_page(client.Slack("t", transport=paged), "conversations.list", {})
     assert merged["channels"] == [1, 2, 3]
+
+
+def paged(*pages: dict[str, Any]) -> client.Slack:
+    left = iter(pages)
+    return client.Slack("t", transport=lambda *_: answer({"ok": True, **next(left)}))
+
+
+def test_rule_a_listing_that_was_cut_says_so_and_where_it_goes_on() -> None:
+    """It stopped at 100 pages and looked whole: the reader took a part for everything."""
+    more = [{"members": [n], "response_metadata": {"next_cursor": f"c{n}"}} for n in range(1, 4)]
+    cut = client.every_page(paged(*more), "users.list", {}, limit=3)
+    assert cut["members"] == [1, 2, 3]
+    assert cut["truncated"] is True and cut["next"] == {"cursor": "c3"}
+    whole = client.every_page(paged(more[0], {"members": [2]}), "users.list", {}, limit=3)
+    assert "truncated" not in whole and "next" not in whole  # control
+
+
+def test_rule_an_empty_first_page_does_not_lose_the_next_ones() -> None:
+    """The longest list of the first page was followed, so the messages after it were dropped."""
+    first = {"messages": [], "pins": ["a", "b"], "response_metadata": {"next_cursor": "c"}}
+    found = client.every_page(
+        paged(first, {"messages": [{"ts": "9"}], "pins": ["a", "b"]}), "conversations.history", {}
+    )
+    assert found["messages"] == [{"ts": "9"}] and found["pins"] == ["a", "b"]
+
+
+def test_rule_a_message_every_page_repeats_is_kept_once() -> None:
+    first = {"messages": [{"ts": "1"}, {"ts": "2"}], "response_metadata": {"next_cursor": "c"}}
+    found = client.every_page(
+        paged(first, {"messages": [{"ts": "1"}, {"ts": "3"}]}), "conversations.replies", {}
+    )
+    assert [m["ts"] for m in found["messages"]] == ["1", "2", "3"]
+    search = {"messages": {"matches": [{"ts": "1"}], "paging": {"page": 1, "pages": 2}}}
+    last = {"messages": {"matches": [{"ts": "1", "c": 2}], "paging": {"page": 2, "pages": 2}}}
+    found = client.every_page(paged(search, last), "search.messages", {})
+    assert len(found["messages"]["matches"]) == 2  # control: two channels, one timestamp
+
+
+def test_rule_a_cursor_that_comes_back_is_an_error_not_a_loop() -> None:
+    same = {"members": [1, 2], "response_metadata": {"next_cursor": "c"}}
+    with pytest.raises(ApiError, match="same next page twice"):
+        client.every_page(paged(same, {**same, "members": [3]}, same), "users.list", {})
+
+
+def test_rule_the_kept_connection_holds_no_cookie() -> None:
+    """Rule: the token alone says who calls; a cookie of one answer may not go with the next."""
+    cookies: list[str | None] = []
+
+    def serve(request: httpx.Request) -> httpx.Response:
+        cookies.append(request.headers.get("cookie"))
+        return httpx.Response(200, json={"ok": True}, headers={"set-cookie": "d=1; Path=/"})
+
+    connection = client.Connection()
+    slack = client.Slack("t", transport=connection)
+    slack.sleep = lambda s: None
+    made = httpx.Client
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(httpx, "Client", lambda **k: made(**k, transport=httpx.MockTransport(serve)))
+        slack.call("a.b", {}, reads=True)
+        slack.call("a.b", {}, reads=True)
+    assert cookies == [None, None]
+
+
+def test_rule_a_client_never_shows_its_token() -> None:
+    assert "xoxb-secret" not in repr(client.Slack("xoxb-secret"))

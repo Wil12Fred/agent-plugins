@@ -77,7 +77,7 @@ apps/                      services and CLIs, sharing `opscore`
 | `apps/gpull` | 10 |
 | `apps/transbank-sandbox` | 72 + 4 integration |
 | `apps/jiractl` | 80 + 4 integration |
-| `apps/slackctl` | 40 |
+| `apps/slackctl` | 88 |
 | `apps/gitlabctl` | 61 + 2 integration |
 | `apps/review-monitor` | 56 |
 | `apps/device-watch` | 62 + 2 integration |
@@ -127,7 +127,9 @@ documents (platform v3/v2, Software, Service Management): `jiractl add-comment
 
 **[`slackctl`](apps/slackctl)** — the whole Slack Web API: `slackctl chat.update --channel C1
 --ts 1712.0001 --text … --confirm-prod-write`, any method by name (even one Slack's old
-description lacks), cursor pages joined with `--paginate`, file uploads in Slack's three calls.
+description lacks), cursor pages joined with `--paginate`, file uploads in Slack's three calls. Several apps, each with
+its own tokens (`--app`), and the weekly jobs in one command: `thread`, `download`, `find-user`,
+`find-channel`, `dm`, `purge`.
 `slackctl mcp` (and mcp-hub at `/slack-api/mcp`) offers the reading methods to an agent;
 writes stay with the channel's tools and the terminal.
 
