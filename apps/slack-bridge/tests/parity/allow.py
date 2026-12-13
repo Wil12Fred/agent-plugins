@@ -154,8 +154,14 @@ def _unwarned(value: Any) -> Any:
 
 
 def names_its_runtime(old: list[Any], new: list[Any]) -> bool:
-    """The same output, plus one warning per route that names no runtime."""
-    return re.search(SEVERAL, text(new)) is not None and _unwarned(new) == old
+    """The same output, plus one warning per route that names no runtime, and each route's
+    agent and plugin folders, which these routes do not have."""
+    for key, empty in (("agent", "null"), ("plugin_dirs", "\\[\\]")):
+        said = re.findall(rf'"{key}": (null|\[[^\]]*\]|"[^"]*")', text(new))
+        if any(not re.fullmatch(empty, value) for value in said):
+            return False
+    plain = without(without(_unwarned(new), "agent"), "plugin_dirs")
+    return re.search(SEVERAL, text(new)) is not None and plain == old
 
 
 def doctor_per_runtime(old: list[Any], new: list[Any]) -> bool:
@@ -578,6 +584,22 @@ RULES: tuple[Rule, ...] = (
         "cli",
         r"cli_routes_.*",
         names_its_runtime,
+    ),
+    Rule(
+        "an item is also set over MCP",
+        "the same refusals, said without the command line's option names: the session manager "
+        "gives them to its MCP tools too (agent-plugins #27)",
+        "cli",
+        "cli_items_set",
+        lambda old, new: (
+            text(old)
+            .replace(
+                "pass --status, --note and/or --handler", "give a status, a note and/or a handler"
+            )
+            .replace("empty --handler", "empty handler")
+            == text(new)
+            != text(old)
+        ),
     ),
     Rule(
         "doctor reports per runtime",
