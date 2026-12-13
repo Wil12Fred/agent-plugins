@@ -6,8 +6,8 @@ description: >
   code, reading data read-only, listing gaps and questions, writing a plan and an estimate,
   and deciding whether to split a ticket that exceeds its time box or to escalate it. Works
   with any tracker. Do not use once implementation has started (the plan is then the
-  input), for deciding which spec artifacts the ticket deserves
-  (`adapting-spec-driven-development`), for an incident in progress or after the fact
+  input), to write the spec of the change
+  (`sdd-specify`), for an incident in progress or after the fact
   (`reconstructing-an-incident`), or for a tracker's API.
 ---
 
@@ -47,7 +47,7 @@ ticket; quote ids, not people.
 List what you do not know, each as a question with who can answer it:
 
 - missing acceptance criteria (write "none in the ticket", do not invent them;
-  see `adapting-spec-driven-development`);
+  see `sdd-specify`);
 - ambiguous behaviour: flag it as needing clarification rather than choosing silently;
 - dependencies on other teams, repositories or releases.
 

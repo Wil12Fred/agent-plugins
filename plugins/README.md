@@ -12,7 +12,8 @@ are activated**, not how many skills they hold.
   same plugin. A skill only costs its description until it is used.
 - A plugin carries no project's knowledge. A skill is written from **public** documentation; how
   one organisation wires a technology stays in that organisation's repository.
-- `agent-toolkit` is method for any repository; `sdlc` assumes tickets and merge requests.
+- `agent-toolkit` is method for any repository; `sdlc` is how a change is specified, built and
+  reviewed.
 - Services of the machine (`apps/agent-sessions`, `apps/mcp-hub` and the like) are not plugins:
   no project switches them on. A plugin may hold the skills for the sessions they start.
 
