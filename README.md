@@ -16,7 +16,7 @@ plugins/agent-toolkit/     Claude Code and Codex (Codex: skills and MCP, not the
 ├── agents/                3 subagents — Claude Code only
 ├── hooks/                 a SessionStart hook: injects the project's agent registry, if it has one
 ├── examples/              an agent registry for a fictitious project
-└── tests/                 279 tests
+└── tests/                 281 tests
 
 plugins/workstation/       Claude Code and Codex
 └── skills/                5 skills — Arch machines' own operations (KDE and XFCE)
@@ -54,11 +54,11 @@ apps/                      services and CLIs, sharing `opscore`
 
 | Package | Tests |
 |---|---|
-| `plugins/agent-toolkit` | 279 |
+| `plugins/agent-toolkit` | 281 |
 | `apps/slack-bridge` | 262 unit + 26 integration (parity with the code before the split, standalone, e2e) |
-| `apps/agent-sessions` | 501 + 3 integration |
-| `apps/claude-sessions` | 307 + 5 integration |
-| `apps/codex-sessions` | 146 + 2 integration |
+| `apps/agent-sessions` | 552 + 3 integration |
+| `apps/claude-sessions` | 335 + 5 integration |
+| `apps/codex-sessions` | 184 + 3 integration |
 | `apps/terminals` | 46 + 3 integration |
 | `apps/tests` (`make layers`) | 91 |
 | `apps/mcp-hub` | 19 + 1 integration |
@@ -70,7 +70,7 @@ apps/                      services and CLIs, sharing `opscore`
 | `apps/slackctl` | 40 |
 | `apps/gitlabctl` | 61 + 2 integration |
 | `apps/review-monitor` | 56 |
-| `apps/device-watch` | 60 + 2 integration |
+| `apps/device-watch` | 62 + 2 integration |
 
 ---
 
