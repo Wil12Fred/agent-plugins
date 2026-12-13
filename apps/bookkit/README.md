@@ -174,6 +174,12 @@ Its `.mcp.json` runs `bookkit mcp --root books/`, its Makefile wraps
 scripts go once `bookkit check` passes on every book. Each book's title, language and
 description move from the old builder's table into its `book.toml`.
 
+## Not done
+
+A `mistake` block holds exactly one wrong/right pair, in the format and in bundle v1. A consumer
+that wants two examples of each mistake needs an optional list of extra pairs
+(`more: [{wrong, right}]`).
+
 ## Dependencies
 
 `opscore`, `typer`, `mcp` and PyYAML (for typed blocks; already in the workspace lock, and
@@ -181,7 +187,7 @@ read with `safe_load` only).
 
 ## Tests
 
-113 offline tests: every rule refused on a mutation of the good fixture book
+115 offline tests: every rule refused on a mutation of the good fixture book
 (`tests/fixtures/books/good` has every block kind and a figure spec; `bad-exercise` breaks
 four rules at once), the EPUB checks each shown to fail, the bundle against its schema,
 scaffolding and the MCP round trip.

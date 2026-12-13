@@ -188,8 +188,11 @@ routes = ["workers/desk/profile.toml"]   # other files, relative to path
 - A project's file is an ordinary routes file. `{project}` in any value is the checkout's path:
   `instructions_file = "{project}/workers/desk/desk.md"`.
 - A profile, a route name or a channel belongs to one project: a second one is refused.
-  `workspace_url` and `agents_dir` may be set by several only if they agree.
-- A broken or missing project stops the load, naming it, as a broken routes file does.
+  `workspace_url` and `agents_dir` may be set by several only if they agree; a profile can name
+  its agent by folder instead, `agent = "{project}/agents/<name>"`.
+- A broken or missing project stops the load, naming it: skipped in silence, it would read like
+  a project with no alerts. One project's mistake therefore keeps every listener from starting,
+  so run `routes check` before a restart.
 - Order: a `routes_file` set by name (option, environment, `config.toml`) alone; else the
   projects; else the default `routes.toml`. With projects, the default one is not read and
   `routes check` says so.

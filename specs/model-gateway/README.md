@@ -192,7 +192,7 @@ claude-sessions new "prompt" --backend gateway:responses --cwd DIR
 ## Acceptance criteria
 
 Evidence is a side effect (a log line, a file, a response body), never the
-model's own claim - as in `specs/claude-codex-plugin-support`.
+model's own claim - as in `plugins/README.md`.
 
 1. `model-gateway serve` refuses without a port, without a key, and on a
    non-loopback address without `--allow-remote`; each error names the

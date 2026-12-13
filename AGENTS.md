@@ -107,7 +107,7 @@ tools/           things that are not packages
 ├── namegate.py  the name-leak gate: stdlib only, its denylist is SHA-256 digests
 └── skillcheck.py  both vendors' manifest rules and skill limits; skills route, link and cite
 
-specs/           analyses and designs before they become code, one folder each
+specs/           designs not built yet, and the few that outlive their code (see *Specs*)
 
 .github/         CI (`ci` job), CODEOWNERS, the pull-request template
 ```
@@ -171,6 +171,24 @@ in this repository and is the canonical version of this advice.
 Skills are a cross-vendor standard, so they run unmodified in Codex, Gemini and
 Cursor. Subagents do not port — `permissionMode`, `tools` and `isolation` are
 Claude Code frontmatter.
+
+Where one plugin ends and the next begins, and what each vendor loads from one:
+[`plugins/README.md`](plugins/README.md).
+
+## Specs
+
+A spec in `specs/<name>/README.md` says what will be built and why, before it is. Its first
+lines carry a `Status:`. **The package's README is the living document**, so when the work
+lands, in the same change:
+
+1. move what is still true and useful into that README: decisions, limits, what is not done;
+2. delete the spec. Git keeps it.
+
+Two exceptions stay: a **contract** others build against (`specs/model-gateway/contract.md`),
+and a spec that code or a README still cites for its reasons. One that stays says
+`implemented` and is corrected when the behaviour changes. A postponed proposal stays too, and
+says so. Two descriptions of one behaviour end up disagreeing: several specs here said
+"not committed" about code that was already on `main`.
 
 ## Declaring a rule
 

@@ -150,6 +150,13 @@ instance keeps them.
 An operation that writes is refused before the token is read, whatever is passed, and pointed
 to the command line. There is no `--allow-writes` and no `method` argument.
 
+## Not done
+
+- No write has been sent to a real GitLab: writes are tested on a fake transport only.
+- `apps/cloudprobe`, `apps/review-monitor` and `plugins/gitlab` still mention, and cloudprobe
+  still runs, another GitLab command-line client. They are to be described and, for cloudprobe,
+  rebuilt on the REST API.
+
 ## Development
 
 ```bash
