@@ -9,7 +9,7 @@ public repository and documentation; not an install guide.
 - The specification is the primary artifact and code is its expression. Maintaining software
   means evolving the spec; a defect is fixed in the spec and plan that produced it as well as in
   the code.
-- A **constitution** (`memory/constitution.md`) holds the project's principles. The plan template
+- A **constitution** (`.specify/memory/constitution.md`) holds the project's principles. The plan template
   carries gates that check the plan against it; an exception must be written down and justified
   rather than passed silently. The published example constitution includes test-first (tests
   written and failing before implementation), simplicity and anti-abstraction articles; a project
@@ -54,3 +54,5 @@ end-to-end, unit), then the code that makes them pass.
 - <https://github.com/github/spec-kit>
 - <https://github.com/github/spec-kit/blob/main/spec-driven.md>
 - <https://github.github.io/spec-kit/quickstart.html>
+- <https://github.com/github/spec-kit/blob/main/templates/commands/constitution.md> (the
+  constitution's path, read on 2026-12-13)

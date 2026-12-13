@@ -1,15 +1,13 @@
 ---
 name: adapting-spec-driven-development
 description: >
-  Use when a ticket-driven repository wants the discipline of spec-driven development —
-  a written spec, a plan, a task list, traceable acceptance criteria — without installing
-  Spec Kit or OpenSpec: deciding which artifacts a bug, a feature or an epic deserves,
-  where they live, how acceptance criteria are taken from the ticket, and how each
-  criterion is traced to a test and to evidence. Also use to explain what Spec Kit and
-  OpenSpec each prescribe. Do not use for turning a raw ticket into a plan in the first
-  place (that is `intaking-a-ticket`), for installing or configuring either tool (read
-  their own docs), or for judging whether evidence proves a criterion
-  (`agent-toolkit:verifying-a-claim`).
+  Use when a change should be specified before it is built, without installing Spec Kit or
+  OpenSpec: which artifacts a bug, a feature or an epic deserves, where they live, checking
+  the plan against the repository's principles (its constitution), taking acceptance criteria
+  from the ticket, tracing each to a test and evidence, and what happens to a finished spec.
+  Also explains what both tools prescribe. Do not use to write the convention into a
+  repository (`setting-up-sdd`), to turn a raw ticket into a plan (`intaking-a-ticket`), or to
+  judge whether evidence proves a criterion (`agent-toolkit:verifying-a-claim`).
 ---
 
 # Adapting spec-driven development to a ticket-driven repository
@@ -33,6 +31,22 @@ folder. In a ticket-driven repository **that unit already exists: the ticket**. 
 
 Do not install either tool to get this; their templates are Markdown and the structure is the
 value. Install one only if the team decides to adopt it, and then follow its docs, not this.
+
+**No tickets?** One folder per topic, `specs/<topic>/`, and the spec says who asked and when.
+The rest applies as written.
+
+If the repository has no written convention, `setting-up-sdd` leaves one, with templates for
+the files named below.
+
+## The principles come before the plan
+
+The **constitution** is the set of rules every change respects. It outlives any spec.
+
+- Find its one home: `.specify/memory/constitution.md` when it exists, else the rules in
+  `AGENTS.md`. Open it: only `AGENTS.md` reaches a session by itself.
+- The spec lists the rules the change touches. A plan that breaks one either changes, or
+  writes down the exception and its reason **before** the code, for whoever approves the spec.
+- A rule that is wrong is changed in its own change, not bent in a spec.
 
 ## Size the artifacts by ticket type
 
@@ -83,3 +97,9 @@ per feature. In a ticket repository, decide once which you are doing:
   current behaviour.
 
 Not deciding produces both, and two descriptions of one behaviour that disagree.
+
+**Without a living spec, the README is it.** What is still useful (decisions, limits, what is not
+done) moves to the package's README, or to `docs/` when it is long, in the change that lands the
+work, and the spec is deleted: git keeps it. Keep a contract others build against, a spec that
+code still cites, and a postponed proposal that says so. Where a ticket's folder is cited by
+path from elsewhere, choose the per-ticket record instead.
