@@ -41,14 +41,32 @@ wrote, the output of `codex mcp list`, an unguessable name in the tool list. The
 | | Claude Code | Codex |
 |---|---|---|
 | Catalogue | `.claude-plugin/marketplace.json` | `.agents/plugins/marketplace.json`; the CLI also accepts Claude's *(probed)* |
-| Install scope | user, project or local | **user only** |
-| Enable per project | `.claude/settings.json`: `extraKnownMarketplaces` and `enabledPlugins`, once the folder is trusted | **did not work**: `[plugins."<p>@<mkt>"]` in the project's `.codex/config.toml` loaded nothing in three probes |
+| Install scope | user, project or local | user only; switched on or off per project, below |
+| Enable per project | `.claude/settings.json`: `extraKnownMarketplaces` and `enabledPlugins`, once the folder is trusted | the project's `.codex/config.toml`: `[plugins."<p>@<mkt>"]` with `enabled = true`, only if that exact path is trusted *(probed on 0.177.4, 2026-12-13; on 0.174.0 it loaded nothing)* |
 | What project files need | the folder trusted | `trust_level = "trusted"` for that exact path, not inherited from a parent *(probed)*, and hooks approved once |
 
 Neither reads skills or configuration from a **parent** directory of the project.
 
-So: enable these plugins per project in Claude Code. In Codex an installed plugin is active
-everywhere; what must stay within one project is shipped as that project's files instead.
+So, in both: install once, leave it off for the user and switch it on per project. In Codex:
+
+```toml
+# ~/.codex/config.toml
+[plugins."sdlc@agent-plugins"]
+enabled = false
+
+[projects."/path/to/the/project"]   # the exact path; an untrusted project's file is ignored in silence
+trust_level = "trusted"
+
+# /path/to/the/project/.codex/config.toml
+[plugins."sdlc@agent-plugins"]
+enabled = true
+```
+
+- The project's value wins either way, also from its subfolders and its git worktrees.
+- **`codex plugin add` writes `enabled = true` for the user again**, and it is also how an installed
+  plugin is refreshed. Set it back to `false` afterwards.
+- `codex debug prompt-input hi`, run in the project, shows the skills that load, with no model call.
+- Probed with skills only, not with a plugin's MCP servers or hooks.
 
 Sources, read 2026-12-06: Claude Code [plugins](https://code.claude.com/docs/en/plugins-reference),
 [marketplaces](https://code.claude.com/docs/en/plugin-marketplaces) and

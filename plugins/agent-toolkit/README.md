@@ -34,7 +34,7 @@ repository's `.claude-plugin/marketplace.json`:
 
 ```bash
 codex plugin marketplace add https://<host>/<user>/agent-plugins.git
-codex plugin add agent-toolkit@agent-plugins            # Codex installs per user only
+codex plugin add agent-toolkit@agent-plugins            # per user; on or off per project in .codex/config.toml
 ```
 
 It carries the eight skills and the `agentctl` MCP server (`.codex-mcp.json`: Codex does
