@@ -150,6 +150,7 @@ Option → environment → `$XDG_CONFIG_HOME/device-watch/config.toml` (or the f
 | `kde_device` | unset | the device id (`kdeconnect-cli -a`); unset: the one reachable device, several refused |
 | `notify_command` | unset | for `command`: a shell command, the message as `$1` |
 | `prefix` | `device-watch` | first words of every push |
+| `ready_message` | unset | an instruction `watch` prints (`action` in `--json`) each time the device becomes ready |
 | `poll_seconds`, `remind_seconds`, `timeout_seconds` | `3`, `600`, `3600` | |
 | `adb_timeout_seconds`, `shot_timeout_seconds` | `5`, `15` | |
 | `shot_package` | unset | the only app `shot` may capture |

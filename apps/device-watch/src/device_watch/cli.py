@@ -166,13 +166,18 @@ def watch(
 
     def emit(state: State) -> None:
         nonlocal previous
-        became_ready = state.satisfies("adb") and (previous is None or not previous.satisfies("adb"))
+        became_ready = state.satisfies("adb") and (
+            previous is None or not previous.satisfies("adb")
+        )
         became_screen_ready = state.satisfies("screen") and (
             previous is None or not previous.satisfies("screen")
         )
         action = ready_message if ready_message and (became_ready or became_screen_ready) else None
         if json_mode:
-            event: dict[str, Any] = {"time": time.strftime("%Y-%m-%dT%H:%M:%S%z"), **state.as_dict()}
+            event: dict[str, Any] = {
+                "time": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+                **state.as_dict(),
+            }
             if action:
                 event["action"] = action
             line = json.dumps(event)
