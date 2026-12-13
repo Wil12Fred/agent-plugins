@@ -15,7 +15,7 @@ decisions and traps; `references/` holds the sourced facts.
 
 ## Spec-driven development: one command per phase
 
-In Claude Code `/sdlc:sdd-plan`, in Codex `$sdd-plan`, or ask for it in plain words. Nothing is installed in
+In Claude Code `/sdlc:sdd-plan`, in Codex `$sdlc:sdd-plan`, or ask for it in plain words. Nothing is installed in
 the repository: the result of each phase is Markdown in `specs/<change>/`.
 
 | Command | Leaves | From |
