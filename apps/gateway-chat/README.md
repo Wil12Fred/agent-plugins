@@ -1,9 +1,12 @@
 # gateway-chat
 
-A light engine for **keyed sessions** (`keyed = true` profiles, `specs/app-channel`): no agent
-process, the session is a conversation history kept per key, and every turn is one
-`POST /v1/chat` to a model gateway that speaks its HTTP contract, version 1
-(`specs/model-gateway/contract.md`), with the profile's schema.
+A local model as an engine of **keyed sessions** (`keyed = true` profiles, `specs/app-channel`): no agent
+process and **no memory**. Every turn is one `POST /v1/chat` to a model gateway that speaks its HTTP
+contract, version 1 (`specs/model-gateway/contract.md`), with the profile's schema and what the application
+says was said before.
+
+It does two things, so that an application talks to one door whatever the model: a gateway's profiles are
+listed beside the other engines' models, and the gateway's answer becomes the engine's.
 
 Why it exists: measured with a local model, a coding agent's structured output (a synthetic
 tool) produced a valid object in 1 of 2 runs, in 44-69 s; the same schema through the gateway's
@@ -26,25 +29,21 @@ None has a default: each is refused, naming the key, when missing.
 
 ## A turn
 
-- `system` = the instructions, then the running summary once there is one;
-- `messages` = the last 40 messages of the history (starting with a user one) and the new
-  message, with the application's `context` appended to it as JSON;
+- `system` = the instructions;
+- `messages` = the application's `history`, as it was sent, and the new message, with the application's
+  `context` appended to it as JSON. How much to send is the application's to decide; the gateway takes 64
+  messages at most;
 - `schema` = the profile's `output_schema`; the gateway validates the answer (one retry);
 - events: the gateway's `start` becomes `start {session_id, resumed, model}`; `status`
   (contract v1.1: loading, prompt, generating), `json.delta`, `text.delta`, `usage` are
   relayed unchanged; `done`/`error` are the caller's to send, from the answer this returns.
 
-The history is stored only when the gateway answered (`histories/<conversation_id>.json` in the key's directory,
-written whole and moved into place). When it grows past 40 messages, the older ones are folded
-into the summary by one `POST /v1/tasks`; if that fails they are kept and the next turn tries
-again, and past 80 the oldest are dropped and the summary says how many.
+**A conversation that goes on needs its `history`, every time.** Without it the turn is refused
+(`invalid_request`): the model would answer as if nothing had been said, and nobody would notice. `[]` says
+that there is none.
 
-## Several conversations per key
-
-Each conversation is its own file, named by its id (the `session_id` of `start`); the key's
-record names the current one. `switch(spec, record, transcript, home)` makes a stored one
-current again (the channel's `resume` route) and leaves the previous one stored; a
-conversation the key does not have is refused (`None`).
+Nothing is written. The key's record holds the ids of its conversations and which one is current, so that
+`switch` can refuse one the key never had; their text is only ever the application's.
 
 ## Models
 

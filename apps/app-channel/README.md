@@ -9,8 +9,8 @@ It names no application and no engine. The sessions are those of the **keyed pro
 the session manager's routes file; who answers is the profile's `engine`, found by entry point
 (`agent_sessions.workers`), through its runtime's `converse`. Three engines can:
 
-- `gateway-chat` (package `gateway-chat`): no agent process; the conversation is a history
-  kept per key, each turn one `POST /v1/chat` to a model gateway, which constrains the answer
+- `gateway-chat` (package `gateway-chat`): no agent process and no memory; each turn is one
+  `POST /v1/chat` to a model gateway, with the history the application sends, which constrains the answer
   to the schema. Measured the reliable choice with a local model.
 - `claude` (package `claude-sessions`, `terminal = "headless"`): each turn one `claude -p`
   with `--json-schema`, created or `--resume`d. Recommended with the vendor's own models only,
@@ -129,15 +129,24 @@ next message starts a new conversation. A key reaches its own transcripts only.
 
 | route | body -> answer |
 |---|---|
-| `POST /v1/apps/<profile>/sessions/<key>/messages` | `{"text", "context"?, "model"?}` -> event stream (`404 unknown_model`, `409 model_mismatch`) |
+| `POST /v1/apps/<profile>/sessions/<key>/messages` | `{"text", "context"?, "model"?, "history"?}` -> event stream (`404 unknown_model`, `409 model_mismatch`) |
 | `POST /v1/apps/<profile>/sessions/<key>/resume` | `{"transcript": "<id>" \| null, "model"?}` -> `{"session_id", "previous", "model"}` (`404 unknown_transcript` for one the key never had; `model` only with `null`) |
 | `GET /v1/apps/<profile>/models` | `{"models": [{id, label, engine, category?, available, reason, context_window}], "default"}` |
 | `PUT /v1/apps/<profile>/presence/<key>` | `{"online": true\|false}` -> `{"state"}` |
 | `GET /v1/apps/<profile>/sessions` | `{"sessions": [{key, state, last_message_at, last_seen_at, online, reason, model}]}` |
 | `DELETE /v1/apps/<profile>/sessions/<key>` | delete its conversations -> `{"state": "none", "forgotten", "kept"?}` |
 
+**`history`** is what was said before, as the application keeps it: `[{"role": "user" | "assistant", "content"}]`,
+in turn, whole exchanges, the new message apart in `text`. Send it with every message:
+
+- `gateway-chat` remembers nothing, and refuses a conversation that goes on without it;
+- `claude` and `codex` remember by themselves, and read it only when they start a session in the middle of a
+  conversation, because theirs was lost.
+
+It is passed on and never stored.
+
 Deleting reaches the engine's own copies: Codex's through its `delete` command, Claude's through the
-vendor's SDK, `gateway-chat`'s files. `kept` lists the conversations whose engine cannot delete them. When one could not be deleted the
+vendor's SDK. `gateway-chat` has none. `kept` lists the conversations whose engine cannot delete them. When one could not be deleted the
 answer is `502`, retryable, and nothing is forgotten: without its entry nobody could ask again.
 
 The stream has the model gateway contract's framing (`event: <name>`, one `data:` line of
@@ -163,7 +172,7 @@ Option -> environment -> `$XDG_CONFIG_HOME/app-channel/config.toml` (or `APP_CHA
 | `port` | `APP_CHANNEL_PORT` | none: refuses | `--port` |
 | `key_env` | `APP_CHANNEL_KEY_ENV` | `APP_CHANNEL_KEY` | the variable holding the bearer key; refuses when unset |
 | `host` | `APP_CHANNEL_HOST` | `127.0.0.1` | loopback only: anything else is refused |
-| `state_dir` | `APP_CHANNEL_STATE_DIR` | `$XDG_STATE_HOME/app-channel` | `<profile>/sessions.json`, `<profile>/keys/<key>/` |
+| `state_dir` | `APP_CHANNEL_STATE_DIR` | `$XDG_STATE_HOME/app-channel` | `<profile>/sessions.json` |
 | `profiles` | `APP_CHANNEL_PROFILES` | every keyed profile | `--profile` |
 | `sweep_seconds` | `APP_CHANNEL_SWEEP_SECONDS` | 15 | how often the timers run (and on every request) |
 | `ping_seconds` | `APP_CHANNEL_PING_SECONDS` | 10 | silence before a stream says `ping` |

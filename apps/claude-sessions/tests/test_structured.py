@@ -38,8 +38,8 @@ class Exchange:
     text: str
     schema: dict[str, Any]
     schema_file: Path
-    home: Path
     context: Any = None
+    history: Any = None
 
 
 def headless(tmp_path: Path, **keys: Any) -> ClaudeWorker:
@@ -53,6 +53,7 @@ def run(
     record: dict[str, Any],
     stream: list[dict[str, Any]],
     context: Any = None,
+    history: Any = None,
 ) -> tuple[Any, list[tuple[str, Any]], list[str]]:
     commands: list[list[str]] = []
 
@@ -62,7 +63,7 @@ def run(
 
     monkeypatch.setattr(delivery, "stream_headless", fake)
     events: list[tuple[str, Any]] = []
-    exchange = Exchange("u1", "Greet me", SCHEMA, spec.cwd / "s.json", spec.cwd, context)
+    exchange = Exchange("u1", "Greet me", SCHEMA, spec.cwd / "s.json", context, history)
     answer = RUNTIME.converse(spec, record, exchange, lambda n, d: events.append((n, d)))
     return answer, events, commands[0]
 
@@ -143,7 +144,7 @@ def test_only_a_headless_worker_converses(tmp_path: Path, monkeypatch: pytest.Mo
         {"session": "w", "cwd": str(tmp_path), "terminal": "background"}, "here"
     )[0]
     answer = RUNTIME.converse(
-        background, {}, Exchange("u", "x", SCHEMA, tmp_path, tmp_path), lambda n, d: None
+        background, {}, Exchange("u", "x", SCHEMA, tmp_path), lambda n, d: None
     )
     assert answer.error == "invalid_request"
     assert RUNTIME.deliver(headless(tmp_path), {}, "x", recent=False).action == "error"
@@ -186,6 +187,18 @@ def test_the_stream_reader_reads_a_real_process_and_bounds_it(tmp_path: Path) ->
     assert hung[-1]["is_error"] and "timed out" in hung[-1]["result"]
 
 
+def test_a_new_session_is_told_what_was_said_before_and_its_own_is_not(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule: the session remembers by itself; one started in the middle of a conversation does
+    not know it."""
+    said = ({"role": "user", "content": "hola"}, {"role": "assistant", "content": "buenas"})
+    _, _, new = run(monkeypatch, headless(tmp_path), {}, lines(), history=said)
+    _, _, resumed = run(monkeypatch, headless(tmp_path), {"sid": SID}, lines(), history=said)
+    assert any("buenas" in a and "Greet me" in a for a in new)
+    assert not any("buenas" in a for a in resumed)
+
+
 def test_a_key_switches_to_an_earlier_session_of_its_own_only(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -193,11 +206,11 @@ def test_a_key_switches_to_an_earlier_session_of_its_own_only(
     it, and keeps the other in the list. Control: a session the key never had is refused."""
     spec = headless(tmp_path)
     record = {"sid": "s-new", "transcripts": [SID, "s-new"]}
-    switched = RUNTIME.switch(spec, record, SID, tmp_path)
+    switched = RUNTIME.switch(spec, record, SID)
     assert switched == {"sid": SID, "transcripts": [SID, "s-new"]}
     _, _, command = run(monkeypatch, spec, dict(switched), lines())
     assert command[command.index("--resume") + 1] == SID
-    assert RUNTIME.switch(spec, record, "someone-elses", tmp_path) is None
+    assert RUNTIME.switch(spec, record, "someone-elses") is None
 
 
 def test_a_headless_worker_gets_the_configured_backend_and_no_session_vars(
@@ -355,7 +368,7 @@ def test_a_model_s_window_is_remembered_from_its_last_turn(
     def turn(spec: ClaudeWorker) -> list[tuple[str, Any]]:
         monkeypatch.setattr(delivery, "stream_headless", lambda *a, **k: iter(resumed()))
         events: list[tuple[str, Any]] = []
-        exchange = Exchange("u1", "Greet me", SCHEMA, spec.cwd / "s.json", spec.cwd)
+        exchange = Exchange("u1", "Greet me", SCHEMA, spec.cwd / "s.json")
         fresh.converse(spec, {"sid": SID}, exchange, lambda n, d: events.append((n, d)))
         return events
 

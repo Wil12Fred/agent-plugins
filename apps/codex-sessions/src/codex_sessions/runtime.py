@@ -771,9 +771,7 @@ class CodexRuntime:
     model_key = "model"
     """The launch key a model of :meth:`models` is given in."""
 
-    def switch(
-        self, spec: CodexWorker, record: Record, transcript: str, home: Any
-    ) -> Record | None:
+    def switch(self, spec: CodexWorker, record: Record, transcript: str) -> Record | None:
         """Make an earlier thread of this key current again: the next turn resumes it.
         ``None`` when the key never had it (one key cannot reach another's conversation).
         ``""``: none current, so the next message starts a new thread."""
@@ -803,7 +801,7 @@ class CodexRuntime:
             argv = structured.command(
                 settings.binary,
                 spec,
-                content(exchange.text, exchange.context),
+                content(exchange.text, exchange.context, None if sid else exchange.history),
                 Path(exchange.schema_file),
                 resume=sid,
             )
@@ -844,7 +842,7 @@ class CodexRuntime:
             )
         return answer(output=output, text=turn.text, stop_reason="end")
 
-    def forget(self, spec: CodexWorker, record: Record, home: Any) -> None:
+    def forget(self, spec: CodexWorker, record: Record) -> None:
         """Delete every conversation the key had, for good. Raises when Codex refuses one."""
         for sid in {str(record.get("sid") or ""), *map(str, record.get("transcripts") or [])}:
             if sid:
@@ -882,8 +880,12 @@ def _keyed_record(record: Record, sid: str) -> dict[str, Any]:
     return {"sid": sid, "transcripts": known}
 
 
-def content(text: str, context: Any) -> str:
-    """The message as the model reads it: the text, then the application's context."""
+def content(text: str, context: Any, history: Any = None) -> str:
+    """The message as the model reads it: what was said before, when the session does not have
+    it, then the text, then the application's context."""
+    if history:
+        block = json.dumps([dict(m) for m in history], ensure_ascii=False)
+        text = f"Earlier in this conversation (JSON, from the application):\n{block}\n\n{text}"
     if context is None:
         return text
     block = json.dumps(context, ensure_ascii=False, sort_keys=True)

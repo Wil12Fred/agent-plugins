@@ -226,12 +226,12 @@ class FakeConversant(FakeWorker):
     def session_of(self, spec: FakeSpec, record: Record) -> str | None:
         return str(record.get("sid") or "") or None
 
-    def forget(self, spec: FakeSpec, record: Record, home: Any) -> None:
+    def forget(self, spec: FakeSpec, record: Record) -> None:
         if self.keeps:
             raise OSError(self.keeps)
         self.deleted += record.get("transcripts", [])
 
-    def switch(self, spec: FakeSpec, record: Record, transcript: str, home: Any) -> Record | None:
+    def switch(self, spec: FakeSpec, record: Record, transcript: str) -> Record | None:
         known = list(record.get("transcripts", []))
         if not transcript:
             return {"transcripts": known}

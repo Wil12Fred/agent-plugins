@@ -1,8 +1,9 @@
 """What the channel remembers per key of one profile: its state, its times, its record.
 
 One JSON file per profile (``<state_dir>/<profile>/sessions.json``), written whole and moved
-into place, and one directory per key (``<state_dir>/<profile>/keys/<key>/``) that the engine
-may keep the conversation in. A key that never wrote has neither.
+into place. It holds no text: the conversation is the engine's, or the application's. A key
+that never wrote has no entry. ``<state_dir>/<profile>/keys/<key>/`` is from when an engine
+could write here: it is only removed, with its key.
 """
 
 from __future__ import annotations

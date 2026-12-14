@@ -56,7 +56,7 @@ apps/                      services and CLIs, sharing `opscore`
 ├── transbank-sandbox/     Transbank integration environment: Oneclick Mall, Webpay Plus, test cards
 ├── model-gateway/         a local model gateway: contract-v1 API for applications, the coding agent's frontend
 ├── anthropic-models/ ollama-models/ openai-models/  its backends (and the messages <-> responses translator)
-├── gateway-chat/          an engine for keyed sessions: a stored history, each turn one gateway /v1/chat
+├── gateway-chat/          an engine for keyed sessions: no memory; each turn one gateway /v1/chat
 ├── app-channel/           an application's end users as keyed sessions, served over HTTP
 ├── bookkit/               Markdown books as structured sources: check, EPUB, JSON bundle, scaffolding, MCP
 ├── device-watch/          the physical device an agent needs: adb state, asking its owner, one-app screenshots
@@ -69,8 +69,8 @@ apps/                      services and CLIs, sharing `opscore`
 | `apps/slack-app` | 39 |
 | `apps/slack-bridge` | 265 unit + 26 integration (parity with the code before the split, standalone, e2e) |
 | `apps/agent-sessions` | 557 + 3 integration |
-| `apps/claude-sessions` | 342 + 6 integration |
-| `apps/codex-sessions` | 191 + 4 integration |
+| `apps/claude-sessions` | 343 + 6 integration |
+| `apps/codex-sessions` | 192 + 4 integration |
 | `apps/terminals` | 46 + 3 integration |
 | `apps/tests` (`make layers`) | 91 |
 | `apps/mcp-hub` | 19 + 1 integration |

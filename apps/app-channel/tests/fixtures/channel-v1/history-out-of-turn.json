@@ -1,0 +1,30 @@
+{
+  "name": "history-out-of-turn",
+  "description": "A history that does not alternate, user first: 400 invalid_request.",
+  "advance": 0,
+  "request": {
+    "method": "POST",
+    "path": "/v1/apps/tutor/sessions/u1/messages",
+    "body": {
+      "text": "hi",
+      "history": [
+        {
+          "role": "assistant",
+          "content": "She goes."
+        }
+      ]
+    },
+    "key": true
+  },
+  "response": {
+    "status": 400,
+    "content_type": "application/json",
+    "body": {
+      "error": {
+        "code": "invalid_request",
+        "message": "history[0]: user and assistant take turns, user first",
+        "retryable": false
+      }
+    }
+  }
+}

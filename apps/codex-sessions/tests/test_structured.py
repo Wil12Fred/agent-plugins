@@ -119,11 +119,12 @@ def headless(tmp_path: Path, **keys: Any) -> workerspec.CodexWorker:
 
 
 class Exchange:
-    def __init__(self, text: str, schema: Any = None, context: Any = None) -> None:
-        self.key, self.text, self.context = "k1", text, context
+    def __init__(
+        self, text: str, schema: Any = None, context: Any = None, history: Any = None
+    ) -> None:
+        self.key, self.text, self.context, self.history = "k1", text, context, history
         self.schema = SCHEMA if schema is None else schema
         self.schema_file = SCHEMA_FILE
-        self.home = Path("/nonexistent")
 
 
 def converse(spec: Any, record: Any, text: str = "Name one.", **more: Any) -> tuple[Any, list]:
@@ -344,13 +345,28 @@ def test_codex_that_will_not_start_is_an_answer(
     assert answer.error == "upstream" and "did not start" in answer.message
 
 
+HISTORY = ({"role": "user", "content": "hola"}, {"role": "assistant", "content": "buenas"})
+
+
+def test_a_new_thread_is_told_what_was_said_before_and_its_own_is_not(
+    fake_codex: Path, tmp_path: Path
+) -> None:
+    """Rule: the thread remembers by itself. One started in the middle of a conversation (its
+    thread was lost) does not know it, and used to answer as if nothing had been said."""
+    converse(headless(tmp_path), {}, "And now?", history=HISTORY)
+    converse(headless(tmp_path), {"sid": "t1"}, "And now?", history=HISTORY)
+    new, resumed = [c["argv"][-1] for c in calls(fake_codex)]
+    assert "buenas" in new and new.endswith("And now?")
+    assert resumed == "And now?"
+
+
 # --- switch ------------------------------------------------------------------
 def test_switch_makes_an_earlier_thread_current_or_none(tmp_path: Path) -> None:
     spec = headless(tmp_path)
     record = {"sid": "t2", "transcripts": ["t1", "t2"]}
-    assert RUNTIME.switch(spec, record, "t1", None) == {"sid": "t1", "transcripts": ["t1", "t2"]}
-    assert RUNTIME.switch(spec, record, "", None) == {"transcripts": ["t1", "t2"]}
-    assert RUNTIME.switch(spec, record, "someone-elses", None) is None
+    assert RUNTIME.switch(spec, record, "t1") == {"sid": "t1", "transcripts": ["t1", "t2"]}
+    assert RUNTIME.switch(spec, record, "") == {"transcripts": ["t1", "t2"]}
+    assert RUNTIME.switch(spec, record, "someone-elses") is None
     assert RUNTIME.session_of(spec, {"transcripts": ["t1"]}) is None
     assert RUNTIME.session_of(spec, record) == "t2"
 

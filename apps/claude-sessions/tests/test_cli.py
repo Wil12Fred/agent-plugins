@@ -210,7 +210,7 @@ def test_forgetting_a_key_deletes_every_conversation_it_had(
 ) -> None:
     """Rule: one already gone is not an error."""
     record = {"sid": SID, "transcripts": [SID, "99999999-2222-3333-4444-555555555555"]}
-    RUNTIME.forget(None, record, None)  # type: ignore[arg-type]
+    RUNTIME.forget(None, record)  # type: ignore[arg-type]
     assert sdk == [("delete", SID)]
 
 

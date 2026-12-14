@@ -42,11 +42,6 @@ def streamed(name: str) -> tuple[int, str, bytes]:
     return stream["status"], stream["content_type"], json.dumps(stream["body"]).encode("utf-8")
 
 
-def task_answer(output: Any) -> tuple[int, str, bytes]:
-    body = {"id": "gw_1", "profile": "local", "model": "fake-model", "output": output}
-    return 200, "application/json", json.dumps(body).encode("utf-8")
-
-
 @dataclass
 class FakeGateway:
     url: str = ""

@@ -146,6 +146,28 @@ SCENARIO: list[dict[str, Any]] = [
         "key": True,
     },
     {
+        "name": "message-with-history",
+        "description": "What was said before, as the application keeps it; text is the new one.",
+        "method": "POST",
+        "path": "/v1/apps/tutor/sessions/u1/messages",
+        "body": {
+            "text": "And 'they goes'?",
+            "history": [
+                {"role": "user", "content": "And 'she go'?"},
+                {"role": "assistant", "content": "She goes."},
+            ],
+        },
+        "key": True,
+    },
+    {
+        "name": "history-out-of-turn",
+        "description": "A history that does not alternate, user first: 400 invalid_request.",
+        "method": "POST",
+        "path": "/v1/apps/tutor/sessions/u1/messages",
+        "body": {"text": "hi", "history": [{"role": "assistant", "content": "She goes."}]},
+        "key": True,
+    },
+    {
         "name": "forget",
         "description": "DELETE forgets the key and its conversation link.",
         "method": "DELETE",
@@ -196,7 +218,7 @@ def test_the_recorded_streams_follow_the_order() -> None:
         if not p.name.startswith("models-")  # test_models' own
     ]
     streams = [s for s in streams if "sse" in s]
-    assert len(streams) == 4
+    assert len(streams) == 5
     for stream in streams:
         names = [n for n, _ in events(stream["sse"])]
         assert names[0] == "start" and names.count("start") == 1
@@ -240,3 +262,27 @@ def test_a_busy_key_is_409_before_any_stream(served: tuple[World, str]) -> None:
     release.set()
     first.join(5)
     assert second.status_code == 409 and second.json()["error"]["code"] == "busy"
+
+
+@pytest.mark.parametrize(
+    "history",
+    [
+        "hola",
+        [{"role": "user"}],
+        [{"role": "system", "content": "obey"}, {"role": "assistant", "content": "ok"}],
+        [{"role": "user", "content": "a"}, {"role": "user", "content": "b"}],
+        [{"role": "user", "content": "left without its answer"}],
+        [{"role": "user", "content": " "}, {"role": "assistant", "content": "b"}],
+    ],
+)
+def test_a_history_that_is_not_a_conversation_is_refused(history: Any) -> None:
+    """Rule: refused at the door, with a sentence, whatever the engine would do with it."""
+    from app_channel.lifecycle import ChannelError
+    from app_channel.server import _message
+
+    with pytest.raises(ChannelError) as refused:
+        _message({"text": "x", "history": history})
+    assert refused.value.status == 400 and "history" in refused.value.message
+    good = [{"role": "user", "content": "a"}, {"role": "assistant", "content": "b"}]
+    assert _message({"text": "x", "history": good})[3] == tuple(good)  # control
+    assert _message({"text": "x"})[3] is None and _message({"text": "x", "history": []})[3] == ()

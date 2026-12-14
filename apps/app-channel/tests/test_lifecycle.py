@@ -94,7 +94,7 @@ def test_the_next_message_resumes_the_same_conversation(world: World) -> None:
     assert first[0][1]["session_id"] == second[0][1]["session_id"]
     _, record, exchange = world.talker.exchanges[-1]
     assert record["sid"] == first[0][1]["session_id"]
-    assert exchange.home == world.state / "tutor" / "keys" / "u1"
+    assert exchange.history is None  # nobody said
     assert states(pool) == {"u1": LIVE}
 
 

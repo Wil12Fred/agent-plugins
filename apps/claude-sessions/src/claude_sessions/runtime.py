@@ -102,8 +102,12 @@ def _keyed_record(record: Record, sid: str) -> dict[str, Any]:
     return {"sid": sid, "transcripts": known}
 
 
-def content(text: str, context: Any) -> str:
-    """The message as the model reads it: the text, then the application's context."""
+def content(text: str, context: Any, history: Any = None) -> str:
+    """The message as the model reads it: what was said before, when the session does not have
+    it, then the text, then the application's context."""
+    if history:
+        block = json.dumps([dict(m) for m in history], ensure_ascii=False)
+        text = f"Earlier in this conversation (JSON, from the application):\n{block}\n\n{text}"
     if context is None:
         return text
     block = json.dumps(context, ensure_ascii=False, sort_keys=True)
@@ -522,9 +526,7 @@ class ClaudeRuntime:
     def owns(self, record: Record, sid: str) -> bool:
         return bool(sid) and record.get("sid") == sid
 
-    def switch(
-        self, spec: ClaudeWorker, record: Record, transcript: str, home: Any
-    ) -> Record | None:
+    def switch(self, spec: ClaudeWorker, record: Record, transcript: str) -> Record | None:
         """Make an earlier session of this key current again: the next turn ``--resume``s it.
         ``None`` when the key never had it (one key cannot reach another's conversation).
         ``""``: no current one, so the next message starts a new session."""
@@ -535,7 +537,7 @@ class ClaudeRuntime:
             return None
         return _keyed_record({**record, "transcripts": known}, transcript)
 
-    def forget(self, spec: ClaudeWorker, record: Record, home: Any) -> None:
+    def forget(self, spec: ClaudeWorker, record: Record) -> None:
         """Delete every conversation the key had, for good. Raises when one could not be."""
         for sid in {str(record.get("sid") or ""), *map(str, record.get("transcripts") or [])}:
             if sid:
@@ -550,7 +552,7 @@ class ClaudeRuntime:
         sid = str(record.get("sid") or "")
         fresh = "" if sid else str(uuid.uuid4())
         command = delivery.structured_command(
-            content(exchange.text, exchange.context),
+            content(exchange.text, exchange.context, None if sid else exchange.history),
             json.dumps(exchange.schema, separators=(",", ":"), ensure_ascii=False),
             flags=spec.headless_flags(),
             resume=sid,

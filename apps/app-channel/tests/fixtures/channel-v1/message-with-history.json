@@ -1,0 +1,28 @@
+{
+  "name": "message-with-history",
+  "description": "What was said before, as the application keeps it; text is the new one.",
+  "advance": 0,
+  "request": {
+    "method": "POST",
+    "path": "/v1/apps/tutor/sessions/u1/messages",
+    "body": {
+      "text": "And 'they goes'?",
+      "history": [
+        {
+          "role": "user",
+          "content": "And 'she go'?"
+        },
+        {
+          "role": "assistant",
+          "content": "She goes."
+        }
+      ]
+    },
+    "key": true
+  },
+  "response": {
+    "status": 200,
+    "content_type": "text/event-stream",
+    "sse": "event: start\ndata: {\"session_id\":\"sid-tutor-u1-1\",\"resumed\":true,\"key\":\"u1\",\"profile\":\"tutor\"}\n\nevent: json.delta\ndata: {\"partial\":{\"reply\":\"And 'they goes'?\"}}\n\nevent: done\ndata: {\"output\":{\"reply\":\"And 'they goes'?\"},\"text\":\"\",\"stop_reason\":\"end\"}\n\n"
+  }
+}

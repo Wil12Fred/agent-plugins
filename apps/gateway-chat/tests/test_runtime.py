@@ -8,10 +8,9 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import KEY, SCHEMA, FakeGateway, streamed, task_answer
+from conftest import KEY, SCHEMA, FakeGateway, streamed
 from opscore.errors import ConfigError
 
-from gateway_chat import history
 from gateway_chat.client import Gateway
 from gateway_chat.runtime import RUNTIME, GatewayChatRuntime
 from gateway_chat.spec import ChatSpec, parse
@@ -23,8 +22,8 @@ class Exchange:
     text: str
     schema: dict[str, Any]
     schema_file: Path
-    home: Path
     context: Any = None
+    history: Any = None
 
 
 def spec_for(tmp_path: Path, url: str) -> ChatSpec:
@@ -51,27 +50,24 @@ def runtime() -> GatewayChatRuntime:
 def turn(
     engine: GatewayChatRuntime,
     spec: ChatSpec,
-    home: Path,
     text: str = "Is 'I has a cat' correct?",
     record: dict[str, Any] | None = None,
     context: Any = None,
+    history: Any = None,
 ) -> tuple[Any, list[tuple[str, Any]]]:
     events: list[tuple[str, Any]] = []
-    exchange = Exchange("u1", text, SCHEMA, home / "s.json", home, context)
+    exchange = Exchange("u1", text, SCHEMA, spec.instructions_file, context, history)
     answer = engine.converse(spec, record or {}, exchange, lambda n, d: events.append((n, d)))
     return answer, events
 
 
-def test_a_schema_turn_relays_the_gateway_and_keeps_the_history(
-    tmp_path: Path, gateway: FakeGateway
-) -> None:
+def test_a_schema_turn_relays_the_gateway(tmp_path: Path, gateway: FakeGateway) -> None:
     """Rule: one message is one /v1/chat with the instructions as system, the schema and
     ``stream``; json.delta and usage are relayed unchanged, start carries the session; the
-    answer is the gateway's done.output, and the turn is stored."""
+    answer is the gateway's done.output."""
     gateway.script("/v1/chat", streamed("schema-chat-turn"))
     spec = spec_for(tmp_path, gateway.url)
-    home = tmp_path / "u1"
-    answer, events = turn(runtime(), spec, home)
+    answer, events = turn(runtime(), spec)
     [body] = gateway.bodies("/v1/chat")
     assert body["system"] == "You are a patient tutor."
     assert body["schema"] == SCHEMA and body["stream"] is True and body["profile"] == "local"
@@ -88,10 +84,9 @@ def test_a_schema_turn_relays_the_gateway_and_keeps_the_history(
         "verdict": "incorrect",
         "explanation": "Use have with I.",
     }
-    assert answer.record == {"conversation_id": answer.session_id}
-    kept = history.load(home, answer.session_id)
-    assert kept.conversation_id == answer.session_id
-    assert [m["role"] for m in kept.messages] == ["user", "assistant"]
+    sid = answer.session_id
+    assert answer.record == {"conversation_id": sid, "transcripts": [sid]}
+    assert "metadata" not in body  # who writes is not the model's business
 
 
 def test_status_events_are_relayed_unchanged(tmp_path: Path, gateway: FakeGateway) -> None:
@@ -106,7 +101,7 @@ def test_status_events_are_relayed_unchanged(tmp_path: Path, gateway: FakeGatewa
     said = "".join(f"event: status\ndata: {json.dumps(s)}\n\n" for s in stages).encode()
     start, rest = body.split(b"\n\n", 1)
     gateway.script("/v1/chat", (status, kind, start + b"\n\n" + said + rest))
-    answer, events = turn(runtime(), spec_for(tmp_path, gateway.url), tmp_path / "u1")
+    answer, events = turn(runtime(), spec_for(tmp_path, gateway.url))
     assert [n for n, _ in events] == [
         "start",
         "status",
@@ -120,107 +115,72 @@ def test_status_events_are_relayed_unchanged(tmp_path: Path, gateway: FakeGatewa
     assert answer.error == ""
 
 
-def test_the_next_turn_resumes_with_the_history(tmp_path: Path, gateway: FakeGateway) -> None:
-    """Rule: a second message sends the first exchange back, says ``resumed``, keeps the same
-    conversation id; the application's context reaches this message only."""
+SAID = [{"role": "user", "content": "hola"}, {"role": "assistant", "content": "buenas"}]
+
+
+def test_a_conversation_goes_on_with_what_the_application_sends(
+    tmp_path: Path, gateway: FakeGateway
+) -> None:
+    """Rule: the application's history goes before the new message, as it was sent; the context
+    goes with this message only. Nothing is written: it used to keep a copy of what the
+    application had already stored, and dropped its oldest part."""
     gateway.script("/v1/chat", streamed("schema-chat-turn"), streamed("schema-chat-turn"))
     spec = spec_for(tmp_path, gateway.url)
-    home = tmp_path / "u1"
-    first, _ = turn(runtime(), spec, home)
+    before = sorted(tmp_path.rglob("*"))
+    first, _ = turn(runtime(), spec)
     second, events = turn(
-        runtime(), spec, home, "And 'she go'?", first.record, context={"lesson": "l-3"}
+        runtime(), spec, "And 'she go'?", first.record, {"lesson": "l-3"}, tuple(SAID)
     )
-    assert events[0] == ("start", {**events[0][1], "resumed": True})
-    assert second.session_id == first.session_id
+    assert events[0][1]["resumed"] is True and second.session_id == first.session_id
     sent = gateway.bodies("/v1/chat")[1]["messages"]
-    assert [m["role"] for m in sent] == ["user", "assistant", "user"]
+    assert sent[:2] == SAID and len(sent) == 3
     assert (
-        sent[-1]["content"].startswith("And 'she go'?") and '"lesson": "l-3"' in sent[-1]["content"]
+        sent[2]["content"].startswith("And 'she go'?") and '"lesson": "l-3"' in sent[2]["content"]
     )
-    assert history.load(home, first.session_id).messages[-2]["content"] == "And 'she go'?"
+    assert sorted(tmp_path.rglob("*")) == before
+
+
+def test_a_conversation_that_goes_on_without_its_history_is_refused(
+    tmp_path: Path, gateway: FakeGateway
+) -> None:
+    """Rule: the model would answer as if nothing had been said, and nobody would notice."""
+    gateway.script("/v1/chat", *[streamed("schema-chat-turn")] * 2)
+    spec = spec_for(tmp_path, gateway.url)
+    first, _ = turn(runtime(), spec)  # control: a first message needs none
+    answer, _ = turn(runtime(), spec, "And?", first.record)
+    assert answer.error == "invalid_request" and "history" in answer.message
+    assert len(gateway.bodies("/v1/chat")) == 1
+    assert turn(runtime(), spec, "And?", first.record, history=())[0].error == ""  # said: nothing
 
 
 @pytest.mark.parametrize(
     ("fixture_name", "code", "retryable"),
     [("schema-mismatch", "schema_mismatch", True), ("refusal", "refusal", False)],
 )
-def test_a_gateway_error_event_is_the_answer_and_nothing_is_stored(
+def test_a_gateway_error_event_is_the_answer_and_begins_no_conversation(
     tmp_path: Path, gateway: FakeGateway, fixture_name: str, code: str, retryable: bool
 ) -> None:
     """Rule: an ``error`` event ends the turn with its code; ``start`` was still sent first,
-    and the history does not keep a message that got no answer."""
+    and the next message is still the first of its conversation."""
     gateway.script("/v1/chat", streamed(fixture_name))
-    home = tmp_path / "u1"
-    answer, events = turn(runtime(), spec_for(tmp_path, gateway.url), home)
+    answer, events = turn(runtime(), spec_for(tmp_path, gateway.url))
     assert (answer.error, answer.retryable) == (code, retryable)
     assert events[0][0] == "start" and "done" not in [n for n, _ in events]
-    assert history.ids(home) == []
+    assert answer.record is None
 
 
 def test_unreachable_before_a_stream_is_retryable(tmp_path: Path, gateway: FakeGateway) -> None:
     """Rule: the contract's error body before a stream (503 unreachable) is the answer."""
     gateway.script("/v1/chat", streamed("unreachable"))
-    answer, events = turn(runtime(), spec_for(tmp_path, gateway.url), tmp_path / "u1")
+    answer, events = turn(runtime(), spec_for(tmp_path, gateway.url))
     assert (answer.error, answer.retryable) == ("unreachable", True)
     assert events == []
 
 
 def test_no_gateway_at_all_is_unreachable(tmp_path: Path) -> None:
     """Rule: a refused connection is ``unreachable``, not a traceback."""
-    answer, _ = turn(runtime(), spec_for(tmp_path, "http://127.0.0.1:9"), tmp_path / "u1")
+    answer, _ = turn(runtime(), spec_for(tmp_path, "http://127.0.0.1:9"))
     assert answer.error == "unreachable" and answer.retryable
-
-
-def test_a_long_conversation_is_folded_into_a_summary(tmp_path: Path, gateway: FakeGateway) -> None:
-    """Rule: past 40 messages, the older ones go into the summary (one /v1/tasks), the window
-    starts with a user message, and the summary reaches the next turn's system."""
-    home = tmp_path / "u1"
-    kept = history.new()
-    for n in range(20):
-        kept = kept.with_turn(f"q{n}", f"a{n}")
-    history.save(home, kept)
-    gateway.script("/v1/chat", streamed("schema-chat-turn"), streamed("schema-chat-turn"))
-    gateway.script("/v1/tasks", task_answer({"summary": "They asked twenty questions."}))
-    spec = spec_for(tmp_path, gateway.url)
-    turn(runtime(), spec, home, record={"conversation_id": kept.conversation_id})
-    sent = gateway.bodies("/v1/chat")[0]["messages"]
-    assert len(sent) == 41 and sent[0]["role"] == "user"
-    folded = history.load(home, kept.conversation_id)
-    assert len(folded.messages) == history.WINDOW
-    assert folded.summary == "They asked twenty questions."
-    assert gateway.bodies("/v1/tasks")[0]["input"]["messages"][0]["content"] == "q0"
-    turn(runtime(), spec, home, record={"conversation_id": kept.conversation_id})
-    assert "They asked twenty questions." in gateway.bodies("/v1/chat")[1]["system"]
-
-
-def test_a_failed_summary_keeps_the_messages_for_later(
-    tmp_path: Path, gateway: FakeGateway
-) -> None:
-    """Rule: a summary that fails loses nothing: the messages stay and the window is still
-    bounded. Control for the fold above."""
-    home = tmp_path / "u1"
-    kept = history.new()
-    for n in range(20):
-        kept = kept.with_turn(f"q{n}", f"a{n}")
-    history.save(home, kept)
-    gateway.script("/v1/chat", streamed("schema-chat-turn"))
-    gateway.script("/v1/tasks", streamed("unreachable"))
-    record = {"conversation_id": kept.conversation_id}
-    turn(runtime(), spec_for(tmp_path, gateway.url), home, record=record)
-    found = history.load(home, kept.conversation_id)
-    assert len(found.messages) == 42 and found.summary == ""
-    assert len(found.window()) == history.WINDOW
-
-
-def test_storage_is_bounded_when_summaries_keep_failing() -> None:
-    """Rule: past KEEP messages the oldest are dropped and counted; the system says so."""
-    kept = history.new()
-    for n in range(history.KEEP):
-        kept = kept.with_turn(f"q{n}", f"a{n}")
-    bounded = kept.bounded()
-    assert len(bounded.messages) == history.KEEP and bounded.dropped == history.KEEP
-    assert "could not be summarised" in bounded.system("I.")
-    assert history.new().bounded().dropped == 0
 
 
 def test_the_key_is_read_at_each_turn_and_refused_when_unset(tmp_path: Path) -> None:
@@ -231,7 +191,7 @@ def test_the_key_is_read_at_each_turn_and_refused_when_unset(tmp_path: Path) -> 
     from gateway_chat.runtime import gateway_of
 
     assert gateway_of(spec, {"TEST_GATEWAY_KEY": "k"}).url == "http://127.0.0.1:9"
-    answer, _ = turn(GatewayChatRuntime(), spec, tmp_path / "u1")
+    answer, _ = turn(GatewayChatRuntime(), spec)
     assert answer.error == "upstream" and "TEST_GATEWAY_KEY" in answer.message
 
 
@@ -268,28 +228,16 @@ def test_it_answers_keyed_sessions_only(tmp_path: Path) -> None:
     assert json.loads(json.dumps(RUNTIME.summary(spec)))["gateway_profile"] == "local"
 
 
-def test_a_key_keeps_several_conversations_and_switches_between_them(
-    tmp_path: Path, gateway: FakeGateway
-) -> None:
-    """Rule: each conversation is stored under its id; ``switch`` makes an earlier one current
-    and the next turn sends its history, the other kept. Control: an id the key does not
-    have is refused, and so is one that could be a path."""
-    gateway.script("/v1/chat", *[streamed("schema-chat-turn")] * 3)
-    spec = spec_for(tmp_path, gateway.url)
-    home = tmp_path / "u1"
-    first, _ = turn(runtime(), spec, home, "first conversation")
-    second, _ = turn(runtime(), spec, home, "second conversation")  # no record: a new one
-    assert first.session_id != second.session_id
-    assert sorted(history.ids(home)) == sorted([first.session_id, second.session_id])
-    record = RUNTIME.switch(spec, dict(second.record), first.session_id, home)
-    assert record == {"conversation_id": first.session_id}
-    third, events = turn(runtime(), spec, home, "back to the first", record)
-    assert third.session_id == first.session_id and events[0][1]["resumed"] is True
-    sent = gateway.bodies("/v1/chat")[2]["messages"]
-    assert sent[0]["content"] == "first conversation"
-    assert len(history.load(home, second.session_id).messages) == 2
-    assert RUNTIME.switch(spec, {}, "conv_unknown", home) is None
-    assert RUNTIME.switch(spec, {}, "../u2", home) is None
+def test_a_key_switches_to_an_earlier_conversation_of_its_own_only(tmp_path: Path) -> None:
+    """Rule: only the ids are known here. Control: one the key never had is refused. A record
+    from when the conversations were kept here names only its current one."""
+    spec = spec_for(tmp_path, "http://127.0.0.1:9")
+    record = {"conversation_id": "c2", "transcripts": ["c1", "c2"]}
+    back = RUNTIME.switch(spec, record, "c1")
+    assert back == {"conversation_id": "c1", "transcripts": ["c1", "c2"]}
+    assert RUNTIME.switch(spec, record, "") == {**back, "conversation_id": ""}
+    assert RUNTIME.switch(spec, record, "someone-elses") is None
+    assert RUNTIME.switch(spec, {"conversation_id": "c9"}, "c9") is not None
 
 
 # --- models ------------------------------------------------------------------
@@ -355,7 +303,7 @@ def test_a_gateway_s_own_context_tokens_are_kept(tmp_path: Path, gateway: FakeGa
     assert said in body
     body = body.replace(said, b'"cost_estimate":0.0,"context_tokens":7,"context_window":99}')
     gateway.script("/v1/chat", (status, kind, body))
-    _, events = turn(runtime(), spec_for(tmp_path, gateway.url), tmp_path / "u1")
+    _, events = turn(runtime(), spec_for(tmp_path, gateway.url))
     usage = dict(events)["usage"]
     assert usage["context_tokens"] == 7 and usage["context_window"] == 99
 

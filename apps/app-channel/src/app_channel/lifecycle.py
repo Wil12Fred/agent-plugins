@@ -49,6 +49,7 @@ from app_channel.store import DORMANT, LIVE, NONE, Entry, Store
 
 _log = getLogger(__name__)
 Emit = Callable[[str, Mapping[str, Any]], None]
+History = tuple[Mapping[str, str], ...] | None
 OWN_EVENTS = frozenset({"done", "error"})
 """Sent by the channel alone, from the engine's answer."""
 
@@ -185,7 +186,7 @@ class Pool:
         if record:
             worker = self._worker(entry.key, model)
             switch = getattr(worker.runtime, "switch", None)
-            cleared = switch(worker.spec, record, "", self.store.home(entry.key)) if switch else {}
+            cleared = switch(worker.spec, record, "") if switch else {}
             record = dict(cleared or {})
         return replace(entry, model=model, current="", record=record, records=records)
 
@@ -252,7 +253,9 @@ class Pool:
         self.store.put(victim.dormant("evicted"))
         _log.info("%s/%s dormant: evicted for %s", self.name, victim.key, key)
 
-    def run(self, ticket: Ticket, text: str, context: Any, emit: Emit) -> None:
+    def run(
+        self, ticket: Ticket, text: str, context: Any, emit: Emit, history: History = None
+    ) -> None:
         """The admitted turn: the engine's answer, validated, as ``done`` or ``error``.
 
         ``start`` is sent exactly once, first, whatever the engine did."""
@@ -272,7 +275,7 @@ class Pool:
         record: Mapping[str, Any] | None = None
         session_id = ""
         try:
-            answer = self._converse(ticket, text, context, relay)
+            answer = self._converse(ticket, text, context, relay, history)
             record, session_id = answer.record, str(answer.session_id or "")
             if not started:
                 relay("start", {"session_id": answer.session_id, "resumed": answer.resumed})
@@ -301,7 +304,9 @@ class Pool:
         """Give the slot back when the turn will not run after all."""
         self._end(ticket, None)
 
-    def _converse(self, ticket: Ticket, text: str, context: Any, emit: Emit) -> Any:
+    def _converse(
+        self, ticket: Ticket, text: str, context: Any, emit: Emit, history: History
+    ) -> Any:
         with self.lock:
             entry = self.store.get(ticket.key)
         worker = self._worker(ticket.key, ticket.model or self.default_model)
@@ -310,8 +315,8 @@ class Pool:
             text=text,
             schema=self.keyed.schema,
             schema_file=self.keyed.output_schema,
-            home=self.store.home(ticket.key),
             context=context,
+            history=history,
         )
         converse = getattr(worker.runtime, "converse")  # noqa: B009 - optional on the port
         return converse(worker.spec, dict(entry.record) if entry else {}, exchange, emit)
@@ -402,7 +407,7 @@ class Pool:
                 f"engine {worker.runtime.key!r} cannot switch conversations",
                 400,
             )
-        found = switch(worker.spec, dict(entry.record), "", self.store.home(entry.key))
+        found = switch(worker.spec, dict(entry.record), "")
         return replace(entry, record=dict(found or {}), current="")
 
     def _switched(self, entry: Entry, transcript: str, was: str, target: str) -> Entry:
@@ -421,7 +426,7 @@ class Pool:
         else:
             records[was] = dict(entry.record)
             record = dict(records.pop(target, {}))
-        found = switch(worker.spec, record, transcript, self.store.home(entry.key))
+        found = switch(worker.spec, record, transcript)
         if found is None:
             raise ChannelError(
                 "unknown_transcript", f"{entry.key!r} has no conversation {transcript!r}", 404
@@ -477,7 +482,7 @@ class Pool:
                 kept += theirs
                 continue
             try:
-                delete(worker.spec, dict(record), self.store.home(entry.key))
+                delete(worker.spec, dict(record))
             except Exception as exc:  # noqa: BLE001 - an engine is a plugin: any failure is one
                 _log.warning("%s/%s not forgotten on %s: %s", self.name, entry.key, model, exc)
                 raise ChannelError(

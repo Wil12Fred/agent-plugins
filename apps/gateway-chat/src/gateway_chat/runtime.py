@@ -1,9 +1,9 @@
-"""The gateway-chat worker runtime: a keyed session that is a stored conversation.
+"""The gateway-chat worker runtime: a local model as an engine of keyed sessions.
 
-There is no agent process. A session is its history, kept in the directory its caller gives
-each key; a turn is one ``POST /v1/chat`` with the profile's instructions as ``system``, the
-history's window, the new message and the caller's schema. The gateway constrains and
-validates the answer and streams it; its events are relayed as they come.
+There is no agent process and **nothing is remembered here**: a turn is one ``POST /v1/chat``
+with the profile's instructions as ``system``, what the application says was said before, the
+new message and the caller's schema. The gateway constrains and validates the answer and
+streams it; its events are relayed as they come.
 
 Plugged in by an entry point, whose port it satisfies structurally (it imports nothing of the
 caller's). It answers keyed sessions only: delivering a prompt to it as to a route's worker is
@@ -12,23 +12,22 @@ refused, and there is never anything to start, inspect or restart.
 
 from __future__ import annotations
 
+import functools
 import json
 import os
+import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from logging import getLogger
 from typing import Any
 
 from opscore.errors import ConfigError
 
-from gateway_chat import history as history_mod
 from gateway_chat import spec as spec_mod
 from gateway_chat.client import Failure, Gateway
 from gateway_chat.spec import ChatSpec
 
 Record = Mapping[str, Any]
 Emit = Callable[[str, Mapping[str, Any]], None]
-_log = getLogger(__name__)
 RELAYED = frozenset({"status", "text.delta", "json.delta", "usage"})
 """The gateway's events passed on unchanged (``status``: contract v1.1, the stage a slow
 answer is in); ``start``, ``done`` and ``error`` are the caller's to send."""
@@ -201,48 +200,60 @@ class GatewayChatRuntime:
             )
         return rows
 
-    def switch(self, spec: ChatSpec, record: Record, transcript: str, home: Any) -> Record | None:
-        """Make the stored conversation ``transcript`` this key's current one; ``None`` when
-        the key has no such conversation. The previous one stays stored, addressable by id.
-        ``""``: no current one, so the next message starts a new conversation."""
-        if not transcript:
-            return {**record, "conversation_id": ""}
-        if not history_mod.exists(home, transcript):
+    def switch(self, spec: ChatSpec, record: Record, transcript: str) -> Record | None:
+        """Make an earlier conversation of this key its current one; ``None`` when it never had
+        it. ``""``: no current one, so the next message starts a new conversation."""
+        known = _known(record)
+        if transcript and transcript not in known:
             return None
-        return {**record, "conversation_id": transcript}
+        return {"conversation_id": transcript, "transcripts": known}
 
     # --- the keyed turn ------------------------------------------------------------
-    def forget(self, spec: ChatSpec, record: Record, home: Any) -> None:
-        """Nothing more to delete: every conversation is a file under ``home``."""
+    def forget(self, spec: ChatSpec, record: Record) -> None:
+        """Nothing to delete: a conversation is only ever the application's."""
 
     def converse(self, spec: ChatSpec, record: Record, exchange: Any, emit: Emit) -> Answer:
-        """One message: the gateway's turn, relayed; the history kept when it answered."""
-        home = exchange.home
+        """One message: the gateway's turn, relayed.
+
+        A conversation that goes on needs the application's ``history``. Without it the model
+        would answer as if nothing had been said, and nobody would notice: it is refused."""
+        current = str(record.get("conversation_id") or "")
+        resumed = bool(current)
+        ident = current or f"conv_{uuid.uuid4().hex}"
+        answer = functools.partial(Answer, session_id=ident, resumed=resumed)
+        if resumed and exchange.history is None:
+            return answer(
+                error="invalid_request",
+                message="this engine remembers nothing: send `history` with every message of a "
+                "conversation that goes on ([] when there is none)",
+            )
         try:
-            kept = history_mod.load(home, str(record.get("conversation_id") or ""))
             instructions = spec.instructions_file.read_text(encoding="utf-8")
             gateway = self.connect(spec)
         except (OSError, ConfigError) as exc:
-            return Answer(error="upstream", message=str(exc))
+            return answer(error="upstream", message=str(exc))
         said = content(exchange.text, exchange.context)
         body: dict[str, Any] = {
             "profile": spec.gateway_profile,
-            "system": kept.system(instructions),
-            "messages": [*kept.window(), {"role": "user", "content": said}],
+            "system": instructions,
+            "messages": [*map(dict, exchange.history or ()), {"role": "user", "content": said}],
             "schema": dict(exchange.schema),
             "stream": True,
-            "metadata": {"conversation_id": kept.conversation_id, "session": spec.session},
         }
         if spec.max_tokens:
             body["max_tokens"] = spec.max_tokens
-        record_now = {"conversation_id": kept.conversation_id}
+        known = _known(record)
+        kept = {
+            "conversation_id": ident,
+            "transcripts": known if ident in known else [*known, ident],
+        }
         started = False
 
         def start(model: str = "") -> None:
             nonlocal started
             if not started:
                 started = True
-                found = {"session_id": kept.conversation_id, "resumed": kept.resumed}
+                found = {"session_id": ident, "resumed": resumed}
                 emit("start", {**found, **({"model": model} if model else {})})
 
         try:
@@ -254,62 +265,33 @@ class GatewayChatRuntime:
                     emit(name, with_context(data) if name == "usage" else data)
                 elif name == "error":
                     start()
-                    return Answer(
-                        record_now,
+                    return answer(
                         error=str(data.get("code") or "upstream"),
                         message=str(data.get("message") or ""),
                         retryable=bool(data.get("retryable", False)),
-                        session_id=kept.conversation_id,
-                        resumed=kept.resumed,
                     )
                 elif name == "done":
                     start()
-                    output = data.get("output")
-                    text = str(data.get("text") or "")
-                    answer_text = json.dumps(output, ensure_ascii=False) if output else text
-                    self._keep(spec, gateway, kept.with_turn(exchange.text, answer_text), home)
-                    return Answer(
-                        record_now,
-                        output=output,
-                        text=text,
+                    return answer(
+                        record=kept,
+                        output=data.get("output"),
+                        text=str(data.get("text") or ""),
                         stop_reason=str(data.get("stop_reason") or ""),
-                        session_id=kept.conversation_id,
-                        resumed=kept.resumed,
                     )
         except Failure as exc:
-            return Answer(
-                record_now,
-                error=exc.code,
-                message=exc.message,
-                retryable=exc.retryable,
-                session_id=kept.conversation_id,
-                resumed=kept.resumed,
-            )
-        return Answer(
-            record_now,
+            return answer(error=exc.code, message=exc.message, retryable=exc.retryable)
+        return answer(
             error="upstream",
             message="the gateway's stream ended without an answer",
             retryable=True,
-            session_id=kept.conversation_id,
-            resumed=kept.resumed,
         )
 
-    def _keep(self, spec: ChatSpec, gateway: Gateway, kept: history_mod.History, home: Any) -> None:
-        """Store the turn; fold what left the window into the summary first, when it can."""
-        older = kept.overflow()
-        if older:
-            try:
-                summary = gateway.summarise(spec.gateway_profile, kept.summary, list(older))
-                kept = kept.folded(summary, len(older))
-            except Failure as exc:
-                _log.warning(
-                    "%s: the summary was not updated (%s); kept for later", spec.session, exc
-                )
-        try:
-            history_mod.save(home, kept.bounded())
-        except OSError as exc:
-            # The answer exists and is sent; only its memory is lost, and that is said.
-            _log.error("%s: the conversation could not be stored: %s", spec.session, exc)
+
+def _known(record: Record) -> list[str]:
+    """Every conversation the key had here: ids only."""
+    current = str(record.get("conversation_id") or "")
+    known = [str(t) for t in record.get("transcripts") or [] if t]
+    return known if not current or current in known else [*known, current]
 
 
 RUNTIME = GatewayChatRuntime()

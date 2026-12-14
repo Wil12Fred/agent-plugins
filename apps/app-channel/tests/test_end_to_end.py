@@ -29,6 +29,7 @@ TURN = json.loads(
     )
 )
 GATEWAY_KEY = "test-gateway-key"
+SAID = [{"role": "user", "content": "hola"}, {"role": "assistant", "content": "buenas"}]
 
 
 @pytest.fixture
@@ -63,9 +64,9 @@ def test_two_turns_through_a_gateway_chat_profile(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, gateway: tuple[str, list[dict[str, Any]]]
 ) -> None:
     """Rule: a keyed gateway-chat profile answers over the channel with the gateway's
-    validated object; the second turn resumes the same conversation and sends the first back;
-    ``resume`` starts a new conversation (null) and switches back to the first by its id,
-    whose history is sent again."""
+    validated object; the second turn resumes the same conversation, with the history the
+    application sends and no other;
+    ``resume`` starts a new conversation (null) and switches back to the first by its id."""
     url, seen = gateway
     monkeypatch.setenv("TEST_GATEWAY_KEY", GATEWAY_KEY)
     schema = tmp_path / "verdict.schema.json"
@@ -101,7 +102,7 @@ gateway_profile = "local"
         )
         second = httpx.post(
             f"{base}/sessions/learner-1/messages",
-            json={"text": "And 'she go'?", "context": {"lesson": "l-3"}},
+            json={"text": "And 'she go'?", "context": {"lesson": "l-3"}, "history": SAID},
             headers=headers,
             timeout=10,
         )
@@ -118,7 +119,10 @@ gateway_profile = "local"
             headers=headers,
         ).json()
         fourth = httpx.post(
-            f"{base}/sessions/learner-1/messages", json={"text": "Where were we?"}, headers=headers
+            f"{base}/sessions/learner-1/messages",
+            json={"text": "Where were we?"},
+            headers=headers,
+            timeout=10,
         )
     finally:
         server.shutdown()
@@ -128,7 +132,7 @@ gateway_profile = "local"
     assert one[-1][1]["output"] == {"verdict": "incorrect", "explanation": "Use have with I."}
     assert one[0][1]["resumed"] is False and two[0][1]["resumed"] is True
     assert one[0][1]["session_id"] == two[0][1]["session_id"]
-    assert [m["role"] for m in seen[1]["messages"]] == ["user", "assistant", "user"]
+    assert seen[1]["messages"][:2] == SAID and len(seen[1]["messages"]) == 3
     assert seen[1]["system"] == "You are a patient tutor."
     assert listed["sessions"][0]["key"] == "learner-1"
     assert listed["sessions"][0]["state"] == "live"
@@ -137,7 +141,9 @@ gateway_profile = "local"
     assert third_id != first_id and [m["role"] for m in seen[2]["messages"]] == ["user"]
     assert back == {"session_id": first_id, "previous": third_id, "model": "gateway-chat:local"}
     assert events(fourth.text)[0][1]["session_id"] == first_id
-    assert len(seen[3]["messages"]) == 5  # the first conversation's two turns, then this one
+    # No history for a conversation that goes on: refused before the gateway is asked.
+    assert events(fourth.text)[-1][1]["code"] == "invalid_request" and len(seen) == 3
+    assert not (tmp_path / "state/tutor/keys").exists()
 
 
 STAGES = [

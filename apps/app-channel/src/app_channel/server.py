@@ -47,7 +47,7 @@ from urllib.parse import unquote, urlsplit
 from opscore import sse
 from opscore.errors import ConfigError
 
-from app_channel.lifecycle import Channel, ChannelError, Pool, Ticket
+from app_channel.lifecycle import Channel, ChannelError, History, Pool, Ticket
 
 _log = getLogger(__name__)
 MAX_BODY = 1024 * 1024
@@ -66,14 +66,16 @@ def invalid(message: str) -> ChannelError:
     return ChannelError("invalid_request", message, 400)
 
 
-def turn_events(pool: Pool, ticket: Ticket, text: str, context: Any) -> Iterator[bytes]:
+def turn_events(
+    pool: Pool, ticket: Ticket, text: str, context: Any, history: History = None
+) -> Iterator[bytes]:
     """The turn's events as SSE bytes. It runs in a thread of its own: a client that goes
     away does not stop it, so the conversation keeps the answer it paid for."""
     box: queue.Queue[Any] = queue.Queue()
 
     def work() -> None:
         try:
-            pool.run(ticket, text, context, lambda name, data: box.put(sse.event(name, data)))
+            pool.run(ticket, text, context, lambda n, data: box.put(sse.event(n, data)), history)
         finally:
             box.put(_END)
 
@@ -183,10 +185,10 @@ class Handler(BaseHTTPRequestHandler):
         channel = self.server.channel
         if method == "POST" and (found := MESSAGES.match(path)):
             pool = channel.pool(found.group(1))
-            text, context, model = _message(body)
+            text, context, model, history = _message(body)
             ticket = pool.begin(found.group(2), model)
             try:
-                chunks = turn_events(pool, ticket, text, context)
+                chunks = turn_events(pool, ticket, text, context, history)
             except BaseException:
                 pool.abandon(ticket)
                 raise
@@ -218,17 +220,36 @@ class Handler(BaseHTTPRequestHandler):
             raise ChannelError("not_found", f"no route {method} {path}", 404)
 
 
-def _message(body: Any) -> tuple[str, Any, str | None]:
+def _history(raw: Any) -> History:
+    """``[{role, content}]``: ``user`` and ``assistant`` in turn, whole exchanges only."""
+    if raw is None:
+        return None
+    expected = 'history: expected [{"role": "user"|"assistant", "content": "..."}, ...]'
+    if not isinstance(raw, list):
+        raise invalid(expected)
+    for at, one in enumerate(raw):
+        if not isinstance(one, dict) or set(one) != {"role", "content"}:
+            raise invalid(expected)
+        if not isinstance(one["content"], str) or not one["content"].strip():
+            raise invalid(f"history[{at}]: its content is empty")
+        if one["role"] != ("user", "assistant")[at % 2]:
+            raise invalid(f"history[{at}]: user and assistant take turns, user first")
+    if len(raw) % 2:
+        raise invalid("history: it ends with an answer; the new message goes in text")
+    return tuple(dict(one) for one in raw)
+
+
+def _message(body: Any) -> tuple[str, Any, str | None, History]:
     if not isinstance(body, dict) or not isinstance(body.get("text"), str):
         raise invalid('expected {"text": "...", "context": <any JSON>, "model": "<engine:model>"}')
     if not body["text"].strip():
         raise invalid("text is empty")
-    if stray := sorted(set(body) - {"text", "context", "model"}):
+    if stray := sorted(set(body) - {"text", "context", "model", "history"}):
         raise invalid(f"unknown key {stray[0]!r}")
     model = body.get("model")
     if model is not None and (not isinstance(model, str) or not model.strip()):
         raise invalid("model must be an engine:model id")
-    return body["text"], body.get("context"), model
+    return body["text"], body.get("context"), model, _history(body.get("history"))
 
 
 class ChannelServer(ThreadingHTTPServer):

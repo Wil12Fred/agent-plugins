@@ -106,12 +106,12 @@ exercise ids all correct, 8-25 s, streaming `json.delta`.
 So a keyed profile chooses its engine:
 
 - `engine = "gateway-chat"` (new, light): no agent process. The session is the
-  conversation history the channel stores per key (bounded: the last 40 turns
-  plus a running summary when longer); each message calls the gateway's
-  `POST /v1/chat` with the profile's `instructions_file` as `system`, the
-  history, and `output_schema`; the gateway's events are relayed unchanged.
+  conversation the application sends with each message, as `history` (2026-12-13; the engine kept
+  a copy of its own before); each message calls the gateway's `POST /v1/chat` with the profile's
+  `instructions_file` as `system`, that history, and `output_schema`; the gateway's events are relayed
+  unchanged. A conversation that goes on without its history is refused.
   Profile keys: `gateway_url`, `gateway_key_env`, `gateway_profile`. Live /
-  dormant still apply (dormant = history kept, nothing in memory); `instances`
+  dormant still apply; `instances`
   bounds concurrent turns rather than processes.
 - `engine = "claude"`: as above, with `--json-schema`; recommended only with
   the vendor's models, where the schema is enforced.

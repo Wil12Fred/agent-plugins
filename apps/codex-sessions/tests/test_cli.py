@@ -186,7 +186,7 @@ def test_codex_is_never_given_less_than_a_whole_id(home: Path, did: list[str]) -
 def test_forgetting_a_key_deletes_every_conversation_it_had(home: Path, did: list[str]) -> None:
     """Rule: what is already gone is not an error; what is there goes, archived or not."""
     record = {"sid": ONE, "transcripts": [ONE, TWO]}  # TWO has no transcript any more
-    runtime.CodexRuntime().forget(None, record, None)  # type: ignore[arg-type]
+    runtime.CodexRuntime().forget(None, record)  # type: ignore[arg-type]
     assert did == [f"codex delete --force {ONE}"]
 
 

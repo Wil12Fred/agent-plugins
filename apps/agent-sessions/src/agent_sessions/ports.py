@@ -131,13 +131,13 @@ class WorkerRuntime(Protocol):
       ``usage``; never ``done`` or ``error``, which the caller sends from the
       :class:`Answer` once it has validated it. ``record`` is ``{}`` for a key's first
       message;
-    * ``switch(spec, record, transcript, home) -> Record | None``: make an earlier
+    * ``switch(spec, record, transcript) -> Record | None``: make an earlier
       conversation of the same key (its id, a ``start.session_id`` it had) current again, the
       previous one kept; ``None`` when the key never had that conversation; ``""``: none
       current, so the next message starts a new one;
-    * ``forget(spec, record, home) -> None``: delete for good every conversation the key had,
-      wherever the engine keeps them; raises when one could not be. What is under ``home`` goes
-      anyway. Absent: the engine's own copies stay, and the caller says so;
+    * ``forget(spec, record) -> None``: delete for good every conversation the key had, wherever
+      the engine keeps them; raises when one could not be. Absent: the engine's own copies stay,
+      and the caller says so;
     * ``models(keys) -> [{id, label, available, reason, category?}]``: the models it can be given
       now; ``category`` is the group a person picks it from, in the engine's own words, left
       out when the engine cannot say
@@ -180,11 +180,12 @@ class Exchange:
     """The JSON Schema (draft-07) the answer must be an object of."""
     schema_file: Path
     """The same schema, as the file the profile names."""
-    home: Path
-    """A directory of this key's own, kept until the key is forgotten: what the runtime needs
-    to carry the conversation on (a history, a transcript link) may live there."""
     context: Any = None
     """What the application adds to this message alone (any JSON value); ``None``: nothing."""
+    history: tuple[Mapping[str, str], ...] | None = None
+    """What was said before, as the application keeps it: ``{role, content}``, ``user`` and
+    ``assistant`` in turn. ``None``: it did not say. An engine that remembers by itself needs it
+    only when it starts a conversation that is not new; one that does not, every time."""
 
 
 @dataclass(frozen=True)
