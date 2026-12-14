@@ -10,7 +10,6 @@
 from __future__ import annotations
 
 import json
-import os
 import shutil
 import subprocess
 import time
@@ -21,7 +20,7 @@ import terminals
 from opscore.errors import BridgeError, NotFoundError
 from opscore.said import Said, said
 
-from codex_sessions import config
+from codex_sessions import config, structured
 from codex_sessions.processes import live_pid
 from codex_sessions.transcripts import CodexSession, describe, find_session, last_turn, progress
 
@@ -69,12 +68,12 @@ def _execute(command: list[str], cwd: Path, timeout: float) -> tuple[int, str, s
     return int(result.returncode != 0), result.stdout or "", result.stderr or ""
 
 
-def _environment() -> dict[str, str] | None:
+def _environment() -> dict[str, str]:
     """Codex must look for the session where we found it."""
     home = config.current().home
     if home == Path(config.DEFAULT_HOME).expanduser():
-        return None
-    return {**os.environ, "CODEX_HOME": str(home)}
+        return structured.environment()
+    return {**structured.environment(), "CODEX_HOME": str(home)}
 
 
 def _explain(code: int, output: str) -> str:

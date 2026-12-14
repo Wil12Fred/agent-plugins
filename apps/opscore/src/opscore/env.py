@@ -36,6 +36,41 @@ def project_root(start: Path | None = None) -> Path:
     return current
 
 
+NOT_SECRETS = frozenset({"PATH", "HOME", "USER", "SHELL", "LANG", "TERM", "TMPDIR", "TZ"})
+"""Names a process cannot do without, kept even when somebody wrote one in a `.env`."""
+
+
+def _env_file(path: Path | None) -> Path:
+    override = os.environ.get("OPSCORE_ENV_FILE")
+    return path or (Path(override) if override else project_root() / ENV_FILENAME)
+
+
+def _pairs(env_file: Path) -> list[tuple[str, str]]:
+    pairs = []
+    for raw in env_file.read_text(encoding="utf-8").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        if key.strip():
+            pairs.append((key.strip(), value.strip().strip("'\"")))
+    return pairs
+
+
+def env_file_names(path: Path | None = None) -> frozenset[str]:
+    """The names the project's `.env` defines: what a session it starts must not inherit.
+
+    :func:`load_env_file` exports the whole file into this process, so a program started from
+    here is given every credential in it. Read from the file and not remembered from the load:
+    a parent process may have done the loading. Names only, never values.
+    """
+    env_file = _env_file(path)
+    try:
+        return frozenset(key for key, _ in _pairs(env_file)) - NOT_SECRETS
+    except OSError:
+        return frozenset()
+
+
 def load_env_file(path: Path | None = None) -> int:
     """Export a `.env` into the process environment. Returns how many were set.
 
@@ -44,20 +79,13 @@ def load_env_file(path: Path | None = None) -> int:
     variables exported some other way, and refusing to start without a file
     would break every containerised deployment.
     """
-    override = os.environ.get("OPSCORE_ENV_FILE")
-    env_file = path or (Path(override) if override else project_root() / ENV_FILENAME)
+    env_file = _env_file(path)
     if not env_file.is_file():
         return 0
 
     exported = 0
-    for raw in env_file.read_text(encoding="utf-8").splitlines():
-        line = raw.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, _, value = line.partition("=")
-        key = key.strip()
-        value = value.strip().strip("'\"")
-        if key and key not in os.environ:
+    for key, value in _pairs(env_file):
+        if key not in os.environ:
             os.environ[key] = value
             exported += 1
     return exported

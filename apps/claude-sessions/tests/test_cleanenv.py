@@ -261,3 +261,33 @@ def test_a_variable_the_worker_is_given_is_not_stripped_from_it(
     argv = list(run.calls[-1])
     assert "CLAUDE_CODE_MAX_CONTEXT_TOKENS=65536" in argv
     assert "CLAUDE_CODE_MAX_CONTEXT_TOKENS" not in _unset(argv)
+
+
+@pytest.fixture
+def env_file(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
+    """A project whose `.env` is already loaded into this process, as a service's is."""
+    file = tmp_path / ".env"
+    file.write_text("ADMIN_PASSWORD=x1\nexport_me=x2\nANTHROPIC_API_KEY=x3\nPATH=/nowhere\n")
+    monkeypatch.setenv("OPSCORE_ENV_FILE", str(file))
+    for name in ("ADMIN_PASSWORD", "export_me", "ANTHROPIC_API_KEY"):
+        monkeypatch.setenv(name, "loaded")
+    return file
+
+
+def test_a_worker_is_not_given_the_projects_env_file(
+    monkeypatch: pytest.MonkeyPatch, env_file: Path
+) -> None:
+    """Rule: a session that answers people in chat must not hold the project's passwords. It was
+    started with every variable of the `.env`; its own commands load that file when they need it.
+    Also from tmux's global environment, where an earlier launch may have left them."""
+    run = _Runner("ADMIN_PASSWORD=old\nPATH=/bin\n")
+    monkeypatch.setattr(tmux, "_tmux", run)
+    monkeypatch.setattr(tmux, "_run", run)
+    monkeypatch.setattr(tmux, "_under_systemd", lambda: False)
+    cleanenv.worker_tmux().launch("w", "/srv", ["claude"])
+    gone = _unset(list(run.calls[-1]))
+    assert {"ADMIN_PASSWORD", "export_me"} <= gone
+    assert not gone & {"PATH", "HOME", "ANTHROPIC_API_KEY"}  # the control
+    assert ("set-environment", "-gu", "ADMIN_PASSWORD") in run.calls
+    clean = cleanenv.clean_environ(os.environ)
+    assert "ADMIN_PASSWORD" not in clean and "PATH" in clean and "ANTHROPIC_API_KEY" in clean

@@ -122,7 +122,7 @@ def tmux_ops() -> Tmux:
     given = {"CODEX_HOME": str(config.current().home)}
     return Tmux(
         environment=lambda: given,
-        private=lambda name: name in PRIVATE_VARS,
+        private=structured.private_test(),
         always_private=PRIVATE_VARS,
     )
 

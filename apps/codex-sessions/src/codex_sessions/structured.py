@@ -37,6 +37,8 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 from pathlib import Path
 from typing import Any
 
+from opscore.env import env_file_names
+
 from codex_sessions.workerspec import HEADLESS_SANDBOX, CodexWorker
 
 Emit = Callable[[str, Mapping[str, Any]], None]
@@ -80,8 +82,17 @@ def command(
     return [binary, "exec", "--sandbox", HEADLESS_SANDBOX, *flags, "--", prompt]
 
 
+def private_test() -> Callable[[str], bool]:
+    """Whether a variable must not reach a session started from here: :data:`PRIVATE_VARS`, and
+    every name of the project's `.env` but Codex's own (``CODEX_…``, ``OPENAI_…``)."""
+    from_file = {n for n in env_file_names() if not n.startswith(("CODEX_", "OPENAI_"))}
+    return lambda name: name in PRIVATE_VARS or name in from_file
+
+
 def environment() -> dict[str, str]:
-    return {k: v for k, v in os.environ.items() if k not in PRIVATE_VARS}
+    """This process's, without what belongs to the launching session or the project's `.env`."""
+    private = private_test()
+    return {k: v for k, v in os.environ.items() if not private(k)}
 
 
 def stream(

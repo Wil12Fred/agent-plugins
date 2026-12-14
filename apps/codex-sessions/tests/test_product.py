@@ -199,7 +199,7 @@ class TestCommand:
         fixed = config.load(options={"home": str(home)})
         config.use(lambda: fixed)
         REAL_EXECUTE(["codex"], Path("/"), 1)
-        assert seen[0] is None and seen[1]["CODEX_HOME"] == str(home)
+        assert "CODEX_HOME" not in seen[0] and seen[1]["CODEX_HOME"] == str(home)
 
     def test_a_failure_is_explained_and_an_answer_never_replaced(
         self, home: Path, monkeypatch: pytest.MonkeyPatch

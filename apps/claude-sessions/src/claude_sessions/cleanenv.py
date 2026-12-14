@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
+from opscore.env import env_file_names
 from terminals import Tmux
 
 from claude_sessions import backend
@@ -67,14 +68,24 @@ def is_session_var(name: str) -> bool:
     return name == "CLAUDECODE" or name.startswith("CLAUDE_")
 
 
+def private_test() -> Callable[[str], bool]:
+    """Whether a variable must not reach a session started from here: the launching session's,
+    and every name of the project's `.env` (measured 2026-12-13: a worker that answers people in
+    chat was started with all 68 of them, passwords included). What the session needs from that
+    file its own commands load, or :data:`FORWARD_VARS` and the backend give it."""
+    from_file = env_file_names() - set(FORWARD_VARS) - KEEP_VARS
+    return lambda name: is_session_var(name) or name in from_file
+
+
 def session_vars(environ: Mapping[str, str]) -> list[str]:
     """The session-scoped variable names in ``environ``, sorted. Names only, never values."""
     return sorted(n for n in environ if is_session_var(n))
 
 
 def clean_environ(environ: Mapping[str, str]) -> dict[str, str]:
-    """``environ`` without its session-scoped variables."""
-    return {k: v for k, v in environ.items() if not is_session_var(k)}
+    """``environ`` without its session-scoped variables nor the `.env`'s."""
+    private = private_test()
+    return {k: v for k, v in environ.items() if not private(k)}
 
 
 def proc_environ(pid: int, proc: Path = Path("/proc")) -> dict[str, str] | None:
@@ -109,7 +120,7 @@ def forwarded_environment(environ: Mapping[str, str] | None = None) -> dict[str,
 
 
 def worker_tmux(extra_environment: Mapping[str, str] | None = None) -> Tmux:
-    """tmux for workers: backend and explicit variables in, session variables out."""
+    """tmux for workers: backend and explicit variables in, session and `.env` variables out."""
     extra = dict(extra_environment or {})
 
     def environment() -> Mapping[str, str]:
@@ -119,6 +130,6 @@ def worker_tmux(extra_environment: Mapping[str, str] | None = None) -> Tmux:
 
     return Tmux(
         environment=environment,
-        private=is_session_var,
+        private=private_test(),
         always_private=SESSION_VARS,
     )

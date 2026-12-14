@@ -190,3 +190,19 @@ def test_every_error_carries_its_exit_code() -> None:
     """Rule: the exit code is the contract for a script that cannot read prose."""
     assert ConfigError("x").exit_code == 2
     assert BridgeError("x").exit_code == 1
+
+
+def test_the_env_files_names_are_known_whoever_loaded_it(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Rule: names come from the file, not from what this process loaded: a parent may have."""
+    from opscore.env import env_file_names, load_env_file
+
+    file = tmp_path / ".env"
+    file.write_text("# note\nONE_FOR_TEST=1\n\nTWO_FOR_TEST='2'\nPATH=/x\nnot a pair\n")
+    monkeypatch.setenv("OPSCORE_ENV_FILE", str(file))
+    monkeypatch.setenv("ONE_FOR_TEST", "kept")
+    monkeypatch.delenv("TWO_FOR_TEST", raising=False)
+    assert load_env_file() == 1 and env_file_names() == {"ONE_FOR_TEST", "TWO_FOR_TEST"}
+    monkeypatch.setenv("OPSCORE_ENV_FILE", str(tmp_path / "none"))
+    assert env_file_names() == frozenset()
