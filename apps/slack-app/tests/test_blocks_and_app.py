@@ -1,4 +1,4 @@
-"""Block Kit rendering, channel purge ordering, and offline construction of the Bolt app."""
+"""Block Kit rendering, and offline construction of the Bolt app."""
 
 from __future__ import annotations
 
@@ -9,12 +9,11 @@ from typing import Any
 
 import pytest
 from agent_sessions.testing import FakeEngine
-from conftest import CONTROL, HUMAN, Bridge, FakeSlack, bolt_client
-
-from slackbridge import purge
-from slackbridge.blocks import result_blocks, session_card, sessions_blocks
+from conftest import CONTROL, HUMAN, Bridge, FakeSlack
 from slackbridge.bolt_app import build_app
-from slackbridge.listeners import actions
+
+from slack_app.blocks import result_blocks, session_card, sessions_blocks
+from slack_app.listeners import actions
 
 
 def _action_ids(blocks: list[dict[str, Any]]) -> list[str]:
@@ -162,41 +161,6 @@ class TestBlocks:
         )
 
 
-class FakeAPI:
-    """Minimal stand-in for :class:`slackbridge.api.SlackAPI`."""
-
-    def __init__(self, messages: list[dict[str, Any]], replies: dict[str, list[dict[str, Any]]]):
-        self._messages = messages
-        self._replies = replies
-        self.deleted: list[str] = []
-
-    def iter_history(self, channel: str) -> list[dict[str, Any]]:
-        return self._messages
-
-    def replies(self, channel: str, ts: str, limit: int = 200) -> list[dict[str, Any]]:
-        return self._replies.get(ts, [])
-
-    def delete(self, channel: str, ts: str) -> bool:
-        self.deleted.append(ts)
-        return True
-
-
-class TestChannelPurge:
-    def test_thread_replies_are_collected_before_their_parent(self) -> None:
-        api = FakeAPI(
-            messages=[{"ts": "100.0", "reply_count": 2}, {"ts": "90.0"}],
-            replies={"100.0": [{"ts": "100.0"}, {"ts": "101.0"}, {"ts": "102.0"}]},
-        )
-        order = purge.collect_timestamps(api, "C1")  # type: ignore[arg-type]
-        assert order == ["101.0", "102.0", "100.0", "90.0"]
-
-    def test_purge_reports_what_it_deleted(self) -> None:
-        api = FakeAPI(messages=[], replies={})
-        result = purge.purge("C1", ["1", "2"], [api], pause=0)  # type: ignore[list-item]
-        assert result == {"total": 2, "deleted": 2, "failed": []}
-        assert api.deleted == ["1", "2"]
-
-
 class TestBoltApp:
     def test_app_builds_without_connecting_and_registers_every_handler(
         self, bridge: Bridge, slack: FakeSlack
@@ -208,7 +172,7 @@ class TestBoltApp:
 
 
 def test_a_session_listed_twice_gets_one_card_and_unique_block_ids() -> None:
-    from slackbridge.blocks import sessions_blocks
+    from slack_app.blocks import sessions_blocks
 
     sid = "29d4e18e-0000-0000-0000-000000000000"
     rows = [
@@ -224,7 +188,7 @@ def test_a_session_listed_twice_gets_one_card_and_unique_block_ids() -> None:
 
 
 def test_block_ids_stay_unique_when_short_ids_collide() -> None:
-    from slackbridge.blocks import sessions_blocks
+    from slack_app.blocks import sessions_blocks
 
     rows = [
         {"sid": "aaaaaaaa-1", "short": "aaaaaaaa", "status": "idle", "pid": 1, "title": "one"},
@@ -237,7 +201,7 @@ def test_block_ids_stay_unique_when_short_ids_collide() -> None:
 
 
 def test_live_sessions_are_sorted_by_latest_transcript_activity() -> None:
-    from slackbridge.blocks import sessions_blocks
+    from slack_app.blocks import sessions_blocks
 
     rows = [
         {
@@ -287,7 +251,6 @@ def menu(tmp_path: Path, slack: FakeSlack, monkeypatch: pytest.MonkeyPatch) -> A
                 "message": {"ts": "1.1"},
                 "actions": [{"action_id": "sess_menu", "selected_option": {"value": value}}],
             },
-            client=bolt_client(),
             respond=answers.append,
             logger=getLogger("t"),
         )

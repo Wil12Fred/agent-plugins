@@ -1,8 +1,8 @@
 """Block Kit rendering for session listings and answers.
 
-Every message the bridge posts carries the same action row, so any answer is as actionable
+Every answer carries the same action row, so any answer is as actionable
 as a listing card. The ``action_id`` values are a contract with
-:mod:`slackbridge.listeners.actions` — renaming one here silently breaks the button.
+:mod:`slack_app.listeners.actions` — renaming one here silently breaks the button.
 
 Cards omit ✗ Cerrar / ⏹ Stop for sessions with no ``pid``: there is no process to
 terminate or interrupt, and offering the button would only produce a confusing error.
@@ -13,9 +13,9 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from slackbridge.apps import NOTIFY_CAP as NOTIFY_CAP
+
 MAX_CARDS = 15
-NOTIFY_CAP = 150
-"""Slack's notification preview length — the `text` fallback is truncated to it."""
 BODY_CAP = 3400
 
 
@@ -84,7 +84,7 @@ def action_row(
 
 MENU_ACTION = "sess_menu"
 """The ⋯ overflow on a listing card. Each option's value is ``<action>|<full session id>``;
-:mod:`slackbridge.listeners.actions` routes it to the same handler the old button used."""
+:mod:`slack_app.listeners.actions` routes it to the same handler the old button used."""
 
 
 def session_menu(sid: str, *, live: bool, busy: bool) -> dict[str, Any]:

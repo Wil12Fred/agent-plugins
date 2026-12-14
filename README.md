@@ -45,6 +45,7 @@ apps/                      services and CLIs, sharing `opscore`
 ├── codex-sessions/        find, drive and supervise Codex sessions (engine and worker plugin)
 ├── agent-sessions/        the session manager: channels, engines and workers joined by routes, a queue and a ledger
 ├── slack-bridge/          Slack as a channel of the session manager, and the `slack-bridge` command
+├── slack-app/             what people see there: buttons, slash commands, windows, Home
 ├── mcp-hub/               one local HTTP service for every installed MCP server, each at /<name>/mcp
 ├── cloudprobe/            GKE + Cloudflare forensics, and a deploy watcher
 ├── gpull/                 read-only Gmail attachments and Drive/Sheets exports
@@ -65,7 +66,8 @@ apps/                      services and CLIs, sharing `opscore`
 | Package | Tests |
 |---|---|
 | `plugins/agent-toolkit` | 288 |
-| `apps/slack-bridge` | 264 unit + 26 integration (parity with the code before the split, standalone, e2e) |
+| `apps/slack-app` | 36 |
+| `apps/slack-bridge` | 233 unit + 26 integration (parity with the code before the split, standalone, e2e) |
 | `apps/agent-sessions` | 552 + 3 integration |
 | `apps/claude-sessions` | 335 + 5 integration |
 | `apps/codex-sessions` | 184 + 3 integration |
@@ -150,7 +152,7 @@ the session survives — so you can pick one up from your phone. It is one chann
 of [`agent-sessions`](apps/agent-sessions); the engines are plugins of their own.
 
 ```bash
-uvx --from 'apps/slack-bridge[agents]' slack-bridge health
+uvx --from 'apps/slack-bridge[agents,app]' slack-bridge health
 ```
 
 Everything is environment-driven; the tokens, the channel, the allowlist and the

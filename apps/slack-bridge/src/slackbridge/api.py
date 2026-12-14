@@ -59,7 +59,7 @@ class SlackAPI:
     ) -> tuple[list[dict[str, Any]], bool]:
         """One page of :meth:`history`, and whether Slack has more after it."""
         since = {"oldest": oldest} if oldest else {}
-        resp = self._call("conversations.history", channel=channel, limit=limit, **since)
+        resp = self.call("conversations.history", channel=channel, limit=limit, **since)
         more = bool(
             resp.get("has_more") or (resp.get("response_metadata") or {}).get("next_cursor")
         )
@@ -69,7 +69,7 @@ class SlackAPI:
         """Every top-level message of ``channel`` (``oldest=`` a time), page by page."""
         cursor: str | None = None
         while True:
-            resp = self._call(
+            resp = self.call(
                 "conversations.history",
                 channel=channel,
                 limit=_HISTORY_PAGE,
@@ -95,8 +95,8 @@ class SlackAPI:
         if not uid:
             if not email:
                 raise ConfigError("no Slack recipient: pass a user id or set SLACK_PRIVATE_EMAIL")
-            uid = self._call("users.lookupByEmail", email=email)["user"]["id"]
-        return str(self._call("conversations.open", users=uid)["channel"]["id"])
+            uid = self.call("users.lookupByEmail", email=email)["user"]["id"]
+        return str(self.call("conversations.open", users=uid)["channel"]["id"])
 
     # --- writes ------------------------------------------------------------
     def post(
@@ -113,7 +113,7 @@ class SlackAPI:
             kwargs["thread_ts"] = thread_ts
         if blocks:
             kwargs["blocks"] = blocks
-        return str(self._call("chat.postMessage", **kwargs)["ts"])
+        return str(self.call("chat.postMessage", **kwargs)["ts"])
 
     def edit(
         self, channel: str, ts: str, text: str, *, blocks: list[dict[str, Any]] | None = None
@@ -122,11 +122,11 @@ class SlackAPI:
         kwargs: dict[str, Any] = {"channel": channel, "ts": ts, "text": text}
         if blocks:
             kwargs["blocks"] = blocks
-        return str(self._call("chat.update", **kwargs)["ts"])
+        return str(self.call("chat.update", **kwargs)["ts"])
 
     def auth_user_id(self) -> str:
         """Return the user id belonging to this token."""
-        return str(self._call("auth.test").get("user_id") or "")
+        return str(self.call("auth.test").get("user_id") or "")
 
     def delete(self, channel: str, ts: str) -> bool:
         """Delete one message. ``True`` when it is gone (already-deleted counts as gone).
@@ -135,14 +135,15 @@ class SlackAPI:
         purge path tries the bot client and then the user client.
         """
         try:
-            self._call("chat.delete", channel=channel, ts=ts)
+            self.call("chat.delete", channel=channel, ts=ts)
         except (ApiError, AuthenticationError) as exc:
             return "message_not_found" in exc.message
         return True
 
     # --- plumbing ----------------------------------------------------------
     def _messages(self, method: str, **kwargs: Any) -> list[dict[str, Any]]:
-        return list(self._call(method, **kwargs).get("messages", []))
+        return list(self.call(method, **kwargs).get("messages", []))
 
-    def _call(self, method: str, **args: Any) -> dict[str, Any]:
+    def call(self, method: str, **args: Any) -> dict[str, Any]:
+        """Any method, by Slack's name; what it reads is told by the name."""
         return self._slack.call(method, args, reads=Method(method).reads)

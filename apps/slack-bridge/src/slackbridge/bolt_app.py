@@ -23,7 +23,6 @@ from agent_sessions.ports import Message
 from slack_bolt import App
 from slack_bolt.adapter.socket_mode import SocketModeHandler
 
-from slackbridge.listeners import register
 from slackbridge.surface import Surface
 
 if TYPE_CHECKING:
@@ -31,13 +30,15 @@ if TYPE_CHECKING:
 
 
 def build_app(channel: SlackChannel, handler: Callable[[Message], None]) -> App:
-    """Build the Bolt app with every listener attached. Starts nothing.
+    """Build the Bolt app with the Slack app's handlers attached. Starts nothing.
 
     Slack's token check is skipped at construction time so the object can be built without
     a network round-trip; the token is still required and is validated on the first call.
     """
     app = App(token=channel.config.require_bot_token(), token_verification_enabled=False)
-    register(app, Surface(channel.core, channel.config, channel.key, channel.label))
+    if channel.app is not None:
+        surface = Surface(channel.core, channel.config, channel.api, channel.key, channel.label)
+        channel.app.register(app, surface)
 
     def received(event: dict[str, Any]) -> None:
         handler(channel.message(event))

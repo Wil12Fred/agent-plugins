@@ -1,6 +1,6 @@
 # Several Slack apps on one bridge, and the app as a package of its own
 
-Status: proposal <!-- proposal | approved | in progress | done | postponed -->
+Status: in progress <!-- proposal | approved | in progress | done | postponed -->
 Source: the owner, 2026-12-13
 
 ## Why
@@ -44,10 +44,11 @@ process. The bridge finds the apps as plugins and imports none of them.
   message = "sessions"
   ```
 
-- Destinations: `sessions` (the session manager, whose routes choose the worker), `none`, and any
-  that is installed as a plugin. The app says **which destination**; which worker stays in the routes.
-- Each app is a channel of the session manager by its own key (`slack:support`), so `via`, the allowed
-  users and the control channel can differ, with the settings that already exist for that.
+- Destinations: `sessions` (the session manager, whose routes choose the worker), `none`, an address of
+  an application (`[destinations.<name>]` with a `url`), and any installed as a plugin. The app says
+  **which destination**, for each kind of event; which worker stays in the routes.
+- Each app is a channel of the session manager by its own key (`slack:support`). Who may use it and its
+  control channel are written with it (`allowed_users`, `control_channel`); a route picks one with `via`.
 - `slack-app manifest --name NAME` prints the app's manifest: scopes, commands and events.
 
 ### Modified
@@ -68,8 +69,10 @@ process. The bridge finds the apps as plugins and imports none of them.
 - **AC-4** (proposed) WHEN there is no `apps.toml` THEN every Slack call is the same as today: the parity
   suite passes with no new exception
 - **AC-5** (proposed) WHEN one app's token is refused THEN the others keep working and `health` names it
-- **AC-6** (proposed) WHEN two apps receive the same channel's messages THEN the start is refused, naming
-  both, unless the routes say which one answers there
+- **AC-6** WHEN a route's channel could be answered by two apps THEN the start is refused, naming both,
+  unless `via` says which one
+- **AC-10** WHEN an app names nobody in `allowed_users` THEN nobody may use it, and `"*"` is everybody
+- **AC-11** (proposed) WHEN an event goes to an address THEN it is signed, and is told apart if it comes twice
 - **AC-7** (proposed) WHEN a destination or a surface is not installed THEN the start is refused, naming it
 - **AC-8** (proposed) WHEN `slack-app` is imported by `slack-bridge`, or the reverse outside the published
   contract, THEN `make layers` fails
@@ -88,20 +91,20 @@ process. The bridge finds the apps as plugins and imports none of them.
 Each one lands on its own and leaves the service working.
 
 1. ~~The bridge calls Slack through `slackctl`.~~ Done, 2026-12-13. What Bolt hands its buttons and commands
-   is still Bolt's own client; it goes with the surface in step 2.
-2. `slack-app`: the surface moves out, nothing visible changes.
+   is still Bolt's own client; it went in step 2.
+2. ~~`slack-app`: the surface moves out, nothing visible changes.~~ Done, 2026-12-13. Every call to Slack goes
+   through `slackctl`; Bolt only receives.
 3. Several apps: `apps.toml`, the keys, the destinations.
 4. The manifest.
 
 ## Assumptions and open questions
 
 - Assumption: one process. A process per app can come later without changing the configuration.
-- [NEEDS CLARIFICATION: are the apps in the same workspace? If they are, may two be in the same channel?
-  AC-6 refuses it, the owner]
-- [NEEDS CLARIFICATION: does each app have its own list of who may use it, or one for all? The proposal:
-  its own, and an app with none lets nobody in, the owner]
-- [NEEDS CLARIFICATION: is there a destination in mind besides the session manager, such as an HTTP
-  address of an application? It decides whether the first version needs one, the owner]
+
+## Clarifications
+
+- 2026-12-13, the owner: the apps share a workspace; each has its own list of people; messages can go
+  somewhere other than the session manager. All of it is configuration.
 
 ## Evidence
 

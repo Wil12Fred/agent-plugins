@@ -30,9 +30,9 @@ from logging import Logger
 from typing import Any
 
 from slack_bolt import Ack, App, Respond
-from slack_sdk import WebClient
+from slackbridge.surface import Surface
 
-from slackbridge.blocks import (
+from slack_app.blocks import (
     MENU_ACTION,
     NOTIFY_CAP,
     action_row,
@@ -41,7 +41,6 @@ from slackbridge.blocks import (
     result_blocks,
     sessions_blocks,
 )
-from slackbridge.surface import Surface
 
 
 def _bg(fn: Callable[[], None]) -> None:
@@ -102,7 +101,7 @@ def _list_filter(body: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def _run_with_feedback(
-    client: WebClient,
+    surface: Surface,
     channel: str,
     sid: str,
     fn: Callable[[], str],
@@ -112,8 +111,8 @@ def _run_with_feedback(
 ) -> None:
     ts: str | None = None
     try:
-        ts = client.chat_postMessage(
-            channel=channel, text="⏳ Procesando…", thread_ts=thread_ts
+        ts = surface.slack(
+            "chat.postMessage", channel=channel, text="⏳ Procesando…", thread_ts=thread_ts
         ).get("ts")
     except Exception as exc:
         logger.error("postMessage failed: %s", exc)
@@ -122,11 +121,12 @@ def _run_with_feedback(
     blocks = result_blocks(sid, text)
     try:
         if ts:
-            client.chat_update(
-                channel=channel, ts=ts, text=visible_text[:NOTIFY_CAP], blocks=blocks
+            surface.slack(
+                "chat.update", channel=channel, ts=ts, text=visible_text[:NOTIFY_CAP], blocks=blocks
             )
         else:
-            client.chat_postMessage(
+            surface.slack(
+                "chat.postMessage",
                 channel=channel,
                 text=visible_text[:NOTIFY_CAP],
                 blocks=blocks,
@@ -154,7 +154,7 @@ def register(app: App, surface: Surface) -> None:
 
     @app.action("sess_continue")
     @menu_item("continue")
-    def _continue(ack: Ack, body: dict[str, Any], client: WebClient, logger: Logger) -> None:
+    def _continue(ack: Ack, body: dict[str, Any], logger: Logger) -> None:
         ack()
         if not surface.allowed(_user(body)):
             return
@@ -163,7 +163,8 @@ def register(app: App, surface: Surface) -> None:
             {"sid": sid, "channel": _channel(body, surface), "thread_ts": _thread_ts(body)}
         )
         try:
-            client.views_open(
+            surface.slack(
+                "views.open",
                 trigger_id=body["trigger_id"],
                 view={
                     "type": "modal",
@@ -195,7 +196,7 @@ def register(app: App, surface: Surface) -> None:
 
     @app.action("sess_last")
     @menu_item("last")
-    def _last(ack: Ack, body: dict[str, Any], client: WebClient, logger: Logger) -> None:
+    def _last(ack: Ack, body: dict[str, Any], logger: Logger) -> None:
         ack()
         if not surface.allowed(_user(body)):
             return
@@ -203,13 +204,13 @@ def register(app: App, surface: Surface) -> None:
         channel, thread_ts = _channel(body, surface), _thread_ts(body)
         _bg(
             lambda: _run_with_feedback(
-                client, channel, sid, lambda: surface.dispatch(sid), logger, thread_ts=thread_ts
+                surface, channel, sid, lambda: surface.dispatch(sid), logger, thread_ts=thread_ts
             )
         )
 
     @app.action("sess_stop")
     @menu_item("stop")
-    def _stop(ack: Ack, body: dict[str, Any], client: WebClient, logger: Logger) -> None:
+    def _stop(ack: Ack, body: dict[str, Any], logger: Logger) -> None:
         ack()
         if not surface.allowed(_user(body)):
             return
@@ -217,7 +218,7 @@ def register(app: App, surface: Surface) -> None:
         channel, thread_ts = _channel(body, surface), _thread_ts(body)
         _bg(
             lambda: _run_with_feedback(
-                client,
+                surface,
                 channel,
                 sid,
                 lambda: surface.sessions.stop(sid),
@@ -228,7 +229,7 @@ def register(app: App, surface: Surface) -> None:
 
     @app.action("sess_compact")
     @menu_item("compact")
-    def _compact(ack: Ack, body: dict[str, Any], client: WebClient, logger: Logger) -> None:
+    def _compact(ack: Ack, body: dict[str, Any], logger: Logger) -> None:
         ack()
         if not surface.allowed(_user(body)):
             return
@@ -240,7 +241,8 @@ def register(app: App, surface: Surface) -> None:
             # terminal. Resuming a closed session with -p would just send it as plain text.
             if not surface.sessions.is_live(sid):
                 try:
-                    client.chat_postMessage(
+                    surface.slack(
+                        "chat.postMessage",
                         channel=channel,
                         thread_ts=thread_ts,
                         text=f"🗜 `{sid[:8]}`: Compact solo aplica a sesiones vivas "
@@ -250,7 +252,7 @@ def register(app: App, surface: Surface) -> None:
                     logger.error("compact notice failed: %s", exc)
                 return
             _run_with_feedback(
-                client,
+                surface,
                 channel,
                 sid,
                 lambda: surface.send(sid, "compact_command"),
@@ -262,7 +264,7 @@ def register(app: App, surface: Surface) -> None:
 
     @app.action("sess_clear")
     @menu_item("clear")
-    def _clear(ack: Ack, body: dict[str, Any], client: WebClient, logger: Logger) -> None:
+    def _clear(ack: Ack, body: dict[str, Any], logger: Logger) -> None:
         ack()
         if not surface.allowed(_user(body)):
             return
@@ -274,7 +276,8 @@ def register(app: App, surface: Surface) -> None:
             # closed session or to a worker that is currently generating a response.
             if not surface.sessions.is_live(sid):
                 try:
-                    client.chat_postMessage(
+                    surface.slack(
+                        "chat.postMessage",
                         channel=channel,
                         thread_ts=thread_ts,
                         text=f"🧹 `{sid[:8]}`: Clear solo aplica a sesiones vivas "
@@ -284,7 +287,7 @@ def register(app: App, surface: Surface) -> None:
                     logger.error("clear notice failed: %s", exc)
                 return
             _run_with_feedback(
-                client,
+                surface,
                 channel,
                 sid,
                 lambda: surface.send(sid, "clear_command"),
@@ -296,7 +299,7 @@ def register(app: App, surface: Surface) -> None:
 
     @app.action("sess_archive")
     @menu_item("archive")
-    def _archive(ack: Ack, body: dict[str, Any], client: WebClient, logger: Logger) -> None:
+    def _archive(ack: Ack, body: dict[str, Any], logger: Logger) -> None:
         ack()
         if not surface.allowed(_user(body)):
             return
@@ -304,7 +307,7 @@ def register(app: App, surface: Surface) -> None:
         try:
             out = surface.sessions.archive(sid)
             channel = _channel(body, surface)
-            client.chat_postEphemeral(channel=channel, user=_user(body), text=out)
+            surface.slack("chat.postEphemeral", channel=channel, user=_user(body), text=out)
             filt = _list_filter(body) or {}
             from_home = _from_home(body)
             live_only = bool(filt.get("live"))
@@ -316,11 +319,12 @@ def register(app: App, surface: Surface) -> None:
                 limit=50,
             )
             if from_home:
-                client.views_publish(user_id=_user(body), view=home_view(rows, filt))
+                surface.slack("views.publish", user_id=_user(body), view=home_view(rows, filt))
             else:
                 message_ts = _message_ts(body)
                 if message_ts:
-                    client.chat_update(
+                    surface.slack(
+                        "chat.update",
                         channel=channel,
                         ts=message_ts,
                         blocks=sessions_blocks(rows, filt),
@@ -330,9 +334,7 @@ def register(app: App, surface: Surface) -> None:
             logger.error("archive failed: %s", exc)
 
     @app.action("sess_close")
-    def _close(
-        ack: Ack, body: dict[str, Any], client: WebClient, respond: Respond, logger: Logger
-    ) -> None:
+    def _close(ack: Ack, body: dict[str, Any], respond: Respond, logger: Logger) -> None:
         ack()
         user = _user(body)
         if not surface.allowed(user):
@@ -346,9 +348,9 @@ def register(app: App, surface: Surface) -> None:
             try:
                 out = surface.sessions.close(sid)
                 if from_home:
-                    client.chat_postEphemeral(channel=channel, user=user, text=out)
+                    surface.slack("chat.postEphemeral", channel=channel, user=user, text=out)
                     rows = surface.rows()
-                    client.views_publish(user_id=user, view=home_view(rows))
+                    surface.slack("views.publish", user_id=user, view=home_view(rows))
                     return
                 respond({"response_type": "ephemeral", "replace_original": False, "text": out})
                 if list_filter is None:
@@ -373,9 +375,7 @@ def register(app: App, surface: Surface) -> None:
         _bg(work)
 
     @app.action(MENU_ACTION)
-    def _menu(
-        ack: Ack, body: dict[str, Any], client: WebClient, respond: Respond, logger: Logger
-    ) -> None:
+    def _menu(ack: Ack, body: dict[str, Any], respond: Respond, logger: Logger) -> None:
         ack()
         if not surface.allowed(_user(body)):
             return
@@ -414,16 +414,17 @@ def register(app: App, surface: Surface) -> None:
             return
         routed = dict(body)
         routed["actions"] = [{"value": sid}]
-        handler(ack=_noop_ack, body=routed, client=client, logger=logger)
+        handler(ack=_noop_ack, body=routed, logger=logger)
 
     @app.action("sess_new")
-    def _new(ack: Ack, body: dict[str, Any], client: WebClient, logger: Logger) -> None:
+    def _new(ack: Ack, body: dict[str, Any], logger: Logger) -> None:
         ack()
         if not surface.allowed(_user(body)):
             return
         metadata = json.dumps({"channel": _channel(body, surface), "thread_ts": _thread_ts(body)})
         try:
-            client.views_open(
+            surface.slack(
+                "views.open",
                 trigger_id=body["trigger_id"],
                 view={
                     "type": "modal",
@@ -471,9 +472,7 @@ def register(app: App, surface: Surface) -> None:
             logger.error("views_open (new) failed: %s", exc)
 
     @app.action("sess_refresh")
-    def _refresh(
-        ack: Ack, body: dict[str, Any], client: WebClient, respond: Respond, logger: Logger
-    ) -> None:
+    def _refresh(ack: Ack, body: dict[str, Any], respond: Respond, logger: Logger) -> None:
         ack()
         user = _user(body)
         if not surface.allowed(user):
@@ -489,7 +488,7 @@ def register(app: App, surface: Surface) -> None:
             rows = surface.rows(live_only=live_only, query=query)
             if from_home:
                 try:
-                    client.views_publish(user_id=user, view=home_view(rows, filt))
+                    surface.slack("views.publish", user_id=user, view=home_view(rows, filt))
                 except Exception as exc:
                     logger.error("home refresh failed: %s", exc)
                 return
@@ -512,9 +511,7 @@ def register(app: App, surface: Surface) -> None:
         _bg(work)
 
     @app.action("sess_refresh_continue")
-    def _refresh_continue(
-        ack: Ack, body: dict[str, Any], client: WebClient, logger: Logger
-    ) -> None:
+    def _refresh_continue(ack: Ack, body: dict[str, Any], logger: Logger) -> None:
         ack()
         if not surface.allowed(_user(body)):
             return
@@ -537,7 +534,8 @@ def register(app: App, surface: Surface) -> None:
                 else "Ya no está busy. Puedes pedir la última respuesta."
             )
             try:
-                client.chat_update(
+                surface.slack(
+                    "chat.update",
                     channel=channel,
                     ts=ts,
                     text=f"`{sid[:8]}` {status}",

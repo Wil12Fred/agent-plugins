@@ -5,6 +5,8 @@ installable and useful without the others. Together they form one system, joined
 entry points. Nothing imports a sibling it could discover.
 
 ```
+ faces         slack-app (buttons, commands, Home)
+                    │ slack_bridge.apps
  channels      slack-bridge (CLI slack-bridge) · app-channel (CLI app-channel, HTTP)
                     │ agent_sessions.channels       (app-channel: the routes file's keyed profiles)
  agent-sessions routes · queue · ledger · dispatch           (CLI agent-sessions)
@@ -22,7 +24,8 @@ entry points. Nothing imports a sibling it could discover.
 | `terminals` | `opscore` | an agent, a channel |
 | `claude-sessions`, `codex-sessions` | `opscore`, `terminals` | each other, a channel, the session manager |
 | `agent-sessions` | `opscore` | any engine, worker, channel or terminal |
-| `slack-bridge` (configuration product `slack-channel`) | `opscore`, `agent-sessions`, `slackctl` | any engine, worker or terminal |
+| `slack-bridge` (configuration product `slack-channel`) | `opscore`, `agent-sessions`, `slackctl` | any engine, worker or terminal, the app that draws it |
+| `slack-app` (what people see in Slack) | `opscore`, `slack-bridge` | any engine, worker or terminal |
 | `slackctl` (the Slack Web API, every method) | `opscore` | an agent, a terminal, the session manager |
 | `gitlabctl` (the GitLab REST API v4, every operation) | `opscore` | an agent, a channel, a terminal, the session manager |
 | `transbank-sandbox` | `opscore` | an agent, a channel, the session manager |

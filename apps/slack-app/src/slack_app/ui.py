@@ -18,10 +18,9 @@ from __future__ import annotations
 from logging import Logger
 from threading import Event, Lock, Thread
 
-from slack_sdk import WebClient
-
-from slackbridge.blocks import NOTIFY_CAP, pending_blocks, result_blocks
 from slackbridge.surface import Surface
+
+from slack_app.blocks import NOTIFY_CAP, pending_blocks, result_blocks
 
 STREAM_CAP = 2800
 """Characters shown while streaming; the final message carries the full answer."""
@@ -29,7 +28,6 @@ JOIN_SECONDS = 5
 
 
 def stream_dispatch(
-    client: WebClient,
     surface: Surface,
     channel: str,
     sid: str,
@@ -43,7 +41,8 @@ def stream_dispatch(
     sessions, short = surface.sessions, sid[:8]
     ts: str | None = None
     try:
-        response = client.chat_postMessage(
+        response = surface.slack(
+            "chat.postMessage",
             channel=channel,
             text=f"⏳ `{short}` ▶️ {instruction[:80]}",
             blocks=pending_blocks(sid, instruction),
@@ -66,7 +65,8 @@ def stream_dispatch(
                 if stop_flag.is_set():  # the final write already happened
                     return
                 try:
-                    client.chat_update(
+                    surface.slack(
+                        "chat.update",
                         channel=channel,
                         ts=pending_ts,
                         text=f"⏳ `{short}`…\n{current[:STREAM_CAP]}",
@@ -94,7 +94,8 @@ def stream_dispatch(
 
     def post(text: str) -> str:
         whole = shown(text)
-        answer = client.chat_postMessage(
+        answer = surface.slack(
+            "chat.postMessage",
             channel=channel,
             text=whole[:NOTIFY_CAP],
             blocks=result_blocks(sid, whole, instruction),
@@ -110,13 +111,14 @@ def stream_dispatch(
             return
         if ts:
             try:
-                client.chat_delete(channel=channel, ts=ts)
+                surface.slack("chat.delete", channel=channel, ts=ts)
             except Exception as exc:
                 logger.error("pending delete failed: %s", exc)
 
     def show(text: str) -> None:
         whole = shown(text)
-        client.chat_update(
+        surface.slack(
+            "chat.update",
             channel=channel,
             ts=posted,
             text=whole[:NOTIFY_CAP],
@@ -130,7 +132,7 @@ def stream_dispatch(
             logger.error("followed answer post failed: %s", exc)
             show(text)
             return
-        client.chat_delete(channel=channel, ts=posted)
+        surface.slack("chat.delete", channel=channel, ts=posted)
 
     place = f"{surface.key}:{channel}:{thread_ts or posted}"
     follower.after(sid, before, out, place, show, finish)

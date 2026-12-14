@@ -16,11 +16,10 @@ from typing import Any
 
 from opscore.errors import BridgeError
 from slack_bolt import Ack, App
-from slack_sdk import WebClient
-
-from slackbridge.blocks import NOTIFY_CAP, result_blocks
 from slackbridge.surface import Surface
-from slackbridge.ui import stream_dispatch
+
+from slack_app.blocks import NOTIFY_CAP, result_blocks
+from slack_app.ui import stream_dispatch
 
 NO_ENGINE = "No hay ningún agente instalado."
 
@@ -51,9 +50,7 @@ def register(app: App, surface: Surface) -> None:
     """Register the ``continue_modal`` and ``new_modal`` submissions."""
 
     @app.view("continue_modal")
-    def _continue(
-        ack: Ack, body: dict[str, Any], view: dict[str, Any], client: WebClient, logger: Logger
-    ) -> None:
+    def _continue(ack: Ack, body: dict[str, Any], view: dict[str, Any], logger: Logger) -> None:
         ack()
         user = str((body.get("user") or {}).get("id", ""))
         if not surface.allowed(user):
@@ -65,15 +62,13 @@ def register(app: App, surface: Surface) -> None:
             return
         threading.Thread(
             target=stream_dispatch,
-            args=(client, surface, channel, sid, instruction, logger),
+            args=(surface, channel, sid, instruction, logger),
             kwargs={"mention": user, "thread_ts": meta.get("thread_ts")},
             daemon=True,
         ).start()
 
     @app.view("new_modal")
-    def _new(
-        ack: Ack, body: dict[str, Any], view: dict[str, Any], client: WebClient, logger: Logger
-    ) -> None:
+    def _new(ack: Ack, body: dict[str, Any], view: dict[str, Any], logger: Logger) -> None:
         ack()
         if not surface.allowed(str((body.get("user") or {}).get("id", ""))):
             return
@@ -92,8 +87,8 @@ def register(app: App, surface: Surface) -> None:
             ts: str | None = None
             pending = f"⏳ Creando sesión{f' ({model})' if model else ''}…"
             try:
-                ts = client.chat_postMessage(
-                    channel=channel, text=pending, thread_ts=thread_ts
+                ts = surface.slack(
+                    "chat.postMessage", channel=channel, text=pending, thread_ts=thread_ts
                 ).get("ts")
             except Exception as exc:
                 logger.error("postMessage failed: %s", exc)
@@ -101,11 +96,16 @@ def register(app: App, surface: Surface) -> None:
             blocks = result_blocks(sid, answer) if sid else None
             try:
                 if ts:
-                    client.chat_update(
-                        channel=channel, ts=ts, text=answer[:NOTIFY_CAP], blocks=blocks
+                    surface.slack(
+                        "chat.update",
+                        channel=channel,
+                        ts=ts,
+                        text=answer[:NOTIFY_CAP],
+                        blocks=blocks,
                     )
                 else:
-                    client.chat_postMessage(
+                    surface.slack(
+                        "chat.postMessage",
                         channel=channel,
                         text=answer[:NOTIFY_CAP],
                         blocks=blocks,

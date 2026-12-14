@@ -1,4 +1,7 @@
-"""What Slack's own surface (buttons, commands, modals, home) needs from the session manager."""
+"""What the bridge gives a Slack app's package: the sessions, who may drive them, and Slack.
+
+It is the contract of :mod:`slackbridge.apps`: an app is built on this and on nothing else here.
+"""
 
 from __future__ import annotations
 
@@ -10,6 +13,7 @@ from agent_sessions.ports import Engine
 from agent_sessions.sessions import Sessions
 
 from slackbridge import access
+from slackbridge.api import SlackAPI
 from slackbridge.config import SlackConfig
 
 
@@ -19,8 +23,13 @@ class Surface:
 
     core: Core
     config: SlackConfig
+    api: SlackAPI
     key: str = access.SLACK
     label: str = "Slack"
+
+    def slack(self, method: str, **args: Any) -> dict[str, Any]:
+        """Call Slack as the app. An argument that is ``None`` is left out."""
+        return self.api.call(method, **args)
 
     @property
     def sessions(self) -> Sessions:

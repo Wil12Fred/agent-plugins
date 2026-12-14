@@ -29,6 +29,7 @@ members = [
     "openai-models",
     "opscore",
     "review-monitor",
+    "slack-app",
     "slack-bridge",
     "slackctl",
     "terminals",
@@ -1902,6 +1903,37 @@ wheels = [
 ]
 
 [[package]]
+name = "slack-app"
+version = "0.1.0"
+source = { editable = "apps/slack-app" }
+dependencies = [
+    { name = "opscore" },
+    { name = "slack-bolt" },
+    { name = "slack-bridge" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "mypy" },
+    { name = "pytest" },
+    { name = "ruff" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "opscore", editable = "apps/opscore" },
+    { name = "slack-bolt", specifier = ">=1.21" },
+    { name = "slack-bridge", editable = "apps/slack-bridge" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "mypy", specifier = ">=1.14" },
+    { name = "pytest", specifier = ">=8" },
+    { name = "ruff", specifier = ">=0.9" },
+]
+
+[[package]]
 name = "slack-bolt"
 version = "1.30.0"
 source = { registry = "https://pypi.org/simple" }
@@ -1933,6 +1965,9 @@ agents = [
     { name = "claude-sessions" },
     { name = "codex-sessions" },
 ]
+app = [
+    { name = "slack-app" },
+]
 
 [package.dev-dependencies]
 dev = [
@@ -1941,6 +1976,7 @@ dev = [
     { name = "mypy" },
     { name = "pytest" },
     { name = "ruff" },
+    { name = "slack-app" },
 ]
 
 [package.metadata]
@@ -1951,12 +1987,13 @@ requires-dist = [
     { name = "mcp", specifier = ">=2.0" },
     { name = "opscore", editable = "apps/opscore" },
     { name = "rich", specifier = ">=13.9" },
+    { name = "slack-app", marker = "extra == 'app'", editable = "apps/slack-app" },
     { name = "slack-bolt", specifier = ">=1.21" },
     { name = "slack-sdk", specifier = ">=3.33" },
     { name = "slackctl", editable = "apps/slackctl" },
     { name = "typer", specifier = ">=0.15" },
 ]
-provides-extras = ["agents"]
+provides-extras = ["agents", "app"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -1965,6 +2002,7 @@ dev = [
     { name = "mypy", specifier = ">=1.14" },
     { name = "pytest", specifier = ">=8" },
     { name = "ruff", specifier = ">=0.9" },
+    { name = "slack-app", editable = "apps/slack-app" },
 ]
 
 [[package]]

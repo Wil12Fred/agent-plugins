@@ -14,7 +14,8 @@ from agent_sessions.ports import Message
 from slackbridge import access, files, inbound
 from slackbridge import config as config_mod
 from slackbridge.api import SlackAPI
-from slackbridge.blocks import NOTIFY_CAP, result_blocks
+from slackbridge.apps import NOTIFY_CAP, App
+from slackbridge.apps import find as find_app
 from slackbridge.config import SlackConfig
 
 if TYPE_CHECKING:
@@ -36,6 +37,7 @@ class SlackChannel:
         self._settings = settings
         self._core: Core | None = None
         self._api: SlackAPI | None = None
+        self._app: tuple[App | None] | None = None
         self.logger = getLogger("slackbridge")
 
     # --- wiring -----------------------------------------------------------------
@@ -64,6 +66,20 @@ class SlackChannel:
         return self._api
 
     @property
+    def app(self) -> App | None:
+        """The package that draws this app; ``None`` when it is configured to have no face."""
+        if self._app is None:
+            self._app = (find_app(self.config["surface"]),)
+        return self._app[0]
+
+    def rendered(self, session: str, text: str) -> tuple[str, list[dict[str, Any]] | None]:
+        """A session's answer: its blocks and the text beside them. Without a face, text alone,
+        which starts with the session's id as every message of ours does."""
+        if self.app is None:
+            return f"`{session[:8]}` {text}", None
+        return text, self.app.answer(session, text)
+
+    @property
     def workspace_url(self) -> str:
         """The routes file's, which is where the operator wrote it, else the setting."""
         routes = self._core.routes.workspace_url if self._core else ""
@@ -76,18 +92,15 @@ class SlackChannel:
         """A session's answer goes out as blocks with its buttons; Slack shows ``text`` only in
         the notification then, so it carries the preview."""
         if session:
-            return self.api.post(
-                channel,
-                (preview or text)[:NOTIFY_CAP],
-                thread_ts=thread or None,
-                blocks=result_blocks(session, text),
-            )
+            whole, blocks = self.rendered(session, text)
+            shown = (preview or text)[:NOTIFY_CAP] if blocks else whole
+            return self.api.post(channel, shown, thread_ts=thread or None, blocks=blocks)
         shown = preview[:NOTIFY_CAP] if preview else text
         return self.api.post(channel, shown, thread_ts=thread or None)
 
     def edit(self, channel: str, message: str, text: str, *, session: str = "") -> None:
-        blocks = result_blocks(session, text) if session else None
-        self.api.edit(channel, message, text[:NOTIFY_CAP] if session else text, blocks=blocks)
+        whole, blocks = self.rendered(session, text) if session else (text, None)
+        self.api.edit(channel, message, whole[:NOTIFY_CAP] if blocks else whole, blocks=blocks)
 
     def delete(self, channel: str, message: str) -> None:
         if not self.api.delete(channel, message):

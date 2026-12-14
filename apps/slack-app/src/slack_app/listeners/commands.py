@@ -20,10 +20,9 @@ from logging import Logger
 from typing import Any
 
 from slack_bolt import Ack, App, Respond
-from slack_sdk import WebClient
-
-from slackbridge.blocks import NOTIFY_CAP, result_blocks, sessions_blocks
 from slackbridge.surface import Surface
+
+from slack_app.blocks import NOTIFY_CAP, result_blocks, sessions_blocks
 
 STARTED = time.time()
 NO_ENGINE = "No hay ningún agente instalado."
@@ -72,7 +71,6 @@ def sessions_command(
     ack: Ack,
     command: dict[str, Any],
     respond: Respond,
-    client: WebClient,
     logger: Logger,
     surface: Surface,
 ) -> None:
@@ -131,7 +129,9 @@ def sessions_command(
             respond({"blocks": sessions_blocks(rows, filt), "text": label})
             return
         try:
-            client.chat_postMessage(channel=channel, blocks=sessions_blocks(rows, filt), text=label)
+            surface.slack(
+                "chat.postMessage", channel=channel, blocks=sessions_blocks(rows, filt), text=label
+            )
         except Exception as exc:
             logger.error("sessions chat_postMessage failed: %s", exc)
             respond({"blocks": sessions_blocks(rows, filt), "text": label})
@@ -207,10 +207,8 @@ def register(app: App, surface: Surface) -> None:
     """Register ``/sessions``, ``/process`` and ``/new``."""
 
     @app.command("/sessions")
-    def _sessions(
-        ack: Ack, command: dict[str, Any], respond: Respond, client: WebClient, logger: Logger
-    ) -> None:
-        sessions_command(ack, command, respond, client, logger, surface)
+    def _sessions(ack: Ack, command: dict[str, Any], respond: Respond, logger: Logger) -> None:
+        sessions_command(ack, command, respond, logger, surface)
 
     @app.command("/process")
     def _process(ack: Ack, command: dict[str, Any], respond: Respond, logger: Logger) -> None:

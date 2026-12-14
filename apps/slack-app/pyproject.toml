@@ -1,0 +1,43 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "slack-app"
+version = "0.1.0"
+description = "What people see in Slack: sessions as cards, buttons, slash commands, windows and the Home tab, on slack-bridge."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+dependencies = ["opscore", "slack-bridge", "slack-bolt>=1.21"]
+
+[project.entry-points."slack_bridge.apps"]
+slack-app = "slack_app.app:APP"
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.9", "mypy>=1.14"]
+
+[tool.uv.sources]
+opscore = { workspace = true }
+slack-bridge = { workspace = true }
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/slack_app"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.mypy]
+strict = true
+python_version = "3.11"
+
+[[tool.mypy.overrides]]
+module = ["slack_bolt.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

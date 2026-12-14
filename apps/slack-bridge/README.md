@@ -8,7 +8,7 @@ This package is Slack alone: a **channel plugin** of [`agent-sessions`](../agent
 [`slackctl`](../slackctl), which makes its calls to Slack, and names no agent: Claude Code and Codex are engine plugins of their own.
 
 ```bash
-uv tool install 'apps/slack-bridge[agents]'     # with Claude Code and Codex
+uv tool install 'apps/slack-bridge[agents,app]' # with Claude Code, Codex and the app people see
 slack-bridge health
 slack-bridge serve --confirm-prod-write
 ```
@@ -19,7 +19,8 @@ Without the extra it installs and checks itself, and `serve` says what is missin
 
 | | |
 |---|---|
-| tokens, the app, buttons, commands, modals, home, files, MCP tools | here |
+| tokens, the connection, messages in and out, files, MCP tools | here |
+| buttons, commands, modals, home, how an answer looks | [`slack-app`](../slack-app), or another package of `slack_bridge.apps` |
 | who may drive what, threads, routes, queue, ledger, notices, watchdog | `agent-sessions` |
 | sessions, workers, Remote Control, what each needs from the machine | `claude-sessions`, `codex-sessions` |
 | typing into a terminal | `terminals` |
@@ -73,6 +74,7 @@ Slack's own values are in `$XDG_CONFIG_HOME/slack-channel/config.toml` (or
 |---|---|---|
 | `SLACK_TOKEN` | keyring | `xoxp-…`, your own identity. Only where the *user* must be the author — Slack lets each identity delete only what it wrote |
 | `SLACK_KEYRING_SERVICE` / `SLACK_KEYRING_ACCOUNT` | `slack-user-oauth` / `$USER` | where the user token lives in the OS keyring |
+| `SLACK_SURFACE` | the only one installed | the package that draws the app, or `none` for messages only. With none installed, `serve` refuses to start |
 | `SLACK_BOT_USER_ID` | — | the app's own user id, never allowlisted |
 | `SLACK_PRIVATE_USER_ID` | — | fallback single-user allowlist, and the `<@id>` mention prefix |
 | `SLACK_PRIVATE_EMAIL` | — | DM recipient when no channel is configured |
@@ -176,7 +178,7 @@ When the sync was forgotten after updating, every command says `run uv sync --al
 instead of failing on an import, and `serve` refuses when it finds no engine. After going back,
 the old code cannot say so: it starts, and answers "no agent engine is installed" in its log.
 Installed as a tool instead of from a checkout: `uv tool install --reinstall
-'apps/slack-bridge[agents]'` in place of the sync.
+'apps/slack-bridge[agents,app]'` in place of the sync.
 
 ### Upgrading to the `slack-bridge` name
 

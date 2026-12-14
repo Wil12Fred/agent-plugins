@@ -7,9 +7,9 @@ are not here: :func:`slackbridge.bolt_app.build_app` hands each one to the sessi
 from __future__ import annotations
 
 from slack_bolt import App
-
-from slackbridge.listeners import actions, commands, events, views
 from slackbridge.surface import Surface
+
+from slack_app.listeners import actions, commands, events, views
 
 
 def register(app: App, surface: Surface) -> None:

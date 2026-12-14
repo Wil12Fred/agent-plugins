@@ -100,6 +100,14 @@ def product(env: Mapping[str, str] | None = None) -> Product:
                 "SLACK_BOT_USER_ID",
             ),
             Setting(
+                "surface",
+                stripped,
+                "",
+                "The installed package that draws the app (buttons, commands, Home), or `none`; "
+                "unset: the only one installed.",
+                "SLACK_SURFACE",
+            ),
+            Setting(
                 "workspace_url",
                 stripped,
                 "",

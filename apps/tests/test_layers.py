@@ -23,6 +23,7 @@ OURS = {
     "codex_sessions",
     "agent_sessions",
     "slackbridge",
+    "slack_app",
     "slack_channel",
     "transbank_sandbox",
     "mcphub",
@@ -169,6 +170,15 @@ LAYERS = (
     layer(
         "slack-bridge",
         "opscore agent_sessions slackctl",
+        {
+            "an engine or worker": AGENT,
+            "a terminal": TERMINAL,
+            "its own app, which it must discover": r"slack_app\b",
+        },
+    ),
+    layer(
+        "slack-app",
+        "opscore slackbridge",
         {"an engine or worker": AGENT, "a terminal": TERMINAL},
     ),
     layer(
@@ -309,6 +319,7 @@ NAMING: dict[str, dict[str, str]] = {
     "a product": {"": "jiractl"},
     "a provider or agent": {"": "Ollama"},
     "another channel": {"": "SLACK_TOKEN"},
+    "its own app, which it must discover": {"": "slack_app"},
     "the model gateway": {"": "the model gateway's contract"},
     "another provider": {
         "anthropic-models": "OPENAI_API_KEY",

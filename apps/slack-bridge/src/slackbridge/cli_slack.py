@@ -15,7 +15,6 @@ from opscore.output import get_output
 
 from slackbridge import cli_common, config, purge
 from slackbridge.api import SlackAPI
-from slackbridge.blocks import result_blocks
 from slackbridge.channel import SlackChannel
 from slackbridge.cli_common import ChannelOption, ConfirmOption, DryRunOption, permitted
 
@@ -202,7 +201,7 @@ def process_replies(
         batch.channel,
         body[:2900],
         thread_ts=batch.thread_ts,
-        blocks=result_blocks(instruction.sid, body),
+        blocks=reader.slack.rendered(instruction.sid, body)[1],
     )
     get_output().result(
         {
