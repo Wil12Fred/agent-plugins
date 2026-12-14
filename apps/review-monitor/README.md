@@ -38,10 +38,18 @@ Run it in the background and treat each stdout line as an event; stderr is diagn
 With `--json`, each event is one line `{"event": "your_turn" | "merged" | "closed" |
 "approved" | "unassigned" | "error" | "outage", "label", "text"}` and the last line is the envelope.
 
-State (seen note ids, seen Slack ts, last head sha) is kept in
-`$XDG_CACHE_HOME/review-monitor/<group%2Frepo>!<iid>@<channel>-<thread ts>.json` (`~/.cache`
-by default), so a restarted monitor does not repeat itself. It is written whole (temporary file,
-then rename), after the events were printed, and only when the whole poll succeeded. Delete the file to hear the backlog again.
+**It writes nothing unless you name a file.** What was already said is kept in memory, so a
+restarted monitor says what is pending once more, and cannot tell that commits came, or that you
+stopped being a reviewer, while it was down. With `--state FILE` it keeps that (seen note ids, seen
+Slack ts, last head sha) in the file, and a later run goes on from there:
+
+```bash
+review-monitor watch <permalink> --state path/to/this-review.json
+```
+
+Where the file goes is the caller's to decide: one per review. It is made when it is not there, and
+written whole after the events were printed, only when the whole poll succeeded. A file that holds
+something else, or another review's state, is refused and left as it is.
 
 ## Configuration
 

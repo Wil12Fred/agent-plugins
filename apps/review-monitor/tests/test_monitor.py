@@ -248,7 +248,7 @@ def test_rule_pending_is_said_once_then_silent(tmp_path: Path) -> None:
     assert len(emitted) == 2  # the pending note once, then the terminal line
     assert "MR comment by @author: answered" in emitted[0]
     assert emitted[1].endswith("MR is merged — monitor done.")
-    assert logged.count(f"{LABEL}: armed, holding") == 1
+    assert logged.count(f"{LABEL}: armed at aaaaaaaa, holding") == 1
 
 
 def test_rule_state_survives_a_restart(tmp_path: Path) -> None:
@@ -258,32 +258,9 @@ def test_rule_state_survives_a_restart(tmp_path: Path) -> None:
     first = monitor.poll_once(WATCH, {}, sources)
     assert first.events  # control: the first pass speaks
     monitor.save_state(path, first.state)
-    reloaded, readable = monitor.load_state(path)
-    assert readable
+    reloaded = monitor.load_state(path, WATCH.anchor)
     assert json.loads(path.read_text())["note_ids"] == [1]
     assert monitor.poll_once(WATCH, reloaded, sources).events == []
-
-
-def test_rule_an_unreadable_state_file_starts_fresh(tmp_path: Path) -> None:
-    """A corrupt state file is reported and ignored, not a crash."""
-    path = tmp_path / "state.json"
-    path.write_text("{not json", encoding="utf-8")
-    assert monitor.load_state(path) == ({}, False)
-    assert monitor.load_state(tmp_path / "absent.json") == ({}, True)
-
-
-def test_rule_state_lives_under_the_cache_directory(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """State is under $XDG_CACHE_HOME, read at call time so a later setting counts."""
-    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
-    assert monitor.default_state_path("team/widget", 351, "D0A1", ROOT_TS) == (
-        tmp_path / "review-monitor" / f"team%2Fwidget!351@D0A1-{ROOT_TS}.json"
-    )
-    monkeypatch.delenv("XDG_CACHE_HOME")
-    assert monitor.default_state_path("a/b", 1, "C1", "1.1").parent == (
-        Path.home() / ".cache" / "review-monitor"
-    )
 
 
 # --- rules 1 and 2: the thread anchors it, and the targets come out of it --------
@@ -425,7 +402,7 @@ def test_rule_an_event_that_could_not_be_said_is_not_saved_as_seen(tmp_path: Pat
 
     with pytest.raises(BrokenPipeError):
         monitor.run(WATCH, sources, state_path=path, interval=0, emit=broken, log=lambda _: None)
-    assert monitor.load_state(path)[0].get("note_ids", []) == []
+    assert monitor.load_state(path, WATCH.anchor).get("note_ids", []) == []
     # control: the same poll with a working stdout records the note
     emitted: list[str] = []
     sources.mr = _mr()
@@ -439,7 +416,7 @@ def test_rule_an_event_that_could_not_be_said_is_not_saved_as_seen(tmp_path: Pat
         log=lambda _: None,
         sleep=lambda _: next(calls)(),
     )
-    assert monitor.load_state(path)[0]["note_ids"] == [1]
+    assert monitor.load_state(path, WATCH.anchor)["note_ids"] == [1]
 
 
 def test_rule_state_is_written_whole_or_not_at_all(
@@ -456,18 +433,8 @@ def test_rule_state_is_written_whole_or_not_at_all(
     monkeypatch.setattr(monitor.os, "replace", no_replace)
     with pytest.raises(OSError):
         monitor.save_state(path, {"note_ids": [1, 2]})
-    assert monitor.load_state(path) == ({"note_ids": [1]}, True)
+    assert monitor.load_state(path, WATCH.anchor) == {"note_ids": [1]}
     assert sorted(p.name for p in tmp_path.iterdir()) == ["state.json"]
-
-
-def test_rule_state_files_do_not_collide(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    """One file per project, MR and thread: ``a/b_c`` and ``a_b/c`` are different projects,
-    and two threads about one MR are two watches."""
-    monkeypatch.setenv("XDG_CACHE_HOME", str(tmp_path))
-    one = monitor.default_state_path("a/b_c", 1, "C1", "1.000001")
-    assert one != monitor.default_state_path("a_b/c", 1, "C1", "1.000001")
-    assert one != monitor.default_state_path("a/b_c", 1, "C1", "2.000002")
-    assert one.parent == tmp_path / "review-monitor" and "C1" in one.name
 
 
 # --- a permanent failure stops at once; a strange answer is an outage, not a crash
@@ -579,3 +546,61 @@ def test_rule_gitlabs_short_reference_resolves_with_project() -> None:
         None,
         None,
     )
+
+
+# --- the state file is the caller's ----------------------------------------------
+def _watch_once(sources: FakeSources, path: Path | None) -> list[str]:
+    """One run: a poll with the review open, then a merge that ends it."""
+    said: list[str] = []
+    monitor.run(
+        WATCH,
+        sources,
+        state_path=path,
+        interval=0,
+        emit=lambda _, text: said.append(text),
+        log=lambda _: None,
+        sleep=lambda _: setattr(sources, "mr", _mr(state="merged")),
+    )
+    return said[:-1]  # the last one is the merge
+
+
+def test_rule_nothing_is_written_without_a_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule: no argument, no file, anywhere; it used to keep one under the cache directory."""
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("XDG_CACHE_HOME", str(home / "cache"))
+    monkeypatch.chdir(home)
+    notes = [_note(1, "author", "please look")]
+    assert len(_watch_once(FakeSources(notes=notes), None)) == 1
+    assert list(home.iterdir()) == []
+    assert len(_watch_once(FakeSources(notes=notes), None)) == 1  # so a later run repeats it
+
+    path = home / "spec" / "review.json"  # control: named, it is written and picked up
+    assert len(_watch_once(FakeSources(notes=notes), path)) == 1
+    assert json.loads(path.read_text())["review"] == WATCH.anchor
+    assert _watch_once(FakeSources(notes=notes), path) == []
+
+
+@pytest.mark.parametrize("text", ["# A spec\n", "[1, 2]", '{"title": "mine"}', "{half"])
+def test_rule_a_file_with_something_else_is_refused_and_left(text: str, tmp_path: Path) -> None:
+    """Rule: a mistyped path must not cost somebody their document."""
+    path = tmp_path / "README.md"
+    path.write_text(text)
+    with pytest.raises(ValidationError, match="left as it is"):
+        _watch_once(FakeSources(), path)
+    assert path.read_text() == text
+
+
+def test_rule_one_file_is_one_review(tmp_path: Path) -> None:
+    """Rule: another review's state would pass this one's comments off as already said."""
+    path = tmp_path / "state.json"
+    monitor.save_state(path, {"review": "team/other!9@C1-1.1", "note_ids": [1]})
+    with pytest.raises(ValidationError, match="team/other!9"):
+        _watch_once(FakeSources(), path)
+    path.write_text("")  # control: an empty file is one to start in
+    assert monitor.load_state(path, WATCH.anchor) == {}
+    path.write_text('{"note_ids": [1], "sha": "a"}')  # and one from before it said whose
+    assert monitor.load_state(path, WATCH.anchor)["note_ids"] == [1]

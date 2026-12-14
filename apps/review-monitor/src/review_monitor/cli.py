@@ -60,7 +60,11 @@ def watch(
     ] = 120,
     state: Annotated[
         Path | None,
-        typer.Option("--state", help="State file (default $XDG_CACHE_HOME/review-monitor/)."),
+        typer.Option(
+            "--state",
+            help="A file to read and keep what was already said in, so that a later run does "
+            "not repeat it. Without it, nothing is written.",
+        ),
     ] = None,
 ) -> None:
     """Watch a review requested over Slack; speak only when the ball comes back to you.
@@ -110,8 +114,10 @@ def watch(
         me=gitlab.me(),
         slack_me=frozenset(us),
     )
-    state_path = state or monitor.default_state_path(project, iid, channel, thread_ts)
-    out.info(f"watching {target.label} as @{target.me} every {interval:g}s; state at {state_path}")
+    out.info(
+        f"watching {target.label} as @{target.me} every {interval:g}s; "
+        + (f"state in {state}" if state else "nothing is written")
+    )
 
     def emit(poll: monitor.Poll | None, text: str) -> None:
         if not out.json_mode:
@@ -123,7 +129,7 @@ def watch(
         sys.stdout.flush()
 
     code, last = monitor.run(
-        target, sources.Live(gitlab, slack), state_path=state_path, interval=interval, emit=emit
+        target, sources.Live(gitlab, slack), state_path=state, interval=interval, emit=emit
     )
     if out.json_mode:
         out.result(
@@ -133,7 +139,7 @@ def watch(
                 "iid": iid,
                 "ticket": target.ticket,
                 "terminal": last.terminal if last else "outage",
-                "state": str(state_path),
+                "state": str(state) if state else None,
             },
             ok=code == 0,
             error=None if code == 0 else "MonitorOutage",

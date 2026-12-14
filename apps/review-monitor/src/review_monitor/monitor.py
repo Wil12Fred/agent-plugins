@@ -189,28 +189,36 @@ def resolve_targets(
 # --------------------------------------------------------------------------- #
 # State                                                                        #
 # --------------------------------------------------------------------------- #
-def state_dir() -> Path:
-    """``$XDG_CACHE_HOME/review-monitor``, read when called so the environment counts."""
-    base = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
-    return Path(base) / "review-monitor"
+def load_state(path: Path, anchor: str) -> dict[str, Any]:
+    """What a previous run left in ``path`` about the review ``anchor``; ``{}`` when it is not
+    there yet, or empty.
 
-
-def default_state_path(project: str, iid: int, channel: str, thread_ts: str) -> Path:
-    """One file per project, MR and thread. The project is URL-quoted, so ``a/b_c`` and
-    ``a_b/c`` stay apart."""
-    name = f"{urllib.parse.quote(project, safe='')}!{iid}@{channel}-{thread_ts}.json"
-    return state_dir() / name
-
-
-def load_state(path: Path) -> tuple[dict[str, Any], bool]:
-    """``(state, readable)``; an unreadable file starts fresh rather than crashing."""
-    if not path.exists():
-        return {}, True
+    The caller chose the file, so anything else in it is somebody's: it is refused rather than
+    written over, and so is the state of another review, which would silence this one.
+    """
     try:
-        loaded = json.loads(path.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError):
-        return {}, False
-    return (loaded if isinstance(loaded, dict) else {}), True
+        text = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return {}
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ValidationError(f"--state {path}: cannot be read: {exc}") from exc
+    if not text.strip():
+        return {}
+    try:
+        loaded = json.loads(text)
+    except json.JSONDecodeError:
+        loaded = None
+    if not isinstance(loaded, dict) or "note_ids" not in loaded:
+        raise ValidationError(
+            f"--state {path}: not a state file of this program; it was left as it is",
+            detail="name a file that does not exist yet, or leave --state out",
+        )
+    if loaded.get("review", anchor) != anchor:
+        raise ValidationError(
+            f"--state {path}: it is the state of {loaded['review']}, not of {anchor}",
+            detail="each review needs a file of its own",
+        )
+    return loaded
 
 
 def save_state(path: Path, state: dict[str, Any]) -> None:
@@ -244,6 +252,11 @@ class Watch:
     """GitLab username of this account."""
     slack_me: frozenset[str]
     """Slack ids that are us: the user id, and the bot's user and bot ids when known."""
+
+    @property
+    def anchor(self) -> str:
+        """Which review this is, as its state file says it."""
+        return f"{self.project}!{self.iid}@{self.channel}-{self.thread_ts}"
 
     @property
     def label(self) -> str:
@@ -371,13 +384,16 @@ def run(
     watch: Watch,
     sources: Sources,
     *,
-    state_path: Path,
+    state_path: Path | None = None,
     interval: float,
     emit: Emit = plain_emit,
     log: Log | None = None,
     sleep: Callable[[float], None] = time.sleep,
 ) -> tuple[int, Poll | None]:
     """Poll until the review is over. Returns ``(exit code, last poll)``.
+
+    What was already said is remembered in memory, and also in ``state_path`` when there is
+    one, which a later run picks up. Nothing else is ever written.
 
     0: a terminal state (rule 4). 1: ``MAX_CONSECUTIVE_FAILURES`` polls in a row failed;
     that is emitted too, so silence never stands for an outage.
@@ -387,9 +403,7 @@ def run(
             first occurrence, after one event saying the monitor stops.
     """
     say: Log = log or (lambda message: print(message, file=sys.stderr, flush=True))
-    state, readable = load_state(state_path)
-    if not readable:
-        say(f"state file unreadable, starting fresh: {state_path}")
+    state = load_state(state_path, watch.anchor) if state_path else {}
     first = True
     failures = 0
 
@@ -425,10 +439,11 @@ def run(
             if poll.events:
                 emit(poll, poll.lines(watch.label))
             state = poll.state
-            try:
-                save_state(state_path, state)
-            except OSError as error:
-                say(f"state not saved ({error}); a restart may repeat these events")
+            if state_path:
+                try:
+                    save_state(state_path, {"review": watch.anchor, **state})
+                except OSError as error:
+                    say(f"state not saved ({error}); a restart may repeat these events")
             if first and not state.get("was_assigned"):
                 say(
                     f"{watch.me} is neither reviewer nor assignee of {watch.label}: the watch "
@@ -437,6 +452,6 @@ def run(
             if first:
                 # Rule 3: whatever was already pending went out above, once; from here on
                 # only a change speaks.
-                say(f"{watch.label}: armed, holding")
+                say(f"{watch.label}: armed at {state['sha'][:8]}, holding")
                 first = False
         sleep(interval)
