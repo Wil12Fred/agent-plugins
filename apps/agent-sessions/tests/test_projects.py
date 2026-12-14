@@ -8,7 +8,7 @@ import pytest
 from conftest import ALERTS, QA, route_toml
 from opscore.errors import ConfigError
 
-from agent_sessions import routes, settings
+from agent_sessions import projects, routes, settings
 from agent_sessions.testing import FakeWorker
 
 ONE = {"worker": FakeWorker()}
@@ -167,3 +167,44 @@ def test_the_watched_channels_are_every_projects(machine: Machine) -> None:
     machine.project("library", worker("reader", QA))
     machine.listing("shop", "library")
     assert routes.watched(settings.load({}, machine.env), "slack") == {ALERTS, QA}
+
+
+def test_the_machine_completes_what_the_project_leaves_to_it(machine: Machine) -> None:
+    """Rule: a repository names no machine's folder; the index gives it, for that project only."""
+    shop = machine.project("shop", worker("clerk"))
+    machine.project("library", worker("reader", QA))
+    machine.listing(
+        "shop",
+        "library",
+        extra='[shop.machine.profile.clerk]\nmode = "strict"\ncwd = "{project}/workers"\n',
+    )
+    by_name = {r.name: r for r in machine.load().routes}
+    assert by_name["clerk-route"].spec.mode == "strict"
+    assert by_name["clerk-route"].cwd == shop / "workers"
+    assert by_name["reader-route"].spec.mode != "strict"  # control
+    assert routes.watched(settings.load({}, machine.env), "slack") == {ALERTS, QA}
+
+
+def test_tables_are_joined_and_any_other_value_is_replaced() -> None:
+    base = {"a": {"x": 1, "list": [1, 2]}, "b": 1}
+    over = {"a": {"list": [3], "y": 2}, "c": 3}
+    assert projects.merged(base, over) == {"a": {"x": 1, "list": [3], "y": 2}, "b": 1, "c": 3}
+    assert base["a"] == {"x": 1, "list": [1, 2]}  # the project's own data is left as it was
+
+
+@pytest.mark.parametrize(
+    ("extra", "said"),
+    [
+        ("[shop.machine.profile.typo]\nmode = 'x'", "declares no profile 'typo'"),
+        ("[[shop.machine.route]]\nname = 'x'", "machine cannot set 'route'"),
+        ("[shop.machine]\nprofile = 3", "must be tables"),
+    ],
+)
+def test_a_machine_that_completes_nothing_of_the_project_is_refused(
+    machine: Machine, extra: str, said: str
+) -> None:
+    """Rule: a name that matches nothing would leave the worker without what it was given."""
+    machine.project("shop", worker("clerk"))
+    machine.listing("shop", extra=extra + "\n")
+    with pytest.raises(ConfigError, match=said):
+        machine.load()

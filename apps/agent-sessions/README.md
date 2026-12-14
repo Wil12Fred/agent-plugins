@@ -187,6 +187,17 @@ routes = ["workers/desk/profile.toml"]   # other files, relative to path
 
 - A project's file is an ordinary routes file. `{project}` in any value is the checkout's path:
   `instructions_file = "{project}/workers/desk/desk.md"`.
+- What is this machine's and not the project's completes it from here, so the repository names no
+  machine's folder or address. Tables are joined, any other value is replaced, and it may only
+  complete `mcp_servers`, `identify` and profiles the project declares, never its routes:
+
+  ```toml
+  [shop.machine.mcp_servers]
+  chat = "http://127.0.0.1:8766/chat/mcp"
+
+  [shop.machine.profile.clerk]
+  plugin_dirs = ["/path/to/plugins/chat"]
+  ```
 - A profile, a route name or a channel belongs to one project: a second one is refused.
   `workspace_url` and `agents_dir` may be set by several only if they agree; a profile can name
   its agent by folder instead, `agent = "{project}/agents/<name>"`.

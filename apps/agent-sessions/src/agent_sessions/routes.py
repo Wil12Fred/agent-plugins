@@ -829,15 +829,15 @@ def _keyed_tables(data: Mapping[str, Any]) -> bool:
 
 
 def _tables(
-    text: str, source: str, project: Path | None = None
+    text: str, source: str, project: projects_mod.Project | None = None
 ) -> tuple[dict[str, Any], list[Any]]:
-    """The file's data and its ``[[route]]`` tables; ``{project}`` filled in for a project's."""
+    """The file's data and its ``[[route]]`` tables; a project's, as this machine completes it."""
     try:
         data = tomllib.loads(text)
     except tomllib.TOMLDecodeError as exc:
         raise ConfigError(f"routes file {source}: not valid TOML: {exc}") from None
     if project is not None:
-        data = projects_mod.fill(data, project)
+        data = project.complete(data)
     tables = data.get("route", [])
     if tables == [] and _keyed_tables(data):
         return data, []
@@ -855,10 +855,10 @@ def parse(
     runtimes: Mapping[str, WorkerRuntime],
     default: str = "",
     signer: Callable[[str], str] | None = None,
-    project: Path | None = None,
+    project: projects_mod.Project | None = None,
 ) -> Routes:
     """Parse and validate a routes file's text. ``source`` names it in every error; ``project``
-    is the checkout it belongs to, when the projects file named it."""
+    is the one it belongs to, when the projects file named it."""
     data, tables = _tables(text, source, project)
     warnings = [
         f"routes file {source}: unknown key {k!r} ignored" for k in sorted(set(data) - TOP_KEYS)
@@ -976,11 +976,20 @@ def load_projects(
     """Every project's routes files, each validated by itself, then together: a profile, a route
     or a channel belongs to one project only."""
     source = str(index)
-    parts = [
-        parse(_read(file), str(file), runtimes, default, signer, project.path)
-        for project in projects_mod.load(index)
-        for file in project.files
-    ]
+    parts: list[Routes] = []
+    for project in projects_mod.load(index):
+        mine = [
+            parse(_read(file), str(file), runtimes, default, signer, project)
+            for file in project.files
+        ]
+        named = set(project.machine.get("profile", {}))
+        if stray := sorted(named.difference(*(part.profiles for part in mine))):
+            raise ConfigError(
+                f"projects file {source}: project {project.name!r} declares no profile "
+                f"{stray[0]!r}",
+                detail="machine.profile completes a profile of the project's files; fix the name",
+            )
+        parts += mine
     profiles: dict[str, Profile] = {}
     owner: dict[str, str] = {}
     for part in parts:
@@ -1068,7 +1077,7 @@ def watched(settings: Settings, plugin: str) -> frozenset[str]:
     if (index := _index(settings)) is not None:
         for project in projects_mod.load(index):
             for file in project.files:
-                tables = _tables(_read(file), str(file), project.path)[1]
+                tables = _tables(_read(file), str(file), project)[1]
                 labelled += [(raw, _label(raw, i, str(file))) for i, raw in enumerate(tables)]
     elif (target := _source(settings)) is not None:
         tables = _tables(_read(target), str(target))[1]
