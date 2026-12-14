@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "jira": {
+      "type": "http",
+      "url": "${JIRA_MCP_URL:-http://127.0.0.1:8766/jira/mcp}"
+    }
+  }
+}
