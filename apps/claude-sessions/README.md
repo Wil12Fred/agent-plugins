@@ -33,6 +33,13 @@ installed by `make sync`. Without it everything else works, and they say how to 
 - What was archived before this is compressed in `archive_dir` and stays out of the listings. `unarchive` says
   where the copy is.
 
+**Conversations held elsewhere** (`claude_sessions.noted`). A model asked directly, over HTTP, keeps no session. The
+runtime's `note` writes its conversation as one of Claude Code's, so that it is listed, read, archived and deleted
+like the others. The format is Claude Code's own and is documented for nobody to write: `make integration` asks the
+installed one whether it still goes on from it, and only looking depends on it. The engine's `open` resumes any
+saved session in a terminal, on the model it ran on (one that Ollama serves included). One of these is opened as a
+**copy**, with no tools: whoever holds the conversation goes on adding to the original.
+
 `--json` (before the command) prints exactly one envelope. Exit codes: 1 not done, 2
 configuration, 4 not found, 5 refused by the write guard, 7 bad input.
 
@@ -116,6 +123,7 @@ file `CLAUDE_SESSIONS_CONFIG` names) → default. Each key's variable is
 
 | Module | Does |
 |---|---|
+| `noted` | a conversation held elsewhere, kept as a session |
 | `sessions` | one name for `paths`, `transcripts`, `live`, `archive`, `delivery`, `listing` |
 | `runtime` | `RUNTIME`: deliver / ensure / inspect / restart / doctor / converse (`agent_sessions.workers`) |
 | `structured` | a headless keyed turn's stream-json read as `start`, `json.delta`, `usage` |

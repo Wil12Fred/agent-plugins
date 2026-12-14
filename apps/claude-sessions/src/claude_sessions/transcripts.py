@@ -15,8 +15,8 @@ from claude_sessions import paths
 
 
 def encode_project(path: Path) -> str:
-    """Claude's on-disk project folder name: ``/a/b`` -> ``-a-b``."""
-    return "-" + str(path.resolve()).lstrip("/").replace("/", "-")
+    """Claude's on-disk project folder name: ``/a/.b`` -> ``-a--b``."""
+    return re.sub(r"[^A-Za-z0-9]", "-", str(path.resolve()))
 
 
 def find_session(sid: str) -> Path | None:
@@ -119,7 +119,7 @@ def first_prompt(transcript: Path) -> str:
             record = json.loads(line)
         except json.JSONDecodeError:
             continue
-        if record.get("type") != "message":
+        if record.get("type") not in ("user", "message") or record.get("isMeta"):
             continue
         message = record.get("message") or {}
         if message.get("role") != "user":

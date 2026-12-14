@@ -22,7 +22,7 @@ import terminals
 from opscore.errors import BridgeError, ValidationError
 from opscore.said import Said, said
 
-from claude_sessions import backend, cleanenv, config, live, paths, transcripts
+from claude_sessions import archive, backend, cleanenv, config, live, noted, paths, transcripts
 
 NO_OUTPUT = Said("(no output)", "claude.no_output")
 
@@ -260,6 +260,46 @@ def open_terminal_session(
     else:
         ok, where = terminals.open_terminal(command, cwd, name=title, terminal=terminal)
     return (sid if ok else None), where
+
+
+def reopen(sid: str, terminal: str = "") -> tuple[str | None, str]:
+    """A saved session in a terminal: ``(session id, where)``, or ``(None, why)``.
+
+    It runs in its own directory and on the model that answered last, a local one included.
+    One only noted here (:mod:`claude_sessions.noted`) is opened as a copy: whoever holds that
+    conversation goes on adding to it, and what is typed must not end up in the middle. It is a
+    chat with no tools, so the copy has none either: a local model would read them every time.
+    It opens in tmux unless told otherwise, where it waits to be looked at.
+    """
+    transcript = transcripts.find_session(sid)
+    if transcript is None:
+        return None, said(
+            "no transcript of `{short}` was found", "claude.open_missing", short=sid[:8]
+        )
+    if archive.running(sid):
+        return None, said("`{short}` is already open", "claude.open_live", short=sid[:8])
+    cwd = Path(transcripts.session_cwd(transcript) or Path.home())
+    model = noted.model_of(transcript)
+    local = bool(model) and not model.startswith("claude")
+    environment = backend.local_environment(model) if local else {}
+    command = [paths.CLAUDE_BIN, "--resume", sid]
+    opened, copy = sid, noted.is_noted(transcript)
+    if copy:
+        opened = str(uuid.uuid4())
+        command += ["--fork-session", "--session-id", opened, "--strict-mcp-config"]
+        command += ["--tools", "", "--disable-slash-commands", "--permission-mode", "plan"]
+    if local:
+        command += ["--model", model]
+    title = f"claude-{opened[:8]}"
+    if terminal in ("", "tmux"):
+        extra = {**cleanenv.forwarded_environment(), **environment}
+        ok, where = cleanenv.worker_tmux(extra_environment=extra).launch(title, str(cwd), command)
+        where = f"tmux attach -t {title}" if ok else where
+    else:
+        prefix = ["env", *(f"{k}={v}" for k, v in environment.items())] if environment else []
+        line = shlex.join([*prefix, *command])
+        ok, where = terminals.open_terminal(line, cwd, name=title, terminal=terminal)
+    return (opened if ok else None), where
 
 
 def create_headless(

@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from claude_sessions import archive, live, paths, transcripts
+from claude_sessions import archive, live, noted, paths, transcripts
 
 
 def shorten(text: str, limit: int = 100) -> str:
@@ -25,6 +25,7 @@ def _row(
     pid: int | None,
     name: str = "",
     updated_at: float = 0.0,
+    model: str = "",
 ) -> dict[str, Any]:
     return {
         "engine": "claude",
@@ -38,6 +39,7 @@ def _row(
         "title": shorten(title),
         "project": project,
         "pid": pid,
+        "model": model,
         "updated_at": updated_at,
     }
 
@@ -104,6 +106,7 @@ def list_sessions(
                 pid=agent.get("pid"),
                 name=str(agent.get("name") or ""),
                 updated_at=_transcript_mtime(sid, cwd),
+                model=noted.model_of(found) if (found := transcripts.find_session(sid)) else "",
             )
         )
 
@@ -143,6 +146,7 @@ def list_sessions(
                 project="",
                 pid=None,
                 updated_at=path.stat().st_mtime,
+                model=noted.model_of(path),
             )
         )
         added += 1

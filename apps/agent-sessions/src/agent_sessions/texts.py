@@ -21,6 +21,7 @@ DEFAULTS: Mapping[str, str] = {
     "not_live_close": "La sesión {short} no está viva (no hay proceso que cerrar).",
     "stopped": "⏹️ Interrupción enviada a {short} ({info})",
     "closed": "🗙 Sesión {short} cerrada ({info})",
+    "cannot_open": "{engine} no sabe abrir una sesión guardada.",
     "archive_worker": "No se puede archivar `{short}`: es la sesión del worker `{worker}`.",
     "reply_directive": "\n\n(Responde de forma concisa en español para enviar por {channel}.)",
     # --- threads

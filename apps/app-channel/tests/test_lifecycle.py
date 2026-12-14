@@ -3,12 +3,16 @@
 from __future__ import annotations
 
 import threading
+from pathlib import Path
 from typing import Any
 
 import pytest
-from conftest import World
+from agent_sessions import routes
+from agent_sessions.testing import FakeConversant
+from conftest import Clock, World, profile_toml
+from opscore.errors import ConfigError
 
-from app_channel.lifecycle import ChannelError, Pool
+from app_channel.lifecycle import Channel, ChannelError, Pool
 from app_channel.store import DORMANT, LIVE, NONE, Store
 
 
@@ -275,3 +279,81 @@ def test_nothing_is_called_archived(world: World) -> None:
     import app_channel.store as store_mod
 
     assert not hasattr(store_mod, "ARCHIVED") and store_mod.DORMANT == "dormant"
+
+
+# --- the sessions of an engine that has none ---------------------------------------
+@pytest.fixture
+def keeping(tmp_path: Path) -> tuple[Any, FakeConversant, FakeConversant]:
+    """A profile whose engine keeps no session, and another engine that keeps them."""
+    talker, keeper = FakeConversant(), FakeConversant("keeper")
+    talker.sessions = False
+    text = profile_toml(tmp_path, sessions_in="keeper", answer_field="reply")
+    loaded = routes.parse(text, "r.toml", {"talker": talker, "keeper": keeper})
+    channel = Channel.build(loaded.profiles, tmp_path / "state", Clock())
+    return channel.pool("tutor"), talker, keeper
+
+
+def test_its_conversation_is_a_session_of_the_engine_the_profile_names(
+    keeping: tuple[Any, FakeConversant, FakeConversant], tmp_path: Path
+) -> None:
+    """Rule: the question is there as soon as the answer starts, and then the answer's own text, not
+    the JSON around it. Forgetting the key deletes it."""
+    pool, talker, keeper = keeping
+    asked: list[int] = []
+    talker.gate = lambda: asked.append(len(keeper.noted))
+    say(pool, "u1", "hola")
+    say(pool, "u1", "otra")
+    [sid] = pool.store.get("u1").transcripts
+    assert asked == [1, 3]
+    assert [(n[0], n[3], n[4]) for n in keeper.noted] == [
+        (sid, "user", "hola"),
+        (sid, "assistant", "hola"),
+        (sid, "user", "otra"),
+        (sid, "assistant", "otra"),
+    ]
+    assert keeper.noted[0][1] == str(tmp_path / "project")
+    assert pool.forget("u1") == (True, []) and keeper.deleted == [sid]
+
+
+def test_what_was_said_before_goes_first_in_a_new_one(
+    keeping: tuple[Any, FakeConversant, FakeConversant],
+) -> None:
+    """Rule: a conversation begun elsewhere is whole from its first line. One that goes on already
+    has it."""
+    pool, _, keeper = keeping
+    before = ({"role": "user", "content": "a"}, {"role": "assistant", "content": "b"})
+    for text in ("c", "d"):
+        pool.run(pool.begin("u1"), text, None, lambda n, d: None, before)
+    assert [n[4] for n in keeper.noted] == ["a", "b", "c", "c", "d", "d"]
+
+
+def test_keeping_it_never_costs_the_answer(
+    keeping: tuple[Any, FakeConversant, FakeConversant],
+) -> None:
+    pool, _, keeper = keeping
+    keeper.keeps = "disk full"
+    assert say(pool, "u1", "hola")[-1][0] == "done" and keeper.noted == []
+
+
+def test_an_engine_with_sessions_of_its_own_is_not_kept_twice(
+    keeping: tuple[Any, FakeConversant, FakeConversant],
+) -> None:
+    pool, talker, keeper = keeping
+    talker.sessions = True
+    say(pool, "u1", "hola")
+    assert keeper.noted == []
+
+
+@pytest.mark.parametrize(
+    ("keys", "said"),
+    [
+        ({"sessions_in": "nobody"}, "sessions_in"),
+        ({"answer_field": "reply"}, "goes with"),
+        ({"sessions_in": "talker", "answer_field": "other"}, "answer_field"),
+    ],
+)
+def test_a_profile_that_names_what_is_not_there_is_refused(
+    tmp_path: Path, keys: dict[str, str], said: str
+) -> None:
+    with pytest.raises(ConfigError, match=said):
+        routes.parse(profile_toml(tmp_path, **keys), "r.toml", {"talker": FakeConversant()})

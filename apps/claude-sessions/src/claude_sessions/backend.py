@@ -295,6 +295,26 @@ def context_environment(
     return {}
 
 
+def local_environment(
+    model: str, environ: MutableMapping[str, str] | None = None
+) -> dict[str, str]:
+    """What a session on ``model``, one the local Ollama serves, is started with. Its context is
+    asked of Ollama, which loads the model when it has to; unknown, Claude Code assumes one."""
+    values = os.environ if environ is None else environ
+    found = config.load(values)
+    url = str(found["ollama_url"]).strip()
+    size = _running_context_length(model, url)
+    if size is None and _preload_model(model, url):
+        size = _running_context_length(model, url)
+    size = size or str(found["ollama_context"]).strip()
+    return {
+        "ANTHROPIC_BASE_URL": url,
+        "ANTHROPIC_AUTH_TOKEN": str(found["ollama_token"]).strip(),
+        "ANTHROPIC_API_KEY": "",
+        **({CLAUDE_MAX_CONTEXT_ENV: size} if size else {}),
+    }
+
+
 def inferred_environment(
     model: str, environ: MutableMapping[str, str] | None = None
 ) -> dict[str, str]:

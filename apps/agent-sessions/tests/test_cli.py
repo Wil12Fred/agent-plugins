@@ -115,6 +115,7 @@ WRITES = [
     ["sessions", "close", "0a1b2c3d"],
     ["sessions", "archive", "0a1b2c3d"],
     ["sessions", "new", "hola"],
+    ["sessions", "open", "s1"],
     ["workers", "restart"],
     ["workers", "start"],
     ["serve"],

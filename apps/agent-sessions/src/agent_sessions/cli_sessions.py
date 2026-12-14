@@ -152,6 +152,29 @@ def archive(
         get_output().result({"sid": sid, "result": out}, human=out)
 
 
+@app.command("open")
+def open_(
+    sid: SidArgument,
+    terminal: Annotated[str, typer.Option("--terminal", help="Where; default: the engine's.")] = "",
+    dry_run: DryRunOption = False,
+    confirm: ConfirmOption = False,
+) -> None:
+    """Open a saved session in a terminal, on the model it ran on."""
+    if not permitted(
+        Consequence.LOCAL_PROCESS,
+        "open the session",
+        f"session {sid}",
+        {"sid": sid, "opened": False},
+        dry_run=dry_run,
+        confirm=confirm,
+    ):
+        return
+    opened, where = _sessions().open(sid, terminal)
+    if not opened:
+        raise ValidationError(where)
+    get_output().result({"sid": opened, "where": where}, human=where)
+
+
 @app.command("new")
 def new(
     prompt: Annotated[list[str], typer.Argument(help="Opening prompt for the session.")],

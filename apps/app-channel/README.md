@@ -73,6 +73,24 @@ instructions_file = "/srv/tutor/tutor.md"        # developer instructions of eve
 model = "<a model `agent-sessions models --engine codex` lists>"   # optional
 ```
 
+### Sessions you can go into
+
+A local model has no sessions: nothing shows what was said to it. A profile may have them kept as another
+engine's, beside those of the engines that have their own:
+
+```toml
+sessions_in = "claude"     # an engine that can: its runtime has `note`
+answer_field = "reply"     # the text field of the answer kept as what was said; unset: all of it
+```
+
+The answer is the same, and as fast. Each conversation becomes a session with the id that `start` carried, on the
+model that answered, there as soon as the answer begins: `agent-sessions sessions list`, `last`, `archive` and
+`open` take it like any other. It is for looking: the model is still told what the application sends in `history`,
+and a failure to keep it is only logged. Deleting the key deletes it.
+
+These are the users' own words, in the operator's folder for that engine, for as long as that engine keeps its
+sessions (Claude Code: 30 days by default).
+
 ## Models
 
 A keyed profile offers one model (`<engine>:<its model key's value, or "default">`) or, with

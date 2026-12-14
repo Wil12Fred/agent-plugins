@@ -1,0 +1,124 @@
+"""A conversation held elsewhere, kept as a Claude Code session.
+
+A model asked directly (a local one, over HTTP) keeps no session: nothing shows what was said,
+and nobody can go in. Written here, its conversation is listed, read, archived, deleted and
+opened like any other session, on the model that answered.
+
+The transcript's format is Claude Code's own and is documented for nobody to write. What is
+written is the least it resumes from (measured, 2.1.346: one line per message, each naming the
+one before), and nothing but looking depends on it: the conversation belongs to whoever held it.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import uuid
+from collections.abc import Mapping, Sequence
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from opscore.errors import ValidationError
+
+from claude_sessions import paths, transcripts
+
+MARK = "notedBy"
+"""In every line written here: Claude Code ignores it, and :func:`is_noted` reads it."""
+
+
+def session_id(ident: str) -> str:
+    """Claude Code's id for ``ident``: itself, or the one after a prefix (``chat_<32 hex>``)."""
+    try:
+        return str(uuid.UUID(ident.rpartition("_")[2]))
+    except ValueError:
+        raise ValidationError(f"{ident!r} cannot name a Claude Code session: not a UUID") from None
+
+
+def _last(path: Path) -> str | None:
+    """The last message's id, which the next one names."""
+    found = None
+    for line in path.open(encoding="utf-8", errors="ignore"):
+        if '"uuid"' not in line:
+            continue
+        try:
+            found = json.loads(line).get("uuid") or found
+        except json.JSONDecodeError:
+            continue
+    return found
+
+
+def note(ident: str, cwd: Path, model: str, messages: Sequence[Mapping[str, str]]) -> str:
+    """Add ``messages`` (``{role, content}``) to the session, made when it is not there yet.
+    Returns its id."""
+    sid = session_id(ident)
+    path = transcripts.find_session(sid)
+    if path is None:
+        path = paths.PROJECTS / transcripts.encode_project(cwd) / f"{sid}.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+    parent = _last(path) if path.exists() else None
+    lines = []
+    for one in messages:
+        line = _line(one, sid, str(cwd), model, parent)
+        parent = line["uuid"]
+        lines.append(json.dumps(line, ensure_ascii=False) + "\n")
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as out:
+        out.write("".join(lines))
+    return sid
+
+
+def _line(
+    one: Mapping[str, str], sid: str, cwd: str, model: str, parent: str | None
+) -> dict[str, Any]:
+    role, text = one["role"], one["content"]
+    message: dict[str, Any] = {"role": role, "content": text}
+    if role == "assistant":
+        message = {
+            "id": f"msg_{uuid.uuid4().hex[:24]}",
+            "type": "message",
+            "role": role,
+            "model": model,
+            "content": [{"type": "text", "text": text}],
+            "stop_reason": "end_turn",
+            "usage": {"input_tokens": 0, "output_tokens": 0},
+        }
+    now = datetime.now(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+    return {
+        "parentUuid": parent,
+        "isSidechain": False,
+        "type": role,
+        "message": message,
+        "uuid": str(uuid.uuid4()),
+        "timestamp": now,
+        "userType": "external",
+        "cwd": cwd,
+        "sessionId": sid,
+        MARK: "claude-sessions",
+    }
+
+
+def is_noted(path: Path) -> bool:
+    """The session was held elsewhere and written here."""
+    with path.open(encoding="utf-8", errors="ignore") as lines:
+        return f'"{MARK}"' in next(iter(lines), "")
+
+
+_MODEL = re.compile(r'"model":\s*"([^"<][^"]*)"')
+TAIL = 256 * 1024
+
+
+def model_of(path: Path) -> str:
+    """The model that answered last, from the end of the transcript; ``""`` when none did."""
+    try:
+        with path.open("rb") as handle:
+            handle.seek(0, os.SEEK_END)
+            handle.seek(max(0, handle.tell() - TAIL))
+            tail = handle.read().decode("utf-8", errors="ignore").splitlines()
+    except OSError:
+        return ""
+    for line in reversed(tail):
+        if '"type":"assistant"' in line.replace('": "', '":"') and (found := _MODEL.search(line)):
+            return found.group(1)
+    return ""

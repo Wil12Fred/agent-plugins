@@ -12,7 +12,7 @@ from typing import Any
 
 from opscore.said import said
 
-from claude_sessions import live, messages, remotecontrol, requirements, sessions
+from claude_sessions import delivery, live, messages, remotecontrol, requirements, sessions
 from claude_sessions.transcripts import matching
 
 FULL_ID = 36
@@ -90,6 +90,10 @@ class ClaudeEngine:
 
     def archive(self, sid: str) -> str:
         return sessions.archive_session(sid)
+
+    def open(self, sid: str, terminal: str = "") -> tuple[str | None, str]:
+        """The saved session in a terminal, on the model it ran on."""
+        return delivery.reopen(sid, terminal)
 
     def start(
         self, prompt: str, cwd: Path, *, model: str = "", terminal: str = "auto", suffix: str = ""

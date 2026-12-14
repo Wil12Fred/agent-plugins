@@ -46,6 +46,7 @@ MODEL_KEYS = frozenset({"allow", "default", "models"})
 """A keyed profile's keys for offering several models instead of one ``engine``."""
 KEYS = (
     frozenset({"keyed", "output_schema", "archive_offline_after", "archive_idle_after"})
+    | frozenset({"sessions_in", "answer_field"})
     | MODEL_KEYS
 )
 """A profile's own keys for this; all but ``keyed`` are refused on a profile that is not."""
@@ -135,6 +136,15 @@ class Keyed:
     """Seconds without a message before a live session goes dormant, online or not."""
     models: Models | None = None
     """Set when it offers several models; ``None``: its one ``engine``, as configured."""
+    sessions_in: str = ""
+    """The engine that keeps the sessions of those that have none of their own; ``""``: nobody
+    does, and only the application has what was said."""
+    keeper: Any = field(default=None, compare=False, repr=False)
+    """That engine's runtime."""
+    folder: Path = Path()
+    """The profile's ``cwd``: the project those sessions belong to."""
+    answer_field: str = ""
+    """The text field of the answer that is kept there as what was said; ``""``: all of it."""
 
     def summary(self) -> dict[str, Any]:
         found: dict[str, Any] = {
@@ -142,6 +152,9 @@ class Keyed:
             "archive_offline_after": self.offline_after,
             "archive_idle_after": self.idle_after,
         }
+        if self.sessions_in:
+            found["sessions_in"] = self.sessions_in
+            found["answer_field"] = self.answer_field
         if self.models is not None:
             found["models"] = self.models.summary()
         return found
@@ -331,13 +344,45 @@ def parse(
             detail="its sessions start when their key writes, never with the service",
         )
     path, loaded = schema_file(raw["output_schema"], where)
+    sessions_in, keeper = _keeper(raw, where, runtimes or {})
     return Keyed(
         output_schema=path,
         schema=loaded,
         offline_after=duration(raw["archive_offline_after"], where, "archive_offline_after"),
         idle_after=duration(raw["archive_idle_after"], where, "archive_idle_after"),
         models=models,
+        sessions_in=sessions_in,
+        keeper=keeper,
+        folder=Path(str(raw.get("cwd") or "")).expanduser(),
+        answer_field=_answer_field(raw, where, loaded),
     )
+
+
+def _keeper(raw: Mapping[str, Any], where: str, runtimes: Mapping[str, Any]) -> tuple[str, Any]:
+    """``sessions_in``: an installed engine that can keep a conversation held by another."""
+    if "sessions_in" not in raw:
+        return "", None
+    name = raw["sessions_in"]
+    able = sorted(k for k, r in runtimes.items() if callable(getattr(r, "note", None)))
+    if not isinstance(name, str) or name not in able:
+        raise ConfigError(
+            f"{where}: key 'sessions_in' is {name!r}",
+            detail=f"engines that can keep another's sessions: {', '.join(able) or 'none'}",
+        )
+    return name, runtimes[name]
+
+
+def _answer_field(raw: Mapping[str, Any], where: str, schema: Mapping[str, Any]) -> str:
+    if "answer_field" not in raw:
+        return ""
+    name = raw["answer_field"]
+    if "sessions_in" not in raw:
+        raise ConfigError(f"{where}: key 'answer_field' goes with 'sessions_in'")
+    if not isinstance(name, str) or name not in (schema.get("properties") or {}):
+        raise ConfigError(
+            f"{where}: key 'answer_field' is {name!r}: output_schema has no such field"
+        )
+    return name
 
 
 def session(profile: str, key: str) -> str:

@@ -188,6 +188,9 @@ class FakeConversant(FakeWorker):
         """What :meth:`models` answers; it counts each call in :attr:`listings`."""
         self.listings = 0
         self.deleted: list[str] = []
+        self.noted: list[tuple[str, str, str, str, str]] = []
+        """``(conversation, cwd, model, role, content)`` of what :meth:`note` was given."""
+        self.sessions = True
         self.keeps = ""
         """Why :meth:`forget` fails; ``""``: it does not."""
 
@@ -230,6 +233,12 @@ class FakeConversant(FakeWorker):
         if self.keeps:
             raise OSError(self.keeps)
         self.deleted += record.get("transcripts", [])
+
+    def note(self, ident: str, cwd: Any, model: str, messages: Any) -> str:
+        if self.keeps:
+            raise OSError(self.keeps)
+        self.noted += [(ident, str(cwd), model, m["role"], m["content"]) for m in messages]
+        return ident
 
     def switch(self, spec: FakeSpec, record: Record, transcript: str) -> Record | None:
         known = list(record.get("transcripts", []))

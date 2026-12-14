@@ -42,6 +42,8 @@ ES: Mapping[str, str] = {
     "claude.no_answer": "(no hay respuesta previa en esa sesión)",
     "claude.not_typed": "No pude inyectar en la sesión viva: {info}",
     "claude.not_created": "No pude crear la sesión: {why}",
+    "claude.open_missing": "No se encontró el transcript de `{short}`.",
+    "claude.open_live": "`{short}` ya está abierta.",
     # --- archiving
     "claude.archive_live": "No se puede archivar `{short}` porque sigue activa.",
     "claude.archive_no_transcript": "No se encontró el transcript de `{short}`.",

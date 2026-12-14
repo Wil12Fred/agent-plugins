@@ -72,6 +72,9 @@ class Engine(Protocol):
         """``(session id, where, answer)``; ``answer`` is ``None`` when it arrives later."""
         ...
 
+    # Optional: ``open(sid, terminal) -> (sid | None, where)``: the session in a terminal
+    # (``""``: the one the engine prefers).
+
     def healthy(self) -> bool: ...
     def requirements(self) -> list[dict[str, Any]]:
         """Rows of ``program``, ``level``, ``satisfied``, ``purpose``, ``install``."""
@@ -138,6 +141,10 @@ class WorkerRuntime(Protocol):
     * ``forget(spec, record) -> None``: delete for good every conversation the key had, wherever
       the engine keeps them; raises when one could not be. Absent: the engine's own copies stay,
       and the caller says so;
+    * ``sessions: bool = False``: it keeps no session of its own (absent: it does);
+    * ``note(ident, cwd, model, messages) -> str``: keep a conversation another engine holds as
+      a session of this one, adding ``{role, content}`` messages, and say its id. ``ident`` is
+      the conversation's; :meth:`forget` with ``{"transcripts": [ident]}`` deletes it;
     * ``models(keys) -> [{id, label, available, reason, category?}]``: the models it can be given
       now; ``category`` is the group a person picks it from, in the engine's own words, left
       out when the engine cannot say

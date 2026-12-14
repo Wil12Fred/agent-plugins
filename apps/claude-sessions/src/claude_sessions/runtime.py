@@ -34,6 +34,7 @@ from claude_sessions import (
     config,
     delivery,
     messages,
+    noted,
     paths,
     structured,
     tmuxworker,
@@ -541,7 +542,11 @@ class ClaudeRuntime:
         """Delete every conversation the key had, for good. Raises when one could not be."""
         for sid in {str(record.get("sid") or ""), *map(str, record.get("transcripts") or [])}:
             if sid:
-                archive.delete(sid)
+                archive.delete(noted.session_id(sid))
+
+    def note(self, ident: str, cwd: Path, model: str, messages: Sequence[Mapping[str, str]]) -> str:
+        """Keep a conversation another engine holds (:mod:`claude_sessions.noted`)."""
+        return noted.note(ident, cwd, model, messages)
 
     def converse(self, spec: ClaudeWorker, record: Record, exchange: Any, emit: Emit) -> Answer:
         """One keyed message: a new headless session (its id chosen here, so it is known at

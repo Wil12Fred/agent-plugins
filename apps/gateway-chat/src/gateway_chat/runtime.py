@@ -163,6 +163,9 @@ class GatewayChatRuntime:
     def session_of(self, spec: ChatSpec, record: Record) -> str | None:
         return str(record.get("conversation_id") or "") or None
 
+    sessions = False
+    """Nothing is kept here: whoever runs it may keep its conversations elsewhere."""
+
     model_key = "gateway_profile"
     """A model of :meth:`models` is a gateway profile."""
 
@@ -219,7 +222,7 @@ class GatewayChatRuntime:
         would answer as if nothing had been said, and nobody would notice: it is refused."""
         current = str(record.get("conversation_id") or "")
         resumed = bool(current)
-        ident = current or f"conv_{uuid.uuid4().hex}"
+        ident = current or str(uuid.uuid4())
         answer = functools.partial(Answer, session_id=ident, resumed=resumed)
         if resumed and exchange.history is None:
             return answer(

@@ -164,6 +164,18 @@ class Sessions:
         told = self.texts.say(info, engine)
         return self.texts(done, short=full[:8], info=told) if ok else told
 
+    def open(self, sid: str, terminal: str = "") -> tuple[str | None, str]:
+        """``(id, where)`` of the session opened in a terminal; ``(None, why)`` when not."""
+        found = self.owner(sid)
+        if not found:
+            return None, self._not_found(sid)
+        engine, full = found
+        opener = getattr(engine, "open", None)
+        if opener is None:
+            return None, self.texts("cannot_open", engine=engine.label)
+        opened, where = opener(full, terminal)
+        return opened, self.texts.say(where, engine)
+
     def archive(self, sid: str) -> str:
         """Archive an inactive session without deleting its transcript."""
         found = self.owner(sid)

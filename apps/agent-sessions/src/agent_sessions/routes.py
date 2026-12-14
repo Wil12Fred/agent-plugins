@@ -629,7 +629,7 @@ def _profile(
         runtime = runtimes[keyed_mod.split(keyed.models.default)[0]]
     else:
         runtime, warnings = _runtime(raw, where, runtimes, default, key="engine")
-        keyed = keyed_mod.parse(raw, where, runtime)
+        keyed = keyed_mod.parse(raw, where, runtime, runtimes)
     # Only a table named after an installed engine is a section: any other table goes to the
     # runtime's parser, which refuses a launch key of the wrong shape as it always did.
     sections = {k: v for k, v in raw.items() if isinstance(v, dict) and k in runtimes}

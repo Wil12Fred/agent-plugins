@@ -30,6 +30,7 @@ earlier transcript resumes it on its own model. Each model's engine record is ke
 
 from __future__ import annotations
 
+import json
 import threading
 import time
 from collections.abc import Callable, Mapping
@@ -260,6 +261,7 @@ class Pool:
 
         ``start`` is sent exactly once, first, whatever the engine did."""
         started = False
+        kept = _Kept(self, ticket, text, history)
 
         def relay(name: str, data: Mapping[str, Any]) -> None:
             nonlocal started
@@ -269,6 +271,7 @@ class Pool:
                 relay("start", {"session_id": "", "resumed": ticket.resumed})
             if name == "start":
                 started = True
+                kept.begin(data)
                 data = {**data, "key": ticket.key, "profile": self.name}
             emit(name, data)
 
@@ -288,6 +291,7 @@ class Pool:
                     _error("schema_mismatch", "the answer failed the schema: " + problems, True),
                 )
                 return
+            kept.end(answer.output)
             emit(
                 "done",
                 {"output": answer.output, "text": answer.text, "stop_reason": answer.stop_reason},
@@ -477,6 +481,8 @@ class Pool:
             except ConfigError:
                 kept += theirs  # an engine or a model that is not here any more
                 continue
+            if self.keyed.keeper is not None and not getattr(worker.runtime, "sessions", True):
+                self._forget_kept(entry.key, theirs)
             delete = getattr(worker.runtime, "forget", None)
             if delete is None:
                 kept += theirs
@@ -493,6 +499,50 @@ class Pool:
                 "%s/%s forgotten, but its engine keeps %s", self.name, entry.key, ", ".join(kept)
             )
         return kept
+
+    def _forget_kept(self, key: str, transcripts: list[str]) -> None:
+        """Delete the sessions another engine keeps of these conversations."""
+        try:
+            self.keyed.keeper.forget(None, {"transcripts": transcripts})
+        except Exception as exc:  # noqa: BLE001 - an engine is a plugin: any failure is one
+            raise ChannelError(
+                "upstream", f"{key!r} could not be deleted: {exc}", 502, True
+            ) from exc
+
+
+class _Kept:
+    """One turn of an engine with no sessions, kept as a session of ``sessions_in``'s.
+
+    Only for looking: a failure is logged and the answer goes out the same."""
+
+    def __init__(self, pool: Pool, ticket: Ticket, text: str, history: History) -> None:
+        self.pool, self.text, self.history = pool, text, history
+        self.keyed = pool.keyed
+        self.ident, self.model = "", ticket.model
+        self.wanted = self.keyed.keeper is not None and not getattr(
+            pool._worker(ticket.key, ticket.model or pool.default_model).runtime, "sessions", True
+        )
+
+    def begin(self, start: Mapping[str, Any]) -> None:
+        """The session, with what the learner asked: there as soon as the answer starts."""
+        self.ident = str(start.get("session_id") or "")
+        self.model = str(start.get("model") or self.model)
+        earlier = () if start.get("resumed") else self.history or ()
+        self._note([*earlier, {"role": "user", "content": self.text}])
+
+    def end(self, output: Any) -> None:
+        said = output.get(self.keyed.answer_field) if isinstance(output, dict) else None
+        if not isinstance(said, str) or not said.strip():
+            said = json.dumps(output, ensure_ascii=False)
+        self._note([{"role": "assistant", "content": said}])
+
+    def _note(self, messages: list[Mapping[str, str]]) -> None:
+        if not self.wanted or not self.ident:
+            return
+        try:
+            self.keyed.keeper.note(self.ident, self.keyed.folder, self.model, messages)
+        except Exception as exc:  # noqa: BLE001 - a plugin, and only for looking
+            _log.warning("%s: %s not kept as a session: %s", self.pool.name, self.ident, exc)
 
 
 class Channel:
