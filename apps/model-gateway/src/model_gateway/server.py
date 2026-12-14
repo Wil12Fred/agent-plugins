@@ -227,7 +227,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(status, answer)
                 return
             # A client gone while the model is quiet: the upstream is cut now (on_stop), and
-            # closing the chunks closes service's stream, which writes its usage row.
+            # closing the chunks closes service's stream, and with it the backend's.
             self._send(
                 200,
                 [("content-type", "text/event-stream")],

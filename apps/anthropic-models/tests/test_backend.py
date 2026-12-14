@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import tempfile
 import threading
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -25,7 +24,6 @@ from model_gateway.ports import (
     Usage,
 )
 from model_gateway.server import GatewayServer
-from model_gateway.usage import Ledger
 from opscore.errors import ConfigError
 
 from anthropic_models.backend import Kind, compilable, forceable
@@ -158,7 +156,6 @@ def gateway_url(tmp_path: Path) -> Iterator[Callable[[Kind], str]]:
             {"vendor": PROFILE},
             {"anthropic": kind},
             [],
-            Ledger(tmp_path / "u.jsonl"),
             "gw-key",
             active="vendor",
             environ=ENV,
@@ -239,24 +236,22 @@ LIVE_MODEL = os.environ.get("MODEL_GATEWAY_TEST_MESSAGES_MODEL", "")
 def test_live_schema_task() -> None:
     """Opt-in (acceptance 8, vendor leg): a real schema task returns a validated object."""
     profile = Profile("live", "anthropic", LIVE_MODEL, options={"key_env": LIVE_KEY})
-    with tempfile.TemporaryDirectory() as tmp:
-        gateway = Gateway(
-            {"live": profile},
-            {"anthropic": Kind()},
-            [],
-            Ledger(Path(tmp) / "u.jsonl"),
-            "k",
-            environ=dict(os.environ),
-        )
-        request = service.parse_task(
-            {
-                "profile": "live",
-                "instructions": "Add the numbers.",
-                "input": {"a": 2, "b": 3},
-                "schema": SCHEMA,
-            }
-        )
-        status, body = service.collect(service.run(gateway, request))
+    gateway = Gateway(
+        {"live": profile},
+        {"anthropic": Kind()},
+        [],
+        "k",
+        environ=dict(os.environ),
+    )
+    request = service.parse_task(
+        {
+            "profile": "live",
+            "instructions": "Add the numbers.",
+            "input": {"a": 2, "b": 3},
+            "schema": SCHEMA,
+        }
+    )
+    status, body = service.collect(service.run(gateway, request))
     assert status == 200, body
     assert body["output"]["n"] == 5
 

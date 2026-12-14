@@ -37,7 +37,7 @@ unless configured otherwise (see README).
 - With `schema`, the final answer is an object validated against it (one
   retry with the validation errors; then `schema_mismatch`). A profile with
   `structured: false` refuses a schema with `invalid_request`.
-- The gateway keeps **no** conversation state; `metadata` is logged only.
+- The gateway keeps **no** conversation state; `metadata` is accepted and not used.
 
 ## `POST /v1/tasks` - one structured task
 
@@ -93,7 +93,6 @@ event. Codes:
 | `unreachable` | 503 | yes | the profile's backend did not answer |
 | `schema_mismatch` | 502 / event | yes | the answer failed the schema after the retries |
 | `refusal` | 200 / event | no | the model declined |
-| `budget` | 429 | no | the profile's budget is spent |
 | `upstream` | 502 / event | depends | the backend failed; `message` carries its reason |
 
 ## Conformance fixtures
@@ -130,7 +129,7 @@ data: {"stage": "loading" | "prompt" | "generating", "elapsed_ms": int,
   `{"stage": "prompt"}` ("thinking") and then their deltas.
 - `done` gains `timings`: `{"load_ms", "prompt_ms", "generate_ms"}` when the
   backend reports them (Ollama: load_duration, prompt_eval_duration,
-  eval_duration); the usage log records them too.
+  eval_duration).
 
 ## v1.2 (additive, 2026-12-08): how full the context is
 

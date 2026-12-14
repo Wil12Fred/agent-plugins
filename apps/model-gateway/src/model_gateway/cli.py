@@ -12,10 +12,9 @@ import typer
 from opscore.errors import ConfigError, ValidationError
 from opscore.output import Output, get_output, set_output
 
-from model_gateway import config, discovery, service, usage
+from model_gateway import config, discovery, service
 from model_gateway.errors import GatewayError, SchemaMismatch
 from model_gateway.gateway import Gateway
-from model_gateway.usage import Ledger
 
 app = typer.Typer(
     name="model-gateway",
@@ -52,7 +51,6 @@ def _gateway(found: config.Settings, *, key: str = "") -> Gateway:
         profiles=found.profiles,
         kinds=discovery.backends(),
         translators=discovery.translators(),
-        ledger=Ledger(found["usage_log"], found.bodies_log if found["log_bodies"] else None),
         key=key,
         active=found["profile"],
         ping_seconds=found["ping_seconds"],
@@ -67,9 +65,6 @@ def serve(
     allow_remote: Annotated[
         bool, typer.Option("--allow-remote", help="Allow a non-loopback address.")
     ] = False,
-    log_bodies: Annotated[
-        bool, typer.Option("--log-bodies", help="Write bodies to a 0600 file.")
-    ] = False,
 ) -> None:
     """Serve until stopped. Refuses without a port, without a key, and off loopback."""
     from model_gateway.server import GatewayServer
@@ -78,7 +73,6 @@ def serve(
         port=port,
         host=host,
         allow_remote=allow_remote or None,
-        log_bodies=log_bodies or None,
         profile=profile,
     )
     bound = config.require_port(found)
@@ -88,8 +82,6 @@ def serve(
     if gateway.active:
         gateway.profile_for_messages("")
     out = get_output()
-    if found["log_bodies"]:
-        out.warn(f"logging request and response bodies to {found.bodies_log} (0600)")
     if ":" in address:
         GatewayServer.address_family = socket.AF_INET6
     server = GatewayServer((address, bound), gateway)
@@ -151,21 +143,6 @@ def _quiet_key(found: config.Settings) -> str:
         return config.require_key(found)
     except ConfigError:
         return ""
-
-
-@app.command("usage")
-def usage_(
-    since: Annotated[str, typer.Option("--since", help="How far back: 30m, 12h, 1d, 2w.")] = "1d",
-    rows: Annotated[bool, typer.Option("--rows", help="Every request, not the summary.")] = False,
-) -> None:
-    """Requests, tokens and cost from the usage log."""
-    found = _settings()
-    try:
-        start = usage.since(since)
-    except ValueError as exc:
-        raise ValidationError(f"--since: {exc}") from None
-    picked = [r for r in usage.read(found["usage_log"]) if float(r.get("time", 0)) >= start]
-    get_output().table(picked if rows else usage.summary(picked))
 
 
 def _run(gateway: Gateway, request: service.Request) -> tuple[int, dict[str, Any]]:

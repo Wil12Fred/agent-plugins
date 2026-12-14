@@ -1,8 +1,7 @@
-"""Contract v1 in process: request checks, the event order, retries, refusals, budgets."""
+"""Contract v1 in process: request checks, the event order, retries, refusals."""
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from typing import Any
 
@@ -11,7 +10,7 @@ from conftest import FakeBackend, make_gateway
 
 from model_gateway import service
 from model_gateway.errors import GatewayError
-from model_gateway.ports import Budget, Prices, Profile
+from model_gateway.ports import Prices, Profile
 
 SCHEMA = {
     "type": "object",
@@ -156,8 +155,6 @@ def test_unreachable_fails_before_the_stream(tmp_path: Path) -> None:
     with pytest.raises(GatewayError) as caught:
         service.run(make_gateway(tmp_path, backend), service.parse_chat(chat()))
     assert caught.value.status == 503 and caught.value.retryable
-    row = json.loads((tmp_path / "usage.jsonl").read_text())
-    assert row["status"] == "unreachable"
 
 
 def test_a_structureless_backend_refuses_a_schema(tmp_path: Path) -> None:
@@ -176,80 +173,58 @@ def test_an_unknown_profile_lists_the_known_ones(tmp_path: Path) -> None:
     assert caught.value.status == 404
 
 
-def _priced(mode: str) -> dict[str, Profile]:
-    return {
-        "local": Profile(
-            "local", "fake", "fake-model", budget=Budget(0.001, mode), prices=Prices(1000.0, 1000.0)
-        )
-    }
+def test_nothing_is_written_to_disk(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Rule: the gateway keeps no account of its requests. It wrote a line for each, with the
+    caller's metadata in it, that only a daily limit and a command of its own ever read."""
+    home = tmp_path / "home"
+    home.mkdir()
+    for name in ("HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"):
+        monkeypatch.setenv(name, str(home))
+    monkeypatch.chdir(home)
+    backend = FakeBackend([[{"text": "x"}, {"usage": [10, 5]}], [{"unreachable": "down"}]])
+    prices = {"local": Profile("local", "fake", "fake-model", prices=Prices(1000.0, 2000.0))}
+    gateway = make_gateway(home, backend, profiles=prices)
+    request = service.parse_chat(chat(metadata={"session": "somebody"}))
+    found = dict(service.run(gateway, request))
+    with pytest.raises(GatewayError):
+        service.run(gateway, request)
+    assert list(home.iterdir()) == []
+    usage = found["usage"]  # control: the caller is still told what it took
+    assert (usage["input_tokens"], usage["output_tokens"], usage["cost_estimate"]) == (10, 5, 0.02)
 
 
-def test_a_hard_budget_refuses_once_spent(tmp_path: Path) -> None:
-    """Rule: hard budget -> 429 budget once today's estimate reached it."""
-    backend = FakeBackend([[{"text": "x"}, {"usage": [10, 10]}]])
-    gateway = make_gateway(tmp_path, backend, profiles=_priced("hard"))
-    list(service.run(gateway, service.parse_chat(chat())))
-    with pytest.raises(GatewayError) as caught:
-        service.run(gateway, service.parse_chat(chat()))
-    assert caught.value.code == "budget" and caught.value.status == 429
+def test_a_client_that_leaves_closes_the_backend(tmp_path: Path) -> None:
+    """Rule: closing the stream (a client gone) closes the backend's, or the model goes on
+    working for nobody."""
+    from collections.abc import Iterator
 
+    from model_gateway.ports import Event, TextDelta, Turn
 
-def test_a_soft_budget_warns_and_serves(tmp_path: Path) -> None:
-    """Control (the default mode): over budget is logged, the request still served."""
-    backend = FakeBackend([[{"text": "x"}, {"usage": [10, 10]}], [{"text": "y"}]])
-    gateway = make_gateway(tmp_path, backend, profiles=_priced("soft"))
-    list(service.run(gateway, service.parse_chat(chat())))
-    found = list(service.run(gateway, service.parse_chat(chat())))
-    assert found[-1][0] == "done"
-    rows = [json.loads(x) for x in (tmp_path / "usage.jsonl").read_text().splitlines()]
-    assert "over_budget" not in rows[0] and rows[1]["over_budget"] is True
+    closed: list[bool] = []
 
+    class Long(FakeBackend):
+        def turn(self, turn: Turn) -> Iterator[Event]:
+            try:
+                yield TextDelta('{"answer": 1')
+                yield TextDelta("}")
+            finally:
+                closed.append(True)
 
-def test_the_usage_log_holds_no_bodies(tmp_path: Path) -> None:
-    """Rule: the log has tokens, latency and status, and no prompt or answer text."""
-    backend = FakeBackend([[{"text": "SECRET-ANSWER"}, {"usage": [3, 4]}]])
-    events(
-        tmp_path,
-        backend,
-        service.parse_chat(
-            chat(messages=[{"role": "user", "content": "SECRET-PROMPT"}], metadata={"app": "t"})
-        ),
-    )
-    text = (tmp_path / "usage.jsonl").read_text()
-    assert "SECRET" not in text
-    row = json.loads(text)
-    assert row["input_tokens"] == 3 and row["status"] == "ok" and row["metadata"] == {"app": "t"}
-
-
-def test_a_client_that_leaves_a_streamed_task_is_still_counted(tmp_path: Path) -> None:
-    """Failure: closing the stream (a client gone, heartbeat closing its source) raised
-    GeneratorExit at a yield, so the usage row was never written and the budget never saw
-    the tokens. Rule: the row is written with status ``client_closed`` and the tokens known
-    so far, and it counts toward the budget."""
-    backend = FakeBackend([[{"usage": [10, 10]}, {"text": '{"answer": 1'}, {"text": "}"}]])
-    gateway = make_gateway(tmp_path, backend, profiles=_priced("hard"))
-    stream = service.run(gateway, service.parse_task(task(stream=True)))
+    stream = service.run(make_gateway(tmp_path, Long([])), service.parse_task(task(stream=True)))
     for name, _ in stream:
         if name == "json.delta":
             break
+    assert closed == []  # control: open while somebody reads
     stream.close()
-    rows = [json.loads(x) for x in (tmp_path / "usage.jsonl").read_text().splitlines()]
-    assert len(rows) == 1
-    assert rows[0]["status"] == "client_closed"
-    assert rows[0]["input_tokens"] == 10 and rows[0]["output_tokens"] == 10
-    with pytest.raises(GatewayError) as caught:
-        service.run(gateway, service.parse_chat(chat()))
-    assert caught.value.code == "budget"
+    assert closed == [True]
 
 
 @pytest.mark.parametrize("kind", ["task", "chat"])
-def test_a_stream_whose_client_left_is_never_retried_nor_logged_ok(
-    tmp_path: Path, kind: str
-) -> None:
+def test_a_stream_whose_client_left_is_never_retried_nor_done(tmp_path: Path, kind: str) -> None:
     """Failure: when the client left, its upstream was cut, and a cut upstream may end
     cleanly; the answer was then judged as if whole - a task started a schema retry nobody
-    would read, a chat was logged ``ok``. Rule: once the request is released, the stream
-    stops at once: one attempt, status ``client_closed``."""
+    would read, a chat ended as ``done``. Rule: once the request is released, the stream
+    stops at once: one attempt, and an error that says the client left."""
     from collections.abc import Iterator
 
     from model_gateway import upstream
@@ -275,18 +250,17 @@ def test_a_stream_whose_client_left_is_never_retried_nor_logged_ok(
     )
     token = upstream.RELEASER.set(releaser)
     try:
-        list(service.run(gateway, request))
+        found = list(service.run(gateway, request))
     finally:
         upstream.RELEASER.reset(token)
-    rows = [json.loads(x) for x in (tmp_path / "usage.jsonl").read_text().splitlines()]
-    assert [r["status"] for r in rows] == ["client_closed"]
-    assert len(backend.turns) == 1 and rows[0]["attempts"] == 1
+    assert len(backend.turns) == 1
+    assert found[-1][0] == "error" and "client left" in found[-1][1]["message"]
 
 
 def test_a_retry_cut_because_the_client_left_is_client_closed(tmp_path: Path) -> None:
     """Failure: when the client left while a schema retry was being opened, the cut retry
-    failed as ``unreachable`` and the usage row blamed the backend. Rule: a retry that fails
-    once the request is released is logged ``client_closed``."""
+    failed as ``unreachable``, which blames the backend. Rule: a retry that fails
+    once the request is released says that the client left."""
     from collections.abc import Iterator
 
     from model_gateway import upstream
@@ -315,8 +289,6 @@ def test_a_retry_cut_because_the_client_left_is_client_closed(tmp_path: Path) ->
         upstream.RELEASER.reset(token)
     assert len(backend.turns) == 2
     assert found[-1][0] == "error" and "client left" in found[-1][1]["message"]
-    rows = [json.loads(x) for x in (tmp_path / "usage.jsonl").read_text().splitlines()]
-    assert [r["status"] for r in rows] == ["client_closed"]
 
 
 # --- contract v1.1: the status event -------------------------------------------------------
@@ -328,7 +300,7 @@ def test_status_is_relayed_with_the_model_and_the_time_since_the_request(
     tmp_path: Path,
 ) -> None:
     """Rule (v1.1): a backend's stage reaches the stream as `status`, stamped with the model
-    and elapsed_ms; `done` carries the backend's timings, and the usage row records them."""
+    and elapsed_ms; `done` carries the backend's timings."""
     backend = FakeBackend(
         [
             [
@@ -351,8 +323,6 @@ def test_status_is_relayed_with_the_model_and_the_time_since_the_request(
     assert first["detail"] == {"model": "fake-model", "load_estimate_ms": 900}
     assert isinstance(first["elapsed_ms"], int) and first["elapsed_ms"] >= 0
     assert found[-1][1]["timings"] == {"load_ms": 900, "prompt_ms": 40, "generate_ms": 10}
-    rows = [json.loads(x) for x in (tmp_path / "usage.jsonl").read_text().splitlines()]
-    assert rows[0]["timings"] == {"load_ms": 900, "prompt_ms": 40, "generate_ms": 10}
 
 
 def test_a_stage_is_said_at_most_about_once_a_second(

@@ -13,7 +13,7 @@ Two entry points, found by the gateway:
 ## Configuration
 
 In the gateway's `[profiles.<name>]` table, besides its own keys (`backend = "openai"`, `model`,
-`tiers`, `prices`, `budget`, ...):
+`tiers`, `prices`, ...):
 
 | Key | | |
 |---|---|---|
@@ -29,7 +29,7 @@ validation and retry carry it.
 
 ## Known losses through the translator
 
-Listed by `model-gateway doctor` and, per request, in the usage log's `dropped`:
+Listed by `model-gateway doctor` and, per request, in the service's log:
 
 - prompt caching (`cache_control` has no equivalent);
 - signed thinking blocks replayed across turns (dropped from history);

@@ -143,15 +143,8 @@ class UpstreamFailure(Exception):
 
 # --- configuration handed to a backend -------------------------------------------------
 @dataclass(frozen=True)
-class Budget:
-    daily_usd: float
-    mode: str
-    """``soft`` (warn and log) or ``hard`` (refuse with ``budget``)."""
-
-
-@dataclass(frozen=True)
 class Prices:
-    """Per million tokens, in the budget's currency."""
+    """Per million tokens: what ``cost_estimate`` is worked out from."""
 
     input: float
     output: float
@@ -166,7 +159,6 @@ class Profile:
     """``large`` / ``medium`` / ``small`` -> a model, for the client's three aliases."""
     options: Mapping[str, Any] = field(default_factory=dict, hash=False)
     """Every other key of the profile's table, for the backend to read and check."""
-    budget: Budget | None = None
     prices: Prices | None = None
     max_tokens: int = 4096
     models: tuple[str, ...] = ()

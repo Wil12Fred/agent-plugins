@@ -82,22 +82,23 @@ def test_a_profile_needs_a_backend_and_a_model() -> None:
 
 
 def test_a_profile_keeps_its_backend_options(tmp_path: Path) -> None:
-    """Control: tiers, prices and budget are read; other keys go to the backend."""
+    """Control: tiers and prices are read; other keys go to the backend."""
     _file(
         tmp_path,
         '[profiles.local]\nbackend = "b"\nmodel = "m"\nbase_url_env = "X_URL"\n'
         'tiers = { large = "m-l", small = "m-s" }\n'
-        "prices = { input = 1, output = 2 }\nbudget = { daily_usd = 5 }\n",
+        "prices = { input = 1, output = 2 }\n",
     )
     profile = config.load().profiles["local"]
     assert profile.options == {"base_url_env": "X_URL"}
     assert profile.known_models == ("m", "m-l", "m-s")
-    assert profile.budget is not None and profile.budget.mode == "soft"
+    assert profile.prices is not None and profile.prices.output == 2.0
 
 
-def test_a_budget_without_prices_is_refused() -> None:
-    """Rule: a budget measured without prices would never be reached; refuse it."""
-    with pytest.raises(ConfigError, match="prices"):
+def test_a_budget_is_refused_not_ignored() -> None:
+    """Rule: there is no daily limit any more. A file that still sets one must not go on
+    believing it has it."""
+    with pytest.raises(ConfigError, match="no `budget` any more"):
         config.parse_profile("p", {"backend": "b", "model": "m", "budget": {"daily_usd": 1}})
 
 

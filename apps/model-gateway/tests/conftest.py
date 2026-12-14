@@ -27,7 +27,6 @@ from model_gateway.ports import (
     UpstreamFailure,
     Usage,
 )
-from model_gateway.usage import Ledger
 
 KEY = "test-gateway-key"
 
@@ -116,7 +115,6 @@ def make_gateway(
         profiles=found,
         kinds={"fake": FakeKind(backend)},
         translators=translators or [],
-        ledger=Ledger(tmp_path / "usage.jsonl"),
         key=KEY,
         active=active,
         environ={},

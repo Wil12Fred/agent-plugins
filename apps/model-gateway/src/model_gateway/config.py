@@ -12,19 +12,17 @@ import ipaddress
 import os
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from pathlib import Path
 from typing import Any
 
 from opscore import config as opsconfig
 from opscore.config import Config, Product, Setting, Value
 from opscore.errors import ConfigError
 
-from model_gateway.ports import Budget, Prices, Profile
+from model_gateway.ports import Prices, Profile
 
 NAME = "model-gateway"
 TIERS = ("large", "medium", "small")
-BUDGET_MODES = ("soft", "hard")
-PROFILE_KEYS = frozenset({"backend", "model", "tiers", "budget", "prices", "max_tokens", "models"})
+PROFILE_KEYS = frozenset({"backend", "model", "tiers", "prices", "max_tokens", "models"})
 
 
 def port(value: Any) -> int:
@@ -44,15 +42,7 @@ def variable(value: Any) -> str:
     return found
 
 
-def _state_home() -> Path:
-    xdg = os.environ.get("XDG_STATE_HOME", "").strip()
-    return Path(xdg) if xdg and Path(xdg).is_absolute() else Path.home() / ".local/state"
-
-
 def product() -> Product:
-    """Built per call: the default log path follows ``$XDG_STATE_HOME``."""
-    state = _state_home() / NAME
-
     def setting(key: str, parse: Any, default: Any, help_: str) -> Setting:
         return Setting(key, parse, default, help_, f"MODEL_GATEWAY_{key.upper()}")
 
@@ -76,13 +66,6 @@ def product() -> Product:
             setting(
                 "profile", opsconfig.text, "", "The profile /v1/messages serves; empty = none."
             ),
-            setting("usage_log", opsconfig.path, state / "usage.jsonl", "The usage log."),
-            setting(
-                "log_bodies",
-                opsconfig.flag,
-                False,
-                "Also write request and response bodies, to a 0600 file beside the usage log.",
-            ),
             setting(
                 "ping_seconds",
                 opsconfig.period,
@@ -102,11 +85,6 @@ class Settings:
 
     def __getitem__(self, key: str) -> Any:
         return self.config[key]
-
-    @property
-    def bodies_log(self) -> Path:
-        log: Path = self.config["usage_log"]
-        return log.with_name(log.stem + ".bodies.jsonl")
 
 
 def load(
@@ -160,11 +138,10 @@ def parse_profile(name: str, table: Any, where: str = "") -> Profile:
     ):
         raise ConfigError(f"{at}.tiers: keys are {', '.join(TIERS)}, each naming a model")
     prices = _prices(table.get("prices"), at)
-    budget = _budget(table.get("budget"), at)
-    if budget is not None and prices is None:
+    if "budget" in table:
         raise ConfigError(
-            f"{at}: a budget needs `prices`",
-            detail="set prices = { input = <per million tokens>, output = <per million tokens> }",
+            f"{at}: there is no `budget` any more; remove it",
+            detail="the gateway keeps no account of what was spent: set a limit at the provider",
         )
     max_tokens = table.get("max_tokens", 4096)
     if not isinstance(max_tokens, int) or isinstance(max_tokens, bool) or max_tokens < 1:
@@ -178,7 +155,6 @@ def parse_profile(name: str, table: Any, where: str = "") -> Profile:
         model=table["model"].strip(),
         tiers=dict(tiers),
         options={k: v for k, v in table.items() if k not in PROFILE_KEYS},
-        budget=budget,
         prices=prices,
         max_tokens=max_tokens,
         models=tuple(models),
@@ -199,20 +175,6 @@ def _prices(raw: Any, at: str) -> Prices | None:
     ):
         raise ConfigError(f"{at}.prices: expected {{ input = <n>, output = <n> }} per million")
     return Prices(float(raw["input"]), float(raw["output"]))
-
-
-def _budget(raw: Any, at: str) -> Budget | None:
-    if raw is None:
-        return None
-    if not isinstance(raw, dict) or not set(raw) <= {"daily_usd", "mode"}:
-        raise ConfigError(f'{at}.budget: expected {{ daily_usd = <n>, mode = "soft"|"hard" }}')
-    daily = raw.get("daily_usd")
-    if not _number(daily) or not daily:
-        raise ConfigError(f"{at}.budget.daily_usd: expected a number above 0")
-    mode = raw.get("mode", "soft")
-    if mode not in BUDGET_MODES:
-        raise ConfigError(f"{at}.budget.mode: expected soft or hard")
-    return Budget(float(daily), mode)
 
 
 # --- refusals at start -----------------------------------------------------------------
@@ -271,7 +233,6 @@ def example() -> str:
         '# model = "<model>"',
         '# tiers = { large = "<model>", medium = "<model>", small = "<model>" }',
         "# prices = { input = <per million tokens>, output = <per million tokens> }",
-        '# budget = { daily_usd = 5, mode = "soft" }   # soft warns, hard refuses',
         "# max_tokens = 4096",
         "# ...and the backend's own keys (base_url_env, key_env, ...)",
     ]

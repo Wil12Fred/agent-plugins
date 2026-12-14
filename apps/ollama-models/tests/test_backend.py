@@ -23,7 +23,6 @@ from model_gateway.ports import (
     UpstreamFailure,
     Usage,
 )
-from model_gateway.usage import Ledger
 from opscore.errors import ConfigError
 
 from ollama_models.backend import Kind
@@ -170,23 +169,19 @@ def test_a_missing_address_is_refused(
 
 def test_a_schema_task_through_the_gateway() -> None:
     """Rule (acceptance 8, Ollama leg): a schema task returns a validated object."""
-    import tempfile
-    from pathlib import Path
 
     backend_kind = _kind(lambda r: httpx.Response(200, content=_ndjson(CHAT_STREAM)))
-    with tempfile.TemporaryDirectory() as tmp:
-        gateway = Gateway(
-            {"local": PROFILE},
-            {"ollama": backend_kind},
-            [],
-            Ledger(Path(tmp) / "u.jsonl"),
-            "k",
-            environ=ENV,
-        )
-        request = service.parse_task(
-            {"profile": "local", "instructions": "add", "input": "2+2", "schema": SCHEMA}
-        )
-        status, body = service.collect(service.run(gateway, request))
+    gateway = Gateway(
+        {"local": PROFILE},
+        {"ollama": backend_kind},
+        [],
+        "k",
+        environ=ENV,
+    )
+    request = service.parse_task(
+        {"profile": "local", "instructions": "add", "input": "2+2", "schema": SCHEMA}
+    )
+    status, body = service.collect(service.run(gateway, request))
     assert status == 200 and body["output"] == {"n": 4}
 
 
@@ -201,32 +196,28 @@ LIVE_MODEL = os.environ.get("MODEL_GATEWAY_TEST_OLLAMA_MODEL", "")
 )
 def test_live_schema_task() -> None:
     """Opt-in: a real Ollama returns an object that validates (acceptance 8)."""
-    import tempfile
-    from pathlib import Path
 
     from ollama_models.backend import KIND
 
     profile = Profile(
         "live", "ollama", LIVE_MODEL, options={"base_url_env": "MODEL_GATEWAY_TEST_OLLAMA_URL"}
     )
-    with tempfile.TemporaryDirectory() as tmp:
-        gateway = Gateway(
-            {"live": profile},
-            {"ollama": KIND},
-            [],
-            Ledger(Path(tmp) / "u.jsonl"),
-            "k",
-            environ=dict(os.environ),
-        )
-        request = service.parse_task(
-            {
-                "profile": "live",
-                "instructions": "Add the numbers.",
-                "input": {"a": 2, "b": 3},
-                "schema": SCHEMA,
-            }
-        )
-        status, body = service.collect(service.run(gateway, request))
+    gateway = Gateway(
+        {"live": profile},
+        {"ollama": KIND},
+        [],
+        "k",
+        environ=dict(os.environ),
+    )
+    request = service.parse_task(
+        {
+            "profile": "live",
+            "instructions": "Add the numbers.",
+            "input": {"a": 2, "b": 3},
+            "schema": SCHEMA,
+        }
+    )
+    status, body = service.collect(service.run(gateway, request))
     assert status == 200, body
     assert isinstance(body["output"]["n"], int)
 

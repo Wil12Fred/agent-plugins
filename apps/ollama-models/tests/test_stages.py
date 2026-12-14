@@ -17,7 +17,6 @@ import pytest
 from model_gateway import service
 from model_gateway.gateway import Gateway
 from model_gateway.ports import Profile
-from model_gateway.usage import Ledger
 
 from ollama_models.backend import Kind
 
@@ -125,7 +124,6 @@ def _gateway(tmp_path: Path, url: str, interval: float) -> Gateway:
         {"local": PROFILE},
         {"ollama": Kind()},
         [],
-        Ledger(tmp_path / "usage.jsonl"),
         "k",
         environ={"OLLAMA_TEST_URL": url},
     )
@@ -155,7 +153,7 @@ def test_a_cold_model_goes_loading_prompt_generating_done(
 ) -> None:
     """Rule (v1.1): absent from /api/ps -> `loading`, repeated until it is listed; then
     `prompt` until the first token; then `generating`; `done` carries the timings Ollama
-    measured, and the usage row records them."""
+    measured."""
     monkeypatch.setattr(service, "STATUS_GAP", 0.05)
     server = fake([["Hel", "lo", " the", "re"]], load=0.5, prefill=0.35, every=0.12)
     found = list(service.run(_gateway(tmp_path, server.url, 0.1), _chat()))
@@ -174,8 +172,6 @@ def test_a_cold_model_goes_loading_prompt_generating_done(
     assert [n for n, _ in found][-2:] == ["usage", "done"]
     timings = {"load_ms": 500, "prompt_ms": 350, "generate_ms": 360}
     assert found[-1][1]["timings"] == timings and found[-1][1]["text"] == "Hello there"
-    [row] = [json.loads(x) for x in (tmp_path / "usage.jsonl").read_text().splitlines()]
-    assert row["timings"] == timings and row["status"] == "ok"
 
 
 def test_the_next_load_is_estimated_from_the_last(
@@ -258,7 +254,6 @@ def test_live_stages(tmp_path: Path) -> None:
         {"local": profile},
         {"ollama": Kind()},
         [],
-        Ledger(tmp_path / "usage.jsonl"),
         "k",
         environ=dict(os.environ),
     )

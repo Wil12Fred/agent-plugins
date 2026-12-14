@@ -26,11 +26,6 @@ UPSTREAM_SSE = (
 )
 
 
-def _rows(tmp_path: Path) -> list[dict[str, Any]]:
-    log = tmp_path / "usage.jsonl"
-    return [json.loads(x) for x in log.read_text().splitlines()] if log.exists() else []
-
-
 @pytest.mark.parametrize("headers", [{}, {"authorization": "Bearer wrong"}, {"x-api-key": "no"}])
 def test_every_route_needs_the_key(
     headers: dict[str, str], serve: Callable[..., str], tmp_path: Path
@@ -104,8 +99,6 @@ def test_messages_pass_through_byte_for_byte(serve: Callable[..., str], tmp_path
     assert sent.body == raw and sent.stream and sent.query == "beta=true"
     assert sent.headers["version-header"] == "2023-06-01" and sent.headers["beta-header"] == "a,b"
     assert "authorization" not in sent.headers and "host" not in sent.headers
-    [row] = _rows(tmp_path)
-    assert row["input_tokens"] == 11 and row["output_tokens"] == 7 and row["status"] == "ok"
 
 
 def test_an_upstream_error_is_returned_unchanged(serve: Callable[..., str], tmp_path: Path) -> None:
@@ -133,7 +126,6 @@ def test_an_unknown_model_lands_on_the_profile_model(
         httpx.post(base + "/v1/messages", headers=AUTH, json={"model": asked, "messages": []})
     sent = [json.loads(e.body)["model"] for e in backend.exchanges]
     assert sent == ["big", "tiny", "tiny"]
-    assert [r.get("model_asked") for r in _rows(tmp_path)] == ["some-client-default", "small", None]
 
 
 def test_models_lists_the_profile(serve: Callable[..., str], tmp_path: Path) -> None:
@@ -195,10 +187,13 @@ class Upper:
 
 
 def test_a_translated_stream_is_converted_and_drops_are_logged(
-    serve: Callable[..., str], tmp_path: Path
+    serve: Callable[..., str],
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
 ) -> None:
     """Rule: a backend in another format is reached through the translator; what it drops
     appears in the usage log, never silently."""
+    caplog.set_level("INFO", logger="model_gateway")
     backend = FakeBackend([], formats=frozenset({"shout"}))
     backend.reply = Reply(
         200,
@@ -213,8 +208,7 @@ def test_a_translated_stream_is_converted_and_drops_are_logged(
     assert [json.loads(e.data).get("text") for e in events[1:3]] == ["A", "B"]
     assert json.loads(backend.exchanges[0].body) == {"m": "fake-model", "s": True}
     assert backend.exchanges[0].format == "shout" and backend.exchanges[0].headers == {}
-    [row] = _rows(tmp_path)
-    assert row["dropped"] == ["cache_hint"] and row["output_tokens"] == 2
+    assert "local: not carried: cache_hint" in caplog.text
 
 
 class FailingUpper(Upper):
@@ -229,11 +223,10 @@ class FailingUpper(Upper):
         yield SseEvent("error", '{"type":"error","error":{"type":"api_error","message":"boom"}}')
 
 
-def test_a_translated_stream_that_ends_in_an_error_is_logged_as_failed(
+def test_a_translated_stream_that_ends_in_an_error_says_so(
     serve: Callable[..., str], tmp_path: Path
 ) -> None:
-    """Failure: a translated stream that ended in an error event was logged ``ok``. Rule: the
-    usage row says the stream failed, and the client sees the error event."""
+    """Rule: the client sees the error event a translated stream ended in."""
     backend = FakeBackend([], formats=frozenset({"shout"}))
     backend.reply = Reply(200, (("content-type", "text/event-stream"),), [b"event: x\ndata: a\n\n"])
     base = serve(make_gateway(tmp_path, backend, translators=[FailingUpper()], active="local"))
@@ -241,8 +234,6 @@ def test_a_translated_stream_that_ends_in_an_error_is_logged_as_failed(
     with httpx.stream("POST", base + "/v1/messages", headers=AUTH, json=body) as response:
         text = response.read()
     assert [e.event for e in sse.parse([text])][-1] == "error"
-    [row] = _rows(tmp_path)
-    assert row["status"] == "stream_error" and row["input_tokens"] == 3
 
 
 def test_a_client_that_leaves_a_quiet_stream_closes_the_upstream_at_once(
@@ -273,26 +264,30 @@ def test_a_client_that_leaves_a_quiet_stream_closes_the_upstream_at_once(
     assert released.wait(3.0), "the upstream reply was not closed when the client left"
 
 
-def test_a_client_that_leaves_a_quiet_contract_stream_is_counted_at_once(
+def test_a_client_that_leaves_a_quiet_contract_stream_frees_the_upstream(
     serve: Callable[..., str], stalling: str, tmp_path: Path
 ) -> None:
     """Failure: /v1/chat and /v1/tasks streamed through heartbeat with no on_stop, through a
     generator expression whose close never reached service._stream, so a client that left
-    while the model thought kept the upstream open and its usage row waited (or was lost).
-    Rule: the upstream is cut as soon as the stream notices, and the row is written with
-    status ``client_closed``."""
-    import time
+    while the model thought kept the upstream open.
+    Rule: the upstream is cut as soon as the stream notices."""
+    import threading
 
     from model_gateway import upstream
+
+    freed = threading.Event()
 
     class Relay(FakeBackend):
         def turn(self, turn: Any) -> Iterator[Any]:
             from model_gateway.ports import TextDelta
 
             http = upstream.client()
-            with upstream.opened(http, stalling + "/v1/messages", {}, {}) as response:
-                for event in sse.parse(response.iter_bytes()):
-                    yield TextDelta(json.loads(event.data)["text"])
+            try:
+                with upstream.opened(http, stalling + "/v1/messages", {}, {}) as response:
+                    for event in sse.parse(response.iter_bytes()):
+                        yield TextDelta(json.loads(event.data)["text"])
+            finally:
+                freed.set()
 
     gateway = make_gateway(tmp_path, Relay([]))
     gateway.ping_seconds = 0.05
@@ -304,11 +299,8 @@ def test_a_client_that_leaves_a_quiet_contract_stream_is_counted_at_once(
             seen += chunk
             if b"text.delta" in seen:
                 break
-    deadline = time.monotonic() + 3.0
-    while not _rows(tmp_path) and time.monotonic() < deadline:
-        time.sleep(0.02)
-    [row] = _rows(tmp_path)
-    assert row["status"] == "client_closed"
+        assert not freed.is_set()  # control: open while somebody reads
+    assert freed.wait(3.0), "the upstream was still open after the client left"
 
 
 def test_a_translated_backend_cannot_count(serve: Callable[..., str], tmp_path: Path) -> None:

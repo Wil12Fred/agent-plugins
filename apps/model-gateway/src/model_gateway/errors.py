@@ -14,7 +14,6 @@ STATUS = {
     "unreachable": 503,
     "schema_mismatch": 502,
     "refusal": 200,
-    "budget": 429,
     "upstream": 502,
 }
 RETRYABLE = {"unreachable": True, "schema_mismatch": True}

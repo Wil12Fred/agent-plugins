@@ -26,8 +26,8 @@ API at `ANTHROPIC_BASE_URL`. `claude-sessions` already chooses between two
 backends for a session - the vendor's own (`claude-code`) and a local Ollama
 (`ollama`), which has served `/v1/messages` natively since v0.14 *(docs)*.
 What is missing is a third choice: **a model behind a different wire format**
-(the Responses / Chat Completions format), and a single place to hold keys,
-budgets, routing and usage logs for all of them.
+(the Responses / Chat Completions format), and a single place to hold keys
+and routing for all of them.
 
 ## What this is not
 
@@ -57,7 +57,7 @@ budgets, routing and usage logs for all of them.
    router    ── profile -> backend + model, aliases for the client's tiers
    backends  ── found by entry point `model_gateway.backends`
    translators ─ found by entry point `model_gateway.translators` (format pairs)
-   usage log, budgets, key check, bind guard
+   key check, bind guard
         │
         ├── anthropic-models  backend: passthrough to the vendor API (API key)
         ├── ollama-models     backend: passthrough to a local Ollama (no translation)
@@ -111,7 +111,6 @@ backend = "openai"
 key_env = "<variable holding the API key>"
 model = "<model>"
 tiers = { large = "<model>", medium = "<model>", small = "<model>" }
-budget = { daily_usd = 5 }
 ```
 
 `tiers` maps the client's three aliases (its default large / medium / small
@@ -128,7 +127,7 @@ The frontend must:
    so the client falls back to estimates.
 2. Forward `anthropic-version` and `anthropic-beta` unchanged to a passthrough
    backend; a translating backend drops betas it cannot honour **and says so
-   in the usage log**.
+   in the service's log**.
 3. Pass SSE `ping` events through (the client's idle timeout counts on them).
 4. Return upstream error bodies unchanged in the client's error shape - the
    client's retry logic matches their wording.
@@ -172,9 +171,7 @@ citations, PDFs where unsupported.
 - The gateway key is required, always; compared in constant time.
 - Provider keys are read from the environment through `opscore.secrets`, never
   written to the config file or the log.
-- Request and response **bodies are not logged** by default; the usage log
-  holds time, profile, model, token counts, cost estimate, latency, status.
-  `--log-bodies` writes them to a 0600 file and says so on start.
+- Nothing about a request is written to disk: not its body, nor that there was one.
 - No remote call except the configured backends: no model catalogue fetched
   from a third party, no self-update, no telemetry.
 
@@ -184,7 +181,6 @@ citations, PDFs where unsupported.
 model-gateway serve [--profile P]          # refuses without port and key
 model-gateway profiles                     # configured profiles and their backend status
 model-gateway doctor                       # requirements, reachability, known losses per profile
-model-gateway usage [--since 1d] [--json]  # from the usage log
 model-gateway try P "prompt"               # one non-interactive round trip, prints the translated exchange
 claude-sessions new "prompt" --backend gateway:responses --cwd DIR
 ```
@@ -203,7 +199,7 @@ model's own claim - as in `plugins/README.md`.
 3. Through `ollama-models`, the same session works with no translator loaded.
 4. Through `openai-models`, the ported translator fixtures pass, and a live
    session (with a key, opt-in test) completes a task that reads a file, runs
-   a tool and edits a file; dropped features appear in the usage log.
+   a tool and edits a file; dropped features appear in the service's log.
 5. The client's background and sub-agent calls land on the profile's tier
    models (usage log shows the three).
 6. `claude-sessions` sets the gateway variables for a `gateway:<profile>` child
@@ -278,7 +274,7 @@ the application stores its own history (it is the application's private data).
 | `tool.call` | `{id, name, input}` |
 | `usage` | `{input_tokens, output_tokens, cost_estimate}` |
 | `done` | `{output}` - the full text, or the **validated** object for a schema task |
-| `error` | `{code, message, retryable}` - codes: `unconfigured`, `unreachable`, `schema_mismatch`, `refusal`, `budget`, `upstream` |
+| `error` | `{code, message, retryable}` - codes: `unconfigured`, `unreachable`, `schema_mismatch`, `refusal`, `upstream` |
 
 Every backend package translates its own stream into these events; an
 application never sees a vendor event. Acceptance additions:
@@ -293,10 +289,9 @@ application never sees a vendor event. Acceptance additions:
 
 - **Open decision 1 - translator:** own port (Python, `openai-models`), as proposed; no
   library dependency. Attribution in `apps/openai-models/NOTICE`.
-- **Open decision 2 - budgets: soft by default.** Exceeding `daily_usd` warns on stderr and
-  marks the usage-log line `over_budget`; `budget.mode = "hard"` refuses with `budget` (429).
-  Soft because the cost is an estimate from prices the operator configures (`prices` per
-  million tokens; a budget without prices is refused at load).
+- **Open decision 2 - budgets: none** (2026-12-13; they were soft by default). The gateway keeps no account of
+  its requests: the log, `usage`, `--log-bodies` and the daily limit are gone. What this document says of them
+  elsewhere is how it was planned.
 - **Open decision 3 (`mcp-hub` tool):** not done.
 - **Dependencies: none new.** The HTTP server is the standard library's threading server;
   upstream calls use `httpx` (already a workspace dependency via `opscore`); the draft-07
@@ -305,7 +300,7 @@ application never sees a vendor event. Acceptance additions:
   `vetting-third-party-tooling` procedure had nothing to vet.
 - **Routing for the coding agent:** `/profiles/<name>/v1/...` serves any profile (the client's
   base URL carries the profile), plain `/v1/...` the `--profile` one. A model the profile does
-  not know goes to the profile's `model` (logged as `model_asked`); a tier name maps to its model.
+  not know goes to the profile's `model`; a tier name maps to its model.
 - **`GET /profiles/<name>`** (outside contract v1) gives a launcher the model, tiers and
   `full_fidelity`; `claude-sessions` reads it and sets, for the child only:
   `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_API_KEY=""`, `ANTHROPIC_MODEL`,

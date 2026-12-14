@@ -24,6 +24,7 @@ from model_gateway.gateway import Gateway
 from model_gateway.ports import (
     Event,
     Message,
+    Prices,
     Status,
     Stop,
     TextDelta,
@@ -33,7 +34,6 @@ from model_gateway.ports import (
     UpstreamFailure,
     Usage,
 )
-from model_gateway.usage import cost
 
 VERSION = "1"
 MAX_MESSAGES = 64
@@ -185,7 +185,6 @@ def run(gateway: Gateway, request: Request) -> Iterator[tuple[str, dict[str, Any
         raise GatewayError("upstream", f"unconfigured: {exc.message}") from exc
     if request.schema is not None and not backend.structured:
         raise _invalid(f"profile {profile.name} cannot force a JSON Schema (structured: false)")
-    over = not gateway.ledger.admit(profile)
     turn = Turn(
         profile.model,
         request.system,
@@ -194,24 +193,14 @@ def run(gateway: Gateway, request: Request) -> Iterator[tuple[str, dict[str, Any
         request.schema,
     )
     began = time.monotonic()
-    try:
-        first, events = _start(backend.turn(turn))
-    except GatewayError as exc:
-        gateway.ledger.record(
-            {
-                "profile": profile.name,
-                "backend": profile.backend,
-                "model": turn.model,
-                "endpoint": request.endpoint,
-                "input_tokens": 0,
-                "output_tokens": 0,
-                "cost_estimate": 0.0,
-                "latency_ms": round((time.monotonic() - began) * 1000),
-                "status": exc.code,
-            }
-        )
-        raise
-    return _stream(gateway, request, turn, first, events, began, over)
+    first, events = _start(backend.turn(turn))
+    return _stream(gateway, request, turn, first, events, began)
+
+
+def cost(prices: Prices | None, input_tokens: int, output_tokens: int) -> float:
+    if prices is None:
+        return 0.0
+    return round((input_tokens * prices.input + output_tokens * prices.output) / 1_000_000, 6)
 
 
 class _Stages:
@@ -267,7 +256,6 @@ def _stream(
     first: Event | None,
     events: Iterator[Event],
     began: float,
-    over: bool,
 ) -> Iterator[tuple[str, dict[str, Any]]]:
     profile = gateway.profile(request.profile)
     backend = gateway.backend(profile)
@@ -279,7 +267,6 @@ def _stream(
     timings: dict[str, int] = {}
     stages = _Stages(turn.model, began)
     attempts = 0
-    status = "ok"
     final: tuple[str, dict[str, Any]]
     ended = False
     try:
@@ -330,15 +317,13 @@ def _stream(
                 # The client left and its upstream was cut (cleanly or not): what came is
                 # not an answer to judge, and nobody would read a retry.
                 gone = GatewayError("upstream", "the client left before the answer ended")
-                final, status = ("error", gone.data()), "client_closed"
+                final = ("error", gone.data())
                 break
             if failure is not None:
                 final = ("error", failure.data())
-                status = failure.code
                 break
             if stop == "refusal":
                 final = ("error", GatewayError("refusal", text or "the model declined").data())
-                status = "refusal"
                 break
             if request.schema is None:
                 final = ("done", {"output": None, "text": text, "stop_reason": stop})
@@ -357,7 +342,6 @@ def _stream(
             if attempts > request.retries:
                 message = f"after {attempts} attempt(s): " + "; ".join(problems[:8])
                 final = ("error", GatewayError("schema_mismatch", message).data())
-                status = "schema_mismatch"
                 break
             retry = Turn(
                 turn.model,
@@ -377,10 +361,10 @@ def _stream(
             except GatewayError as exc:
                 # A retry cut because the client left fails like any refused connection:
                 # it is the client that is gone, not the backend.
-                final, status = ("error", exc.data()), exc.code
+                final = ("error", exc.data())
                 if upstream.released():
                     gone = GatewayError("upstream", "the client left before the answer ended")
-                    final, status = ("error", gone.data()), "client_closed"
+                    final = ("error", gone.data())
                 break
         ended = True
         if timings and final[0] == "done":
@@ -395,64 +379,11 @@ def _stream(
         if (window := context_window(backend, turn.model)) is not None:
             usage["context_window"] = window
         yield "usage", usage
-    except GeneratorExit:
-        # The client left (the stream was closed at a yield): what was spent still counts.
-        status = status if ended else "client_closed"
-        raise
-    except Exception:
-        status = "error"
-        raise
     finally:
         close = getattr(events, "close", None)
         if not ended and callable(close):
             close()
-        _record(
-            gateway,
-            request,
-            turn,
-            began,
-            over,
-            status,
-            attempts,
-            input_tokens,
-            output_tokens,
-            timings,
-        )
     yield final
-
-
-def _record(
-    gateway: Gateway,
-    request: Request,
-    turn: Turn,
-    began: float,
-    over: bool,
-    status: str,
-    attempts: int,
-    input_tokens: int,
-    output_tokens: int,
-    timings: Mapping[str, int] | None = None,
-) -> None:
-    profile = gateway.profile(request.profile)
-    row: dict[str, Any] = {
-        "profile": profile.name,
-        "backend": profile.backend,
-        "model": turn.model,
-        "endpoint": request.endpoint,
-        "input_tokens": input_tokens,
-        "output_tokens": output_tokens,
-        "cost_estimate": cost(profile.prices, input_tokens, output_tokens),
-        "latency_ms": round((time.monotonic() - began) * 1000),
-        "status": status,
-        "attempts": attempts,
-    }
-    if timings:
-        row["timings"] = dict(timings)
-    if request.metadata:
-        row["metadata"] = dict(request.metadata)
-    if over:
-        row["over_budget"] = True
-    gateway.ledger.record(row)
 
 
 def collect(events: Iterator[tuple[str, dict[str, Any]]]) -> tuple[int, dict[str, Any]]:

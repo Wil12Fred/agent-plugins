@@ -19,7 +19,6 @@ In this repository: `anthropic-models`, `ollama-models`, `openai-models`.
 model-gateway serve [--profile P] [--port N]  # refuses without a port, a key, or off loopback
 model-gateway profiles                        # profiles; /v1/messages direct or translated
 model-gateway doctor                          # requirements, reachability, known losses
-model-gateway usage [--since 1d] [--rows]     # from the usage log
 model-gateway try P "prompt"                  # one round trip in process
 model-gateway task --profile P --schema F [--input F|-]   # validated JSON; exit 3 on mismatch
 model-gateway config show | example
@@ -37,8 +36,6 @@ Option -> environment -> `$XDG_CONFIG_HOME/model-gateway/config.toml` (or
 | `host` | `MODEL_GATEWAY_HOST` | `127.0.0.1` | another address needs `allow_remote` |
 | `allow_remote` | `MODEL_GATEWAY_ALLOW_REMOTE` | false | `--allow-remote` |
 | `profile` | `MODEL_GATEWAY_PROFILE` | none | the profile plain `/v1/messages` serves |
-| `usage_log` | `MODEL_GATEWAY_USAGE_LOG` | `$XDG_STATE_HOME/model-gateway/usage.jsonl` | no bodies |
-| `log_bodies` | `MODEL_GATEWAY_LOG_BODIES` | false | `--log-bodies`: a 0600 file beside the log |
 | `ping_seconds` | `MODEL_GATEWAY_PING_SECONDS` | 10 | silence before a stream says `ping` |
 
 ```toml
@@ -46,8 +43,7 @@ Option -> environment -> `$XDG_CONFIG_HOME/model-gateway/config.toml` (or
 backend = "ollama"                  # an installed backend's key
 model = "<model>"
 tiers = { large = "<model>", medium = "<model>", small = "<model>" }
-prices = { input = 0, output = 0 }  # per million tokens; a budget needs them
-budget = { daily_usd = 5, mode = "soft" }   # soft (default) warns and logs; hard: 429 budget
+prices = { input = 0, output = 0 }  # per million tokens, for `cost_estimate`
 base_url_env = "OLLAMA_URL"         # backend keys: see each backend's README
 ```
 
@@ -68,11 +64,10 @@ Every route needs the key (`Authorization: Bearer` or `x-api-key`), compared in 
   the JSON Schema validator is written here (`schema.py`: draft-07 minus remote `$ref`;
   `format` is an annotation). A keyword it does not implement is refused as
   `invalid_schema`, never ignored, and the root must be `"type": "object"`.
-- **Budgets are soft by default** (spec open decision 2): the cost is an estimate from
-  configured prices, so exceeding it warns on stderr and marks the log line `over_budget`;
-  `mode = "hard"` refuses with `budget` (429).
-- **An unknown model on `/v1/messages`** goes to the profile's `model`, and the log line
-  carries `model_asked`; a tier name (`large`, `medium`, `small`) maps to its model.
+- **It writes nothing to disk** and keeps no account of its requests. What each took goes to whoever asked,
+  in `usage`. It had a log, a command to read it and a daily limit worked out from it; a profile that still
+  sets `budget` is refused, so that nobody counts on a limit that is not there.
+- **An unknown model on `/v1/messages`** goes to the profile's `model`, and the answer's `model` says which; a tier name (`large`, `medium`, `small`) maps to its model.
 - **Refusal without streaming** is a 200 with `stop_reason: "refusal"` and `output: null`;
   while streaming it is the `error` event with code `refusal`.
 - A backend that cannot be configured (missing variable) answers `upstream` with
@@ -83,12 +78,12 @@ Every route needs the key (`Authorization: Bearer` or `x-api-key`), compared in 
   `model`, `elapsed_ms` (since the request arrived) and, for a schema answer, `part` (the
   top-level field being written), and passes at most one per stage about every second
   (`STATUS_GAP`) - a new stage goes at once, and a schema retry says `prompt` again. `done`
-  carries the summed `timings` when the backend reported them, and so does the usage row.
+  carries the summed `timings` when the backend reported them.
   A backend that cannot tell the stages (a vendor API) says `prompt` once it is answering.
 
 ## Tests
 
-`uv run pytest` (104 tests): config refusals, the schema subset, contract v1 in process, the
+`uv run pytest` (96 tests): config refusals, the schema subset, contract v1 in process, the
 HTTP surface over a real socket, and the six conformance fixtures under
 `tests/fixtures/contract-v1/` replayed against a running server. Re-record them only on a
 contract change: `MODEL_GATEWAY_RECORD=1 uv run pytest tests/test_contract_fixtures.py`.

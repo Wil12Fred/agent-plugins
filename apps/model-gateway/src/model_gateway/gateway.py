@@ -11,7 +11,6 @@ from opscore.errors import ConfigError
 
 from model_gateway.errors import GatewayError
 from model_gateway.ports import FRONTEND_FORMAT, Backend, BackendKind, Profile, Translator
-from model_gateway.usage import Ledger
 
 
 @dataclass
@@ -19,7 +18,6 @@ class Gateway:
     profiles: Mapping[str, Profile]
     kinds: Mapping[str, BackendKind]
     translators: Sequence[Translator]
-    ledger: Ledger
     key: str
     active: str = ""
     """The profile ``/v1/messages`` serves without a ``/profiles/<name>`` prefix."""
