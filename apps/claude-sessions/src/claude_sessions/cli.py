@@ -17,6 +17,7 @@ from opscore.errors import NotFoundError, ValidationError
 from opscore.guard import Consequence, WriteIntent, check_write
 from opscore.output import Output, get_output, set_output
 
+from claude_sessions import archive as archiving
 from claude_sessions import config, remotecontrol
 from claude_sessions import sessions as claude
 from claude_sessions.engine import ENGINE
@@ -170,7 +171,7 @@ def close(sid: SidArgument, dry_run: DryRunOption = False, confirm: ConfirmOptio
 def archive(
     sid: SidArgument, dry_run: DryRunOption = False, confirm: ConfirmOption = False
 ) -> None:
-    """Compress a closed session's transcript and take it out of the listing.
+    """Take a closed session out of the listing. Its transcript stays; `unarchive` undoes it.
 
     Workers are not known here, so a worker's session is not refused: archive one through the
     session manager (its ``sessions archive``), which keeps the workers' records and refuses
@@ -181,10 +182,41 @@ def archive(
         "archive", f"session {full}", Consequence.WORKSTATION, dry_run=dry_run, confirm=confirm
     ):
         return
-    text = claude.archive_session(full)
-    # The library reports in text; the transcript being gone is what "archived" means.
-    ok = claude.find_session(full) is None and full in claude.archived_sessions()
-    _finish({"sid": full, "archived": ok, "result": text}, ok=ok, text=text)
+    archiving.archive(full)
+    get_output().result({"sid": full, "archived": True}, human=f"archived {full}")
+
+
+@app.command("unarchive")
+def unarchive(
+    sid: SidArgument, dry_run: DryRunOption = False, confirm: ConfirmOption = False
+) -> None:
+    """Bring an archived session back to the listing."""
+    full = ENGINE.resolve(sid) or sid
+    if not _allowed(
+        "bring back", f"session {full}", Consequence.WORKSTATION, dry_run=dry_run, confirm=confirm
+    ):
+        return
+    archiving.unarchive(full)
+    get_output().result({"sid": full, "archived": False}, human=f"brought back {full}")
+
+
+@app.command("delete")
+def delete(sid: SidArgument, dry_run: DryRunOption = False, confirm: ConfirmOption = False) -> None:
+    """Delete a closed session for good: its transcript and its subagents'.
+
+    As with ``archive``, a worker's session is not known to be one here.
+    """
+    full = _resolve(sid)
+    if not _allowed(
+        "delete for good",
+        f"session {full}",
+        Consequence.WORKSTATION,
+        dry_run=dry_run,
+        confirm=confirm,
+    ):
+        return
+    archiving.delete(full)
+    get_output().result({"sid": full, "deleted": True}, human=f"deleted {full}")
 
 
 @app.command("new")

@@ -45,10 +45,8 @@ ES: Mapping[str, str] = {
     # --- archiving
     "claude.archive_live": "No se puede archivar `{short}` porque sigue activa.",
     "claude.archive_no_transcript": "No se encontró el transcript de `{short}`.",
-    "claude.archive_already": "La sesión `{short}` ya está archivada en `{destination}`.",
-    "claude.archive_kept": "📦 Transcript comprimido, pero no pude retirar el original: {why}",
     "claude.archive_failed": "No pude archivar `{short}`: {why}",
-    "claude.archived": "📦 Sesión `{short}` archivada y comprimida en `{destination}`.",
+    "claude.archived": "📦 Sesión `{short}` archivada (el transcript no se borró).",
     # --- what to do about a worker
     "claude.advice_backend": (
         "levantar Ollama/Qwen o cambiar este agente a `claude-code` antes de reintentar."

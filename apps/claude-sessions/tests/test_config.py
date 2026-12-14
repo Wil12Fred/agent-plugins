@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import ast
-import json
 import re
 import tomllib
 from importlib.metadata import entry_points
@@ -113,24 +112,18 @@ def test_a_replaced_place_is_unpinned_when_put_back(
 
 
 # --- the archived list -----------------------------------------------------------
-def test_both_archived_lists_are_read_and_only_the_new_one_is_written(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """Rule: what was archived before the list moved stays archived, and the old file is left
-    for whatever still reads it."""
-    old = legacy.archived_sessions()
-    old.parent.mkdir(parents=True)
-    old.write_text('["old"]')
-    project = claude.PROJECTS / "-p"
-    project.mkdir(parents=True)
-    (project / "new.jsonl").write_text("{}")
-    monkeypatch.setattr(claude, "agents", list)
-    assert "📦" in claude.archive_session("new")
-    assert claude.archived_sessions() == {"old", "new"}
-    assert old.read_text() == '["old"]'
-    assert json.loads(claude.ARCHIVED_SESSIONS.read_text()) == ["new", "old"]
-    assert str(claude.ARCHIVED_SESSIONS).startswith(str(tmp_path / "xdg-state"))
-    assert not (project / "new.jsonl").exists()
+def test_what_was_archived_before_stays_archived() -> None:
+    """Rule: both lists this package kept are read, beside Claude Code's own marks."""
+    for path, ids in (
+        (legacy.archived_sessions(), '["old"]'),
+        (claude.ARCHIVED_SESSIONS, '["new"]'),
+    ):
+        path.parent.mkdir(parents=True)
+        path.write_text(ids)
+    for sid, mark in (("marked", "true"), ("back", "false")):
+        (claude.PROJECTS / "-p" / sid).mkdir(parents=True)
+        (claude.PROJECTS / "-p" / sid / "archived.json").write_text(f'{{"archived":{mark}}}')
+    assert claude.archived_sessions() == {"old", "new", "marked"}
 
 
 def test_an_old_variable_still_places_the_archived_list(
@@ -154,7 +147,7 @@ def test_the_plugins_are_found_by_entry_point() -> None:
 
 def test_the_engine_states_its_requirements() -> None:
     rows = {r["program"]: r for r in ENGINE.requirements()}
-    assert set(rows) == {"claude", "tmux", "qdbus"}
+    assert set(rows) == {"claude", "tmux", "qdbus", "node"}
     assert all(
         set(r) == {"program", "level", "satisfied", "purpose", "install"} for r in rows.values()
     )

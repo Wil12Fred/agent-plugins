@@ -28,6 +28,11 @@ sync: ## Install every package
 	@# One sync of the whole workspace (agent-toolkit is a member). `uv sync` package by package
 	@# made the shared .venv exact to each in turn, so it ended holding only the last one.
 	$(UV) sync --quiet --all-packages --all-extras
+	@# The vendor's SDK, pinned: only archiving and deleting Claude sessions needs it.
+	@if command -v npm >/dev/null; then \
+	  npm ci --prefix apps/claude-sessions/src/claude_sessions/node --legacy-peer-deps \
+	    --omit=optional --ignore-scripts --no-audit --no-fund --silent; \
+	else echo "npm not found: Claude sessions cannot be archived or deleted"; fi
 
 test: ## Run every offline suite. Integration is opt-in; see `make integration`
 	@# Same as typecheck: `pytest | tail -1` alone would turn a red suite into a green gate.

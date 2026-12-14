@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -12,9 +14,11 @@ from conftest import NAME, SID
 from opscore import output
 from opscore.cli import run
 
-from claude_sessions import cli
+from claude_sessions import archive, cli
 from claude_sessions import sessions as claude
+from claude_sessions.runtime import RUNTIME
 
+SID_V4 = "01a00000-0000-4000-8000-0000000000aa"
 OK, FAILED, CONFIG, MISSING, GUARD, INVALID = 0, 1, 2, 4, 5, 7
 
 
@@ -55,6 +59,8 @@ WRITES = [
     ("stop", SID),
     ("close", SID),
     ("archive", SID),
+    ("unarchive", SID),
+    ("delete", SID),
     ("new", "hola"),
     ("new", "--headless", "hola"),
 ]
@@ -119,18 +125,115 @@ def test_an_answer_with_brackets_is_printed_whole(
         assert "[listo]" in capsys.readouterr().out
 
 
-def test_archive_moves_a_closed_session(call: Any, session: Path) -> None:
-    """Rule: a closed session is compressed and leaves the listing. Whether it is a worker's is
-    the session manager's question (its own ``sessions archive``): workers are not known here."""
-    code, answer = call("archive", SID, "--confirm-prod-write")
-    assert code == OK and answer["data"]["archived"] is True and not session.exists()
+@pytest.fixture
+def sdk(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, str]]:
+    """What the vendor's SDK is asked, and the mark it would leave."""
+    asked: list[tuple[str, str]] = []
+
+    def run(argv: list[str], env: dict[str, str]) -> Any:
+        verb, sid = argv[-2:]
+        asked.append((verb, sid))
+        assert env["CLAUDE_CONFIG_DIR"] == str(claude.CLAUDE_HOME)
+        [transcript] = claude.PROJECTS.glob(f"*/{sid}.jsonl")
+        if verb == "delete":
+            transcript.unlink()
+        else:
+            mark = transcript.with_suffix("") / "archived.json"
+            mark.parent.mkdir(exist_ok=True)
+            mark.write_text(json.dumps({"archived": verb == "archive"}))
+        return subprocess.CompletedProcess(argv, 0, '{"ok":true}\n', "")
+
+    monkeypatch.setattr(archive, "_run", run)
+    monkeypatch.setenv("CLAUDE_SESSIONS_NODE_BINARY", sys.executable)
+    return asked
 
 
-def test_archiving_a_running_session_fails(
-    call: Any, session: Path, monkeypatch: pytest.MonkeyPatch
+def test_a_session_is_archived_brought_back_and_deleted(
+    call: Any, session: Path, sdk: list[tuple[str, str]]
+) -> None:
+    """Rule: Claude Code does it and nothing of ours is written. Archiving used to compress the
+    transcript, remove it and keep a list, with no way back. Whether it is a worker's is the
+    session manager's question: workers are not known here."""
+
+    def listed() -> list[str]:
+        return [r["sid"] for r in call("list")[1]["data"]]
+
+    assert listed() == [SID]
+    for verb, there in (("archive", []), ("unarchive", [SID])):
+        assert call(verb, SID[:8], "--confirm-prod-write")[0] == OK
+        assert listed() == there and session.exists()
+    assert not claude.ARCHIVED_SESSIONS.exists() and not claude.ARCHIVE_ROOT.exists()
+    assert call("delete", SID, "--confirm-prod-write")[0] == OK and not session.exists()
+    assert sdk == [("archive", SID), ("unarchive", SID), ("delete", SID)]
+
+
+@pytest.mark.parametrize("verb", ["archive", "delete"])
+def test_a_running_session_is_neither_archived_nor_deleted(
+    call: Any,
+    session: Path,
+    sdk: list[tuple[str, str]],
+    monkeypatch: pytest.MonkeyPatch,
+    verb: str,
 ) -> None:
     monkeypatch.setattr(claude, "agents", lambda: [{"sessionId": SID, "pid": 5}])
-    assert call("archive", SID, "--confirm-prod-write")[0] == FAILED and session.exists()
+    assert call(verb, SID, "--confirm-prod-write")[0] == GUARD and sdk == []
+
+
+def test_without_the_sdk_the_answer_says_how_to_install_it(
+    call: Any, session: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule: it names the fix, on the command line and in the words a channel shows."""
+    said = '{"ok":false,"missing":true,"error":"the Claude Agent SDK is not installed"}'
+    monkeypatch.setattr(
+        archive, "_run", lambda argv, env: subprocess.CompletedProcess(argv, 0, said, "")
+    )
+    monkeypatch.setenv("CLAUDE_SESSIONS_NODE_BINARY", sys.executable)
+    code, answer = call("archive", SID, "--confirm-prod-write")
+    assert code == CONFIG and "npm ci" in answer["detail"]
+    assert "npm ci" in claude.archive_session(SID)
+    monkeypatch.setenv("CLAUDE_SESSIONS_NODE_BINARY", "no-such-node")
+    assert "no-such-node" in call("delete", SID, "--confirm-prod-write")[1]["message"]
+    assert session.exists()
+
+
+def test_one_archived_the_old_way_says_where_its_copy_is(call: Any, session: Path) -> None:
+    old = "99999999-2222-3333-4444-555555555555"
+    copy = claude.ARCHIVE_ROOT / "-p" / f"{old}.jsonl.gz"
+    copy.parent.mkdir(parents=True)
+    copy.write_bytes(b"")
+    code, answer = call("unarchive", old[:8], "--confirm-prod-write")
+    assert code == MISSING and str(copy) in answer["detail"]
+
+
+def test_forgetting_a_key_deletes_every_conversation_it_had(
+    session: Path, sdk: list[tuple[str, str]]
+) -> None:
+    """Rule: one already gone is not an error."""
+    record = {"sid": SID, "transcripts": [SID, "99999999-2222-3333-4444-555555555555"]}
+    RUNTIME.forget(None, record, None)  # type: ignore[arg-type]
+    assert sdk == [("delete", SID)]
+
+
+@pytest.mark.integration
+def test_the_vendors_sdk_does_the_three(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """The real SDK, on a session made up in a home of its own: what it marks is what we read."""
+    if not archive.installed():
+        pytest.skip(f"the SDK is not installed: {archive.INSTALL}")
+    monkeypatch.setenv("CLAUDE_SESSIONS_CLAUDE_HOME", str(tmp_path))
+    monkeypatch.setattr(claude, "agents", list)
+    transcript = tmp_path / "projects/-tmp" / f"{SID_V4}.jsonl"
+    transcript.parent.mkdir(parents=True)
+    line = {"type": "user", "sessionId": SID_V4, "uuid": SID_V4, "parentUuid": None, "cwd": "/tmp"}
+    line |= {"timestamp": "2026-01-02T03:04:05.000Z", "message": {"role": "user", "content": "hi"}}
+    transcript.write_text(json.dumps(line) + "\n")
+    monkeypatch.setenv("CLAUDE_SESSIONS_ARCHIVED_SESSIONS", str(tmp_path / "none.json"))
+    monkeypatch.setattr(archive.legacy, "archived_sessions", lambda: tmp_path / "none.json")
+    archive.archive(SID_V4)
+    assert archive.archived_sessions() == {SID_V4} and transcript.exists()
+    archive.unarchive(SID_V4)
+    assert archive.archived_sessions() == set()
+    assert archive.delete(SID_V4) is True and not transcript.exists()
+    assert archive.delete(SID_V4) is False
 
 
 def test_new_uses_the_configured_model_mode_and_binary(

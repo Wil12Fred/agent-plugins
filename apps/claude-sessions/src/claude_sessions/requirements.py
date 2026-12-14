@@ -5,7 +5,7 @@ from __future__ import annotations
 import shutil
 from typing import Any
 
-from claude_sessions import paths
+from claude_sessions import archive, config, paths
 
 
 def check() -> list[dict[str, Any]]:
@@ -48,4 +48,14 @@ def check() -> list[dict[str, Any]]:
             "sessions inside tmux are discoverable",
             "part of Plasma: apt install qdbus-qt6 · pacman -S qt6-tools",
         ),
+        {
+            **row(
+                "node",
+                (config.get("node_binary"),),
+                "degraded",
+                "archiving, bringing back and deleting a session",
+                f"Node 18 or later, and the vendor's SDK: {archive.INSTALL}",
+            ),
+            "satisfied": archive.installed(),
+        },
     ]

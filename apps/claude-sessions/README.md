@@ -16,11 +16,22 @@ resumed with `claude --resume` from its own directory. Ids are full or a unique 
 | Command | |
 |---|---|
 | `list` `last` | read transcripts and `claude agents` |
-| `send` `stop` `close` `archive` `new` | writes: refuse without `--confirm-prod-write`, rehearse with `--dry-run` |
+| `send` `stop` `close` `archive` `unarchive` `delete` `new` | writes: refuse without `--confirm-prod-write`, rehearse with `--dry-run` |
 | `health` | does Claude Code answer; which programs are missing |
 | `remote-control check` | are named sessions reachable from claude.ai; exits 1 if not |
 | `config show\|example` | every value and its source; a template |
 | `scratch-clean <path>` | delete inside the calling session's own scratchpad only (for a session denied `rm`); a write. Only the `<project>/<session id>/scratchpad` layout can be attributed; a scratchpad under `s/<number>/` is refused |
+
+Claude Code has no command to archive, bring back or delete a saved session. The vendor's Agent SDK has a function
+for each, in JavaScript, so those three need Node 18 and that package, pinned in `src/claude_sessions/node` and
+installed by `make sync`. Without it everything else works, and they say how to install it.
+
+- **archive** is a mark of Claude Code's own: the transcript stays, and writing to the session takes the mark
+  off. It does not keep the transcript from Claude Code's own cleaning (`cleanupPeriodDays`, 30 days by default).
+- **delete** removes the transcript and its subagents'. What was typed stays in Claude Code's `history.jsonl`, and
+  the copies of edited files in `file-history`, until it cleans them up.
+- What was archived before this is compressed in `archive_dir` and stays out of the listings. `unarchive` says
+  where the copy is.
 
 `--json` (before the command) prints exactly one envelope. Exit codes: 1 not done, 2
 configuration, 4 not found, 5 refused by the write guard, 7 bad input.
@@ -92,8 +103,9 @@ file `CLAUDE_SESSIONS_CONFIG` names) → default. Each key's variable is
 | `claude_binary` | `claude` | `CLAUDE_BIN` |
 | `claude_home` | `~/.claude` | `CLAUDE_HOME` |
 | `agents_timeout` `resume_timeout` `answer_wait` | 30, 900, 180 s | resume: see `legacy.py` |
-| `archived_sessions` | `$XDG_STATE_HOME/claude-sessions/archived_sessions.json` | `legacy.py`; the earlier file is still read |
-| `archive_dir` | `~/.claude/archived-sessions` | `legacy.py` |
+| `node_binary` | `node` | for archiving, bringing back and deleting |
+| `archived_sessions` | `$XDG_STATE_HOME/claude-sessions/archived_sessions.json` | `legacy.py`; only read: what was archived before Claude Code could |
+| `archive_dir` | `~/.claude/archived-sessions` | `legacy.py`; only read: the compressed copies of those |
 | `permission_mode` `model` `terminal` | `auto`, Claude's own, `auto` | terminal: `NEW_SESSION_TERMINAL` |
 | `backend` `worker_model` | `claude-code`, none | `AGENT_BACKEND`, `AGENT_MODEL` |
 | `ollama_url` `ollama_token` `ollama_context` | local Ollama | `AGENT_OLLAMA_BASE_URL`, `AGENT_OLLAMA_AUTH_TOKEN`, `OLLAMA_CONTEXT_LENGTH` |

@@ -29,9 +29,7 @@ from opscore.said import Said, said
 from terminals import Tmux
 
 from claude_sessions import (
-    backend as backend_module,
-)
-from claude_sessions import (
+    archive,
     cleanenv,
     config,
     delivery,
@@ -41,6 +39,9 @@ from claude_sessions import (
     tmuxworker,
     worker,
     workerspec,
+)
+from claude_sessions import (
+    backend as backend_module,
 )
 from claude_sessions import doctor as doctor_module
 from claude_sessions import restart as restart_module
@@ -533,6 +534,12 @@ class ClaudeRuntime:
         if transcript not in known and transcript != record.get("sid"):
             return None
         return _keyed_record({**record, "transcripts": known}, transcript)
+
+    def forget(self, spec: ClaudeWorker, record: Record, home: Any) -> None:
+        """Delete every conversation the key had, for good. Raises when one could not be."""
+        for sid in {str(record.get("sid") or ""), *map(str, record.get("transcripts") or [])}:
+            if sid:
+                archive.delete(sid)
 
     def converse(self, spec: ClaudeWorker, record: Record, exchange: Any, emit: Emit) -> Answer:
         """One keyed message: a new headless session (its id chosen here, so it is known at

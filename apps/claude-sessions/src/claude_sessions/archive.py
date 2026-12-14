@@ -1,18 +1,76 @@
-"""Archiving closed sessions: compressed, and out of the resume index."""
+"""Archiving, bringing back and deleting a saved session, as Claude Code does it.
+
+Claude Code has no command for any of the three; the vendor's Agent SDK has a function for each,
+in JavaScript only. ``node/saved.mjs`` calls it, pinned to one version beside it. So nothing here
+writes: not the transcript, not a list of our own.
+
+* **archive** — a mark beside the transcript, which stays. Writing to the session again takes it
+  off. Claude Code still deletes old transcripts by itself (``cleanupPeriodDays``), and nothing it
+  documents spares an archived one.
+* **delete** — the transcript and its subagents' are gone. What was typed stays in Claude Code's
+  ``history.jsonl``, and the copies of edited files in ``file-history``, until it cleans them up.
+
+Sessions archived before this were compressed into :data:`paths.ARCHIVE_ROOT` and listed in a file.
+Both are still read, so those stay out of the listings; neither is written any more.
+"""
 
 from __future__ import annotations
 
-import contextlib
-import gzip
 import json
+import os
 import shutil
+import subprocess
 from pathlib import Path
 
+from opscore.errors import ApiError, ConfigError, GuardError, NotFoundError
 from opscore.said import said
 
-from claude_sessions import legacy, live, paths, transcripts
+from claude_sessions import cleanenv, config, legacy, live, paths, transcripts
+
+NODE_DIR = Path(__file__).resolve().parent / "node"
+INSTALL = (
+    f"npm ci --prefix {NODE_DIR} --legacy-peer-deps --omit=optional --ignore-scripts"
+    " (`make sync` does it)"
+)
+TIMEOUT = 60
 
 
+def installed() -> bool:
+    return bool(shutil.which(config.get("node_binary"))) and (NODE_DIR / "node_modules").is_dir()
+
+
+def _run(argv: list[str], env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        argv,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=TIMEOUT,
+        stdin=subprocess.DEVNULL,
+        check=False,
+    )
+
+
+def _sdk(verb: str, sid: str) -> None:
+    node = config.get("node_binary")
+    if not shutil.which(node):
+        raise ConfigError(
+            f"cannot {verb} a Claude session: no {node!r} program",
+            detail="install Node 18 or later, or set CLAUDE_SESSIONS_NODE_BINARY",
+        )
+    env = {**cleanenv.clean_environ(os.environ), "CLAUDE_CONFIG_DIR": str(paths.CLAUDE_HOME)}
+    try:
+        done = _run([node, str(NODE_DIR / "saved.mjs"), verb, sid], env)
+        answer = json.loads(done.stdout.strip().splitlines()[-1])
+    except (OSError, subprocess.TimeoutExpired, ValueError, IndexError) as exc:
+        raise ApiError(f"cannot {verb} session {sid[:8]}: {exc}") from exc
+    if answer.get("missing"):
+        raise ConfigError(f"cannot {verb} a Claude session: {answer['error']}", detail=INSTALL)
+    if not answer.get("ok"):
+        raise ApiError(f"cannot {verb} session {sid[:8]}: {answer.get('error')}")
+
+
+# --- what is archived ---------------------------------------------------------------
 def _ids(path: Path) -> set[str]:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -21,76 +79,81 @@ def _ids(path: Path) -> set[str]:
         return set()
 
 
-def archived_sessions() -> set[str]:
-    """Ids of the archived sessions: the current list and the one from before it moved.
+def _marked(path: Path) -> bool:
+    try:
+        return json.loads(path.read_text(encoding="utf-8")).get("archived") is True
+    except (OSError, ValueError, AttributeError):
+        return False
 
-    Both are read and only the current one is written, so nothing archived earlier comes
-    back and an older installation can still read its own list.
-    """
-    return _ids(paths.ARCHIVED_SESSIONS) | _ids(legacy.archived_sessions())
+
+def archived_sessions() -> set[str]:
+    """Ids of the archived sessions: Claude Code's own marks, and the lists kept before."""
+    marks = paths.PROJECTS.glob("*/*/archived.json") if paths.PROJECTS.is_dir() else ()
+    old = _ids(paths.ARCHIVED_SESSIONS) | _ids(legacy.archived_sessions())
+    return old | {mark.parent.name for mark in marks if _marked(mark)}
+
+
+# --- the three ----------------------------------------------------------------------
+def running(sid: str) -> bool:
+    agent = next((a for a in live.agents() if a.get("sessionId") == sid), None)
+    if agent and not (agent.get("kind") == "background" and agent.get("state") == "done"):
+        return True
+    # A parked TUI is in no listing, and archiving it cut its worker's history.
+    return any(data.get("sessionId") == sid for data in live.session_files())
+
+
+def _closed(sid: str, verb: str) -> None:
+    if running(sid):
+        raise GuardError(f"cannot {verb} {sid[:8]}: it is still running", detail="close it first")
+
+
+def archive(sid: str) -> None:
+    _closed(sid, "archive")
+    _sdk("archive", sid)
+
+
+def unarchive(sid: str) -> None:
+    """Back to the listings. One compressed the old way is refused, saying where its copy is."""
+    if transcripts.find_session(sid) is None:
+        copy = next(paths.ARCHIVE_ROOT.glob(f"*/{sid}*.jsonl.gz"), None)
+        if copy is None:
+            raise NotFoundError(f"session not found: {sid!r}")
+        raise NotFoundError(
+            f"session {sid[:8]} was archived the old way, and Claude Code no longer has it",
+            detail=f"its transcript is in {copy}; to resume it, decompress it into "
+            f"{paths.PROJECTS / copy.parent.name}",
+        )
+    _sdk("unarchive", sid)
+
+
+def delete(sid: str) -> bool:
+    """Delete it for good. ``False``: there was no transcript left to delete."""
+    _closed(sid, "delete")
+    if transcripts.find_session(sid) is None:
+        return False
+    _sdk("delete", sid)
+    return True
 
 
 def archive_session(sid: str) -> str:
-    """Compress and remove a closed Claude transcript from the resume index."""
-    matching_agent = next((agent for agent in live.agents() if agent.get("sessionId") == sid), None)
-    if matching_agent and not (
-        matching_agent.get("kind") == "background" and matching_agent.get("state") == "done"
-    ):
+    """:func:`archive`, said in words."""
+    if running(sid):
         return said(
             "cannot archive `{short}`: it is still running", "claude.archive_live", short=sid[:8]
         )
-    if any(data.get("sessionId") == sid for data in live.session_files()):
-        # A parked TUI is in no listing, and archiving it cut its worker's history.
-        return said(
-            "cannot archive `{short}`: it is still running", "claude.archive_live", short=sid[:8]
-        )
-    transcript = transcripts.find_session(sid)
-    if not transcript:
+    if transcripts.find_session(sid) is None:
         return said(
             "no transcript of `{short}` was found", "claude.archive_no_transcript", short=sid[:8]
         )
-    archived = archived_sessions()
-    archived.add(sid)
-    destination = paths.ARCHIVE_ROOT / transcript.parent.name / f"{transcript.name}.gz"
     try:
-        destination.parent.mkdir(parents=True, exist_ok=True)
-        if destination.exists():
-            return said(
-                "session `{short}` is already archived in `{destination}`",
-                "claude.archive_already",
-                short=sid[:8],
-                destination=destination,
-            )
-        with (
-            transcript.open("rb") as source,
-            gzip.open(destination, "wb", compresslevel=9) as target,
-        ):
-            shutil.copyfileobj(source, target)
-        try:
-            paths.ARCHIVED_SESSIONS.parent.mkdir(parents=True, exist_ok=True)
-            paths.ARCHIVED_SESSIONS.write_text(
-                json.dumps(sorted(archived), indent=2) + "\n", encoding="utf-8"
-            )
-        except OSError:
-            destination.unlink(missing_ok=True)
-            raise
-        try:
-            transcript.unlink()
-        except OSError as exc:
-            return said(
-                "📦 transcript compressed, but the original could not be removed: {why}",
-                "claude.archive_kept",
-                why=exc,
-            )
-    except OSError as exc:
-        with contextlib.suppress(OSError):
-            destination.unlink(missing_ok=True)
+        _sdk("archive", sid)
+    except (ApiError, ConfigError) as exc:
+        why = f"{exc.message}. {exc.detail}" if exc.detail else exc.message
         return said(
-            "could not archive `{short}`: {why}", "claude.archive_failed", short=sid[:8], why=exc
+            "could not archive `{short}`: {why}", "claude.archive_failed", short=sid[:8], why=why
         )
     return said(
-        "📦 session `{short}` archived and compressed in `{destination}`",
+        "📦 session `{short}` archived (its transcript was kept)",
         "claude.archived",
         short=sid[:8],
-        destination=destination,
     )

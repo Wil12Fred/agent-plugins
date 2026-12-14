@@ -50,6 +50,7 @@ def product() -> Product:
         NAME,
         (
             _setting("claude_binary", text, "claude", "The Claude Code executable."),
+            _setting("node_binary", text, "node", "Node, for archiving and deleting."),
             _setting("claude_home", path, home, "Where Claude Code keeps its state."),
             _setting("agents_timeout", _whole, 30, "Seconds for `claude agents`."),
             _setting("resume_timeout", _whole, 900, "Seconds a resumed turn may take."),
@@ -58,9 +59,11 @@ def product() -> Product:
                 "archived_sessions",
                 path,
                 state / "archived_sessions.json",
-                "The list of archived session ids.",
+                "Sessions archived before Claude Code could; only read.",
             ),
-            _setting("archive_dir", path, home / "archived-sessions", "Compressed transcripts."),
+            _setting(
+                "archive_dir", path, home / "archived-sessions", "Their transcripts; only read."
+            ),
             _setting("permission_mode", text, "auto", "Mode of a new terminal session."),
             _setting("model", text, "", "Model of a new session; empty = Claude's own default."),
             _setting(
