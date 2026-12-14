@@ -12,9 +12,9 @@ from opscore.errors import ConfigError, NotFoundError, ValidationError
 from opscore.guard import Consequence
 from opscore.output import get_output
 
-from slackbridge import cli_common, config
-from slackbridge.api import SlackAPI
+from slackbridge import cli_common
 from slackbridge.cli_common import (
+    AppOption,
     ChannelOption,
     ConfirmOption,
     DryRunOption,
@@ -193,6 +193,7 @@ def new(
 def notify(
     channel: ChannelOption = None,
     live: Annotated[bool, typer.Option("--live", help="Only terminal-open sessions.")] = False,
+    app: AppOption = None,
     dry_run: DryRunOption = False,
     confirm: ConfirmOption = False,
 ) -> None:
@@ -201,7 +202,8 @@ def notify(
     Any reply in the resulting thread becomes an instruction for that session.
     """
     found = cli_common.sessions()
-    target = cli_common.require_channel(found.settings, channel)
+    slack = cli_common.chosen(app)
+    target = cli_common.require_channel(found.settings, channel, slack)
     rows = found.list_all(all_projects=True, live_only=live, limit=25)
     body = (
         "\n\n".join(
@@ -220,6 +222,6 @@ def notify(
         confirm=confirm,
     ):
         return
-    api = SlackAPI.bot(config.load())
-    ts = api.post(target, f"{cli_common.mention(found.settings)}*Sesiones*\n{body}")
+    who = cli_common.mention(found.settings, slack)
+    ts = slack.api.post(target, f"{who}*Sesiones*\n{body}")
     get_output().result({"channel": target, "ts": ts, "rows": len(rows)})

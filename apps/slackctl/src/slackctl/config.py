@@ -110,20 +110,37 @@ def _app(file: Path, name: str, raw: object) -> dict[str, str]:
         raise ConfigError(
             f"{where}: unknown key {unknown[0]!r}", detail=f"expected: {', '.join(IDENTITIES)}"
         )
-    for identity, source in raw.items():
-        if isinstance(source, str) and source.startswith(PREFIXES):
-            raise ConfigError(
-                f"{where}: {identity!r} holds a token; say where it is instead",
-                detail='"env:VARIABLE" or "keyring:service/account"; and since it was written '
-                "in a file, replace that token in Slack",
-            )
-        kind, _, rest = source.partition(":") if isinstance(source, str) else ("", "", "")
+    return {identity: secret_source(source, where, identity) for identity, source in raw.items()}
+
+
+def secret_source(source: object, where: str, key: str) -> str:
+    """``source`` when it says where a secret is: ``env:VARIABLE`` or ``keyring:service/account``.
+
+    Raises:
+        ConfigError: it says nothing of the kind, or it is a token itself, which is not shown.
+    """
+    if isinstance(source, str) and source.startswith(PREFIXES):
+        raise ConfigError(
+            f"{where}: {key!r} holds a token; say where it is instead",
+            detail='"env:VARIABLE" or "keyring:service/account"; and since it was written '
+            "in a file, replace that token in Slack",
+        )
+    kind, _, rest = source.partition(":") if isinstance(source, str) else ("", "", "")
+    service, _, account = rest.partition("/")
+    if not (kind == "env" and rest) and not (kind == "keyring" and service and account):
+        raise ConfigError(f'{where}: {key!r} must be "env:VARIABLE" or "keyring:service/account"')
+    return str(source)
+
+
+def secret(source: str) -> str:
+    """What a :func:`secret_source` points at, or ``""`` when it is not there."""
+    kind, _, rest = source.partition(":")
+    if kind == "env":
+        return (from_env(rest) or "").strip()
+    if kind == "keyring":
         service, _, account = rest.partition("/")
-        if not (kind == "env" and rest) and not (kind == "keyring" and service and account):
-            raise ConfigError(
-                f'{where}: {identity!r} must be "env:VARIABLE" or "keyring:service/account"'
-            )
-    return dict(raw)
+        return from_keyring(service, account) or ""
+    return ""
 
 
 def chosen(app: str = "") -> str:
@@ -160,13 +177,7 @@ def find(identity: str, app: str = "") -> str:
         if identity == "user" and service and account:
             return from_keyring(service, account) or ""
         return ""
-    kind, _, rest = load().apps[app].get(identity, "").partition(":")
-    if kind == "env":
-        return (from_env(rest) or "").strip()
-    if kind == "keyring":
-        service, _, account = rest.partition("/")
-        return from_keyring(service, account) or ""
-    return ""
+    return secret(load().apps[app].get(identity, ""))
 
 
 def token(identity: str = "user", app: str = "") -> str:

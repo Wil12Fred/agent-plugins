@@ -84,6 +84,16 @@ def check(core: Core) -> list[str]:
                 f"no control channel for {channel.key!r}: set control_channels "
                 f"(AGENT_SESSIONS_CONTROL_CHANNELS={channel.key}=<id>)"
             )
+    where: dict[tuple[str, str], str] = {}
+    for channel in core.registry.channels():
+        if not getattr(channel, "takes_messages", True):
+            continue
+        place = (channel.key.partition(":")[0], core.settings.control_channel(channel.key))
+        if where.setdefault(place, channel.key) != channel.key:
+            raise ConfigError(
+                f"{where[place]} and {channel.key} have the same control channel, {place[1]}",
+                detail="both would answer every message in it: give each its own",
+            )
     warnings = [*core.settings.warnings, *core.routes.warnings, *check_requirements(core.registry)]
     for channel in core.registry.channels():
         if not core.settings.allowed(channel.key):

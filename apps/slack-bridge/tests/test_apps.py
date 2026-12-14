@@ -23,7 +23,9 @@ def point(name: str, app: Any = None) -> Any:
     return SimpleNamespace(name=name, load=load)
 
 
-GOOD = SimpleNamespace(key="one", register=lambda *_: None, answer=lambda *_: [])
+GOOD = SimpleNamespace(
+    key="one", commands={}, home=False, register=lambda *_: None, answer=lambda *_: []
+)
 
 
 def test_the_only_one_installed_is_used_and_a_choice_is_never_made_for_the_operator() -> None:

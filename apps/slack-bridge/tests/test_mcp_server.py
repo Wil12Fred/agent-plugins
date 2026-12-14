@@ -72,7 +72,7 @@ def test_tools_refuse_a_channel_no_route_watches(routed: Bridge, tool: str, chan
 def test_a_channel_of_another_channel_plugin_is_not_watched(routed: Bridge) -> None:
     """Rule: the guard asks the session manager for Slack's routes, not for anybody's."""
     routed.routes = routed.routes + 'via = "chat"\n'
-    assert not access(routed.restart()).watched(ALERTS)
+    assert access(routed.restart()).of(ALERTS) is None
 
 
 def test_a_watched_channel_is_served_as_the_operator(routed: Bridge) -> None:

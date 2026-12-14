@@ -30,6 +30,9 @@ ChannelOption = Annotated[
 JsonOption = Annotated[
     bool, typer.Option("--json", help="Emit exactly one JSON envelope on stdout.")
 ]
+AppOption = Annotated[
+    str | None, typer.Option("--app", help="Which Slack app, when the apps file has several.")
+]
 SidArgument = Annotated[str, typer.Argument(help="Full session id or a unique prefix.")]
 
 KEY = SlackChannel.key
@@ -59,26 +62,49 @@ def sessions() -> Sessions:
     return manager_core.sessions_only(settings(), manager_common.current())
 
 
-def channel_of(core: Core) -> SlackChannel:
-    """The Slack plugin as the session manager loaded it."""
-    for each in core.registry.channels():
-        if isinstance(each, SlackChannel):
-            return each
+def channels_of(core: Core) -> list[SlackChannel]:
+    """The Slack apps as the session manager loaded them."""
+    found = [c for c in core.registry.channels() if isinstance(c, SlackChannel)]
+    if found:
+        return found
     problems = "; ".join(f"{f.name}: {f.problem}" for f in core.registry.all() if f.problem)
     raise ConfigError("the slack channel plugin is not in use", detail=problems or "reinstall it")
 
 
-def require_channel(found: Settings, override: str | None = None) -> str:
+def channel_of(core: Core) -> SlackChannel:
+    """The Slack plugin as the session manager loaded it; the first app, when there are several."""
+    return channels_of(core)[0]
+
+
+def chosen(app: str | None = None) -> SlackChannel:
+    """The app a one-shot command acts as: the one named, or the only one there is."""
+    found = SlackChannel().several()
+    if app:
+        found = tuple(c for c in found if c.spec is not None and c.spec.name == app)
+        if not found:
+            raise ConfigError(f"no Slack app {app!r}", detail="`slack-bridge apps list`")
+    if len(found) > 1:
+        names = ", ".join(c.spec.name for c in found if c.spec)
+        raise ConfigError("several Slack apps: say which with --app", detail=f"one of: {names}")
+    return found[0]
+
+
+def require_channel(
+    found: Settings, override: str | None = None, slack: SlackChannel | None = None
+) -> str:
     """The target channel id, preferring an explicit override."""
-    channel = (override or found.control_channel(KEY)).strip()
+    slack = slack or chosen()
+    control = found.with_channels([slack]).control_channel(slack.key)
+    channel = (override or control).strip()
     if not channel:
         raise ConfigError("no Slack channel: pass --channel or set SLACK_CHANNEL_ID in .env")
     return channel
 
 
-def mention(found: Settings) -> str:
+def mention(found: Settings, slack: SlackChannel | None = None) -> str:
     """``<@USERID> `` prefix so the human is notified even inside a thread."""
-    user = found.mention_user(KEY)
+    slack = slack or chosen()
+    user = found.with_channels([slack]).mention_user(slack.key)
     return f"<@{user}> " if user else ""
 
 

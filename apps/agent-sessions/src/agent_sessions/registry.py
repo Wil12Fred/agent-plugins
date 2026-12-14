@@ -111,7 +111,12 @@ class Registry:
     def _discover(self, group: str) -> tuple[Found, ...]:
         points = sorted(self._points(group), key=lambda p: p.name)
         wanted = tuple(self._enabled.get(group) or ())
-        found = [self._load(group, p) for p in points if not wanted or p.name in wanted]
+        found = [
+            each
+            for p in points
+            if not wanted or p.name in wanted
+            for each in self._several(self._load(group, p))
+        ]
         found = self._unique(found)
         if not wanted:
             # ``order`` is the engines' own; the sort is stable, so the rest stay by name.
@@ -141,6 +146,18 @@ class Registry:
             self._logger.error("%s plugin %r %s", group, point.name, problem)
             plugin = None
         return Found(group, point.name, package, plugin, problem)
+
+    def _several(self, one: Found) -> list[Found]:
+        """The channels a plugin stands for: itself, unless it says it is several."""
+        split = getattr(one.plugin, "several", None)
+        if one.group != CHANNELS or split is None:
+            return [one]
+        try:
+            return [Found(one.group, one.name, one.package, each) for each in split()]
+        except Exception as exc:  # noqa: BLE001 - as a plugin that does not load
+            problem = f"does not load: {exc}"
+            self._logger.error("%s plugin %r %s", one.group, one.name, problem)
+            return [Found(one.group, one.name, one.package, problem=problem)]
 
     def _unique(self, found: list[Found]) -> list[Found]:
         seen: set[str] = set()

@@ -471,7 +471,8 @@ def test_mcp_needs_no_worker_plugin(
     world([], [], route(tmp_path))
     with pytest.raises(SystemExit) as stopped:
         run(cli.app, ["mcp"])
-    assert stopped.value.code == 0 and served[0].watched(ALERTS) and not served[0].watched(CONTROL)
+    assert stopped.value.code == 0
+    assert served[0].of(ALERTS) is served[0] and served[0].of(CONTROL) is None
 
 
 def test_no_token_is_in_a_repr() -> None:

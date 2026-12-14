@@ -254,11 +254,32 @@ class Message:
             return 0.0
 
 
+EVERYBODY = "*"
+"""In a list of who may drive sessions: anyone who can write there."""
+
+
+@dataclass(frozen=True)
+class Operated:
+    """Who uses a channel and where, when the channel's own configuration says it."""
+
+    control_channel: str
+    allowed_users: frozenset[str]
+    """Empty is **nobody**; everybody is :data:`EVERYBODY`, written."""
+    mention_user: str = ""
+
+
 class Channel(Protocol):
     """A conversation service.
 
-    Optional: ``bind(core)``, called once when a :class:`agent_sessions.core.Core` is built, for a
-    channel with a surface of its own (buttons, commands) that calls ``core.sessions``.
+    Optional:
+
+    * ``bind(core)``, called once when a :class:`agent_sessions.core.Core` is built, for a
+      channel with a surface of its own (buttons, commands) that calls ``core.sessions``;
+    * ``several() -> Sequence[Channel]``, for a plugin that stands for more than one: each with
+      its own ``key``, ``<plugin>:<name>``, which is what a route's ``via`` says;
+    * ``operated``, an :class:`Operated`: it replaces the settings ``control_channels``,
+      ``allowed_users`` and ``mention_user`` for that channel;
+    * ``takes_messages``, false for one whose messages do not come here.
     """
 
     key: str

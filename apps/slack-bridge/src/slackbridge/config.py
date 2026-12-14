@@ -31,6 +31,9 @@ from opscore.config import Config, Product, Setting, path, period, seconds, size
 from opscore.env import load_env_file
 from opscore.errors import ConfigError
 from opscore.secrets import from_keyring
+from slackctl import config as slack_tokens
+
+from slackbridge.running import AppSpec
 
 NAME = "slack-channel"
 REQUIRED_BOT_SCOPES = ("users:read.email", "im:write", "chat:write", "im:history")
@@ -169,6 +172,8 @@ class SlackConfig:
     """The resolved settings."""
 
     config: Config
+    app: str = ""
+    """The ``slackctl`` app whose tokens these are; ``""``: the variables of this package."""
 
     def __getitem__(self, key: str) -> Any:
         return self.config[key]
@@ -180,12 +185,26 @@ class SlackConfig:
     @cached_property
     def user_token(self) -> str:
         """The operator's token, from the environment or the keyring; ``""`` when neither."""
+        if self.app:
+            return slack_tokens.find("user", self.app)
         if self["user_token"]:
             return str(self["user_token"])
         return from_keyring(self["keyring_service"], self["keyring_account"]) or ""
 
+    @property
+    def bot_token(self) -> str:
+        """The app's token, or ``""``; never an error."""
+        return slack_tokens.find("bot", self.app) if self.app else str(self["bot_token"])
+
+    @property
+    def app_token(self) -> str:
+        """The app-level token, or ``""``; never an error."""
+        return slack_tokens.find("app", self.app) if self.app else str(self["app_token"])
+
     def require_bot_token(self) -> str:
         """Return the bot token or explain, without leaking anything, that it is missing."""
+        if self.app:
+            return slack_tokens.token("bot", self.app)
         if not self["bot_token"]:
             raise ConfigError(
                 "missing secret (Slack bot identity): set SLACK_BOT_TOKEN in .env",
@@ -196,6 +215,8 @@ class SlackConfig:
 
     def require_app_token(self) -> str:
         """Return the Socket Mode app-level token (``xapp-…``)."""
+        if self.app:
+            return slack_tokens.token("app", self.app)
         if not self["app_token"]:
             raise ConfigError(
                 "missing secret (Socket Mode): set SLACK_APP_TOKEN in .env",
@@ -204,6 +225,8 @@ class SlackConfig:
         return str(self["app_token"])
 
     def require_user_token(self) -> str:
+        if self.app:
+            return slack_tokens.token("user", self.app)
         if not self.user_token:
             raise ConfigError("missing secret (Slack user identity): set SLACK_TOKEN in .env")
         return self.user_token
@@ -216,3 +239,14 @@ def load(
     if environ is None:
         load_env_file()
     return SlackConfig(product(environ).load(options=options, environ=environ))
+
+
+def for_app(spec: AppSpec, environ: Mapping[str, str] | None = None) -> SlackConfig:
+    """The settings of one app of the apps file: what it says of itself, the tokens of the
+    ``slackctl`` app of its name, and for the rest (where files go, the reply check) the same
+    as ever. It never uses the tokens of the variables: they are another app's."""
+    own = {"bot_user_id": spec.bot_user_id, "surface": spec.surface}
+    if spec.workspace_url:
+        own["workspace_url"] = spec.workspace_url
+    blank = {"bot_token": "", "app_token": "", "user_token": ""}
+    return SlackConfig(load({**own, **blank}, environ).config, app=spec.name)

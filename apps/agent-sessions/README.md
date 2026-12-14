@@ -197,6 +197,13 @@ routes = ["workers/desk/profile.toml"]   # other files, relative to path
   projects; else the default `routes.toml`. With projects, the default one is not read and
   `routes check` says so.
 
+### A channel plugin with several channels
+
+A channel plugin may stand for several (`several()`, in `agent_sessions.ports`), each keyed
+`<plugin>:<name>`. Then a route says which one it goes through, `via = "<plugin>:<name>"`: without it two would
+answer the same message, so it is refused. Each may say for itself who uses it and where, which wins over
+`allowed_users`, `control_channels` and `mention_user`; there, an empty list is nobody.
+
 ## Profiles that run an agent
 
 A `[profile.<name>]` with `agent = "<name or absolute folder>"` runs that agent profile on

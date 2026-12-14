@@ -22,7 +22,6 @@ class TooLarge(ValidationError):
     """The file is larger than the caller accepts."""
 
 
-
 Fetch = Callable[[str, str, int], bytes]
 
 

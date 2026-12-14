@@ -34,6 +34,7 @@ Slack call, every program run and every file. `allow.py` lists each difference w
 | `slack-bridge serve` | the long-running Socket Mode listener |
 | `slack-bridge health` | does every installed engine answer, how many sessions are live, and is every program they need present |
 | `slack-bridge check` | build the Bolt app offline and report the resolved configuration, without a network call |
+| `slack-bridge apps list` / `example` / `manifest` | the apps it runs (`--probe` asks Slack about their tokens), a commented file, and an app's manifest |
 | `slack-bridge sessions …` | list, dispatch to, stop and close sessions from the terminal |
 | `slack-bridge routes check` / `routes example` | validate the alert routes as `serve` would (`--workers`: what the next hand-over would do); print a commented `routes.toml` |
 | `slack-bridge items list` / `items set` | the ledger of alerts and questions handed to a worker, and what became of each |
@@ -89,6 +90,12 @@ Slack's own values are in `$XDG_CONFIG_HOME/slack-channel/config.toml` (or
 
 Required scopes for the bot token: `users:read.email`, `im:write`, `chat:write`,
 `im:history`. `slack-bridge check` verifies them without posting anything.
+
+## Several apps
+
+One bridge can run several Slack apps, each with its own connection, people and destination: the session
+manager, an application over HTTP, or a plugin. [`docs/several-apps.md`](docs/several-apps.md) says how;
+without its file there is the one app of the variables above.
 
 ## Alert routes
 

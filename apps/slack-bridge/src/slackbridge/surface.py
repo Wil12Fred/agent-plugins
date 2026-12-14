@@ -26,10 +26,15 @@ class Surface:
     api: SlackAPI
     key: str = access.SLACK
     label: str = "Slack"
+    command_prefix: str = ""
 
     def slack(self, method: str, **args: Any) -> dict[str, Any]:
         """Call Slack as the app. An argument that is ``None`` is left out."""
         return self.api.call(method, **args)
+
+    def command(self, name: str) -> str:
+        """The slash command ``name`` as this app has it: a workspace keeps one of each name."""
+        return f"/{self.command_prefix}{name}"
 
     @property
     def sessions(self) -> Sessions:
@@ -40,7 +45,7 @@ class Surface:
         return self.core.settings.control_channel(self.key)
 
     def allowed(self, user: str | None) -> bool:
-        return access.is_allowed(self.core.settings, self.config.bot_user_id, user)
+        return access.is_allowed(self.core.settings, self.config.bot_user_id, user, self.key)
 
     def dispatch(self, text: str) -> str:
         return self.sessions.dispatch(text, audience=self.label)

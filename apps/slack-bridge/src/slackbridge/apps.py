@@ -8,7 +8,7 @@ drive them, and Slack. Nothing here imports it.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from importlib.metadata import EntryPoint, entry_points
 from typing import TYPE_CHECKING, Any, Protocol
 
@@ -29,6 +29,10 @@ class App(Protocol):
     """What a Slack app's package offers."""
 
     key: str
+    commands: Mapping[str, tuple[str, str]]
+    """Each slash command it answers, without ``/``: what it does and how it is used."""
+    home: bool
+    """Whether it draws the Home tab."""
 
     def register(self, bolt: Any, surface: Surface) -> None:
         """Attach its handlers to the Bolt app. Starts nothing."""
@@ -66,6 +70,8 @@ def find(name: str = "", points: Points = installed) -> App | None:
         app: App = point.load()
     except Exception as exc:
         raise ConfigError(f"the Slack app {point.name!r} does not load: {exc}") from exc
-    if missing := [m for m in ("key", "register", "answer") if not hasattr(app, m)]:
+    if missing := [
+        m for m in ("key", "commands", "home", "register", "answer") if not hasattr(app, m)
+    ]:
         raise ConfigError(f"the Slack app {point.name!r} lacks {', '.join(missing)}")
     return app

@@ -586,6 +586,21 @@ RULES: tuple[Rule, ...] = (
         names_its_runtime,
     ),
     Rule(
+        "several Slack apps",
+        "the group that shows the apps of the apps file, and the option that says which one a "
+        "one-shot command acts as; without that file there is one app and nothing to say",
+        "cli",
+        "cli_surface",
+        lambda old, new: (
+            not old
+            and bool(new)
+            and all(
+                e.split(" ")[0].rstrip(":") == "apps" or e.endswith(": --app (optional)")
+                for [e] in new
+            )
+        ),
+    ),
+    Rule(
         "an item is also set over MCP",
         "the same refusals, said without the command line's option names: the session manager "
         "gives them to its MCP tools too (agent-plugins #27)",

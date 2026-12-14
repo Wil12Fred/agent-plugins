@@ -10,8 +10,10 @@ import re
 import shlex
 import signal
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
+
+from opscore.errors import ConfigError
 
 from slackbridge.api import SlackAPI
 from slackbridge.config import SlackConfig
@@ -113,8 +115,15 @@ class Access:
     channels: frozenset[str]
     """The channels of ours some route watches (:func:`agent_sessions.routes.watched`)."""
 
-    def watched(self, channel: str) -> bool:
-        return channel in self.channels
+    others: tuple[Access, ...] = ()
+    """The same for each other app: a channel is read and written as the app whose it is."""
+
+    def of(self, channel: str) -> Access | None:
+        """The app some route watches ``channel`` with; ``None`` when none does."""
+        mine = [a for a in (self, *self.others) if channel in a.channels]
+        if len(mine) > 1:
+            raise ValueError(f"channel {channel!r} is watched by several apps: its routes need via")
+        return mine[0] if mine else None
 
 
 def _message(message: dict[str, Any]) -> dict[str, Any]:
@@ -242,14 +251,15 @@ def _editable_reply(api: SlackAPI, channel: str, ts: str, user_id: str) -> dict[
 
 def _call(name: str, arguments: dict[str, Any], allowed: Access) -> dict[str, Any]:
     channel = str(arguments.get("channel", ""))
-    if not allowed.watched(channel):
+    mine = allowed.of(channel)
+    if mine is None:
         # These tools act with the operator's own token and are driven by a session that
         # reads untrusted text: outside the routes' channels they must do nothing.
         raise ValueError(f"channel {channel!r} is not watched by any route")
     if name == "slack_read_thread":
         ts = str(arguments["thread_ts"])
         limit = min(max(int(arguments.get("limit") or 50), 1), 200)
-        messages = SlackAPI.user(allowed.config).replies(channel, ts, limit=limit)
+        messages = SlackAPI.user(mine.config).replies(channel, ts, limit=limit)
         return {
             "channel": channel,
             "thread_ts": ts,
@@ -261,9 +271,7 @@ def _call(name: str, arguments: dict[str, Any], allowed: Access) -> dict[str, An
         oldest = str(arguments.get("oldest") or "")
         if oldest and not _TS.fullmatch(oldest):
             raise ValueError(f"oldest {oldest!r} is not a Slack timestamp")
-        found, more = SlackAPI.user(allowed.config).history_page(
-            channel, limit=limit, oldest=oldest
-        )
+        found, more = SlackAPI.user(mine.config).history_page(channel, limit=limit, oldest=oldest)
         return {
             "channel": channel,
             "messages": [
@@ -275,7 +283,7 @@ def _call(name: str, arguments: dict[str, Any], allowed: Access) -> dict[str, An
         }
     if name == "slack_reply":
         kind, text, sources = _content(arguments)
-        api = SlackAPI.user(allowed.config)
+        api = SlackAPI.user(mine.config)
         thread_ts = str(arguments["thread_ts"])
         _thread_parent(api, channel, thread_ts)
         if kind == "answer":
@@ -285,7 +293,7 @@ def _call(name: str, arguments: dict[str, Any], allowed: Access) -> dict[str, An
     if name == "slack_edit":
         # An edit is a new text: the same gate, or an `ask` could be edited into a claim.
         kind, text, sources = _content(arguments)
-        api = SlackAPI.user(allowed.config)
+        api = SlackAPI.user(mine.config)
         message_ts = str(arguments["message_ts"])
         _editable_reply(api, channel, message_ts, api.auth_user_id())
         if kind == "answer":
@@ -330,9 +338,18 @@ def access() -> Access:
     """The bridge's own token, and the channels its routes watch: what ``slack-bridge mcp`` uses."""
     from agent_sessions import routes as routes_mod
 
-    from slackbridge import cli_common, config
+    from slackbridge import cli_common
+    from slackbridge.channel import SlackChannel
 
-    return Access(config.load(), routes_mod.watched(cli_common.settings(), cli_common.KEY))
+    settings = cli_common.settings()
+    each = [
+        Access(c.config, routes_mod.watched(settings, c.key))
+        for c in SlackChannel().several()
+        if c.takes_messages
+    ]
+    if not each:
+        raise ConfigError("no Slack app hands its messages to the session manager")
+    return replace(each[0], others=tuple(each[1:]))
 
 
 def hosted() -> Any:

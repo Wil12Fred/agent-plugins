@@ -36,7 +36,7 @@ must not take the listener down, but it must not go unnoticed either.
 from __future__ import annotations
 
 import tomllib
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -48,7 +48,7 @@ from agent_sessions import keyed as keyed_mod
 from agent_sessions import legacy
 from agent_sessions import projects as projects_mod
 from agent_sessions import routevalues as values
-from agent_sessions.ports import WorkerRuntime
+from agent_sessions.ports import Channel, WorkerRuntime
 from agent_sessions.settings import Settings
 
 ANY = "*"
@@ -913,6 +913,32 @@ def _variables_ignored(present: str, environ: Mapping[str, str]) -> list[str]:
     if not ignored:
         return []
     return [f"{present} is present: the env alert vars are ignored ({', '.join(ignored)})"]
+
+
+def check_via(routes: Routes, channels: Iterable[Channel]) -> None:
+    """With several apps of one service, each route says which one it goes through.
+
+    Two that both took a channel's messages would both answer them, and a ``via`` that names none
+    would match nothing, which reads exactly like a quiet channel.
+    """
+    families: dict[str, list[str]] = {}
+    for channel in channels:
+        if getattr(channel, "takes_messages", True):
+            families.setdefault(channel.key.partition(":")[0], []).append(channel.key)
+    for route in routes.routes:
+        where = f"{routes.source}: route {route.name!r}"
+        shared = next((keys for keys in families.values() if len(keys) > 1), None)
+        if not route.via and shared:
+            raise ConfigError(
+                f"{where}: key 'via' is required: {' and '.join(sorted(shared))} could both answer",
+                detail=f"add via = {sorted(shared)[0]!r}, or another of them",
+            )
+        keys = families.get(route.via.partition(":")[0], [])
+        if route.via and keys and route.via not in keys:
+            raise ConfigError(
+                f"{where}: key 'via' — no channel {route.via!r}",
+                detail=f"one of: {', '.join(sorted(keys))}",
+            )
 
 
 def _index(settings: Settings) -> Path | None:

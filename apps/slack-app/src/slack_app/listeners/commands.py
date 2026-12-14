@@ -25,6 +25,12 @@ from slackbridge.surface import Surface
 from slack_app.blocks import NOTIFY_CAP, result_blocks, sessions_blocks
 
 STARTED = time.time()
+COMMANDS = {
+    "sessions": ("Sesiones: lista, estado y ayuda", "[live|all|health|help] [texto]"),
+    "process": ("Una instrucción a una sesión, o su última respuesta", "<sesión> [instrucción]"),
+    "new": ("Una sesión nueva", "[modelo] <prompt>"),
+}
+"""Each command: what it does and how it is used, as Slack shows it while typing."""
 NO_ENGINE = "No hay ningún agente instalado."
 
 
@@ -40,17 +46,18 @@ def help_text(surface: Surface) -> str:
     listed, asked = " y ".join(reversed(names)), "; si no, ".join(names)
     engine = surface.engine
     opens = f" {engine.key.capitalize()}" if engine else ""
+    listing, process, new = map(surface.command, COMMANDS)
     return (
         "*Comandos de sesiones*\n"
-        f"`/sessions [live] [texto]` — muestra sesiones registradas ({listed}); "
+        f"`{listing} [live] [texto]` — muestra sesiones registradas ({listed}); "
         "`live`=solo terminales abiertos · `texto`=filtra por título/id\n"
-        f"`/process <sid> <instrucción>` — despacha a una sesión ({asked})\n"
-        "`/process <sid>` — muestra la *última respuesta* de esa sesión (sin ejecutar nada)\n"
-        "`/process <sid> stop` — interrumpe la generación actual (ESC)\n"
-        "`/process <sid> close` — cierra/termina el proceso de la sesión\n"
-        "`/process <sid> compact` — compacta el contexto de la sesión (`/compact`)\n"
-        f"`/new {_models(surface)}<prompt>` — crea una sesión{opens} nueva (modelo opcional)\n"
-        "`/sessions health` — estado del daemon (uptime, CLIs, sesiones vivas)"
+        f"`{process} <sid> <instrucción>` — despacha a una sesión ({asked})\n"
+        f"`{process} <sid>` — muestra la *última respuesta* de esa sesión (sin ejecutar nada)\n"
+        f"`{process} <sid> stop` — interrumpe la generación actual (ESC)\n"
+        f"`{process} <sid> close` — cierra/termina el proceso de la sesión\n"
+        f"`{process} <sid> compact` — compacta el contexto de la sesión (`/compact`)\n"
+        f"`{new} {_models(surface)}<prompt>` — crea una sesión{opens} nueva (modelo opcional)\n"
+        f"`{listing} health` — estado del daemon (uptime, CLIs, sesiones vivas)"
     )
 
 
@@ -143,6 +150,7 @@ def process_command(
     ack: Ack, command: dict[str, Any], respond: Respond, logger: Logger, surface: Surface
 ) -> None:
     """Dispatch an instruction to a session (or show its last response)."""
+    process = surface.command("process")
     text = (command.get("text") or "").strip()
     lone_id = len(text.split()) == 1
     ack("🔎 Buscando última respuesta…" if lone_id else "⏳ Procesando…")
@@ -153,7 +161,7 @@ def process_command(
     def work() -> None:
         if not text:
             respond(
-                "Uso: `/process <sessionId> <instrucción>` — o solo `/process <sessionId>` "
+                f"Uso: `{process} <sessionId> <instrucción>` — o solo `{process} <sessionId>` "
                 "para la última respuesta · `<sessionId> stop` · `<sessionId> close`."
             )
             return
@@ -179,7 +187,7 @@ def new_command(
 
     def work() -> None:
         if not prompt:
-            respond(f"Uso: `/new {_models(surface)}<prompt inicial>`")
+            respond(f"Uso: `{surface.command('new')} {_models(surface)}<prompt inicial>`")
             return
         engine = surface.engine
         if engine is None:
@@ -206,14 +214,14 @@ def new_command(
 def register(app: App, surface: Surface) -> None:
     """Register ``/sessions``, ``/process`` and ``/new``."""
 
-    @app.command("/sessions")
+    @app.command(surface.command("sessions"))
     def _sessions(ack: Ack, command: dict[str, Any], respond: Respond, logger: Logger) -> None:
         sessions_command(ack, command, respond, logger, surface)
 
-    @app.command("/process")
+    @app.command(surface.command("process"))
     def _process(ack: Ack, command: dict[str, Any], respond: Respond, logger: Logger) -> None:
         process_command(ack, command, respond, logger, surface)
 
-    @app.command("/new")
+    @app.command(surface.command("new"))
     def _new(ack: Ack, command: dict[str, Any], respond: Respond, logger: Logger) -> None:
         new_command(ack, command, respond, logger, surface)

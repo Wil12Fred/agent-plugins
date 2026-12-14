@@ -132,7 +132,9 @@ def build(
     seams = seams or Seams()
     settings = settings_mod.load(options, environ, defaults)
     plugins = registry(settings, seams)
+    settings = settings.with_channels(plugins.channels())
     routes = routes_mod.load(settings, plugins.workers())
+    routes_mod.check_via(routes, plugins.channels())
     records = store(settings, routes, seams)
     sessions = Sessions(plugins.engines, settings, worker_of(routes, records), audience(plugins))
     core = Core(

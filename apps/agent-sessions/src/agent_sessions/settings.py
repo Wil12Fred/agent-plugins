@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import os
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
@@ -12,7 +12,7 @@ from opscore.config import Config, Product, Setting, period, seconds, size, text
 from opscore.errors import ConfigError
 
 from agent_sessions import legacy
-from agent_sessions.ports import CHANNELS, ENGINES, WORKERS
+from agent_sessions.ports import CHANNELS, ENGINES, EVERYBODY, WORKERS, Channel, Operated
 from agent_sessions.texts import Texts
 
 NOBODY = frozenset({""})
@@ -191,6 +191,13 @@ class Settings:
     config: Config
     texts: Texts
     environ: Mapping[str, str] = field(repr=False)
+    operated: Mapping[str, Operated] = field(default_factory=dict)
+    """What channels say for themselves, by key: it wins over the settings of the same name."""
+
+    def with_channels(self, channels: Iterable[Channel]) -> Settings:
+        """These settings, with what each channel says about who uses it and where."""
+        said = {c.key: getattr(c, "operated", None) for c in channels}
+        return replace(self, operated={k: v for k, v in said.items() if v is not None})
 
     def __getitem__(self, key: str) -> Any:
         return self.config[key]
@@ -209,11 +216,15 @@ class Settings:
         An entry is an id, or ``plugin=id`` for that plugin only. A list that names nobody of
         this plugin lets nobody in: it was written to close, not to open.
         """
+        if own := self.operated.get(plugin):
+            return frozenset() if EVERYBODY in own.allowed_users else own.allowed_users or NOBODY
         entries = [_scope(u) for u in self["allowed_users"]]
         mine = frozenset(user for scope, user in entries if scope in ("", plugin))
         return mine if mine or not entries else NOBODY
 
     def mention_user(self, plugin: str) -> str:
+        if own := self.operated.get(plugin):
+            return own.mention_user
         scope, user = _scope(self["mention_user"])
         return user if scope in ("", plugin) else ""
 
@@ -253,6 +264,8 @@ class Settings:
         return self["new_session_cwd"] or Path.cwd()
 
     def control_channel(self, plugin: str) -> str:
+        if own := self.operated.get(plugin):
+            return own.control_channel
         found = dict(self["control_channels"])
         return str(found.get(plugin) or found.get("") or "")
 

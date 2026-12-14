@@ -29,8 +29,13 @@ Any package may be the face of a Slack app. It offers, under `slack_bridge.apps`
 | | |
 |---|---|
 | `key` | its name |
+| `commands` | each slash command, without `/`: what it does and how it is used |
+| `home` | whether it draws the Home tab |
 | `register(bolt, surface)` | attach its handlers to the Bolt app; start nothing |
 | `answer(session, text)` | a session's answer as Block Kit |
+
+The manifest (`slack-bridge apps manifest`) is made from `commands` and `home`. A command is registered
+with `surface.command(name)`, which adds the app's prefix: a workspace keeps one of each name.
 
 With one installed, the bridge uses it. With several, `SLACK_SURFACE` names one; `none` is an app with
 no face, which takes messages and answers in plain text.
@@ -39,7 +44,7 @@ no face, which takes messages and answers in plain text.
 
 ```bash
 cd apps/slack-app
-uv sync && uv run pytest                  # 36 offline, over slackbridge.testing's fake Slack
+uv sync && uv run pytest                  # 39 offline, over slackbridge.testing's fake Slack
 uv run ruff check src tests && uv run mypy src
 ```
 

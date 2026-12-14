@@ -29,15 +29,26 @@ import typer
 from agent_sessions import cli_common as manager_common
 from agent_sessions import cli_items, service
 from agent_sessions import core as manager_core
-from agent_sessions.ports import Engine, Message
+from agent_sessions.ports import EVERYBODY, Engine, Message
+from agent_sessions.settings import NOBODY
 from opscore.env import project_root
 from opscore.errors import ConfigError
 from opscore.guard import Consequence
 from opscore.output import Output, get_output, set_output
 from opscore.secrets import redact
 
-from slackbridge import cli_common, cli_sessions, cli_slack, cli_workers, config
+from slackbridge import (
+    cli_apps,
+    cli_common,
+    cli_sessions,
+    cli_slack,
+    cli_workers,
+    config,
+    running,
+)
+from slackbridge.channel import SlackChannel
 from slackbridge.cli_common import ConfirmOption, DryRunOption, permitted
+from slackbridge.destinations import Sender
 
 COMMAND = "slack-bridge"
 """What people type; ``slackbridge`` is its old name, kept for one release (pyproject)."""
@@ -51,6 +62,7 @@ config_app = typer.Typer(
     name="config", help="Configuration: what is in use, and a template.", no_args_is_help=True
 )
 for each in (
+    cli_apps.app,
     cli_sessions.app,
     cli_slack.replies_app,
     cli_slack.channel_app,
@@ -116,6 +128,12 @@ def _ignored(message: Message) -> None:
     """What a message is handed to by an app that will never be connected."""
 
 
+def _who(channel: SlackChannel) -> int | str:
+    """How many may use an app; in words when it is none or all, which a number hides."""
+    users = channel.spec.allowed_users if channel.spec else frozenset()
+    return "everybody" if EVERYBODY in users else len(users) or "nobody"
+
+
 @app.command("check")
 def check() -> None:
     """Build the Bolt app offline and report the resolved configuration.
@@ -126,20 +144,37 @@ def check() -> None:
     from slackbridge.bolt_app import build_app
 
     core = cli_common.build()
-    channel = cli_common.channel_of(core)
-    cfg, settings = channel.config, core.settings
-    bolt = build_app(channel, _ignored)
-    get_output().result(
-        {
-            "bot_token": redact(cfg["bot_token"]),
-            "app_token": redact(cfg["app_token"]),
+    settings, found = core.settings, running.load()
+    sender = Sender(found) if found else None
+    if found:
+        cli_apps.validate(found)
+
+    def row(channel: SlackChannel) -> dict[str, Any]:
+        cfg = channel.config
+        return {
+            "bot_token": redact(cfg.bot_token),
+            "app_token": redact(cfg.app_token),
             "user_token": redact(cfg.user_token),
             "channel_id": settings.control_channel(channel.key) or None,
-            "allowlisted_users": len(settings.allowed(channel.key)),
+            "allowlisted_users": len(settings.allowed(channel.key) - NOBODY),
             "bot_user_id": cfg.bot_user_id or None,
             "new_session_cwd": str(settings.new_session_cwd),
             "required_scopes": list(config.REQUIRED_BOT_SCOPES),
-            "listeners_registered": len(bolt._listeners),
+            "listeners_registered": len(build_app(channel, _ignored, sender)._listeners),
+        }
+
+    channels = cli_common.channels_of(core)
+    if found is None:
+        get_output().result(row(channels[0]))
+        return
+    service.check(core)
+    get_output().result(
+        {
+            "file": str(found.path),
+            "apps": [
+                {**row(c), "key": c.key, "events": dict(c.events), "allowlisted_users": _who(c)}
+                for c in channels
+            ],
         }
     )
 
@@ -180,9 +215,21 @@ def serve(
             "`agent-sessions plugins` lists what is found",
         )
     service.check_requirements(plugins)
-    target = cli_common.require_channel(settings)
+    found = running.load()
+    if found is None:
+        cli_common.require_channel(settings)
+    else:
+        cli_apps.validate(found)
     core = cli_common.build()
-    channel = cli_common.channel_of(core)
+    channels = cli_common.channels_of(core)
+    target = ", ".join(core.settings.control_channel(c.key) for c in channels)
+
+    def prove() -> None:
+        """Every app's wiring is sound, and its tokens there, without opening a socket."""
+        sender = Sender(found) if found else None
+        for channel in channels:
+            build_app(channel, _ignored, sender)
+
     if not permitted(
         Consequence.EXTERNAL,
         "run the Slack listener, dispatching every channel message to a session",
@@ -191,10 +238,11 @@ def serve(
         dry_run=dry_run,
         confirm=confirm,
     ):
-        build_app(channel, _ignored)  # prove the wiring is sound without opening the socket
+        prove()
         return
-    build_app(channel, _ignored)  # a missing token stops it here, before anything is announced
-    channel.config.require_app_token()
+    prove()  # a missing token stops it here, before anything is announced
+    for channel in channels:
+        channel.config.require_app_token()
     logging.basicConfig(level=getattr(logging, log_level.upper(), logging.INFO))
     if log_level.upper() != "DEBUG":  # a line per call to Slack hides what the service says
         logging.getLogger("httpx").setLevel(logging.WARNING)

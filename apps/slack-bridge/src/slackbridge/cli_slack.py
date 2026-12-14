@@ -13,10 +13,10 @@ from opscore.errors import NotFoundError
 from opscore.guard import Consequence
 from opscore.output import get_output
 
-from slackbridge import cli_common, config, purge
+from slackbridge import cli_common, purge
 from slackbridge.api import SlackAPI
 from slackbridge.channel import SlackChannel
-from slackbridge.cli_common import ChannelOption, ConfirmOption, DryRunOption, permitted
+from slackbridge.cli_common import AppOption, ChannelOption, ConfirmOption, DryRunOption, permitted
 
 replies_app = typer.Typer(
     name="replies",
@@ -113,21 +113,26 @@ class Reader:
         )
 
 
-def _reader() -> Reader:
-    return Reader(cli_common.sessions(), SlackChannel(config.load()))
+def _reader(app: str | None) -> Reader:
+    slack = cli_common.chosen(app)
+    found = cli_common.sessions()
+    return Reader(replace(found, settings=found.settings.with_channels([slack])), slack)
 
 
 @replies_app.command("read")
 def read_replies(
-    channel: ChannelOption = None, ts: TsOption = None, limit: LimitOption = 50
+    channel: ChannelOption = None,
+    ts: TsOption = None,
+    limit: LimitOption = 50,
+    app: AppOption = None,
 ) -> None:
     """Show the human replies in a Slack thread, and which session they resolve to.
 
     Read-only: nothing is dispatched and nothing is posted. Use it to see what
     ``replies process`` would do.
     """
-    reader = _reader()
-    target = cli_common.require_channel(reader.sessions.settings, channel)
+    reader = _reader(app)
+    target = cli_common.require_channel(reader.sessions.settings, channel, reader.slack)
     batch = reader.read(reader.slack.api, target, ts, limit)
     instruction = reader.resolve(batch)
     get_output().result(
@@ -157,6 +162,7 @@ def process_replies(
     channel: ChannelOption = None,
     ts: TsOption = None,
     limit: LimitOption = 50,
+    app: AppOption = None,
     dry_run: DryRunOption = False,
     confirm: ConfirmOption = False,
 ) -> None:
@@ -166,9 +172,9 @@ def process_replies(
     from the parent message (the bridge writes the id at the start of everything it posts);
     failing that, from the first reply whose first token is a session id.
     """
-    reader = _reader()
+    reader = _reader(app)
     sessions, api = reader.sessions, reader.slack.api
-    target = cli_common.require_channel(sessions.settings, channel)
+    target = cli_common.require_channel(sessions.settings, channel, reader.slack)
     batch = reader.read(api, target, ts, limit)
     instruction = reader.resolve(batch)
     if instruction is None or not batch.thread_ts:
@@ -196,7 +202,7 @@ def process_replies(
         api.post(batch.channel, message, thread_ts=batch.thread_ts)
         raise NotFoundError(message)
     out = sessions.dispatch(f"{instruction.sid} {instruction.text}".strip(), audience="Slack")
-    body = f"{instruction.sid[:8]} {cli_common.mention(sessions.settings)}{out}"
+    body = f"{instruction.sid[:8]} {cli_common.mention(sessions.settings, reader.slack)}{out}"
     posted = api.post(
         batch.channel,
         body[:2900],
@@ -215,7 +221,10 @@ def process_replies(
 
 @channel_app.command("clean")
 def clean(
-    channel: ChannelOption = None, dry_run: DryRunOption = False, confirm: ConfirmOption = False
+    channel: ChannelOption = None,
+    app: AppOption = None,
+    dry_run: DryRunOption = False,
+    confirm: ConfirmOption = False,
 ) -> None:
     """Delete every message and thread reply in the control channel.
 
@@ -224,8 +233,9 @@ def clean(
     orphans its replies), and each message is attempted with the bot identity and then the
     user identity, because Slack only lets an identity delete what it authored.
     """
-    cfg = config.load()
-    target = cli_common.require_channel(cli_common.settings(), channel)
+    slack = cli_common.chosen(app)
+    cfg = slack.config
+    target = cli_common.require_channel(cli_common.settings(), channel, slack)
     api = SlackAPI.bot(cfg)
     timestamps = purge.collect_timestamps(api, target)
     if not permitted(

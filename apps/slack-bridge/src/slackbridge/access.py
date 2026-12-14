@@ -23,8 +23,8 @@ from agent_sessions import access
 from agent_sessions.ports import PERSON, SELF, SYSTEM, TOOL, Message
 from agent_sessions.settings import Settings
 
-SLACK = "slack"
-"""The key of this channel plugin."""
+from slackbridge.running import SLACK as SLACK
+
 PERSON_SUBTYPES = frozenset({"file_share", "thread_broadcast"})
 """Subtypes that are still a person writing."""
 
@@ -37,9 +37,9 @@ def kind(event: dict[str, Any], bot_user_id: str) -> str:
     return TOOL if event.get("bot_id") or event.get("app_id") else PERSON
 
 
-def is_allowed(settings: Settings, bot_user_id: str, user: str | None) -> bool:
+def is_allowed(settings: Settings, bot_user_id: str, user: str | None, key: str = SLACK) -> bool:
     """True when ``user`` may drive sessions: the session manager's own rule, for a button or
     a command."""
     if not user or user == bot_user_id:
         return False
-    return access.is_trusted(Message("", "", "", user, ""), settings.allowed(SLACK))
+    return access.is_trusted(Message("", "", "", user, ""), settings.allowed(key))

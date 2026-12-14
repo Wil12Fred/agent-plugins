@@ -3,20 +3,22 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import replace
 from logging import getLogger
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, urlsplit
 
-from agent_sessions.ports import Message
+from agent_sessions.ports import Message, Operated
 
 from slackbridge import access, files, inbound
 from slackbridge import config as config_mod
+from slackbridge import running as running_mod
 from slackbridge.api import SlackAPI
 from slackbridge.apps import NOTIFY_CAP, App
 from slackbridge.apps import find as find_app
 from slackbridge.config import SlackConfig
+from slackbridge.running import AppSpec
 
 if TYPE_CHECKING:
     from agent_sessions.core import Core
@@ -33,12 +35,46 @@ class SlackChannel:
     key = access.SLACK
     label = "Slack"
 
-    def __init__(self, settings: SlackConfig | None = None) -> None:
+    def __init__(
+        self, settings: SlackConfig | None = None, spec: AppSpec | None = None, peers: int = 0
+    ) -> None:
+        """``spec``: the app of the apps file this is; without one, the only app there is.
+        ``peers``: how many others run beside it."""
         self._settings = settings
+        self.spec = spec
+        self.peers = peers
+        if spec is not None:
+            self.key = spec.key
         self._core: Core | None = None
         self._api: SlackAPI | None = None
         self._app: tuple[App | None] | None = None
         self.logger = getLogger("slackbridge")
+
+    # --- several apps -------------------------------------------------------------
+    def several(self) -> tuple[SlackChannel, ...]:
+        """Each app of the apps file, or this one when there is no file."""
+        running = running_mod.load()
+        if running is None:
+            return (self,)
+        others = len(running.apps) - 1
+        return tuple(SlackChannel(spec=spec, peers=others) for spec in running.apps)
+
+    @property
+    def events(self) -> Mapping[str, str]:
+        """Each kind of event it takes, and the destination it goes to."""
+        return self.spec.events if self.spec else {running_mod.MESSAGE: running_mod.SESSIONS}
+
+    @property
+    def takes_messages(self) -> bool:
+        """Whether its messages are the session manager's."""
+        return self.events.get(running_mod.MESSAGE) == running_mod.SESSIONS
+
+    @property
+    def operated(self) -> Operated | None:
+        """Who uses it and where, when the apps file says it; else the manager's settings do."""
+        if self.spec is None:
+            return None
+        return Operated(self.spec.control_channel, self.spec.allowed_users, self.spec.mention_user)
 
     # --- wiring -----------------------------------------------------------------
     def bind(self, core: Core) -> None:
@@ -55,7 +91,7 @@ class SlackChannel:
     def config(self) -> SlackConfig:
         """Read when first used, so an installed plugin costs nothing and reads no keyring."""
         if self._settings is None:
-            self._settings = config_mod.load()
+            self._settings = config_mod.for_app(self.spec) if self.spec else config_mod.load()
         return self._settings
 
     @property
