@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import copy
 import json
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -45,8 +46,13 @@ class FakeSources:
         approved_by: list[str] | None = None,
         notes: list[dict[str, Any]] | None = None,
         thread: list[dict[str, Any]] | None = None,
+        history: list[dict[str, Any]] | None = None,
+        threads: dict[str, list[dict[str, Any]]] | None = None,
         fail: int = 0,
     ) -> None:
+        self.history_ = history or []
+        self.threads = threads or {}
+        self.read: list[str] = []
         self.mr = mr or _mr()
         self.approved_by = approved_by or []
         self.notes_ = notes or []
@@ -66,7 +72,15 @@ class FakeSources:
         return copy.deepcopy(self.notes_)
 
     def thread(self, channel: str, ts: str) -> list[dict[str, Any]]:
-        return copy.deepcopy(self.thread_)
+        self.read.append(ts)
+        return copy.deepcopy(self.threads.get(ts, self.thread_ if ts == ROOT_TS else []))
+
+    def history(self, channel: str, since: str) -> list[dict[str, Any]]:
+        return copy.deepcopy(self.history_)
+
+
+def _said(poll: monitor.Poll) -> list[str]:
+    return [str(e) for e in poll.events]
 
 
 def _note(id_: int, author: str, body: str = "hi", *, system: bool = False) -> dict[str, Any]:
@@ -180,7 +194,7 @@ def test_rule_a_blip_is_retried_silently(tmp_path: Path) -> None:
 def test_rule_system_notes_are_ignored() -> None:
     """Your turn: GitLab's own system notes (pushes, labels) are never "they answered"."""
     sources = FakeSources(notes=[_note(1, "author", "added 1 commit", system=True)])
-    assert monitor.poll_once(WATCH, {}, sources).events == []
+    assert _said(monitor.poll_once(WATCH, {}, sources)) == []
 
 
 def test_rule_our_own_notes_and_replies_are_ignored() -> None:
@@ -192,14 +206,14 @@ def test_rule_our_own_notes_and_replies_are_ignored() -> None:
             {"ts": "1712345700.000100", "user": SLACK_ME, "text": "on it"},
         ],
     )
-    assert monitor.poll_once(WATCH, {}, sources).events == []
+    assert _said(monitor.poll_once(WATCH, {}, sources)) == []
 
 
 def test_rule_a_note_by_someone_else_is_our_turn() -> None:
     """Your turn, control: a non-system note by anyone but us emits, its body flattened."""
     sources = FakeSources(notes=[_note(7, "author", "fixed\n\nplease  re-check")])
     poll = monitor.poll_once(WATCH, {}, sources)
-    assert poll.events == ["MR comment by @author: fixed please re-check"]
+    assert _said(poll) == ["MR comment by @author: fixed please re-check"]
     assert poll.lines(WATCH.label).splitlines() == [
         f"[{LABEL}] your turn — 1 new:",
         "  • MR comment by @author: fixed please re-check",
@@ -211,7 +225,7 @@ def test_rule_head_sha_move_emits() -> None:
     """Your turn: the head sha moved — what we reviewed is not on the branch any more."""
     state: dict[str, Any] = {"sha": "b" * 40, "note_ids": [], "slack_ts": [ROOT_TS]}
     poll = monitor.poll_once(WATCH, state, FakeSources())
-    assert poll.events == [
+    assert _said(poll) == [
         "new commits: bbbbbbbb -> aaaaaaaa (3 files) — the branch moved under the review"
     ]
     assert poll.state["sha"] == "a" * 40
@@ -220,7 +234,7 @@ def test_rule_head_sha_move_emits() -> None:
 
 def test_rule_first_sha_seen_is_not_a_move() -> None:
     """Your turn, control: with no recorded sha there is nothing to compare, so no event."""
-    assert monitor.poll_once(WATCH, {}, FakeSources()).events == []
+    assert _said(monitor.poll_once(WATCH, {}, FakeSources())) == []
 
 
 def test_rule_a_slack_reply_by_someone_else_is_our_turn_but_the_request_is_not() -> None:
@@ -231,7 +245,7 @@ def test_rule_a_slack_reply_by_someone_else_is_our_turn_but_the_request_is_not()
             {"ts": "1712345800.000200", "user": "U_AUTHOR", "text": "pushed the fix"},
         ]
     )
-    assert monitor.poll_once(WATCH, {}, sources).events == [
+    assert _said(monitor.poll_once(WATCH, {}, sources)) == [
         "Slack reply from U_AUTHOR: pushed the fix"
     ]
 
@@ -248,7 +262,7 @@ def test_rule_pending_is_said_once_then_silent(tmp_path: Path) -> None:
     assert len(emitted) == 2  # the pending note once, then the terminal line
     assert "MR comment by @author: answered" in emitted[0]
     assert emitted[1].endswith("MR is merged — monitor done.")
-    assert logged.count(f"{LABEL}: armed at aaaaaaaa, holding") == 1
+    assert logged.count(f"{LABEL}: armed as reviewer at aaaaaaaa, holding") == 1
 
 
 def test_rule_state_survives_a_restart(tmp_path: Path) -> None:
@@ -260,7 +274,7 @@ def test_rule_state_survives_a_restart(tmp_path: Path) -> None:
     monitor.save_state(path, first.state)
     reloaded = monitor.load_state(path, WATCH.anchor)
     assert json.loads(path.read_text())["note_ids"] == [1]
-    assert monitor.poll_once(WATCH, reloaded, sources).events == []
+    assert _said(monitor.poll_once(WATCH, reloaded, sources)) == []
 
 
 # --- rules 1 and 2: the thread anchors it, and the targets come out of it --------
@@ -379,14 +393,14 @@ def test_rule_a_poll_that_fails_halfway_marks_nothing_seen() -> None:
         monitor.poll_once(WATCH, state, sources)
     sources.fail_notes = False
     moved = monitor.poll_once(WATCH, state, sources)
-    assert [e for e in moved.events if e.startswith("new commits")]
+    assert [e for e in _said(moved) if e.startswith("new commits")]
 
     sources.notes_ = [_note(9, "author", "please fix")]
     sources.fail_thread = True
     with pytest.raises(ApiError):
         monitor.poll_once(WATCH, moved.state, sources)
     sources.fail_thread = False
-    assert monitor.poll_once(WATCH, moved.state, sources).events == [
+    assert _said(monitor.poll_once(WATCH, moved.state, sources)) == [
         "MR comment by @author: please fix"
     ]
 
@@ -523,7 +537,7 @@ def test_rule_our_bot_is_us_and_another_bot_is_named() -> None:
             {"ts": "1712345902.1", "bot_id": "B_X", "text": "anonymous"},
         ]
     )
-    assert monitor.poll_once(WATCH, {}, sources).events == [
+    assert _said(monitor.poll_once(WATCH, {}, sources)) == [
         "Slack reply from ci: pipeline red",
         "Slack reply from bot B_X: anonymous",
     ]
@@ -604,3 +618,100 @@ def test_rule_one_file_is_one_review(tmp_path: Path) -> None:
     assert monitor.load_state(path, WATCH.anchor) == {}
     path.write_text('{"note_ids": [1], "sha": "a"}')  # and one from before it said whose
     assert monitor.load_state(path, WATCH.anchor)["note_ids"] == [1]
+
+
+# --- the other side: a review you asked for --------------------------------------
+MINE = _mr(author={"username": ME}, reviewers=[{"username": "other"}], assignees=[])
+
+
+def test_rule_the_author_hears_approvals_and_goes_on_until_the_merge() -> None:
+    """Rule 4: an approval ends a reviewer's watch and is the author's turn to merge. Before,
+    the author heard nothing of it."""
+    first = monitor.poll_once(WATCH, {}, FakeSources(mr=MINE))
+    assert first.terminal is None and first.events == [] and first.state["role"] == "author"
+    given = monitor.poll_once(WATCH, first.state, FakeSources(mr=MINE, approved_by=["other"]))
+    assert given.terminal is None and _said(given) == ["approved by @other"]
+    again = monitor.poll_once(WATCH, given.state, FakeSources(mr=MINE, approved_by=["other"]))
+    assert again.events == []
+    taken = monitor.poll_once(WATCH, again.state, FakeSources(mr=MINE))
+    assert _said(taken) == ["@other's approval is gone"]
+    assert monitor.poll_once(WATCH, {}, FakeSources(mr={**MINE, "state": "merged"})).terminal
+    # control: a reviewer is not told that another reviewer approved
+    assert monitor.poll_once(WATCH, {}, FakeSources(approved_by=["other"])).events == []
+
+
+def test_rule_the_author_is_not_told_of_their_own_push_nor_dropped() -> None:
+    """Rule 3: after fixing what was asked, the push is ours and would only wake us up. Rule 4:
+    an author is on the review whoever is assigned."""
+    state = monitor.poll_once(WATCH, {}, FakeSources(mr={**MINE, "assignees": [{"username": ME}]}))
+    moved = monitor.poll_once(WATCH, state.state, FakeSources(mr={**MINE, "sha": "b" * 40}))
+    assert moved.events == [] and moved.terminal is None
+    self_approved = monitor.poll_once(WATCH, {}, FakeSources(mr=MINE, approved_by=[ME]))
+    assert self_approved.terminal is None and self_approved.events == []
+
+
+# --- the whole conversation -------------------------------------------------------
+def _m(ts: str, user: str = "U_AUTHOR", text: str = "hi", **more: Any) -> dict[str, Any]:
+    return {"ts": ts, "user": user, "text": text, **more}
+
+
+ROOT = _m(ROOT_TS, text="review pls")
+AT = replace(WATCH, workspace="https://example.slack.com")
+
+
+def test_rule_what_is_written_outside_the_thread_is_told_and_left_to_judge() -> None:
+    """People answer in the conversation as often as in the thread. Nothing here can know what a
+    loose message is about, so it says where it was written and leaves the rest to its reader."""
+    sources = FakeSources(
+        thread=[ROOT, _m("1712345700.1", text="looking", thread_ts=ROOT_TS)],
+        history=[
+            _m("1712345900.1", text="lunch?", latest_reply="1712345950.1"),
+            _m("1712345800.1", SLACK_ME, "mine"),
+            _m("1712345790.1", text="", subtype="channel_join"),
+            ROOT,
+        ],
+        threads={
+            "1712345900.1": [
+                _m("1712345900.1", text="lunch?", thread_ts="1712345900.1"),
+                _m("1712345950.1", text="after your fix", thread_ts="1712345900.1"),
+            ]
+        },
+    )
+    poll = monitor.poll_once(AT, {}, sources)
+    rows = [e.row() for e in poll.events]
+    shape = [(r["text"], r["turn"], r["in_request_thread"], r["new_thread"]) for r in rows]
+    assert shape == [
+        ("looking", "yours", True, False),
+        ("lunch?", "judge", False, True),
+        ("after your fix", "judge", False, False),
+    ]
+    assert rows[1]["link"] == "https://example.slack.com/archives/D0A1/p17123459001"
+    assert rows[2]["link"].endswith("/p17123459501?thread_ts=1712345900.1&cid=D0A1")
+    assert "lunch? (https://example.slack.com/" in str(poll.events[1])
+
+    sources.read.clear()
+    again = monitor.poll_once(AT, poll.state, sources)
+    assert again.events == []
+    assert sources.read == [ROOT_TS]  # a thread with nothing new is not read again
+
+    only = monitor.poll_once(replace(AT, only_thread=True), {}, sources)  # control
+    assert [e.text for e in only.events] == ["looking"]
+
+
+def test_rule_only_what_is_surely_yours_is_called_your_turn() -> None:
+    loose = FakeSources(history=[_m("1712345900.1", text="lunch?")])
+    assert monitor.poll_once(AT, {}, loose).lines(LABEL).startswith(f"[{LABEL}] is it yours? — 1")
+    loose.notes_ = [_note(1, "author")]
+    assert monitor.poll_once(AT, {}, loose).lines(LABEL).startswith(f"[{LABEL}] your turn — 2")
+
+
+def test_rule_a_comment_says_where_it_is() -> None:
+    [event] = monitor.poll_once(WATCH, {}, FakeSources(notes=[_note(7, "author")])).events
+    assert event.row() == {
+        "event": "gitlab_comment",
+        "turn": "yours",
+        "author": "author",
+        "text": "hi",
+        "link": f"{URL}#note_7",
+        "note_id": 7,
+    }

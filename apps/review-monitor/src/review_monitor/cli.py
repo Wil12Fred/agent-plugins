@@ -55,6 +55,13 @@ def watch(
             help="The project (group/repo) a bare `!123` in the thread belongs to. No default.",
         ),
     ] = None,
+    only_thread: Annotated[
+        bool,
+        typer.Option(
+            "--only-thread",
+            help="Leave out what is written in the conversation outside the request's thread.",
+        ),
+    ] = False,
     interval: Annotated[
         float, typer.Option("--interval", min=1, help="Seconds between polls.")
     ] = 120,
@@ -67,14 +74,15 @@ def watch(
         ),
     ] = None,
 ) -> None:
-    """Watch a review requested over Slack; speak only when the ball comes back to you.
+    """Watch a review requested over Slack, as its reviewer or its author.
 
     Read-only on both sides: it never posts to Slack or GitLab. Every stdout line is an event;
-    diagnostics go to stderr. Quiet while the ball is theirs, it prints on a non-system MR note
-    by someone else, a moved head sha, or a Slack reply by someone else (pending ones once at
-    start). Exits 0 when you approved, the MR is merged or closed, or you are no longer
-    reviewer or assignee; exits 1 after 10 consecutive failed polls. With --json each event is
-    one JSON line and the last line is the envelope.
+    diagnostics go to stderr. Quiet until somebody else does something: an MR comment, a message
+    in the Slack conversation (one outside the request's thread says `judge`: whoever reads it
+    decides), new commits if you review it, an approval if it is yours. Pending ones are said once
+    at start. Exits 0 when it is merged or closed and, for a reviewer, when you approved or are no
+    longer reviewer or assignee; exits 1 after 10 consecutive failed polls. With --json each event
+    is one JSON line and the last line is the envelope.
 
     Needs GITLAB_HOST and GITLAB_TOKEN, and a Slack user token (SLACK_TOKEN, as slackctl).
     """
@@ -113,6 +121,8 @@ def watch(
         thread_ts=thread_ts,
         me=gitlab.me(),
         slack_me=frozenset(us),
+        workspace=permalink.partition("/archives/")[0],
+        only_thread=only_thread,
     )
     out.info(
         f"watching {target.label} as @{target.me} every {interval:g}s; "
@@ -123,9 +133,11 @@ def watch(
         if not out.json_mode:
             monitor.plain_emit(poll, text)
             return
-        kind = "outage" if poll is None else (poll.terminal or "your_turn")
-        event = {"event": kind, "label": target.label, "text": text}
-        sys.stdout.write(json.dumps(event, ensure_ascii=False) + "\n")
+        rows = [e.row() for e in poll.events] if poll and not poll.terminal else []
+        over = {"event": poll.terminal if poll else "outage", "text": text}
+        for row in rows or [over]:
+            line = json.dumps({"label": target.label, **row}, ensure_ascii=False)
+            sys.stdout.write(line + "\n")
         sys.stdout.flush()
 
     code, last = monitor.run(

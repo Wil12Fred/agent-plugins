@@ -1,4 +1,4 @@
-"""Watch a review that was requested over Slack, and speak only when the ball comes back.
+"""Watch a review that was requested over Slack, whichever side of it you are on.
 
 A review request arrives as a Slack message, the review is posted on the merge request, and
 then nothing happens for hours or days. Polling it by hand is the part that gets dropped, and
@@ -11,14 +11,19 @@ The four rules:
    monitor: an MR nobody asked you about is not your queue.
 2. **The MR (and a ticket key, if any) are resolved from that thread**, not passed by hand.
    ``--mr`` / ``--ticket`` exist only for a genuinely ambiguous thread.
-3. **Once resolved, it stays quiet while the ball is on their side** and prints the moment it
-   moves to yours. What is already pending at start is said once; then it holds.
-4. **It exits on its own when the review is over:** approved by you, merged or closed, or you
-   are no longer a reviewer (nor the assignee).
+3. **Once resolved, it stays quiet until somebody else does something**, and prints it at once.
+   What is already pending at start is said once; then it holds.
+4. **It exits on its own when the review is over:** merged or closed; and for a reviewer,
+   approved by you, or you are no longer a reviewer (nor the assignee).
 
-"Your turn" is: a non-system MR note by anyone but you; the head sha moved; a new Slack reply
-by anyone but you. Every terminal state prints, and a transient failure is counted and retried:
-only ``MAX_CONSECUTIVE_FAILURES`` in a row is reported, so silence never stands for an outage.
+Which side you are on is read from the MR: its author is you, or not. A reviewer is told of
+comments and new commits; the author, of comments and approvals given or taken back. Both are told
+what anybody else writes in the Slack conversation, not only in the request's thread, because
+people answer wherever they are. The monitor does not guess what a message is about: what is
+surely yours says ``yours``, and what its reader has to judge says ``judge``.
+
+Every terminal state prints, and a transient failure is counted and retried: only
+``MAX_CONSECUTIVE_FAILURES`` in a row is reported, so silence never stands for an outage.
 
 Every stdout line is an event; diagnostics go to stderr.
 """
@@ -71,6 +76,20 @@ STANDARDS = frozenset({"UTF", "SHA", "ISO", "RFC", "CVE", "TLS", "HTTP", "PEP"})
 PERMALINK = re.compile(r"/archives/([A-Z0-9]+)/p(\d{10})(\d{6})")
 
 SNIPPET = 220
+NOT_SAID = frozenset(
+    {
+        "channel_join",
+        "channel_leave",
+        "channel_name",
+        "channel_purpose",
+        "channel_topic",
+        "group_join",
+        "group_leave",
+        "pinned_item",
+        "tombstone",
+    }
+)
+"""Messages Slack writes itself: nobody said them."""
 
 
 # --------------------------------------------------------------------------- #
@@ -252,6 +271,10 @@ class Watch:
     """GitLab username of this account."""
     slack_me: frozenset[str]
     """Slack ids that are us: the user id, and the bot's user and bot ids when known."""
+    workspace: str = ""
+    """``https://<workspace>.slack.com``, for links; ``""``: no links."""
+    only_thread: bool = False
+    """Leave out what is written in the conversation outside the request's thread."""
 
     @property
     def anchor(self) -> str:
@@ -263,6 +286,36 @@ class Watch:
         return f"{self.ticket or 'review'} {self.project.split('/')[-1]}!{self.iid}"
 
 
+YOURS = "yours"
+"""Surely about this review."""
+JUDGE = "judge"
+"""Written near it: whoever reads the event decides whether it is about this review."""
+
+
+@dataclass(frozen=True)
+class Event:
+    """One thing somebody else did."""
+
+    kind: str
+    """``gitlab_comment``, ``gitlab_commits``, ``gitlab_approved``, ``gitlab_unapproved`` or
+    ``slack_message``."""
+    said: str
+    """The event in one line, for a person."""
+    author: str = ""
+    text: str = ""
+    link: str = ""
+    turn: str = YOURS
+    more: dict[str, Any] = field(default_factory=dict)
+    """What only this kind has: ``note_id``; or ``ts``, ``thread_ts`` and so on."""
+
+    def __str__(self) -> str:
+        return f"{self.said} ({self.link})" if self.turn == JUDGE and self.link else self.said
+
+    def row(self) -> dict[str, Any]:
+        found = {"event": self.kind, "turn": self.turn, "author": self.author, "text": self.text}
+        return {**found, "link": self.link, **self.more}
+
+
 @dataclass
 class Poll:
     """What one pass found: a terminal reason, or the events that are yours."""
@@ -271,7 +324,7 @@ class Poll:
     """``merged`` / ``closed`` / ``approved`` / ``unassigned``: the watch is over; ``error``:
     it stopped on a failure that waiting does not heal."""
     message: str = ""
-    events: list[str] = field(default_factory=list)
+    events: list[Event] = field(default_factory=list)
     url: str = ""
     state: dict[str, Any] = field(default_factory=dict)
     """The state after this poll. Committed by the caller once the events were said."""
@@ -279,7 +332,8 @@ class Poll:
     def lines(self, label: str) -> str:
         if self.terminal:
             return f"[{label}] {self.message}"
-        header = f"[{label}] your turn — {len(self.events)} new:"
+        sure = any(e.turn == YOURS for e in self.events)
+        header = f"[{label}] {'your turn' if sure else 'is it yours?'} — {len(self.events)} new:"
         return "\n".join([header, *(f"  • {e}" for e in self.events), f"  {self.url}"])
 
 
@@ -295,6 +349,63 @@ def _author(message: dict[str, Any]) -> str:
 
 def _flat(text: str | None) -> str:
     return " ".join((text or "").split())[:SNIPPET]
+
+
+def role(watch: Watch, mr: dict[str, Any]) -> str:
+    """``author`` when the MR is ours, else ``reviewer``."""
+    return "author" if (mr.get("author") or {}).get("username") == watch.me else "reviewer"
+
+
+def _link(watch: Watch, ts: str, thread: str) -> str:
+    if not watch.workspace:
+        return ""
+    link = f"{watch.workspace}/archives/{watch.channel}/p{ts.replace('.', '')}"
+    return link if thread == ts else f"{link}?thread_ts={thread}&cid={watch.channel}"
+
+
+def _conversation(watch: Watch, sources: Sources, seen: set[str]) -> list[dict[str, Any]]:
+    """The request's thread and, unless only it was asked for, what was written in the
+    conversation since: its messages, and the replies of the threads with a new one."""
+    found = {
+        str(m["ts"]): {"thread_ts": watch.thread_ts, **m}
+        for m in sources.thread(watch.channel, watch.thread_ts)
+        if m.get("ts")
+    }
+    if watch.only_thread:
+        return list(found.values())
+    for message in sources.history(watch.channel, watch.thread_ts):
+        ts = str(message.get("ts") or "")
+        if not ts or message.get("subtype") in NOT_SAID:
+            continue
+        found.setdefault(ts, message)
+        latest = str(message.get("latest_reply") or "")
+        if latest and latest not in seen and ts != watch.thread_ts:
+            for reply in sources.thread(watch.channel, ts):
+                found.setdefault(str(reply.get("ts") or ts), reply)
+    return sorted(found.values(), key=lambda m: float(m["ts"]))
+
+
+def _slack_event(watch: Watch, message: dict[str, Any]) -> Event:
+    ts = str(message["ts"])
+    thread = str(message.get("thread_ts") or ts)
+    ours = thread == watch.thread_ts
+    who, text = _author(message), _flat(message.get("text"))
+    where = "reply" if ours else "message outside the thread"
+    return Event(
+        "slack_message",
+        f"Slack {where} from {who}: {text}",
+        who,
+        text,
+        _link(watch, ts, thread),
+        YOURS if ours else JUDGE,
+        {
+            "channel": watch.channel,
+            "ts": ts,
+            "thread_ts": thread,
+            "in_request_thread": ours,
+            "new_thread": thread == ts,
+        },
+    )
 
 
 def poll_once(watch: Watch, state: dict[str, Any], sources: Sources) -> Poll:
@@ -313,14 +424,15 @@ def poll_once(watch: Watch, state: dict[str, Any], sources: Sources) -> Poll:
 
     approvals = sources.approvals(watch.project, watch.iid)
     approvers = {a["user"]["username"] for a in approvals.get("approved_by", [])}
-    if watch.me in approvers:
+    mine = role(watch, mr) == "author"
+    if watch.me in approvers and not mine:
         return Poll(terminal="approved", message=f"approved by {watch.me} — monitor done.")
 
     assigned = {r["username"] for r in mr.get("reviewers", [])}
     assigned |= {a["username"] for a in mr.get("assignees", [])}
     if watch.me in assigned:
         state["was_assigned"] = True
-    elif state.get("was_assigned"):
+    elif state.get("was_assigned") and not mine:
         # "No longer": a review asked for in Slack without adding you in GitLab is watched
         # until your approval, a merge or a close; only losing a place you had ends it.
         now = ", ".join(sorted(assigned)) or "nobody"
@@ -329,16 +441,27 @@ def poll_once(watch: Watch, state: dict[str, Any], sources: Sources) -> Poll:
             message=f"{watch.me} is no longer a reviewer (now: {now}) — monitor done.",
         )
 
-    # --- rule 3: is it your turn? ---
-    events: list[str] = []
+    # --- rule 3: what did somebody else do? ---
+    events: list[Event] = []
+    url = str(mr.get("web_url", ""))
 
     head = mr["sha"]
-    if state.get("sha") and state["sha"] != head:
-        events.append(
+    if state.get("sha") and state["sha"] != head and not mine:  # its author knows: they pushed
+        said = (
             f"new commits: {state['sha'][:8]} -> {head[:8]} "
             f"({mr.get('changes_count')} files) — the branch moved under the review"
         )
+        more = {"from_sha": state["sha"], "to_sha": head}
+        events.append(Event("gitlab_commits", said, link=url, more=more))
     state["sha"] = head
+
+    if mine:
+        had, given = set(state.get("approved_by", [])), approvers - {watch.me}
+        for who in sorted(given - had):
+            events.append(Event("gitlab_approved", f"approved by @{who}", who, link=url))
+        for who in sorted(had - given):
+            events.append(Event("gitlab_unapproved", f"@{who}'s approval is gone", who, link=url))
+        state["approved_by"] = sorted(given)
 
     notes = sources.notes(watch.project, watch.iid)
     seen = set(state.get("note_ids", []))
@@ -347,21 +470,25 @@ def poll_once(watch: Watch, state: dict[str, Any], sources: Sources) -> Poll:
         # answered" is what makes a monitor like this cry wolf until it is muted.
         if note.get("system") or note["id"] in seen or note["author"]["username"] == watch.me:
             continue
-        events.append(f"MR comment by @{note['author']['username']}: {_flat(note.get('body'))}")
+        who, text = note["author"]["username"], _flat(note.get("body"))
+        link = f"{url}#note_{note['id']}" if url else ""
+        said = f"MR comment by @{who}: {text}"
+        events.append(Event("gitlab_comment", said, who, text, link, more={"note_id": note["id"]}))
     state["note_ids"] = sorted(seen | {n["id"] for n in notes})
 
-    messages = sources.thread(watch.channel, watch.thread_ts)
     seen_ts = set(state.get("slack_ts", []))
+    messages = _conversation(watch, sources, seen_ts)
     for message in messages:
         ts = message.get("ts")
         if ts in seen_ts or {message.get("user"), message.get("bot_id")} & watch.slack_me:
             continue
         if ts == watch.thread_ts and not state.get("slack_ts"):
             continue  # the request itself, already handled
-        events.append(f"Slack reply from {_author(message)}: {_flat(message.get('text'))}")
+        events.append(_slack_event(watch, message))
     state["slack_ts"] = sorted(seen_ts | {m["ts"] for m in messages if m.get("ts")})
 
-    return Poll(events=events, url=str(mr.get("web_url", "")), state=state)
+    state["role"] = "author" if mine else "reviewer"
+    return Poll(events=events, url=url, state=state)
 
 
 # --------------------------------------------------------------------------- #
@@ -444,7 +571,7 @@ def run(
                     save_state(state_path, {"review": watch.anchor, **state})
                 except OSError as error:
                     say(f"state not saved ({error}); a restart may repeat these events")
-            if first and not state.get("was_assigned"):
+            if first and not state.get("was_assigned") and state["role"] == "reviewer":
                 say(
                     f"{watch.me} is neither reviewer nor assignee of {watch.label}: the watch "
                     "ends on your approval, a merge or a close"
@@ -452,6 +579,6 @@ def run(
             if first:
                 # Rule 3: whatever was already pending went out above, once; from here on
                 # only a change speaks.
-                say(f"{watch.label}: armed at {state['sha'][:8]}, holding")
+                say(f"{watch.label}: armed as {state['role']} at {state['sha'][:8]}, holding")
                 first = False
         sleep(interval)

@@ -18,7 +18,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-from opscore.errors import ApiError, AuthenticationError, ConfigError
+from opscore.errors import ApiError, AuthenticationError, ConfigError, ValidationError
 from opscore.rest import Call, Rest
 from opscore.secrets import resolve
 from slackctl import client, config
@@ -36,6 +36,7 @@ class Sources(Protocol):
     def approvals(self, project: str, iid: int) -> dict[str, Any]: ...
     def notes(self, project: str, iid: int) -> list[dict[str, Any]]: ...
     def thread(self, channel: str, ts: str) -> list[dict[str, Any]]: ...
+    def history(self, channel: str, since: str) -> list[dict[str, Any]]: ...
 
 
 # --- GitLab -------------------------------------------------------------------
@@ -156,6 +157,22 @@ class SlackThread:
         messages = answer.get("messages") or []
         return [m for m in messages if isinstance(m, dict)]
 
+    def history(self, channel: str, since: str) -> list[dict[str, Any]]:
+        """The conversation's own messages from ``since`` on; replies in threads are not here.
+
+        Raises:
+            ValidationError: there are more than can be read. Half of them would be silence
+                about the rest.
+        """
+        wanted = {"channel": channel, "oldest": since, "inclusive": "true", "limit": "200"}
+        answer = client.every_page(self.slack, "conversations.history", wanted)
+        if answer.get("truncated"):
+            raise ValidationError(
+                "too many messages in the conversation since the request",
+                detail="watch the request's thread only: --only-thread",
+            )
+        return [m for m in answer.get("messages") or [] if isinstance(m, dict)]
+
 
 def our_identities(user: SlackThread, warn: Callable[[str], None]) -> set[str]:
     """The Slack ids that are us: the user's, and the app's when ``SLACK_BOT_TOKEN`` is set.
@@ -195,3 +212,6 @@ class Live:
 
     def thread(self, channel: str, ts: str) -> list[dict[str, Any]]:
         return self.slack.thread(channel, ts)
+
+    def history(self, channel: str, since: str) -> list[dict[str, Any]]:
+        return self.slack.history(channel, since)

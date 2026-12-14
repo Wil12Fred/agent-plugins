@@ -153,6 +153,9 @@ class Thread:
     def thread(self, channel: str, ts: str) -> list[dict[str, Any]]:
         return list(self.messages)
 
+    def history(self, channel: str, since: str) -> list[dict[str, Any]]:
+        return [{"ts": "1712345900.000200", "user": "U_A", "text": "lunch?"}]
+
     def identities(self) -> set[str]:
         return {"U_ME"}
 
@@ -244,3 +247,67 @@ def test_rule_a_rejected_bot_token_is_warned_about_not_fatal(
     )
     assert sources.our_identities(user, warned.append) == {"U_ME", "U_BOT", "B_BOT"}  # type: ignore[arg-type]
     assert len(warned) == 1
+
+
+def test_rule_the_conversation_is_read_whole_or_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    """It asks Slack for what came since the request, every page of it. More than can be read is
+    refused: half of it would be silence about the rest."""
+    asked: list[dict[str, str]] = []
+
+    def transport(url: str, headers: dict[str, str], data: dict[str, str]) -> httpx.Response:
+        assert url.endswith("/conversations.history")
+        asked.append(data)
+        last = data.get("cursor") == "two"
+        body: dict[str, Any] = {"ok": True, "messages": [{"ts": "3.1" if not last else "2.1"}]}
+        if not last:
+            body["response_metadata"] = {"next_cursor": "two"}
+        return httpx.Response(200, json=body)
+
+    slack = sources.SlackThread(client.Slack(token="xoxp-test", transport=transport))
+    assert [m["ts"] for m in slack.history("D0A1", "1.1")] == ["3.1", "2.1"]
+    assert (asked[0]["channel"], asked[0]["oldest"]) == ("D0A1", "1.1")
+
+    cut = {"messages": [], "truncated": True}
+    monkeypatch.setattr(sources.client, "every_page", lambda *_: cut)
+    with pytest.raises(ValidationError) as caught:
+        slack.history("D0A1", "1.1")
+    assert "--only-thread" in str(caught.value.detail)
+
+
+def test_rule_with_json_each_event_is_a_line_its_reader_can_judge(
+    configured: type[Thread], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One object per event, with who, where and a link, then the end, then the envelope."""
+    path = "/projects/team%2Fwidget/merge_requests/351"
+    web = f"https://{HOST}/team/widget/-/merge_requests/351"
+    mr = {"state": "opened", "sha": "a" * 40, "web_url": web, "author": {"username": "me"}}
+    states = iter(["opened", "merged"])
+    fake = FakeGitLab(
+        {
+            "/user": {"username": "me"},
+            path: lambda _: {**mr, "state": next(states)},
+            f"{path}/approvals": {"approved_by": [{"user": {"username": "ana"}}]},
+        }
+    )
+
+    def answer(request: Request) -> Response:
+        if "/notes" in request.url:
+            return Response(200, b"[]")
+        return fake(request)
+
+    real = sources.Rest
+    monkeypatch.setattr(sources, "Rest", lambda **k: real(**k, transport=answer))
+    monkeypatch.setattr("time.sleep", lambda _: None)
+    monkeypatch.setattr(sources, "our_identities", lambda *_: {"U_ME"})
+    configured.messages = [{"ts": "1712345678.000100", "user": "U_ME", "text": f"review {web}"}]
+    result = CliRunner().invoke(cli.app, ["--json", "watch", PERMALINK, "--interval", "1"])
+    assert result.exit_code == 0, result.exception
+    lines = [json.loads(line) for line in result.stdout.splitlines() if line.startswith("{")]
+    events = [x for x in lines if "event" in x]
+    assert [(x["event"], x.get("turn")) for x in events] == [
+        ("gitlab_approved", "yours"),
+        ("slack_message", "judge"),
+        ("merged", None),
+    ]
+    assert events[1]["link"] == "https://example.slack.com/archives/D0A1/p1712345900000200"
+    assert lines[-1]["data"]["terminal"] == "merged"

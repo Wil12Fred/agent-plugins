@@ -49,7 +49,7 @@ apps/                      services and CLIs, sharing `opscore`
 ├── mcp-hub/               one local HTTP service for every installed MCP server, each at /<name>/mcp
 ├── cloudprobe/            GKE + Cloudflare forensics, and a deploy watcher
 ├── gpull/                 read-only Gmail attachments and Drive/Sheets exports
-├── review-monitor/        watch a GitLab review requested in a Slack thread; speak when it is your turn
+├── review-monitor/        watch a GitLab review asked for in Slack, yours to do or to get
 ├── jiractl/               JIRA Cloud: every REST operation by name, markdown → ADF, and an MCP server
 ├── slackctl/              the Slack Web API: every method by name, pages followed, writes guarded
 ├── gitlabctl/             the GitLab REST API v4: every operation by name, repos and reviews, a read-only MCP server
@@ -81,7 +81,7 @@ apps/                      services and CLIs, sharing `opscore`
 | `apps/jiractl` | 80 + 4 integration |
 | `apps/slackctl` | 88 |
 | `apps/gitlabctl` | 61 + 2 integration |
-| `apps/review-monitor` | 59 |
+| `apps/review-monitor` | 66 |
 | `apps/device-watch` | 62 + 2 integration |
 
 ---
