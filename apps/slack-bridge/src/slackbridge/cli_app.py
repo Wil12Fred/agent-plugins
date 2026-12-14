@@ -196,6 +196,8 @@ def serve(
     build_app(channel, _ignored)  # a missing token stops it here, before anything is announced
     channel.config.require_app_token()
     logging.basicConfig(level=getattr(logging, log_level.upper(), logging.INFO))
+    if log_level.upper() != "DEBUG":  # a line per call to Slack hides what the service says
+        logging.getLogger("httpx").setLevel(logging.WARNING)
     get_output().info("starting Socket Mode listener (Ctrl-C to stop)")
     service.serve(core)
 

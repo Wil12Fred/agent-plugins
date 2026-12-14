@@ -135,7 +135,8 @@ reads=…)`, `client.every_page(…)` or the functions of `slackctl.work`. One `
 
 ## Not done
 
-- Nothing has been run against a real workspace: every test uses a fake Slack.
+- Every test uses a fake Slack. Against a real one, only what `slack-bridge` does has been run:
+  reading a channel and posting as the bot.
 - It opens no socket; `apps.connections.open` only gives the address of one.
 
 ## Development

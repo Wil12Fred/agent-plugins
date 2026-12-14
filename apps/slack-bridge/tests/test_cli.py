@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
@@ -233,6 +234,26 @@ def test_serve_rehearses_and_needs_confirmation(invoke: Invoke, world: Callable[
         "would_serve": True,
         "connected": False,
     }
+
+
+@pytest.mark.parametrize(("asked", "quiet"), [("INFO", True), ("debug", False)])
+def test_serve_logs_no_line_per_call_to_slack(
+    world: Callable[..., None],
+    monkeypatch: pytest.MonkeyPatch,
+    asked: str,
+    quiet: bool,
+) -> None:
+    """Rule: the journal is read to see what the service decided; one line per request buried
+    it the first time the bridge ran on slackctl."""
+    from agent_sessions import service
+
+    monkeypatch.setattr(service, "serve", lambda core: None)
+    http = logging.getLogger("httpx")
+    monkeypatch.setattr(http, "level", logging.NOTSET)
+    world([Remote("agent", sid=SID)])
+    with pytest.raises(SystemExit):
+        run(cli.app, ["--quiet", "serve", "--confirm-prod-write", "--log-level", asked])
+    assert (http.level == logging.WARNING) is quiet
 
 
 def test_serve_runs_the_gateway_over_slack_alone(

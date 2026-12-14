@@ -65,7 +65,7 @@ apps/                      services and CLIs, sharing `opscore`
 | Package | Tests |
 |---|---|
 | `plugins/agent-toolkit` | 288 |
-| `apps/slack-bridge` | 262 unit + 26 integration (parity with the code before the split, standalone, e2e) |
+| `apps/slack-bridge` | 264 unit + 26 integration (parity with the code before the split, standalone, e2e) |
 | `apps/agent-sessions` | 552 + 3 integration |
 | `apps/claude-sessions` | 335 + 5 integration |
 | `apps/codex-sessions` | 184 + 3 integration |
