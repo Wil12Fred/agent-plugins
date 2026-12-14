@@ -135,6 +135,9 @@ class WorkerRuntime(Protocol):
       conversation of the same key (its id, a ``start.session_id`` it had) current again, the
       previous one kept; ``None`` when the key never had that conversation; ``""``: none
       current, so the next message starts a new one;
+    * ``forget(spec, record, home) -> None``: delete for good every conversation the key had,
+      wherever the engine keeps them; raises when one could not be. What is under ``home`` goes
+      anyway. Absent: the engine's own copies stay, and the caller says so;
     * ``models(keys) -> [{id, label, available, reason, category?}]``: the models it can be given
       now; ``category`` is the group a person picks it from, in the engine's own words, left
       out when the engine cannot say

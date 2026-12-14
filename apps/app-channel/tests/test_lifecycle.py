@@ -174,10 +174,35 @@ def test_forget_drops_the_key_and_its_conversation(world: World) -> None:
     home = pool.store.home("u1")
     home.mkdir(parents=True, exist_ok=True)
     (home / "history.json").write_text("{}")
-    assert pool.forget("u1") is True and not home.exists()
-    assert pool.rows() == [] and pool.forget("u1") is False
+    assert pool.forget("u1") == (True, []) and not home.exists()
+    assert len(world.talker.deleted) == 1
+    assert pool.rows() == [] and pool.forget("u1") == (False, [])
     say(pool, "u1")
     assert world.talker.exchanges[-1][1] == {}
+
+
+def test_what_could_not_be_deleted_is_not_forgotten(world: World) -> None:
+    """Rule: without its entry nobody could ask again, and the conversation would stay on disk
+    for ever with nobody knowing whose it was. That is what used to happen to all of them."""
+    pool = world.channel.pool("tutor")
+    say(pool, "u1")
+    world.talker.keeps = "disk on fire"
+    with pytest.raises(ChannelError) as refused:
+        pool.forget("u1")
+    assert (refused.value.status, refused.value.retryable) == (502, True)
+    assert "u1" in states(pool)
+    world.talker.keeps = ""
+    assert pool.forget("u1") == (True, [])  # control: asked again, it goes
+
+
+def test_a_conversation_its_engine_cannot_delete_is_said(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pool = world.channel.pool("tutor")
+    say(pool, "u1")
+    [sid] = pool.store.get("u1").transcripts
+    monkeypatch.delattr(type(world.talker), "forget")
+    assert pool.forget("u1") == (True, [sid]) and pool.rows() == []
 
 
 @pytest.mark.parametrize("key", ["../etc", "a/b", "-x"])

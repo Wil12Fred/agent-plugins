@@ -134,7 +134,11 @@ next message starts a new conversation. A key reaches its own transcripts only.
 | `GET /v1/apps/<profile>/models` | `{"models": [{id, label, engine, category?, available, reason, context_window}], "default"}` |
 | `PUT /v1/apps/<profile>/presence/<key>` | `{"online": true\|false}` -> `{"state"}` |
 | `GET /v1/apps/<profile>/sessions` | `{"sessions": [{key, state, last_message_at, last_seen_at, online, reason, model}]}` |
-| `DELETE /v1/apps/<profile>/sessions/<key>` | forget (its conversation too) -> `{"state": "none", "forgotten"}` |
+| `DELETE /v1/apps/<profile>/sessions/<key>` | delete its conversations -> `{"state": "none", "forgotten", "kept"?}` |
+
+Deleting reaches the engine's own copies: Codex's through its `delete` command, `gateway-chat`'s files. `kept`
+lists the conversations whose engine cannot delete them (Claude's, today). When one could not be deleted the
+answer is `502`, retryable, and nothing is forgotten: without its entry nobody could ask again.
 
 The stream has the model gateway contract's framing (`event: <name>`, one `data:` line of
 compact JSON, a blank line; `: ping` comments): `start {session_id, resumed, key, profile}`,

@@ -435,13 +435,59 @@ class Pool:
             transcripts={**entry.transcripts, transcript: target},
         )
 
-    def forget(self, key: str) -> bool:
-        """Make ``key`` dormant and drop its conversation link; refused mid-turn."""
+    def forget(self, key: str) -> tuple[bool, list[str]]:
+        """Delete every conversation of ``key``, the engines' copies included, and forget it.
+
+        ``(whether there was anything, the conversations an engine cannot delete)``. Refused
+        mid-turn. When an engine fails to delete one, nothing is forgotten (502, retryable):
+        without its entry nobody could ask for it again.
+        """
         _session(self.name, key)
         with self.lock:
             if key in self.busy:
                 raise ChannelError("busy", f"{key!r} is answering a message", 409, True)
-            return self.store.drop(key)
+            entry = self.store.get(key)
+            if entry is None:
+                return self.store.drop(key), []
+            self.busy.add(key)  # the engines take their time, and other keys must not wait
+        try:
+            kept = self._delete(entry)
+            with self.lock:
+                self.store.drop(key)
+            return True, kept
+        finally:
+            with self.lock:
+                self.busy.discard(key)
+
+    def _delete(self, entry: Entry) -> list[str]:
+        """Have each engine delete its conversations of ``entry``; those that cannot."""
+        current = self._model_of(entry)
+        kept: list[str] = []
+        for model, record in {**entry.records, current: entry.record}.items():
+            if not record:
+                continue
+            theirs = [t for t, ran in entry.transcripts.items() if ran == model]
+            try:
+                worker = self._worker(entry.key, model)
+            except ConfigError:
+                kept += theirs  # an engine or a model that is not here any more
+                continue
+            delete = getattr(worker.runtime, "forget", None)
+            if delete is None:
+                kept += theirs
+                continue
+            try:
+                delete(worker.spec, dict(record), self.store.home(entry.key))
+            except Exception as exc:  # noqa: BLE001 - an engine is a plugin: any failure is one
+                _log.warning("%s/%s not forgotten on %s: %s", self.name, entry.key, model, exc)
+                raise ChannelError(
+                    "upstream", f"{entry.key!r} could not be deleted: {exc}", 502, True
+                ) from exc
+        if kept:
+            _log.warning(
+                "%s/%s forgotten, but its engine keeps %s", self.name, entry.key, ", ".join(kept)
+            )
+        return kept
 
 
 class Channel:

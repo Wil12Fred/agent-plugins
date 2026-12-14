@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 import json
-import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
-from codex_sessions import drive, engine, state, transcripts
+from codex_sessions import drive, engine, transcripts
 from codex_sessions import sessions as codex
 
 
@@ -309,22 +308,12 @@ def test_a_transcript_is_parsed_again_only_when_it_changes(
     assert len(calls) == 2
 
 
-def test_a_live_thread_is_not_archived_and_the_date_is_in_seconds(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    """Rule: Codex stores `archived_at` in seconds; milliseconds is the year 58000."""
-    database = tmp_path / "state_5.sqlite"
-    with sqlite3.connect(database) as db:
-        db.execute("CREATE TABLE threads (id, archived, archived_at)")
-        db.execute("INSERT INTO threads VALUES ('a', 0, 0)")
+def test_a_live_thread_is_not_archived(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    sid = "019ee964-0000-7000-8000-000000000001"
+    ran: list[list[str]] = []
     monkeypatch.setenv("CODEX_HOME", str(tmp_path))
-    monkeypatch.setattr(state.time, "time", lambda: 1_700_000_000.5)
+    monkeypatch.setattr(drive, "_execute", lambda c, *_: ran.append(c) or (0, "", ""))
     monkeypatch.setattr(engine.ENGINE, "live_pid", lambda sid: 7)
-    assert "still open" in engine.ENGINE.archive("a")
+    assert "still open" in engine.ENGINE.archive(sid) and ran == []
     monkeypatch.setattr(engine.ENGINE, "live_pid", lambda sid: None)
-    assert "archived (" in engine.ENGINE.archive("a")
-    with sqlite3.connect(database) as db:
-        assert db.execute("SELECT archived, archived_at FROM threads").fetchone() == (
-            1,
-            1_700_000_000,
-        )
+    assert "archived (" in engine.ENGINE.archive(sid) and ran == [["codex", "archive", sid]]

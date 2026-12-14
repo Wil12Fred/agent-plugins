@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 import sqlite3
 from pathlib import Path
 from typing import Any
@@ -10,9 +11,10 @@ from typing import Any
 import pytest
 import terminals
 from opscore.cli import run
+from opscore.errors import ValidationError
 from test_product import ONE, TWO, transcript
 
-from codex_sessions import cli, config, drive, listing, processes
+from codex_sessions import cli, config, drive, engine, listing, processes, runtime, saved
 
 
 @pytest.fixture
@@ -112,21 +114,114 @@ def test_new_starts_where_it_is_told(
     assert call(capsys, "new", "hi", "--cwd", missing, "--confirm-prod-write")[0] == 7
 
 
-def test_archive_hides_a_closed_session_and_refuses_an_open_one(
+@pytest.mark.parametrize(
+    ("verb", "ran"),
+    [("archive", f"codex archive {ONE}"), ("delete", f"codex delete --force {ONE}")],
+)
+def test_a_closed_session_is_put_away_by_codex_and_an_open_one_is_not(
     capsys: pytest.CaptureFixture[str],
     home: Path,
     did: list[str],
     monkeypatch: pytest.MonkeyPatch,
+    verb: str,
+    ran: str,
 ) -> None:
+    """Rule: Codex's databases are Codex's. Archiving used to write in one of them by hand."""
     with sqlite3.connect(home / "state_5.sqlite") as db:
         db.execute("CREATE TABLE threads (id, name, archived, archived_at, updated_at_ms)")
         db.execute("INSERT INTO threads VALUES (?, 'n', 0, 0, 0)", (ONE,))
-    assert len(call(capsys, "list", "--all")[1]["data"]) == 1
     with monkeypatch.context() as patch:
         patch.setattr(processes, "live_pid", lambda s: 42)
-        assert call(capsys, "archive", ONE, "--confirm-prod-write")[0] == 5
-    guarded(capsys, did, "archive", ONE)
-    assert call(capsys, "list", "--all")[1]["data"] == []
+        assert call(capsys, verb, ONE, "--confirm-prod-write")[0] == 5
+    guarded(capsys, did, verb, ONE[:8])
+    assert did == [ran]
+    with sqlite3.connect(home / "state_5.sqlite") as db:
+        assert db.execute("SELECT archived FROM threads").fetchone() == (0,)
+
+
+def test_an_archived_session_is_found_to_bring_back_or_delete(
+    capsys: pytest.CaptureFixture[str], home: Path, did: list[str]
+) -> None:
+    """Rule: Codex moves an archived transcript away, so the listings no longer find it."""
+    assert call(capsys, "unarchive", ONE, "--confirm-prod-write")[0] == 4  # it is not archived
+    moved = home / "archived_sessions" / f"rollout-{ONE}.jsonl"
+    moved.parent.mkdir()
+    next((home / "sessions").glob(f"*{ONE}.jsonl")).rename(moved)
+    guarded(capsys, did, "unarchive", ONE[:8])
+    assert did == [f"codex unarchive {ONE}"]
+    did.clear()
+    guarded(capsys, did, "delete", ONE)
+    assert did == [f"codex delete --force {ONE}"]
+
+
+def test_one_only_marked_as_archived_is_brought_back_too(
+    capsys: pytest.CaptureFixture[str], home: Path, did: list[str]
+) -> None:
+    """Failure: those this package archived by hand kept their transcript in place, and
+    `codex unarchive` refuses them."""
+    with sqlite3.connect(home / "state_5.sqlite") as db:
+        db.execute("CREATE TABLE threads (id, name, archived, archived_at, updated_at_ms)")
+        db.execute("INSERT INTO threads VALUES (?, 'n', 1, 5, 0)", (ONE,))
+    guarded(capsys, did, "unarchive", ONE)
+    assert did == [f"codex archive {ONE}", f"codex unarchive {ONE}"]
+
+
+def test_what_codex_refuses_is_said(
+    capsys: pytest.CaptureFixture[str], home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    refused = (1, "", "WARNING: something\nError: failed to delete session\n")
+    monkeypatch.setattr(drive, "_execute", lambda *_: refused)
+    code, out = call(capsys, "delete", ONE, "--confirm-prod-write")
+    assert code != 0 and out["message"].endswith("failed to delete session")
+    assert "Codex did not archive" in engine.ENGINE.archive(ONE)
+
+
+def test_codex_is_never_given_less_than_a_whole_id(home: Path, did: list[str]) -> None:
+    """Rule: it also takes names, so a piece of an id could delete somebody else's session."""
+    with pytest.raises(ValidationError):
+        saved._codex("delete", ONE[:8], "--force")
+    assert did == []
+
+
+def test_forgetting_a_key_deletes_every_conversation_it_had(home: Path, did: list[str]) -> None:
+    """Rule: what is already gone is not an error; what is there goes, archived or not."""
+    record = {"sid": ONE, "transcripts": [ONE, TWO]}  # TWO has no transcript any more
+    runtime.CodexRuntime().forget(None, record, None)  # type: ignore[arg-type]
+    assert did == [f"codex delete --force {ONE}"]
+
+
+EXECUTE = drive._execute
+"""The real one, before the suite's guard replaces it."""
+
+
+@pytest.mark.integration
+def test_the_installed_codex_archives_brings_back_and_deletes(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """The real program, on a session made up in a home of its own."""
+    if not shutil.which("codex"):
+        pytest.skip("codex is not installed")
+    monkeypatch.setattr(drive, "_execute", EXECUTE)
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path))
+    (tmp_path / "home").mkdir()
+    sid = "01a25c06-064e-7bd3-863e-69e3787c707e"
+    stamp = "2026-01-02T03:04:05.000Z"
+    meta = {"id": sid, "timestamp": stamp, "cwd": "/tmp", "originator": "codex_exec"}
+    meta |= {"cli_version": "0.170.0", "source": "exec", "model_provider": "openai"}
+    said = {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "hi"}]}
+    rows = [("session_meta", meta), ("response_item", said)]
+    rows += [("event_msg", {"type": "user_message", "message": "hi"})]
+    path = tmp_path / f"sessions/2026/01/02/rollout-2026-01-02T03-04-05-{sid}.jsonl"
+    path.parent.mkdir(parents=True)
+    lines = [json.dumps({"timestamp": stamp, "type": k, "payload": v}) for k, v in rows]
+    path.write_text("\n".join(lines) + "\n")
+
+    saved.archive(sid)
+    assert not path.exists() and saved.find_archived(sid[:8]) == sid
+    saved.unarchive(sid)
+    assert path.exists()
+    assert saved.delete(sid) is True
+    assert not list(tmp_path.rglob(f"*{sid}*")) and saved.delete(sid) is False
 
 
 def test_ambiguous_and_missing_ids_have_their_own_codes(

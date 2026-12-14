@@ -11,7 +11,9 @@ codex-sessions last <sid>                     # its last answer; runs nothing
 codex-sessions send <sid> "instruction"       # typed if open, resumed if not
 codex-sessions stop <sid>                     # press ESC in its terminal
 codex-sessions close <sid>                    # end its client
-codex-sessions archive <sid>                  # hide it; the transcript stays
+codex-sessions archive <sid>                  # put it out of the way
+codex-sessions unarchive <sid>                # and bring it back
+codex-sessions delete <sid>                   # gone for good, transcript included
 codex-sessions new "prompt" --cwd DIR
 codex-sessions health                         # what is installed and what is not
 codex-sessions config show | example
@@ -19,7 +21,7 @@ codex-sessions config show | example
 
 `<sid>` is an id or a unique prefix; an ambiguous one is refused and lists the candidates.
 `--json`, `--quiet`, `--binary` and `--home` go before the subcommand. The writes (`send`,
-`stop`, `close`, `archive`, `new`) refuse without `--confirm-prod-write`; `--dry-run` says what
+`stop`, `close`, `archive`, `unarchive`, `delete`, `new`) refuse without `--confirm-prod-write`; `--dry-run` says what
 they would do.
 
 Exit codes: 4 no such session, or not open; 5 unconfirmed; 7 ambiguous id or bad argument;
@@ -153,7 +155,8 @@ reported as a warning. `mcp_servers = { <capability> = <url> }` maps the capabil
 |---|---|
 | `transcripts` | parse sessions, find one by id, its last turn |
 | `processes` | which running client has which session |
-| `state` | Codex's local databases: names, archive, running turns |
+| `state` | Codex's local databases, only read: names, archive, running turns |
+| `saved` | archive, bring back and delete, with Codex's own commands |
 | `drive` | type into a live client, resume, start, wait for the answer |
 | `listing` | rows |
 | `sessions` | all of the above under one name |

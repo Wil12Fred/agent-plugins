@@ -18,7 +18,7 @@ from opscore.errors import (
 from opscore.guard import Consequence, WriteIntent, check_write
 from opscore.output import Output, get_output, set_output
 
-from codex_sessions import config, drive, listing, processes, state, transcripts
+from codex_sessions import config, drive, listing, processes, saved, transcripts
 from codex_sessions.engine import ENGINE
 from codex_sessions.transcripts import CodexSession
 
@@ -192,21 +192,50 @@ def close(sid: Sid, dry_run: DryRun = False, confirm: Confirm = False) -> None:
 
 @app.command()
 def archive(sid: Sid, dry_run: DryRun = False, confirm: Confirm = False) -> None:
-    """Hide a closed session from listings. Its transcript stays."""
+    """Put a closed session out of the way (`codex archive`). `unarchive` brings it back."""
     session = transcripts.find_session(sid)
     if processes.live_pid(session):
         raise GuardError(
             f"session {session.sid[:8]} is open, so it is not archived", detail="close it first"
         )
-    intent = WriteIntent(
-        "archive", f"session {session.sid[:8]} in Codex's local index", Consequence.WORKSTATION
-    )
+    intent = WriteIntent("archive", f"session {session.sid[:8]}", Consequence.WORKSTATION)
     if not check_write(intent, dry_run=dry_run, confirmed=confirm):
         _say({"sid": session.sid, "dry_run": True}, f"would archive {session.sid}")
         return
-    if not state.archive(session.sid):
-        raise NotFoundError(f"session {session.sid[:8]} is not in Codex's local index")
+    saved.archive(session.sid)
     _say({"sid": session.sid, "dry_run": False, "archived": True}, f"archived {session.sid}")
+
+
+@app.command()
+def unarchive(sid: Sid, dry_run: DryRun = False, confirm: Confirm = False) -> None:
+    """Bring an archived session back to the listings (`codex unarchive`)."""
+    full = saved.find_archived(sid)
+    intent = WriteIntent("bring back", f"session {full[:8]}", Consequence.WORKSTATION)
+    if not check_write(intent, dry_run=dry_run, confirmed=confirm):
+        _say({"sid": full, "dry_run": True}, f"would bring back {full}")
+        return
+    saved.unarchive(full)
+    _say({"sid": full, "dry_run": False, "archived": False}, f"brought back {full}")
+
+
+@app.command()
+def delete(sid: Sid, dry_run: DryRun = False, confirm: Confirm = False) -> None:
+    """Delete a closed session for good, its transcript included (`codex delete`)."""
+    try:
+        session = transcripts.find_session(sid)
+        full, pid = session.sid, processes.live_pid(session)
+    except NotFoundError:
+        full, pid = saved.find_archived(sid), None
+    if pid:
+        raise GuardError(
+            f"session {full[:8]} is open, so it is not deleted", detail="close it first"
+        )
+    intent = WriteIntent("delete for good", f"session {full[:8]}", Consequence.WORKSTATION)
+    if not check_write(intent, dry_run=dry_run, confirmed=confirm):
+        _say({"sid": full, "dry_run": True}, f"would delete {full}")
+        return
+    saved.delete(full)
+    _say({"sid": full, "dry_run": False, "deleted": True}, f"deleted {full}")
 
 
 @app.command()

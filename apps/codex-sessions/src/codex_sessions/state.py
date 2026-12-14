@@ -1,18 +1,16 @@
 """Codex's local databases: thread names, archive state and whether a turn is running.
 
-They are optional: a transcript alone is enough to list and drive a session.
+They are optional: a transcript alone is enough to list and drive a session. They are only
+ever read: :mod:`codex_sessions.saved` has Codex change them.
 """
 
 from __future__ import annotations
 
 import re
 import sqlite3
-import time
 from contextlib import closing
 from pathlib import Path
 from typing import Any
-
-from opscore.said import said
 
 from codex_sessions import config
 
@@ -48,40 +46,6 @@ def thread_metadata() -> dict[str, dict[str, Any]]:
         except (OSError, sqlite3.Error):
             continue
     return {}
-
-
-def archive(sid: str) -> bool:
-    """Archive a thread in the local index; its transcript stays. ``False``: not in it."""
-    for database in _databases():
-        try:
-            with closing(
-                sqlite3.connect(f"file:{database}?mode=rw", uri=True, timeout=2)
-            ) as connection:
-                cursor = connection.execute(
-                    "UPDATE threads SET archived = 1, archived_at = ? WHERE id = ?",
-                    (int(time.time()), sid),  # seconds, as Codex writes it
-                )
-                if cursor.rowcount:
-                    connection.commit()
-                    return True
-        except (OSError, sqlite3.Error):
-            continue
-    return False
-
-
-def archive_session(sid: str) -> str:
-    """:func:`archive`, said in words."""
-    if archive(sid):
-        return said(
-            "📦 Session `{short}` archived (its transcript was kept).",
-            "codex.archived",
-            short=sid[:8],
-        )
-    return said(
-        "Codex session `{short}` is not in the local index, so it was not archived.",
-        "codex.not_in_index",
-        short=sid[:8],
-    )
 
 
 def active_turns() -> dict[str, bool]:

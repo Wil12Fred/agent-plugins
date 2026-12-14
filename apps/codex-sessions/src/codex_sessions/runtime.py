@@ -48,6 +48,7 @@ from codex_sessions import (
     drive,
     messages,
     processes,
+    saved,
     structured,
     transcripts,
     workerspec,
@@ -842,6 +843,12 @@ class CodexRuntime:
                 text=turn.text,
             )
         return answer(output=output, text=turn.text, stop_reason="end")
+
+    def forget(self, spec: CodexWorker, record: Record, home: Any) -> None:
+        """Delete every conversation the key had, for good. Raises when Codex refuses one."""
+        for sid in {str(record.get("sid") or ""), *map(str, record.get("transcripts") or [])}:
+            if sid:
+                saved.delete(sid)
 
     def models(self, keys: Mapping[str, Any] | None = None) -> list[dict[str, Any]]:
         """The models the installed CLI offers the signed-in account (``codex debug models``,

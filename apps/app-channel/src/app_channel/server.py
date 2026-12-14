@@ -211,8 +211,9 @@ class Handler(BaseHTTPRequestHandler):
         elif method == "GET" and (found := SESSIONS.match(path)):
             self._json(200, {"sessions": channel.pool(found.group(1)).rows()})
         elif method == "DELETE" and (found := SESSION.match(path)):
-            forgotten = channel.pool(found.group(1)).forget(found.group(2))
-            self._json(200, {"state": "none", "forgotten": forgotten})
+            forgotten, kept = channel.pool(found.group(1)).forget(found.group(2))
+            said = {"state": "none", "forgotten": forgotten}
+            self._json(200, {**said, "kept": kept} if kept else said)
         else:
             raise ChannelError("not_found", f"no route {method} {path}", 404)
 

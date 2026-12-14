@@ -187,6 +187,9 @@ class FakeConversant(FakeWorker):
         self.listed: list[dict[str, Any]] = []
         """What :meth:`models` answers; it counts each call in :attr:`listings`."""
         self.listings = 0
+        self.deleted: list[str] = []
+        self.keeps = ""
+        """Why :meth:`forget` fails; ``""``: it does not."""
 
     model_key = "mode"
     """A model of a keyed profile is given in the fake's own launch key."""
@@ -222,6 +225,11 @@ class FakeConversant(FakeWorker):
 
     def session_of(self, spec: FakeSpec, record: Record) -> str | None:
         return str(record.get("sid") or "") or None
+
+    def forget(self, spec: FakeSpec, record: Record, home: Any) -> None:
+        if self.keeps:
+            raise OSError(self.keeps)
+        self.deleted += record.get("transcripts", [])
 
     def switch(self, spec: FakeSpec, record: Record, transcript: str, home: Any) -> Record | None:
         known = list(record.get("transcripts", []))

@@ -212,6 +212,9 @@ class GatewayChatRuntime:
         return {**record, "conversation_id": transcript}
 
     # --- the keyed turn ------------------------------------------------------------
+    def forget(self, spec: ChatSpec, record: Record, home: Any) -> None:
+        """Nothing more to delete: every conversation is a file under ``home``."""
+
     def converse(self, spec: ChatSpec, record: Record, exchange: Any, emit: Emit) -> Answer:
         """One message: the gateway's turn, relayed; the history kept when it answered."""
         home = exchange.home
