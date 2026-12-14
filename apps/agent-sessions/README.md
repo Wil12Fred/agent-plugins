@@ -84,7 +84,8 @@ keyed needs no `[[route]]`. `agent_sessions.keyed` validates them.
 
 **Sessions for an engine that has none.** `sessions_in = "<engine>"` keeps the conversations of an engine without
 sessions of its own (a local model) as sessions of that one, and `answer_field` says which text of the answer is kept.
-`agent-sessions sessions open <id>` opens a saved session in a terminal (`--terminal` says which), on its own model.
+`sessions list` says each session's model and what it holds of the most it can (`2.3k / 65.5k`; `?`: its engine
+does not say); `sessions history <id>` prints what was said. `agent-sessions sessions open <id>` opens a saved session in a terminal (`--terminal` says which), on its own model.
 
 **Several models.** Instead of one `engine`, a keyed profile may offer models, each an
 `engine:model` id; each transcript runs on one:

@@ -1,9 +1,10 @@
 // One thing done to a saved session, by the vendor's SDK: `node saved.mjs <verb> <session id>`.
-// Prints one JSON line: {"ok": true} or {"ok": false, "error", "missing"?}.
+// Prints one JSON line: {"ok": true, "result"?} or {"ok": false, "error", "missing"?}.
 const VERBS = {
   archive: "archiveSession",
   unarchive: "unarchiveSession",
   delete: "deleteSession",
+  messages: "getSessionMessages",
 };
 const [, , verb, id] = process.argv;
 
@@ -16,8 +17,7 @@ async function main() {
     if (error.code !== "ERR_MODULE_NOT_FOUND") throw error;
     return { ok: false, missing: true, error: "the Claude Agent SDK is not installed" };
   }
-  await sdk[VERBS[verb]](id);
-  return { ok: true };
+  return { ok: true, result: await sdk[VERBS[verb]](id) };
 }
 
 const answer = await main().catch((error) => ({ ok: false, error: String(error.message ?? error) }));

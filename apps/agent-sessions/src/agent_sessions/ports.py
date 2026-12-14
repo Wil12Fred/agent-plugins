@@ -72,6 +72,9 @@ class Engine(Protocol):
         """``(session id, where, answer)``; ``answer`` is ``None`` when it arrives later."""
         ...
 
+    # Optional: ``history(sid) -> [{role, content, at}]``: what was said, ``user`` and
+    # ``assistant``, oldest first. Rows may say ``context_tokens`` and ``context_window``: what
+    # the model holds after the last answer, and the most it can; ``None``: not known.
     # Optional: ``open(sid, terminal) -> (sid | None, where)``: the session in a terminal
     # (``""``: the one the engine prefers).
 
@@ -142,9 +145,11 @@ class WorkerRuntime(Protocol):
       the engine keeps them; raises when one could not be. Absent: the engine's own copies stay,
       and the caller says so;
     * ``sessions: bool = False``: it keeps no session of its own (absent: it does);
-    * ``note(ident, cwd, model, messages) -> str``: keep a conversation another engine holds as
-      a session of this one, adding ``{role, content}`` messages, and say its id. ``ident`` is
-      the conversation's; :meth:`forget` with ``{"transcripts": [ident]}`` deletes it;
+    * ``note(ident, cwd, model, messages, usage) -> str``: keep a conversation another engine
+      holds as a session of this one, adding ``{role, content}`` messages, and say its id.
+      ``ident`` is the conversation's; ``usage``, what the turn's ``usage`` event said
+      (``context_tokens``, ``context_window``…) or ``None``. :meth:`forget` with
+      ``{"transcripts": [ident]}`` deletes it;
     * ``models(keys) -> [{id, label, available, reason, category?}]``: the models it can be given
       now; ``category`` is the group a person picks it from, in the engine's own words, left
       out when the engine cannot say

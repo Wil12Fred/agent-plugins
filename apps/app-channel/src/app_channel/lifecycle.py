@@ -273,6 +273,8 @@ class Pool:
                 started = True
                 kept.begin(data)
                 data = {**data, "key": ticket.key, "profile": self.name}
+            if name == "usage":
+                kept.usage = data
             emit(name, data)
 
         record: Mapping[str, Any] | None = None
@@ -519,6 +521,7 @@ class _Kept:
         self.pool, self.text, self.history = pool, text, history
         self.keyed = pool.keyed
         self.ident, self.model = "", ticket.model
+        self.usage: Mapping[str, Any] = {}
         self.wanted = self.keyed.keeper is not None and not getattr(
             pool._worker(ticket.key, ticket.model or pool.default_model).runtime, "sessions", True
         )
@@ -534,13 +537,15 @@ class _Kept:
         said = output.get(self.keyed.answer_field) if isinstance(output, dict) else None
         if not isinstance(said, str) or not said.strip():
             said = json.dumps(output, ensure_ascii=False)
-        self._note([{"role": "assistant", "content": said}])
+        self._note([{"role": "assistant", "content": said}], self.usage)
 
-    def _note(self, messages: list[Mapping[str, str]]) -> None:
+    def _note(
+        self, messages: list[Mapping[str, str]], usage: Mapping[str, Any] | None = None
+    ) -> None:
         if not self.wanted or not self.ident:
             return
         try:
-            self.keyed.keeper.note(self.ident, self.keyed.folder, self.model, messages)
+            self.keyed.keeper.note(self.ident, self.keyed.folder, self.model, messages, usage)
         except Exception as exc:  # noqa: BLE001 - a plugin, and only for looking
             _log.warning("%s: %s not kept as a session: %s", self.pool.name, self.ident, exc)
 

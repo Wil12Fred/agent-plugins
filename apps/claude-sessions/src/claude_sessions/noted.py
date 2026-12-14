@@ -13,9 +13,9 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import uuid
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -26,6 +26,8 @@ from claude_sessions import paths, transcripts
 
 MARK = "notedBy"
 """In every line written here: Claude Code ignores it, and :func:`is_noted` reads it."""
+WINDOW = "contextWindow"
+"""Beside a noted answer: the most its model held at once. Claude Code writes none."""
 
 
 def session_id(ident: str) -> str:
@@ -49,9 +51,16 @@ def _last(path: Path) -> str | None:
     return found
 
 
-def note(ident: str, cwd: Path, model: str, messages: Sequence[Mapping[str, str]]) -> str:
+def note(
+    ident: str,
+    cwd: Path,
+    model: str,
+    messages: Sequence[Mapping[str, str]],
+    usage: Mapping[str, Any] | None = None,
+) -> str:
     """Add ``messages`` (``{role, content}``) to the session, made when it is not there yet.
-    Returns its id."""
+    ``usage``: what the last of them took, as the model counted it (``context_tokens``, its whole
+    input and answer, and ``context_window``). Returns the session's id."""
     sid = session_id(ident)
     path = transcripts.find_session(sid)
     if path is None:
@@ -61,6 +70,8 @@ def note(ident: str, cwd: Path, model: str, messages: Sequence[Mapping[str, str]
     lines = []
     for one in messages:
         line = _line(one, sid, str(cwd), model, parent)
+        if one is messages[-1] and one["role"] == "assistant" and usage:
+            _count(line, usage)
         parent = line["uuid"]
         lines.append(json.dumps(line, ensure_ascii=False) + "\n")
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
@@ -99,26 +110,63 @@ def _line(
     }
 
 
+def _count(line: dict[str, Any], usage: Mapping[str, Any]) -> None:
+    """The turn's tokens where Claude Code looks for them: what it shows as the context in use."""
+    answer = int(usage.get("output_tokens") or 0)
+    held = int(usage.get("context_tokens") or 0) or int(usage.get("input_tokens") or 0) + answer
+    answer = min(answer, held)
+    line["message"]["usage"] = {"input_tokens": held - answer, "output_tokens": answer}
+    if window := usage.get("context_window"):
+        line[WINDOW] = int(window)
+
+
 def is_noted(path: Path) -> bool:
     """The session was held elsewhere and written here."""
     with path.open(encoding="utf-8", errors="ignore") as lines:
         return f'"{MARK}"' in next(iter(lines), "")
 
 
-_MODEL = re.compile(r'"model":\s*"([^"<][^"]*)"')
 TAIL = 256 * 1024
+COUNTED = (
+    "input_tokens",
+    "cache_read_input_tokens",
+    "cache_creation_input_tokens",
+    "output_tokens",
+)
 
 
-def model_of(path: Path) -> str:
-    """The model that answered last, from the end of the transcript; ``""`` when none did."""
+@dataclass(frozen=True)
+class Held:
+    """What the model holds after the last answer of a session."""
+
+    model: str = ""
+    tokens: int | None = None
+    window: int | None = None
+    """The most it can hold; ``None``: the transcript does not say (Claude Code's own never do)."""
+
+
+def held(path: Path) -> Held:
+    """Read from the end of the transcript: the last call's model and tokens, a subagent's aside."""
     try:
         with path.open("rb") as handle:
             handle.seek(0, os.SEEK_END)
             handle.seek(max(0, handle.tell() - TAIL))
             tail = handle.read().decode("utf-8", errors="ignore").splitlines()
     except OSError:
-        return ""
+        return Held()
     for line in reversed(tail):
-        if '"type":"assistant"' in line.replace('": "', '":"') and (found := _MODEL.search(line)):
-            return found.group(1)
-    return ""
+        if '"usage"' not in line:
+            continue
+        try:
+            record = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        message = record.get("message")
+        if record.get("type") != "assistant" or record.get("isSidechain"):
+            continue
+        if not isinstance(message, dict) or str(message.get("model") or "<").startswith("<"):
+            continue  # Claude Code signs its own notices as <synthetic>
+        usage = message.get("usage") or {}
+        tokens = sum(int(usage.get(k) or 0) for k in COUNTED)
+        return Held(str(message["model"]), tokens or None, record.get(WINDOW))
+    return Held()

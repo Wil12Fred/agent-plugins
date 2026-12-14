@@ -167,6 +167,37 @@ def test_a_session_is_archived_brought_back_and_deleted(
     assert sdk == [("archive", SID), ("unarchive", SID), ("delete", SID)]
 
 
+def test_what_was_said_is_the_words_and_not_the_machinery(
+    session: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule: the SDK reads it; tools, reminders and commands are left out."""
+
+    def one(role: str, content: Any, **more: Any) -> dict[str, Any]:
+        return {
+            "type": role,
+            "message": {"role": role, "content": content},
+            "timestamp": "t",
+            **more,
+        }
+
+    blocks = [{"type": "tool_use"}, {"type": "text", "text": "hecho"}]
+    messages = [
+        one("user", "<command-name>/clear</command-name>"),
+        one("user", "recuerda esto", is_meta=True),
+        one("user", "arréglalo"),
+        one("assistant", [{"type": "tool_use"}]),
+        one("user", [{"type": "tool_result", "content": "x"}]),
+        one("assistant", blocks),
+    ]
+    answer = json.dumps({"ok": True, "result": messages})
+    monkeypatch.setattr(
+        archive, "_run", lambda argv, env: subprocess.CompletedProcess(argv, 0, answer, "")
+    )
+    monkeypatch.setenv("CLAUDE_SESSIONS_NODE_BINARY", sys.executable)
+    said = [(m["role"], m["content"]) for m in archive.history(SID)]
+    assert said == [("user", "arréglalo"), ("assistant", "hecho")]
+
+
 @pytest.mark.parametrize("verb", ["archive", "delete"])
 def test_a_running_session_is_neither_archived_nor_deleted(
     call: Any,
@@ -228,6 +259,7 @@ def test_the_vendors_sdk_does_the_three(monkeypatch: pytest.MonkeyPatch, tmp_pat
     transcript.write_text(json.dumps(line) + "\n")
     monkeypatch.setenv("CLAUDE_SESSIONS_ARCHIVED_SESSIONS", str(tmp_path / "none.json"))
     monkeypatch.setattr(archive.legacy, "archived_sessions", lambda: tmp_path / "none.json")
+    assert [m["content"] for m in archive.history(SID_V4)] == ["hi"]
     archive.archive(SID_V4)
     assert archive.archived_sessions() == {SID_V4} and transcript.exists()
     archive.unarchive(SID_V4)

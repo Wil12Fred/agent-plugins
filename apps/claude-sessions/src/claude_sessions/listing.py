@@ -25,7 +25,7 @@ def _row(
     pid: int | None,
     name: str = "",
     updated_at: float = 0.0,
-    model: str = "",
+    held: noted.Held = noted.Held(),  # noqa: B008 - frozen
 ) -> dict[str, Any]:
     return {
         "engine": "claude",
@@ -39,7 +39,9 @@ def _row(
         "title": shorten(title),
         "project": project,
         "pid": pid,
-        "model": model,
+        "model": held.model,
+        "context_tokens": held.tokens,
+        "context_window": held.window,
         "updated_at": updated_at,
     }
 
@@ -64,6 +66,11 @@ def _title_for(sid: str, cwd: str, titles: dict[str, str]) -> str:
         if title:
             return title
     return titles.get(sid) or "(untitled)"
+
+
+def _held(sid: str) -> noted.Held:
+    path = transcripts.find_session(sid)
+    return noted.held(path) if path else noted.Held()
 
 
 def list_sessions(
@@ -106,7 +113,9 @@ def list_sessions(
                 pid=agent.get("pid"),
                 name=str(agent.get("name") or ""),
                 updated_at=_transcript_mtime(sid, cwd),
-                model=noted.model_of(found) if (found := transcripts.find_session(sid)) else "",
+                held=noted.held(found)
+                if (found := transcripts.find_session(sid))
+                else noted.Held(),
             )
         )
 
@@ -146,7 +155,7 @@ def list_sessions(
                 project="",
                 pid=None,
                 updated_at=path.stat().st_mtime,
-                model=noted.model_of(path),
+                held=noted.held(path),
             )
         )
         added += 1

@@ -81,6 +81,10 @@ class CodexEngine:
     def close(self, pid: int) -> tuple[bool, str]:
         return terminals.terminate(pid)
 
+    def history(self, sid: str) -> list[dict[str, str]]:
+        path = transcripts.transcript_of(sid)
+        return transcripts.history(path) if path else []
+
     def archive(self, sid: str) -> str:
         try:
             full = sessions.find_session(sid).sid

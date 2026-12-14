@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 import typer
 from opscore.errors import NotFoundError, ValidationError
@@ -18,8 +18,16 @@ from agent_sessions.sessions import Sessions
 
 app = cli_common.group("sessions", "Sessions: list, read, send, stop, close, archive, open.")
 
-COLUMNS = ["engine", "short", "status", "started", "title", "project"]
+COLUMNS = ["engine", "short", "status", "started", "model", "context", "title", "project"]
 SidArgument = Annotated[str, typer.Argument(help="Full session id or a unique prefix.")]
+
+
+def _context(row: dict[str, Any]) -> str:
+    """``2.3k / 65.5k``: what the model holds, and the most it can when its engine says."""
+    parts = [row.get("context_tokens"), row.get("context_window")]
+    if not parts[0]:
+        return ""
+    return " / ".join(f"{n / 1000:.1f}k" if n else "?" for n in parts)
 
 
 def _sessions() -> Sessions:
@@ -59,6 +67,8 @@ def list_(
         limit=limit,
         query=query,
     )
+    if not get_output().json_mode:
+        rows = [{**r, "context": _context(r)} for r in rows]
     get_output().table(rows, columns=COLUMNS, title="sessions")
 
 
@@ -73,6 +83,25 @@ def last(sid: SidArgument) -> None:
     if not text:
         raise NotFoundError(f"session {full[:8]} has no assistant response yet")
     get_output().result({"engine": engine.key, "sid": full, "response": text}, human=text)
+
+
+@app.command("history")
+def history(
+    sid: SidArgument,
+    limit: Annotated[int, typer.Option("--limit", help="The last N messages; 0: all.")] = 0,
+) -> None:
+    """Print what was said in a session, oldest first. Reads a transcript; runs nothing."""
+    found = _sessions()
+    owned = found.owner(sid)
+    if not owned:
+        raise NotFoundError(f"session not found: {sid!r}")
+    engine, full = owned
+    said = found.history(full)
+    if said is None:
+        raise ValidationError(f"{engine.label} cannot say what was said in a session")
+    said = said[-limit:] if limit > 0 else said
+    human = "\n\n".join(f"[{m['role']}] {m.get('at', '')}\n{m['content']}" for m in said)
+    get_output().result({"engine": engine.key, "sid": full, "messages": said}, human=human)
 
 
 @app.command("send")

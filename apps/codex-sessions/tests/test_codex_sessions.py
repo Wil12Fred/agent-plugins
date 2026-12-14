@@ -317,3 +317,30 @@ def test_a_live_thread_is_not_archived(monkeypatch: pytest.MonkeyPatch, tmp_path
     assert "still open" in engine.ENGINE.archive(sid) and ran == []
     monkeypatch.setattr(engine.ENGINE, "live_pid", lambda sid: None)
     assert "archived (" in engine.ENGINE.archive(sid) and ran == [["codex", "archive", sid]]
+
+
+def test_a_subagents_transcript_is_its_own_and_says_its_tokens(tmp_path: Path) -> None:
+    """Failure: it begins with its own description and then its parent's, and the last one won: one
+    session was listed sixteen times, and its subagents never."""
+    own, parent = "019ee964-0000-7000-8000-00000000000a", "019ee964-0000-7000-8000-00000000000b"
+    usage = {"last_token_usage": {"total_tokens": 900}, "model_context_window": 258400}
+
+    def said(role: str, text: str) -> dict[str, object]:
+        return {"type": "message", "role": role, "content": [{"type": "input_text", "text": text}]}
+
+    rows = [
+        ("session_meta", {"id": own, "parent_thread_id": parent}),
+        ("session_meta", {"id": parent}),
+        ("response_item", said("user", "<environment_context>x</environment_context>")),
+        ("response_item", said("user", "revisa esto")),
+        ("response_item", said("assistant", "revisado")),
+        ("event_msg", {"type": "token_count", "info": usage}),
+        ("event_msg", {"type": "token_count", "info": None}),
+    ]
+    path = tmp_path / f"rollout-{own}.jsonl"
+    path.write_text("\n".join(json.dumps({"type": k, "payload": v}) for k, v in rows))
+    found = transcripts.parse_session(path)
+    assert found is not None and (found.sid, found.parent) == (own, parent)
+    assert (found.context_tokens, found.context_window) == (900, 258400)
+    history = [(m["role"], m["content"]) for m in transcripts.history(path)]
+    assert history == [("user", "revisa esto"), ("assistant", "revisado")]

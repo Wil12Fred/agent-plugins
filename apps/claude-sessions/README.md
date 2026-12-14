@@ -22,8 +22,8 @@ resumed with `claude --resume` from its own directory. Ids are full or a unique 
 | `config show\|example` | every value and its source; a template |
 | `scratch-clean <path>` | delete inside the calling session's own scratchpad only (for a session denied `rm`); a write. Only the `<project>/<session id>/scratchpad` layout can be attributed; a scratchpad under `s/<number>/` is refused |
 
-Claude Code has no command to archive, bring back or delete a saved session. The vendor's Agent SDK has a function
-for each, in JavaScript, so those three need Node 18 and that package, pinned in `src/claude_sessions/node` and
+Claude Code has no command to read, archive, bring back or delete a saved session. The vendor's Agent SDK has a
+function for each, in JavaScript, so those four need Node 18 and that package, pinned in `src/claude_sessions/node` and
 installed by `make sync`. Without it everything else works, and they say how to install it.
 
 - **archive** is a mark of Claude Code's own: the transcript stays, and writing to the session takes the mark
@@ -35,7 +35,9 @@ installed by `make sync`. Without it everything else works, and they say how to 
 
 **Conversations held elsewhere** (`claude_sessions.noted`). A model asked directly, over HTTP, keeps no session. The
 runtime's `note` writes its conversation as one of Claude Code's, so that it is listed, read, archived and deleted
-like the others. The format is Claude Code's own and is documented for nobody to write: `make integration` asks the
+like the others. With them go the tokens the model
+counted and its limit, which Claude Code shows as the context in use. The format is Claude Code's own and is
+documented for nobody to write: `make integration` asks the
 installed one whether it still goes on from it, and only looking depends on it. The engine's `open` resumes any
 saved session in a terminal, on the model it ran on (one that Ollama serves included). One of these is opened as a
 **copy**, with no tools: whoever holds the conversation goes on adding to the original.

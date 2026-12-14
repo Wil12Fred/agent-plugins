@@ -544,9 +544,16 @@ class ClaudeRuntime:
             if sid:
                 archive.delete(noted.session_id(sid))
 
-    def note(self, ident: str, cwd: Path, model: str, messages: Sequence[Mapping[str, str]]) -> str:
+    def note(
+        self,
+        ident: str,
+        cwd: Path,
+        model: str,
+        messages: Sequence[Mapping[str, str]],
+        usage: Mapping[str, Any] | None = None,
+    ) -> str:
         """Keep a conversation another engine holds (:mod:`claude_sessions.noted`)."""
-        return noted.note(ident, cwd, model, messages)
+        return noted.note(ident, cwd, model, messages, usage)
 
     def converse(self, spec: ClaudeWorker, record: Record, exchange: Any, emit: Emit) -> Answer:
         """One keyed message: a new headless session (its id chosen here, so it is known at

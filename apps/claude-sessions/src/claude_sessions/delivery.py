@@ -279,7 +279,7 @@ def reopen(sid: str, terminal: str = "") -> tuple[str | None, str]:
     if archive.running(sid):
         return None, said("`{short}` is already open", "claude.open_live", short=sid[:8])
     cwd = Path(transcripts.session_cwd(transcript) or Path.home())
-    model = noted.model_of(transcript)
+    model = noted.held(transcript).model
     local = bool(model) and not model.startswith("claude")
     environment = backend.local_environment(model) if local else {}
     command = [paths.CLAUDE_BIN, "--resume", sid]
@@ -287,7 +287,7 @@ def reopen(sid: str, terminal: str = "") -> tuple[str | None, str]:
     if copy:
         opened = str(uuid.uuid4())
         command += ["--fork-session", "--session-id", opened, "--strict-mcp-config"]
-        command += ["--tools", "", "--disable-slash-commands", "--permission-mode", "plan"]
+        command += ["--tools", "", "--permission-mode", "plan"]
     if local:
         command += ["--model", model]
     title = f"claude-{opened[:8]}"

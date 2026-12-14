@@ -190,6 +190,7 @@ class FakeConversant(FakeWorker):
         self.deleted: list[str] = []
         self.noted: list[tuple[str, str, str, str, str]] = []
         """``(conversation, cwd, model, role, content)`` of what :meth:`note` was given."""
+        self.usages: list[dict[str, Any]] = []
         self.sessions = True
         self.keeps = ""
         """Why :meth:`forget` fails; ``""``: it does not."""
@@ -234,9 +235,10 @@ class FakeConversant(FakeWorker):
             raise OSError(self.keeps)
         self.deleted += record.get("transcripts", [])
 
-    def note(self, ident: str, cwd: Any, model: str, messages: Any) -> str:
+    def note(self, ident: str, cwd: Any, model: str, messages: Any, usage: Any = None) -> str:
         if self.keeps:
             raise OSError(self.keeps)
+        self.usages.append(dict(usage or {}))
         self.noted += [(ident, str(cwd), model, m["role"], m["content"]) for m in messages]
         return ident
 

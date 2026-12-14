@@ -53,6 +53,9 @@ class CodexSession:
     mtime: float
     parent: str | None = None
     """The thread that spawned it, when it is a subagent's."""
+    context_tokens: int | None = None
+    """What the model held after its last call, as Codex counted it."""
+    context_window: int | None = None
 
 
 def shorten(text: str, limit: int = 70) -> str:
@@ -86,6 +89,8 @@ def parse_session(path: Path) -> CodexSession | None:
     sid = match.group(1) if match else None
     cwd = started_at = model = originator = parent = None
     first_user = last_response = ""
+    tokens = window = None
+    described = False
 
     try:
         with path.open(encoding="utf-8", errors="ignore") as handle:
@@ -99,6 +104,9 @@ def parse_session(path: Path) -> CodexSession | None:
                 payload: dict[str, Any] = raw_payload if isinstance(raw_payload, dict) else {}
 
                 if rtype == "session_meta":
+                    if described:
+                        continue  # a subagent's holds its parent's too, and is not its parent
+                    described = True
                     sid = payload.get("id") or sid
                     cwd = payload.get("cwd") or cwd
                     started_at = payload.get("timestamp") or started_at
@@ -116,6 +124,11 @@ def parse_session(path: Path) -> CodexSession | None:
                         message = payload.get("message") or ""
                         if _is_user_prompt(message):
                             first_user = message
+                    elif ptype == "token_count" and isinstance(payload.get("info"), dict):
+                        info = payload["info"]
+                        last = info.get("last_token_usage") or {}
+                        tokens = last.get("total_tokens") or tokens
+                        window = info.get("model_context_window") or window
                     elif ptype == "agent_message":
                         last_response = payload.get("message") or last_response
                     elif ptype == "task_complete":
@@ -143,7 +156,33 @@ def parse_session(path: Path) -> CodexSession | None:
         last_response=last_response,
         mtime=path.stat().st_mtime,
         parent=parent,
+        context_tokens=tokens,
+        context_window=window,
     )
+
+
+def history(path: Path) -> list[dict[str, str]]:
+    """What was said: ``{role, content, at}``, oldest first; not the tools, nor what Codex adds
+    to a prompt."""
+    said: list[dict[str, str]] = []
+    with path.open(encoding="utf-8", errors="ignore") as lines:
+        for line in lines:
+            if '"message"' not in line:
+                continue
+            try:
+                record = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            payload = record.get("payload")
+            if record.get("type") != "response_item" or not isinstance(payload, dict):
+                continue
+            role, text = payload.get("role"), _content_text(payload.get("content"))
+            if payload.get("type") != "message" or role not in ("user", "assistant") or not text:
+                continue
+            if role == "assistant" or _is_user_prompt(text):
+                at = str(record.get("timestamp") or "")
+                said.append({"role": role, "content": text, "at": at})
+    return said
 
 
 _cache: dict[Path, tuple[tuple[int, int], CodexSession | None]] = {}

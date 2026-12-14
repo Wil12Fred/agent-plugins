@@ -164,6 +164,12 @@ class Sessions:
         told = self.texts.say(info, engine)
         return self.texts(done, short=full[:8], info=told) if ok else told
 
+    def history(self, sid: str) -> list[dict[str, Any]] | None:
+        """What was said, oldest first; ``None`` when its engine cannot tell."""
+        found = self.owner(sid)
+        read = getattr(found[0], "history", None) if found else None
+        return [dict(m) for m in read(found[1])] if found and read else None
+
     def open(self, sid: str, terminal: str = "") -> tuple[str | None, str]:
         """``(id, where)`` of the session opened in a terminal; ``(None, why)`` when not."""
         found = self.owner(sid)

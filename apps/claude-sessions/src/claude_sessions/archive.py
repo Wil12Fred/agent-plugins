@@ -1,6 +1,6 @@
-"""Archiving, bringing back and deleting a saved session, as Claude Code does it.
+"""Reading, archiving, bringing back and deleting a saved session, as Claude Code does it.
 
-Claude Code has no command for any of the three; the vendor's Agent SDK has a function for each,
+Claude Code has no command for any of them; the vendor's Agent SDK has a function for each,
 in JavaScript only. ``node/saved.mjs`` calls it, pinned to one version beside it. So nothing here
 writes: not the transcript, not a list of our own.
 
@@ -21,6 +21,7 @@ import os
 import shutil
 import subprocess
 from pathlib import Path
+from typing import Any
 
 from opscore.errors import ApiError, ConfigError, GuardError, NotFoundError
 from opscore.said import said
@@ -51,7 +52,7 @@ def _run(argv: list[str], env: dict[str, str]) -> subprocess.CompletedProcess[st
     )
 
 
-def _sdk(verb: str, sid: str) -> None:
+def _sdk(verb: str, sid: str) -> Any:
     node = config.get("node_binary")
     if not shutil.which(node):
         raise ConfigError(
@@ -68,6 +69,7 @@ def _sdk(verb: str, sid: str) -> None:
         raise ConfigError(f"cannot {verb} a Claude session: {answer['error']}", detail=INSTALL)
     if not answer.get("ok"):
         raise ApiError(f"cannot {verb} session {sid[:8]}: {answer.get('error')}")
+    return answer.get("result")
 
 
 # --- what is archived ---------------------------------------------------------------
@@ -91,6 +93,27 @@ def archived_sessions() -> set[str]:
     marks = paths.PROJECTS.glob("*/*/archived.json") if paths.PROJECTS.is_dir() else ()
     old = _ids(paths.ARCHIVED_SESSIONS) | _ids(legacy.archived_sessions())
     return old | {mark.parent.name for mark in marks if _marked(mark)}
+
+
+def history(sid: str) -> list[dict[str, str]]:
+    """What was said: ``{role, content, at}``, oldest first. The person's words and the answers'
+    text; not the tools, nor the reminders Claude Code adds.
+
+    The SDK follows the conversation through its branches, and begins at the last time it was
+    summarised (``/compact``): the summary is then the first message, as it is for the model."""
+    said: list[dict[str, str]] = []
+    for one in _sdk("messages", sid) or []:
+        role, message = one.get("type"), one.get("message")
+        if role not in ("user", "assistant") or not isinstance(message, dict) or one.get("is_meta"):
+            continue
+        content = message.get("content")
+        if isinstance(content, list):
+            texts = [b for b in content if isinstance(b, dict) and b.get("type") == "text"]
+            content = "\n".join(str(b.get("text") or "") for b in texts)
+        text = content.strip() if isinstance(content, str) else ""
+        if text and not (role == "user" and text.startswith("<")):
+            said.append({"role": role, "content": text, "at": str(one.get("timestamp") or "")})
+    return said
 
 
 # --- the three ----------------------------------------------------------------------

@@ -44,6 +44,44 @@ def test_a_conversation_is_listed_read_and_goes_on(kept: str, tmp_path: Path) ->
     assert (row["sid"], row["title"], row["model"]) == (kept, "el color es azul", "qwen:30b")
 
 
+def test_the_tokens_are_the_ones_the_model_counted(tmp_path: Path) -> None:
+    """Rule: the context in use and its limit are those of the answer, where Claude Code looks for
+    them too. Left at zero, the session looked empty however long the conversation was."""
+    usage = {"input_tokens": 9000, "output_tokens": 300}
+    usage |= {"context_tokens": 2348, "context_window": 65536}
+    sid = noted.note(
+        str(uuid.uuid4()), tmp_path, "q:1", [ASKED, SAID], usage | {"context_window": 65536}
+    )
+    path = transcripts.find_session(sid)
+    assert path is not None and noted.held(path) == noted.Held("q:1", 2348, 65536)
+    last = json.loads(path.read_text().splitlines()[-1])["message"]["usage"]
+    assert last == {"input_tokens": 2048, "output_tokens": 300}
+    noted.note(sid, tmp_path, "q:1", [ASKED, SAID])  # control: nobody said
+    assert noted.held(path) == noted.Held("q:1", None, None)
+
+
+def test_a_session_says_its_last_call(kept: str) -> None:
+    """Rule: a subagent's calls are another conversation, and a notice Claude Code signs itself is
+    nobody's answer."""
+    path = transcripts.find_session(kept)
+    assert path is not None
+
+    def line(text: str, model: str = "claude-opus-9", **more: Any) -> str:
+        usage = {"input_tokens": 2, "cache_read_input_tokens": 100, "output_tokens": 5}
+        content = [{"type": "tool_use"}, {"type": "text", "text": text}]
+        message = {"role": "assistant", "model": model, "content": content, "usage": usage}
+        return (
+            json.dumps({"type": "assistant", "message": message, "timestamp": "t", **more}) + "\n"
+        )
+
+    with path.open("a") as out:
+        out.write(line("hecho") + line("aparte", "claude-haiku-9", isSidechain=True))
+        out.write(line("aviso", "<synthetic>"))
+        note = {"role": "user", "content": "<system-reminder>x</system-reminder>"}
+        out.write(json.dumps({"type": "user", "message": note}) + "\n")
+    assert noted.held(path) == noted.Held("claude-opus-9", 107, None)
+
+
 def test_an_id_that_is_no_uuid_is_refused() -> None:
     """Rule: Claude Code resumes a UUID only; any other would be a file nobody can open."""
     with pytest.raises(ValidationError):

@@ -315,6 +315,23 @@ def test_its_conversation_is_a_session_of_the_engine_the_profile_names(
     assert pool.forget("u1") == (True, []) and keeper.deleted == [sid]
 
 
+def test_its_tokens_are_kept_with_the_answer(
+    keeping: tuple[Any, FakeConversant, FakeConversant],
+) -> None:
+    """Rule: the same count and the same limit the application was told."""
+    pool, talker, keeper = keeping
+    answer, usage = talker.converse, {"context_tokens": 2348, "context_window": 65536}
+
+    def counted(spec: Any, record: Any, exchange: Any, emit: Any) -> Any:
+        found = answer(spec, record, exchange, emit)
+        emit("usage", usage)
+        return found
+
+    talker.converse = counted
+    assert ("usage", usage) in say(pool, "u1", "hola")
+    assert keeper.usages == [{}, usage]
+
+
 def test_what_was_said_before_goes_first_in_a_new_one(
     keeping: tuple[Any, FakeConversant, FakeConversant],
 ) -> None:

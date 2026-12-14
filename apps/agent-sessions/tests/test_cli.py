@@ -109,6 +109,17 @@ def test_sessions_list_last_and_unknown(stack: World, invoke: Invoke) -> None:
     assert code == 7 and "installed: agent" in env["message"]
 
 
+def test_the_history_is_printed_or_the_engine_cannot_tell(stack: World, invoke: Invoke) -> None:
+    code, env = invoke("--json", "sessions", "history", "0a1b2c3d")
+    assert code == 7 and "cannot say" in env["message"]
+    said = [{"role": "user", "content": "hola"}, {"role": "assistant", "content": "qué tal"}]
+    stack.engines[0].history = lambda sid: said  # type: ignore[attr-defined]
+    assert invoke("--json", "sessions", "history", "0a1b2c3d")[1]["data"]["messages"] == said
+    last = invoke("--json", "sessions", "history", "0a1b2c3d", "--limit", "1")[1]["data"]
+    assert last["messages"] == said[1:]
+    assert invoke("--json", "sessions", "history", "ffff0000")[0] == 4
+
+
 WRITES = [
     ["sessions", "send", "0a1b2c3d", "sigue"],
     ["sessions", "stop", "0a1b2c3d"],
