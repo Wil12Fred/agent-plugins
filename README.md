@@ -30,6 +30,7 @@ plugins/slack-bridge/      Claude Code and Codex: 1 skill — for a session work
 plugins/sdlc/              Claude Code and Codex: 15 skills — Delivery method (SDLC): spec-driven commands, tickets, reviews
 plugins/google-workspace/  Claude Code and Codex: 3 skills — Google Workspace, from public docs
 plugins/browser-automation/ Claude Code and Codex: 3 skills — Browser automation, from public docs
+plugins/ui-review/         Claude Code and Codex: 1 skill, and 1 subagent for Claude Code — Interface review, from public docs
 plugins/mobile-release/    Claude Code and Codex: 5 skills — Mobile release, from public docs
 plugins/jira/              Claude Code and Codex: 2 skills — JIRA Cloud API, from public docs
 plugins/gitlab/            Claude Code and Codex: 2 skills — GitLab API, from public docs

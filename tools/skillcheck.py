@@ -38,6 +38,7 @@ CITED_PLUGINS = frozenset(
         "jira",
         "mobile-release",
         "browser-automation",
+        "ui-review",
         "google-workspace",
         "sdlc",
     }

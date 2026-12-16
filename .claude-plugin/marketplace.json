@@ -126,6 +126,14 @@
       }
     },
     {
+      "name": "ui-review",
+      "source": "./plugins/ui-review",
+      "description": "Reviewing an interface while it runs: the interaction principles of ISO 9241-110:2020, WCAG 2.2 on a phone, the platform's own sizes and the app's shared components, with a checker for Android screens and a reviewer agent that reports and never edits. Every fact cites a public page and the day it was read. No project knowledge.",
+      "author": {
+        "name": "Wil12Fred"
+      }
+    },
+    {
       "name": "google-workspace",
       "source": "./plugins/google-workspace",
       "description": "How Google Workspace APIs behave for read-only access, from Google's public documentation only: OAuth scope classes and the desktop flow, Gmail attachment bytes, Drive export and Sheets values. Every claim cites a public page and the day it was read. No project knowledge.",

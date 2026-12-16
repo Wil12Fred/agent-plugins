@@ -1,0 +1,20 @@
+{
+  "name": "ui-review",
+  "displayName": "UI review",
+  "description": "Reviewing an interface while it runs: the interaction principles of ISO 9241-110:2020, WCAG 2.2 on a phone, the platform's own sizes and the app's shared components, with a checker for Android screens and a reviewer agent that reports and never edits. Every fact cites a public page and the day it was read. No project knowledge.",
+  "version": "0.1.0",
+  "author": {
+    "name": "Wil12Fred",
+    "url": "https://github.com/Wil12Fred"
+  },
+  "license": "MIT",
+  "keywords": [
+    "usability",
+    "accessibility",
+    "wcag",
+    "iso-9241",
+    "android"
+  ],
+  "homepage": "https://github.com/Wil12Fred/agent-plugins/tree/main/plugins/ui-review",
+  "repository": "https://github.com/Wil12Fred/agent-plugins"
+}

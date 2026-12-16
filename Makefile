@@ -115,8 +115,9 @@ layers: ## What each package of the stack may import and must never name
 SCRIPTS := plugins/workstation/skills/linux-xfce-workstation-ops/scripts/webapp_launch.py \
            plugins/workstation/skills/linux-pipewire-audio-ops/scripts/sink_keepawake.py \
            plugins/slack-bridge/hooks/only_the_bridge_posts.py \
+           plugins/ui-review/skills/reviewing-an-interface/scripts/ui_dump_check.py \
            plugins/agent-toolkit/skills/choosing-connectors-and-apps/scripts/session_loads.py
-SCRIPT_TESTS := plugins/workstation/tests plugins/slack-bridge/tests
+SCRIPT_TESTS := plugins/workstation/tests plugins/slack-bridge/tests plugins/ui-review/tests
 scripts: ## Lint, type-check and test the skill scripts listed in SCRIPTS
 	@printf "%-26s " "skill scripts lint"; \
 		out=$$($(UV) run --quiet --no-project --with ruff \
@@ -150,6 +151,7 @@ install-claude: ## Install the plugins into Claude Code (run from your own termi
 	cd "$(HOME)" && claude plugin install sdlc@agent-plugins --scope user
 	cd "$(HOME)" && claude plugin install google-workspace@agent-plugins --scope user
 	cd "$(HOME)" && claude plugin install browser-automation@agent-plugins --scope user
+	cd "$(HOME)" && claude plugin install ui-review@agent-plugins --scope user
 	cd "$(HOME)" && claude plugin install mobile-release@agent-plugins --scope user
 	cd "$(HOME)" && claude plugin install jira@agent-plugins --scope user
 	cd "$(HOME)" && claude plugin install gitlab@agent-plugins --scope user
