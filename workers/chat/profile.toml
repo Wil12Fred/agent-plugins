@@ -1,0 +1,31 @@
+# A chat that only talks: a keyed profile of the session manager (`apps/agent-sessions`), answered
+# through `apps/app-channel` and shown by `apps/sessions-api`.
+#
+# Read in place: ~/.config/agent-sessions/projects.toml lists this checkout, and `{project}` is its
+# path. One key per chat: the app makes a new one, and the first message chooses the model. What was
+# said is the program's own transcript; the app keeps nothing.
+
+[profile.chat]
+keyed = true
+app = "Sessions"          # whose sessions these are, in any listing of them
+terminal = "headless"                  # a turn answers and exits (codex, claude)
+instances = 4                          # the most LIVE chats at once
+archive_offline_after = "10m"
+archive_idle_after = "30m"
+output_schema = "{project}/workers/chat/chat.schema.json"
+instructions_file = "{project}/workers/chat/chat.md"
+cwd = "/var/tmp/sessions-chat"         # its own, EMPTY: a chat has no files (codex needs it outside any repository)
+sandbox = "read-only"                  # codex: reads nothing, writes nothing
+gateway_url = "http://127.0.0.1:4140"
+gateway_key_env = "MODEL_GATEWAY_KEY"
+gateway_profile = "local"
+# A local model keeps no sessions: its chats are kept as Claude Code ones, so they are listed and read
+# like the others, and given back to it with each message.
+sessions_in = "claude"
+answer_field = "reply"
+allow = ["codex:*", "claude:*", "gateway-chat:local"]
+default = "codex:gpt-6.2-sol"
+
+[[profile.chat.models]]
+id = "gateway-chat:local"
+label = "Local model"

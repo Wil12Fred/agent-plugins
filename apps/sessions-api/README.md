@@ -1,0 +1,58 @@
+# sessions-api
+
+What a phone on the home network may ask of the session manager, behind a token of its own: every
+session of Claude Code and Codex on this machine, a message to one, and chats that only talk. The
+apps in [`ui/`](../../ui) are its client. It imports none of our packages but `chat-files`: the session
+manager is run as a command, and the application channel is asked over HTTP.
+
+**It keeps no conversation.** What was said is in Claude Code's and Codex's own transcripts, read
+through `agent-sessions`; only files attached to messages are kept, for 30 days. A chat is a session like
+any other: the worker in [`workers/chat`](../../workers/chat) declares it, the channel answers it, and
+the list says which rows are chats (`chat`: the key to write to). A local model remembers nothing
+between messages, so its conversation is read back and sent along.
+
+```bash
+SESSIONS_API_TOKEN=<a secret the app sends> \
+SESSIONS_API_CHANNEL_URL=http://127.0.0.1:4150 \
+SESSIONS_API_CHANNEL_KEY=<app-channel's key> \
+sessions-api --host :: --port 8771
+```
+
+`SESSIONS_API_PROFILE` (default `chat`) is the channel profile it serves.
+
+| Route | Forwards to `app-channel` |
+|---|---|
+| `GET /health` | nothing: `{"ok": true}`, no token |
+| `GET /v1/models` | `GET /v1/apps/<profile>/models` |
+| `GET /v1/chats` | `GET /v1/apps/<profile>/sessions` |
+| `POST /v1/chats/<key>/messages` | `POST .../sessions/<key>/messages`, the event stream as it comes |
+| `DELETE /v1/chats/<key>` | `DELETE .../sessions/<key>` |
+| `GET /v1/sessions` | `agent-sessions --json sessions list`: every Claude Code and Codex session on the machine, without its process id |
+| `GET /v1/sessions/<sid>/history` | `agent-sessions --json sessions history <sid> --limit 200`: what was said, oldest first |
+| `GET /v1/sessions/<sid>/activity` | `agent-sessions --json sessions watch <sid>` as an event stream: an `activity` event (`{running, since, steps}`) at each change, pings between, 30 minutes at most; it stops when the app goes away |
+| `?close=1` on archive and delete | closes the session first when it is `open` in a terminal; without it an open one is `409 refused`, with why |
+| `PUT /v1/sessions/<sid>/name` | `{"name"}`: `agent-sessions --json sessions rename`, in Claude Code or Codex too; `409 not_renamed` with why when it is refused |
+| `GET /v1/folders` | `agent-sessions --json sessions folders`: where a session may be started, the folders Claude Code or Codex was told to trust |
+| `POST /v1/sessions` | `{"engine", "cwd", "text", "model"?}`: starts one in a trusted folder (`403 not_trusted` for any other); `202 {"id"}` |
+| `POST /v1/files?name=<its name>` | keeps the file sent as the body (200 MB at most); `201 {"id", "name", "type", "size", "seconds", "said", "note"}`. A video also gets still frames (ffmpeg), a recording its words when a transcriber is set |
+| `DELETE /v1/files/<id>` | deletes it; every file goes after 30 days |
+| `"files": [ids]` in a message or a start | a session is told each file's path; a chat gets a text's words and the pictures, or `400` when its model cannot see them |
+| `"model"` in a message to a session | `agent-sessions sessions send --model`: what a closed one goes on with |
+| `GET /v1/session-models?engine=&cwd=` | `agent-sessions --json sessions models`: `{"default", "models": [{"id", "label"}]}`, the local ones included |
+| `GET /v1/skills?engine=&cwd=` | `agent-sessions --json sessions skills`: what a session there can be asked for by name |
+| `GET /v1/connectors?engine=&cwd=` | the account's connectors and whether sessions in that trusted folder load them. Listing opens the project's own settings to every service for some seconds |
+| `PUT /v1/connectors?engine=claude&cwd=` | `{"url", "on"}`: switches one for that folder; sessions already open do not change |
+| `GET /v1/starts/<id>` | how that goes: `{state: sending\|done\|failed, sid, result}` |
+
+Optional: `SESSIONS_API_FILES` (default `~/.local/state/sessions-api/files`);
+`SESSIONS_API_TRANSCRIBE_COMMAND`, run with a recording's path, which prints what is said in it (`uv run --script
+<this folder>/transcribe.py` does it on this machine, with no service);
+`SESSIONS_API_CONNECTORS_COMMAND`, the `session_loads.py` of agent-plugins' skill
+`choosing-connectors-and-apps` (without it, `501`).
+
+`SESSIONS_API_SESSIONS_COMMAND`
+(default `agent-sessions`) names the command; give a full path when the server runs under systemd,
+and a `PATH` with `claude` and `codex` on it, or the live sessions are missing from the list. A
+command that takes over 60 s answers `504`; an unknown session `404`.
+
+Every route but `/health` needs `Authorization: Bearer <SESSIONS_API_TOKEN>`.

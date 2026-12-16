@@ -1,0 +1,132 @@
+/* What the sessions app decides by itself. */
+
+import { actionsFor, connectorNote, effortWord, offeredFor, shortModel, ago, answered, matchesSearch, newKey, projectName, orderedModels, replyOf, titleOf, type Model, stepLine, stepsToShow, sessionHeading, foldersFor, writtenOf } from "../logic";
+import { SseDecoder } from "chat-ui/src/stream";
+
+it("a new chat has a new key the channel accepts", () => {
+  const key = newKey(1_000, () => 0.5);
+  expect(key).toMatch(/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/);
+  expect(newKey(1_000, () => 0.1)).not.toBe(key);
+});
+
+it("takes the reply from the answer, else its text", () => {
+  expect(replyOf({ reply: "hi" }, "raw")).toBe("hi");
+  expect(replyOf(null, "raw")).toBe("raw");
+  expect(replyOf({ other: 1 })).toBe("");
+});
+
+it("titles a chat by its first line, cut", () => {
+  expect(titleOf("  hello\n  there ")).toBe("hello there");
+  expect(titleOf("x".repeat(60)).length).toBe(48);
+  expect(titleOf("   ")).toBe("New chat");
+});
+
+it("offers the default first, then the available ones", () => {
+  const models: Model[] = [
+    { id: "b:off", label: "Off", engine: "b", available: false },
+    { id: "a:x", label: "X", engine: "a", available: true },
+    { id: "a:def", label: "Default", engine: "a", available: true },
+  ];
+  expect(orderedModels(models, "a:def").map((m) => m.id)).toEqual(["a:def", "a:x", "b:off"]);
+});
+
+it("reads the channel's frames across chunks, pings dropped", () => {
+  const decoder = new SseDecoder();
+  expect(decoder.push('event: start\ndata: {"key":"k"}\n')).toEqual([]);
+  const frames = decoder.push('\n: ping\n\nevent: done\ndata: {"output":{"reply":"hi"}}\n\n');
+  expect(frames.map((f) => f.event)).toEqual(["start", "done"]);
+  expect(JSON.parse(frames[1].data).output.reply).toBe("hi");
+});
+
+it("names a session by its project's last folder", () => {
+  expect(projectName("/home/me/src/agent-plugins/")).toBe("agent-plugins");
+  expect(projectName("/var/tmp/x")).toBe("x");
+  expect(projectName(null)).toBe("");
+});
+
+it("says how long ago in the largest whole unit", () => {
+  const now = 1_000_000_000_000;
+  const s = now / 1000;
+  expect(ago(s - 10, now)).toBe("now");
+  expect(ago(s - 5 * 60, now)).toBe("5 min");
+  expect(ago(s - 3 * 3600, now)).toBe("3 h");
+  expect(ago(s - 2 * 86400, now)).toBe("2 d");
+  expect(ago(null, now)).toBe("");
+});
+
+it("finds a session by every word, in its title, project or id", () => {
+  const one = { title: "Fix the build", project: "/src/agent-plugins", name: "", sid: "abc12345-x", engine: "claude" };
+  expect(matchesSearch(one, "build plugins")).toBe(true);
+  expect(matchesSearch(one, "ABC123")).toBe(true);
+  expect(matchesSearch(one, "build other")).toBe(false);
+  expect(matchesSearch(one, "")).toBe(true);
+});
+
+it("offers what the engine and the state allow: compact is Claude's, a busy session is left alone", () => {
+  expect(actionsFor({ engine: "claude", status: "idle" })).toEqual(["compact", "archive", "delete"]);
+  expect(actionsFor({ engine: "codex", status: "idle" })).toEqual(["archive", "delete"]);
+  expect(actionsFor({ engine: "claude", status: "busy" })).toEqual([]);
+  expect(actionsFor({ engine: "codex", status: "archived" })).toEqual(["unarchive", "delete"]);
+});
+
+it("counts a reply as answered only when something new ends with the assistant", () => {
+  const before = [{ role: "user" }, { role: "assistant" }];
+  expect(answered(before, 2)).toBe(false);
+  expect(answered([...before, { role: "user" }], 2)).toBe(false);
+  expect(answered([...before, { role: "user" }, { role: "assistant" }], 2)).toBe(true);
+});
+
+describe("what a session is doing", () => {
+  it("says a step on one line", () => {
+    expect(stepLine({ kind: "tool", name: "Bash", text: "Run the checks" })).toBe("Bash: Run the checks");
+    expect(stepLine({ kind: "tool", name: "mcp__jira__jira_get", text: "" })).toBe("jira_get");
+    expect(stepLine({ kind: "text", text: "Looking" })).toBe("Looking");
+  });
+
+  it("shows the newest steps, without words the history already has", () => {
+    const tool = (n: number) => ({ kind: "tool", text: `${n}` });
+    const steps = [{ kind: "text", text: "said bef…" }, ...[1, 2, 3].map(tool), { kind: "text", text: "new" }];
+    const { shown, earlier } = stepsToShow(steps, [{ role: "assistant", content: "said before" }], 3);
+    expect(shown.map((s) => s.text)).toEqual(["2", "3", "new"]);
+    expect(earlier).toBe(1);
+    // The control: the person's own same words hide nothing.
+    expect(stepsToShow([{ kind: "text", text: "new" }], [{ role: "user", content: "new" }]).shown).toHaveLength(1);
+  });
+});
+
+it("calls a session by its name, with what it began with under it", () => {
+  expect(sessionHeading({ name: "payments", title: "fix the build", short: "aaaa" })).toEqual({ heading: "payments", under: "fix the build" });
+  expect(sessionHeading({ name: "", title: "fix the build", short: "aaaa" })).toEqual({ heading: "fix the build", under: "" });
+  expect(sessionHeading({ name: null, title: null, short: "aaaa" })).toEqual({ heading: "aaaa", under: "" });
+});
+
+it("offers only the folders the chosen engine trusts", () => {
+  const folders = [{ path: "/u/Shop", engines: ["claude", "codex"] }, { path: "/u/site", engines: ["codex"] }];
+  expect(foldersFor(folders, "claude", "").map((f) => f.path)).toEqual(["/u/Shop"]);
+  expect(foldersFor(folders, "codex", "u sho").map((f) => f.path)).toEqual(["/u/Shop"]);
+});
+
+it("a connector's row tells the account's access from what a session loads", () => {
+  expect(connectorNote({ on: false, status: "✔ Connected" })).toBe("Off here · account connected");
+  expect(connectorNote({ on: true, status: "✔ Connected" })).toBe("On for new sessions");
+  expect(connectorNote({ on: true, status: "! Needs authentication" })).toBe("Sign in needed in your Claude account");
+  expect(connectorNote({ on: false, status: "✘ Failed to connect" })).toBe("Failed to connect");
+  expect(connectorNote({ on: false, status: "" })).toBe("");
+});
+
+it("a model is said in few words, and its own name finds what is offered for it", () => {
+  const models = [{ id: "opus", label: "Opus (latest)", efforts: ["low"] }, { id: "qwen:30b", label: "qwen:30b (local GPU)" }];
+  expect(["claude-opus-5-5", "claude-fable-5", "claude-haiku-4-5-20251001", "opus", "qwen:30b", "gpt-5"].map((name) => shortModel(name, models))).toEqual(["Opus 5.5", "Fable 5", "claude-haiku-4-5-20251001", "Opus", "qwen:30b", "gpt-5"]);
+  expect(offeredFor("claude-opus-5-5", models)?.id).toBe("opus");
+  expect(offeredFor("claude-haiku-5-5", models)).toBeUndefined();
+  expect(["xhigh", "low", ""].map(effortWord)).toEqual(["Extra high", "Low", ""]);
+});
+
+it("shows what the person wrote and the names of what went with it, not how the model was told", () => {
+  const chat = (list: string) => writtenOf(`and this?\n\nAttached by the user:\n${list}`);
+  expect(chat("- a picture: @/home/u/files/ab/shot.png")).toEqual({ text: "and this?", files: ["shot.png"] });
+  expect(chat("- a recording (audio/mp4, 9 kB, 3 s)\n  What is said in it: hello there")).toEqual({ text: "and this?", files: ["“hello there”"] });
+  // A text file's own words may look like the list.
+  expect(chat("- notes.md:\n\n~~~~\n- fake.md:\n~~~~\n- b.txt:\n\n~~~~\nx\n~~~~").files).toEqual(["notes.md", "b.txt"]);
+  expect(writtenOf("plain words")).toEqual({ text: "plain words", files: [] });
+});

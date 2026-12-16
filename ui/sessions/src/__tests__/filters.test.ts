@@ -1,0 +1,50 @@
+import { agentOf, ALL, askedOf, choicesOf, howMany, passes, rowsOf, toggled } from "../filters";
+
+const session = (sid: string, more: object = {}) => ({ sid, short: sid.slice(0, 8), engine: "claude", name: "", title: `about ${sid}`, project: "/home/u/shop", model: "claude-opus-5-5", status: "idle", app: "", updated_at: 100, ...more });
+
+const rows = rowsOf(
+  [
+    session("d", { title: "hello", app: "Sessions", project: "/var/tmp/chats", model: "qwen3:30b", updated_at: 150 }),
+    session("a"),
+    session("b", { engine: "codex", model: "gpt-6.2-sol", project: "/home/u/site", updated_at: 200 }),
+    session("c", { app: "Any other app", project: "/var/tmp/other", model: "qwen3:30b", title: 'What is a rank? Context (JSON, from the application): {"brief"' }),
+  ],
+);
+
+it("puts everything in one list, newest first, each with whose it is, its project and its agent", () => {
+  expect(rows.map((r) => [r.heading, r.origin, r.project, r.agent])).toEqual([
+    ["about b", "", "/home/u/site", "Codex"],
+    ["hello", "Sessions", "", "Local model"],
+    ["about a", "", "/home/u/shop", "Claude"],
+    ["What is a rank?", "Any other app", "", "Local model"],
+  ]);
+});
+
+it("with nothing chosen shows all; within a question any answer does, across questions all must", () => {
+  const seen = (f: object) => rows.filter((r) => passes(r, { ...ALL, ...f })).map((r) => r.heading);
+  expect(seen({})).toHaveLength(4);
+  expect(seen({ origin: ["Sessions", "Any other app"] })).toEqual(["hello", "What is a rank?"]);
+  expect(seen({ origin: [""], agent: ["Codex"] })).toEqual(["about b"]);
+  expect(seen({ origin: ["Sessions"], agent: ["Codex"] })).toEqual([]);
+});
+
+it("counts what each answer would show given the other questions, and keeps a chosen empty one", () => {
+  const projects = choicesOf(rows, "project", { ...ALL, agent: ["Codex"] });
+  expect(projects.map((c) => [c.label, c.count])).toEqual([["site", 1], ["shop", 0], ["No project", 0]]);
+  expect(choicesOf(rows, "agent", { ...ALL, agent: ["Gone"] }).map((c) => c.label)).toContain("Gone");
+});
+
+it("tells two projects of one name apart by their path", () => {
+  const twins = rowsOf([session("a"), session("b", { project: "/home/u/old/shop" })]);
+  expect(choicesOf(twins, "project", ALL).map((c) => c.note).sort()).toEqual(["/home/u/old/shop", "/home/u/shop"]);
+});
+
+it("an answer is put on and taken off; a local model kept as a Claude session is not Claude", () => {
+  const on = toggled(toggled(ALL, "origin", ""), "agent", "Codex");
+  expect(howMany(on)).toBe(2);
+  expect(toggled(on, "origin", "").origin).toEqual([]);
+  expect([agentOf("claude", "qwen3:30b"), agentOf("claude", null), agentOf("codex", "x")]).toEqual(["Local model", "Claude", "Codex"]);
+  expect(askedOf("plain")).toBe("plain");
+  expect(askedOf("Attached by the user: - a recording (audio/mp4, 124 kB, 10 s) What is said")).toBe("📎 recording");
+  expect(askedOf("and this? Attached by the user: - a picture: @/home/u/shot.png")).toBe("and this?");
+});

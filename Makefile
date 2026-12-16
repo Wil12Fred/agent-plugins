@@ -14,12 +14,12 @@ INTEGRATION := apps/jiractl apps/gitlabctl apps/terminals apps/claude-sessions a
                apps/agent-sessions apps/slack-bridge \
                apps/transbank-sandbox apps/mcp-hub \
                apps/anthropic-models apps/ollama-models apps/openai-models
-APPS    += apps/device-watch
+APPS    += apps/device-watch apps/chat-files apps/sessions-api
 INTEGRATION += apps/device-watch
 PLUGINS := plugins/agent-toolkit
 ALL     := $(APPS) $(PLUGINS)
 
-.PHONY: help sync test lint fmt typecheck validate layers namegate scripts check integration install-claude install-agents clean
+.PHONY: ui-check ui-e2e ui-android help sync test lint fmt typecheck validate layers namegate scripts check integration install-claude install-agents clean
 
 help: ## Show the available targets
 	@grep -hE '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) | awk -F':.*?## ' '{printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}'
@@ -137,6 +137,21 @@ scripts: ## Lint, type-check and test the skill scripts listed in SCRIPTS
 
 check: lint typecheck test validate layers namegate scripts ## Everything CI runs
 	@echo "check: all packages clean"
+
+ui-check: ## Type-check and unit-test what is in ui/ (needs `npm ci` in ui/sessions once)
+	@test -d ui/sessions/node_modules || { echo "ui-check: run 'npm ci' in ui/sessions first" >&2; exit 1; }
+	cd ui/sessions && ./node_modules/.bin/tsc --noEmit && ./node_modules/.bin/jest
+
+ui-e2e: ## The Sessions app's web build in a browser, against scripted programs (opt-in)
+	@test -x ui/sessions/node_modules/.bin/playwright || { echo "ui-e2e: run 'npm ci' in ui/sessions first" >&2; exit 1; }
+	cd ui/sessions && E2E_REBUILD=1 PYTHON=$(CURDIR)/.venv/bin/python ./node_modules/.bin/playwright test
+
+ui-android: ## The Sessions app's release APK (needs ANDROID_HOME and JAVA_HOME)
+	@test -n "$$ANDROID_HOME" -a -n "$$JAVA_HOME" || { echo "ui-android: set ANDROID_HOME and JAVA_HOME" >&2; exit 1; }
+	cd ui/sessions && { test -d android || ./node_modules/.bin/expo prebuild --platform android --no-install; }
+	@# The bundle again each time: Gradle does not see a change in ui/chat-ui.
+	cd ui/sessions/android && ./gradlew :app:createBundleReleaseJsAndAssets --rerun assembleRelease --console=plain -q; \
+		status=$$?; ./gradlew --stop >/dev/null; exit $$status
 
 install-claude: ## Install the plugins into Claude Code (run from your own terminal)
 	@# Not agent-sessions or slack-bridge: they are loaded per worker (claude --plugin-dir);

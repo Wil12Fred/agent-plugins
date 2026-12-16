@@ -38,6 +38,11 @@ plugins/cloud-ops/         Claude Code and Codex: 6 skills — Cloud operations,
 plugins/datastores/        Claude Code and Codex: 4 skills — Datastores and messaging, from public docs
 plugins/cloudflare/        Claude Code and Codex: 3 skills — Cloudflare, from public docs
 
+ui/                        what people see, in TypeScript (`ui/README.md`)
+├── sessions/              the Sessions app, Android and web: every session in one list, read and written to
+└── chat-ui/               the parts of a chat any app can use
+workers/chat/              the session behind a chat that only talks
+
 apps/                      services and CLIs, sharing `opscore`
 ├── opscore/               errors, output, secrets, env, guard, http, sql guard
 ├── ARCHITECTURE.md        the session stack: products joined by entry points
@@ -60,6 +65,8 @@ apps/                      services and CLIs, sharing `opscore`
 ├── gateway-chat/          an engine for keyed sessions: no memory; each turn one gateway /v1/chat
 ├── app-channel/           an application's end users as keyed sessions, served over HTTP
 ├── bookkit/               Markdown books as structured sources: check, EPUB, JSON bundle, scaffolding, MCP
+├── sessions-api/          what a phone may ask of the session manager, over HTTP; the server of ui/sessions
+├── chat-files/            what is attached to a chat's message: kept, prepared, put in words for a model
 ├── device-watch/          the physical device an agent needs: adb state, asking its owner, one-app screenshots
 └── tests/                 what reads the whole stack as text (`make layers`): no package of its own
 ```
@@ -84,6 +91,9 @@ apps/                      services and CLIs, sharing `opscore`
 | `apps/gitlabctl` | 61 + 2 integration |
 | `apps/review-monitor` | 66 |
 | `apps/device-watch` | 62 + 2 integration |
+| `apps/sessions-api` | 47 |
+| `apps/chat-files` | 15 |
+| `ui` (`make ui-check`) | 57 |
 
 ---
 

@@ -1,0 +1,11 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["reply"],
+  "properties": {
+    "reply": {
+      "type": "string",
+      "description": "The whole answer to the user's message, in Markdown."
+    }
+  }
+}

@@ -1,0 +1,1417 @@
+/* Sessions: pick a model, start a chat, follow the answer, go on.
+ * Three views in one file: the server, the chats, one chat. */
+
+import { StatusBar } from "expo-status-bar";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  ActivityIndicator,
+  Alert,
+  BackHandler,
+  FlatList,
+  Modal,
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from "react-native";
+import { KeyboardAvoidingView, KeyboardProvider } from "react-native-keyboard-controller";
+import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
+
+import { filesOf, switchSession, sessionModels, type SessionModels, actOn, listFolders, startSession, startState, renameSession, type Folder, forgetChat, sendState, sendToSession, listMachineSessions, listModels, machineHistory, normalizeBase, send, watchSession, type Activity, type Connection, type MachineSession, type Said, type SessionAction, type Step } from "./api";
+import { actionsFor, effortWord, offeredFor, shortModel, ago, answered, foldersFor, matchesSearch, modelName, newKey, orderedModels, projectName, replyOf, sessionHeading, stepLine, stepsToShow, titleOf, type Chat, type Model, labelOf, withSkill, writtenOf } from "./logic";
+import { useAttachments, useSendWhenDue } from "chat-ui/src/attachments";
+import { ALL, howMany, labelFor, passes, QUESTIONS, rowsOf, toggled, type Filters } from "./filters";
+import { ConnectorsPanel, FiltersPanel, ModelPanel, SkillsPanel } from "./Panels";
+import { pop, push, replace, top } from "./nav";
+import { ChatTheme, Composer, Conversation, Mine, Theirs, Working, Standing, contextGauge } from "chat-ui";
+import { usePalette, type Palette } from "./palette";
+import { readConnection, saveConnection } from "./store";
+
+type View_ =
+  | { name: "server" }
+  | { name: "chats" }
+  | { name: "chat"; chat: Chat }
+  | { name: "new" }
+  | { name: "start" }
+  | { name: "session"; session: MachineSession };
+
+const DEFAULT_BASE =
+  process.env.EXPO_PUBLIC_SESSIONS_URL ||
+  (Platform.OS === "web" && typeof window !== "undefined" ? `http://${window.location.hostname}:8771` : "");
+
+export default function App() {
+  return (
+    <SafeAreaProvider>
+      <KeyboardProvider>
+        <ChatTheme colors={usePalette()}>
+          <Root />
+        </ChatTheme>
+      </KeyboardProvider>
+    </SafeAreaProvider>
+  );
+}
+
+function Root() {
+  const c = usePalette();
+  const styles = useMemo(() => makeStyles(c), [c]);
+  const [connection, setConnection] = useState<Connection | null>(null);
+  const [models, setModels] = useState<Model[]>([]);
+  const [fallback, setFallback] = useState("");
+  const [modelsError, setModelsError] = useState("");
+  const [stack, setStack] = useState<View_[]>([{ name: "chats" }]);
+  const view = top(stack);
+  const depth = useRef(stack.length);
+  depth.current = stack.length;
+  const onWeb = Platform.OS === "web" && typeof window !== "undefined";
+  /** A screen on top of this one; on the web it is a browser history entry too. */
+  const moved = useRef(0);
+  /** The second tap of a double tap falls on the screen the first one opened, often on another
+   * button in the same place (Back, then Server): no screen changes twice in one double tap. */
+  const tappedTwice = () => {
+    const now = Date.now();
+    const twice = now - moved.current < 300;
+    if (!twice) moved.current = now;
+    return twice;
+  };
+  const go = useCallback(
+    (next: View_) => {
+      if (tappedTwice()) return;
+      if (onWeb) window.history.pushState({ sessions: true }, "");
+      setStack((now) => push(now, next));
+    },
+    [onWeb],
+  );
+  /** One screen back: the browser's own Back on the web, so both stay in step. */
+  const leave = useCallback(() => {
+    moved.current = Date.now();
+    if (onWeb) window.history.back();
+    else setStack((now) => pop(now));
+  }, [onWeb]);
+  /** The same by a tap. What the app closes by itself (an archived session) is never a double tap. */
+  const back = useCallback(() => {
+    if (!tappedTwice()) leave();
+  }, [leave]);
+  const home = useCallback(() => setStack([{ name: "chats" }]), []);
+
+  useEffect(() => {
+    if (onWeb) {
+      const onPop = () => setStack((now) => pop(now));
+      window.addEventListener("popstate", onPop);
+      return () => window.removeEventListener("popstate", onPop);
+    }
+    // Android's Back gesture or button: one screen back, and out of the app only from the first.
+    // It must answer at once whether it handled Back, so it reads the depth, not a state update.
+    const handler = BackHandler.addEventListener("hardwareBackPress", () => {
+      if (depth.current <= 1) return false;
+      setStack((now) => pop(now));
+      return true;
+    });
+    return () => handler.remove();
+  }, [onWeb]);
+  /** Bumped after an action changed the machine's sessions: the list reads them again. */
+  const [machineVersion, setMachineVersion] = useState(0);
+  const [machineNotice, setMachineNotice] = useState("");
+  const [ready, setReady] = useState(false);
+
+  useEffect(() => {
+    (async () => {
+      const kept = await readConnection();
+      if (kept?.base && kept.token) setConnection(kept);
+      else setStack([{ name: "server" }]);
+      setReady(true);
+    })();
+  }, []);
+
+  const loadModels = useCallback(async (using: Connection) => {
+    setModelsError("");
+    try {
+      const found = await listModels(using);
+      setModels(found.models);
+      setFallback(found.default);
+    } catch (error) {
+      setModelsError((error as { message?: string }).message || "Could not list the models.");
+    }
+  }, []);
+
+  useEffect(() => {
+    if (connection) loadModels(connection);
+  }, [connection, loadModels]);
+
+  if (!ready) {
+    return (
+      <SafeAreaView style={styles.screen}>
+        <ActivityIndicator style={{ marginTop: 40 }} />
+      </SafeAreaView>
+    );
+  }
+
+  return (
+    <SafeAreaView style={styles.screen}>
+      <StatusBar style="auto" />
+      {view.name === "server" || !connection ? (
+        <ServerView
+          styles={styles}
+          initial={connection}
+          onSaved={async (saved) => {
+            await saveConnection(saved);
+            setConnection(saved);
+            if (stack.length > 1) back();
+            else home();
+          }}
+          onCancel={connection ? back : undefined}
+        />
+      ) : (
+        <>
+          {/* The list stays mounted under the other screens: Back finds it as it was left,
+              same filters, same scroll, no second read of the machine's sessions. */}
+          <View style={{ flex: 1, display: view.name === "chats" ? "flex" : "none" }}>
+            <ChatsView
+              styles={styles}
+              connection={connection}
+              version={machineVersion}
+              notice={machineNotice}
+              modelsError={modelsError}
+              onSession={(session, title) => {
+                setMachineNotice("");
+                const { chat, sid, context_tokens: tokens, context_window: window } = session;
+                go(chat ? { name: "chat", chat: { ...chat, title, sid, tokens, window } } : { name: "session", session });
+              }}
+              onNewChat={() => go({ name: "new" })}
+              onNewSession={() => go({ name: "start" })}
+              onServer={() => go({ name: "server" })}
+            />
+          </View>
+          {view.name === "new" ? (
+            <NewChatView
+              styles={styles}
+              models={orderedModels(models, fallback)}
+              fallback={fallback}
+              error={modelsError}
+              onRetry={() => loadModels(connection)}
+              onBack={back}
+              onPick={(model) => {
+                // Nothing is kept of it until something is said.
+                setStack((now) => replace(now, { name: "chat", chat: { key: newKey(), title: "New chat", model } }));
+              }}
+            />
+          ) : view.name === "start" ? (
+            <StartSessionView
+              styles={styles}
+              connection={connection}
+              onBack={back}
+              onStarted={(session) => {
+                setMachineNotice("");
+                setMachineVersion((n) => n + 1);
+                setStack((now) => replace(now, { name: "session", session }));
+              }}
+            />
+          ) : view.name === "session" ? (
+            <MachineSessionView
+              styles={styles}
+              connection={connection}
+              session={view.session}
+              onBack={back}
+              onRenamed={(name) => {
+                setMachineVersion((n) => n + 1);
+                // The screen under way shows it too, and keeps it if it is opened again.
+                setStack((now) => now.map((v) => (v.name === "session" && v.session.sid === view.session.sid ? { ...v, session: { ...v.session, name } } : v)));
+              }}
+              onChanged={(said, here) => {
+                setMachineNotice(said);
+                setMachineVersion((n) => n + 1);
+                // Whoever went back while it was being done is there already.
+                if (here) leave();
+              }}
+            />
+          ) : view.name === "chat" ? (
+            <ChatView
+              key={view.chat.key}
+              styles={styles}
+              connection={connection}
+              opened={view.chat}
+              models={models}
+              onAnswered={() => setMachineVersion((n) => n + 1)}
+              onBack={back}
+              onForgotten={() => {
+                leave();
+                setMachineNotice("Chat deleted.");
+                setMachineVersion((n) => n + 1);
+              }}
+            />
+          ) : null}
+        </>
+      )}
+    </SafeAreaView>
+  );
+}
+
+type Styles = ReturnType<typeof makeStyles>;
+
+function Header({ styles, title, left, right }: { styles: Styles; title: string; left?: React.ReactNode; right?: React.ReactNode }) {
+  return (
+    <View style={styles.header}>
+      <View style={styles.headerSide}>{left}</View>
+      <Text style={styles.headerTitle} numberOfLines={1} accessibilityRole="header">
+        {title}
+      </Text>
+      <View style={[styles.headerSide, { alignItems: "flex-end" }]}>{right}</View>
+    </View>
+  );
+}
+
+function Link({ styles, label, onPress, disabled = false }: { styles: Styles; label: string; onPress: () => void; disabled?: boolean }) {
+  return (
+    <Pressable onPress={onPress} disabled={disabled} accessibilityRole="button" accessibilityState={{ disabled }} hitSlop={10}>
+      <Text style={[styles.link, disabled && { opacity: 0.4 }]}>{label}</Text>
+    </Pressable>
+  );
+}
+
+function ServerView({
+  styles,
+  initial,
+  onSaved,
+  onCancel,
+}: {
+  styles: Styles;
+  initial: Connection | null;
+  onSaved: (connection: Connection) => void;
+  onCancel?: () => void;
+}) {
+  const [base, setBase] = useState(initial?.base || DEFAULT_BASE);
+  const [token, setToken] = useState(initial?.token || "");
+  const [problem, setProblem] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const one = useOneAtATime();
+  const test = () => one.run(connectNow);
+
+  async function connectNow() {
+    const connection = { base: normalizeBase(base), token: token.trim() };
+    setBusy(true);
+    setProblem("");
+    try {
+      await listModels(connection);
+      onSaved(connection);
+    } catch (error) {
+      setProblem((error as { message?: string }).message || "It did not answer.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <View style={{ flex: 1 }}>
+      <Header styles={styles} title="Server" left={onCancel ? <Link styles={styles} label="Back" onPress={onCancel} /> : null} />
+      <View style={styles.form}>
+        <Text style={styles.label}>Address</Text>
+        <TextInput style={styles.field} value={base} onChangeText={setBase} autoCapitalize="none" autoCorrect={false} placeholder="http://192.168.1.10:8771" placeholderTextColor={styles.muted.color} accessibilityLabel="Address" />
+        <Text style={styles.label}>Token</Text>
+        <TextInput style={styles.field} value={token} onChangeText={setToken} autoCapitalize="none" autoCorrect={false} secureTextEntry accessibilityLabel="Token" />
+        {problem ? <Text style={styles.error}>{problem}</Text> : null}
+        <Pressable style={[styles.button, busy && { opacity: 0.6 }]} disabled={busy || !base.trim() || !token.trim()} onPress={test} accessibilityRole="button">
+          <Text style={styles.buttonText}>{busy ? "Connecting…" : "Connect"}</Text>
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+
+/** Every session, newest first, whoever started it. What is wanted is narrowed behind the filter button; the archived ones are a list of their own, from where they
+ * come back. */
+function ChatsView({
+  styles,
+  connection,
+  version,
+  notice,
+  modelsError,
+  onSession,
+  onNewChat,
+  onNewSession,
+  onServer,
+}: {
+  styles: Styles;
+  connection: Connection;
+  version: number;
+  notice: string;
+  modelsError: string;
+  onSession: (session: MachineSession, title: string) => void;
+  onNewChat: () => void;
+  onNewSession: () => void;
+  onServer: () => void;
+}) {
+  const insets = useSafeAreaInsets();
+  const [archived, setArchived] = useState(false);
+  const [search, setSearch] = useState("");
+  const [filters, setFilters] = useState<Filters>(ALL);
+  const [panel, setPanel] = useState<"filters" | "new" | null>(null);
+  const [sessions, setSessions] = useState<MachineSession[] | null>(null);
+  const [problem, setProblem] = useState("");
+  const [loading, setLoading] = useState(false);
+
+  // Only the newest read may land: an older one answering last (the active list, read again
+  // after an archive, while the archived list was asked for) would show the wrong list.
+  const latest = useRef(0);
+  const load = useCallback(async () => {
+    const asked = ++latest.current;
+    setLoading(true);
+    setProblem("");
+    try {
+      const found = await listMachineSessions(connection, archived);
+      if (asked !== latest.current) return;
+      setSessions(found.sessions);
+    } catch (error) {
+      if (asked !== latest.current) return;
+      setProblem((error as { message?: string }).message || "Could not list the sessions.");
+    } finally {
+      if (asked === latest.current) setLoading(false);
+    }
+  }, [connection, archived]);
+
+  useEffect(() => {
+    setSessions(null);
+  }, [connection, archived]);
+  useEffect(() => {
+    load();
+  }, [load, version]);
+
+  const rows = useMemo(() => rowsOf(sessions || []), [sessions]);
+  const shown = rows.filter((row) => passes(row, filters) && matchesSearch({ title: row.heading, project: row.project, name: row.under, sid: row.session.sid, engine: row.agent }, search));
+  const chosen = howMany(filters);
+  const narrowed = chosen > 0 || search.trim() !== "";
+  const open = (then: () => void) => {
+    setPanel(null);
+    then();
+  };
+
+  return (
+    <View style={{ flex: 1 }}>
+      <Header styles={styles} title={archived ? "Archived" : "Chats"} left={<Link styles={styles} label="Server" onPress={onServer} />} right={<Link styles={styles} label="New" onPress={() => setPanel("new")} />} />
+      <Modal visible={panel === "new"} transparent animationType="none" onRequestClose={() => setPanel(null)}>
+        <Pressable style={{ flex: 1 }} onPress={() => setPanel(null)} accessibilityLabel="Close menu">
+          <View style={[styles.menu, { top: insets.top + 52 }]} accessibilityRole="menu">
+            <Pressable style={styles.menuItem} onPress={() => open(onNewChat)} accessibilityRole="menuitem" accessibilityLabel="New chat">
+              <Text style={styles.text}>Chat</Text>
+              <Text style={styles.muted}>Only talks: it sees no files</Text>
+            </Pressable>
+            <Pressable style={styles.menuItem} onPress={() => open(onNewSession)} accessibilityRole="menuitem" accessibilityLabel="New session on the PC">
+              <Text style={styles.text}>Session on the PC</Text>
+              <Text style={styles.muted}>Works in a project's folder</Text>
+            </Pressable>
+          </View>
+        </Pressable>
+      </Modal>
+      {panel === "filters" ? <FiltersPanel rows={rows} filters={filters} onChange={setFilters} onClose={() => setPanel(null)} /> : null}
+      <FlatList
+        data={shown}
+        keyExtractor={(row) => row.key}
+        contentContainerStyle={{ padding: 16, gap: 8 }}
+        refreshing={loading && sessions !== null}
+        onRefresh={load}
+        keyboardShouldPersistTaps="handled"
+        ListHeaderComponent={
+          <View style={{ gap: 8 }}>
+            {notice ? <Text style={styles.notice}>{notice}</Text> : null}
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <TextInput
+                style={[styles.field, { flex: 1 }]}
+                value={search}
+                onChangeText={setSearch}
+                placeholder="Search title or project"
+                placeholderTextColor={styles.muted.color}
+                autoCapitalize="none"
+                autoCorrect={false}
+                accessibilityLabel="Search"
+              />
+              <Pressable style={[styles.filter, chosen > 0 && styles.filterOn]} onPress={() => setPanel("filters")} accessibilityRole="button" accessibilityLabel={chosen ? `Filters, ${chosen} on` : "Filters"}>
+                {[18, 12, 6].map((width) => (
+                  <View key={width} style={[styles.filterLine, { width }, chosen > 0 && styles.filterLineOn]} />
+                ))}
+              </Pressable>
+            </View>
+            {chosen ? (
+              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }} accessibilityLabel="Filters on">
+                {QUESTIONS.flatMap(({ id }) =>
+                  filters[id].map((value) => (
+                    <Pressable key={`${id}:${value}`} style={styles.chip} hitSlop={6} onPress={() => setFilters(toggled(filters, id, value))} accessibilityRole="button" accessibilityLabel={`Remove the filter ${labelFor(id, value)}`}>
+                      <Text style={styles.chipText} numberOfLines={1}>{`${labelFor(id, value)}  ✕`}</Text>
+                    </Pressable>
+                  )),
+                )}
+              </View>
+            ) : null}
+            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+              <Text style={styles.muted} accessibilityLiveRegion="polite">
+                {sessions ? `${narrowed ? `${shown.length} of ` : ""}${rows.length} ${archived ? "archived" : "chats"}` : loading ? "Reading the PC's sessions…" : ""}
+              </Text>
+              <Link styles={styles} label={archived ? "Active" : "Archived"} onPress={() => setArchived(!archived)} />
+            </View>
+            {problem ? (
+              <View style={{ gap: 4 }}>
+                <Text style={styles.error}>{problem}</Text>
+                <Link styles={styles} label="Try again" onPress={load} />
+              </View>
+            ) : null}
+            {modelsError ? <Text style={styles.error}>{modelsError}</Text> : null}
+          </View>
+        }
+        ListEmptyComponent={
+          sessions === null && !problem ? (
+            <ActivityIndicator style={{ marginTop: 24 }} />
+          ) : narrowed ? (
+            <View style={{ alignItems: "center", marginTop: 32, gap: 12 }}>
+              <Text style={styles.muted}>Nothing matches.</Text>
+              <Link styles={styles} label="Show all" onPress={() => {
+                setFilters(ALL);
+                setSearch("");
+              }} />
+            </View>
+          ) : problem ? undefined : (
+            <Text style={[styles.muted, { textAlign: "center", marginTop: 32 }]}>{archived ? "Nothing archived." : "No chats yet. Tap New to start one."}</Text>
+          )
+        }
+        renderItem={({ item }) => {
+          const { session } = item;
+          const about = [
+            // Most were started by hand: only an application's says whose it is.
+            !item.origin ? projectName(item.project) : labelFor("origin", item.origin),
+            shortModel(session.model || "", []) || item.agent,
+            session.status,
+            contextGauge(session.context_tokens, session.context_window)?.text.replace(" tokens", ""),
+          ];
+          return (
+            <Pressable style={styles.row} onPress={() => onSession(session, item.heading)} accessibilityRole="button" accessibilityLabel={[item.heading, session.engine, session.status].filter(Boolean).join(", ")}>
+              <View style={{ flex: 1 }}>
+                <View style={{ flexDirection: "row", gap: 10 }}>
+                  <Text style={[styles.rowTitle, { flex: 1 }]} numberOfLines={2}>
+                    {item.heading}
+                  </Text>
+                  <Text style={styles.muted}>{ago(item.at)}</Text>
+                </View>
+                {item.under ? (
+                  <Text style={styles.muted} numberOfLines={1}>
+                    {item.under}
+                  </Text>
+                ) : null}
+                <Text style={styles.muted} numberOfLines={1}>
+                  {about.filter(Boolean).join(" · ")}
+                </Text>
+                {session.doing ? (
+                  <Text style={styles.muted} numberOfLines={1}>
+                    {`▸ ${session.doing.replace(/\s+/g, " ")}`}
+                  </Text>
+                ) : null}
+              </View>
+            </Pressable>
+          );
+        }}
+      />
+    </View>
+  );
+}
+
+/** One action at a time. The state is for what is drawn; the ref decides, because two taps can
+ * come before the first has been drawn. */
+function useOneAtATime() {
+  const held = useRef(false);
+  const [busy, setBusy] = useState(false);
+  const run = useCallback(async (action: () => Promise<void>) => {
+    if (held.current) return;
+    held.current = true;
+    setBusy(true);
+    try {
+      await action();
+    } finally {
+      held.current = false;
+      setBusy(false);
+    }
+  }, []);
+  return { busy, run };
+}
+
+/** Over everything under the header while something is done that the rest must wait for. */
+function Blocking({ styles, text }: { styles: Styles; text: string }) {
+  return (
+    <View style={styles.blocking} accessibilityLiveRegion="assertive" accessibilityViewIsModal accessibilityLabel={text}>
+      <View style={styles.blockingCard}>
+        <ActivityIndicator />
+        <Text style={styles.text}>{text}</Text>
+      </View>
+    </View>
+  );
+}
+
+/** What a session of `engine` in `cwd` can run on; nothing until a folder is known or while the
+ * PC has not said. */
+function useSessionModels(connection: Connection, engine: string, cwd: string): SessionModels {
+  const [offer, setOffer] = useState<SessionModels>(NO_MODELS);
+  useEffect(() => {
+    setOffer(NO_MODELS);
+    if (!cwd) return undefined;
+    let live = true;
+    sessionModels(connection, engine, cwd).then((found) => live && setOffer(found), () => {});
+    return () => {
+      live = false;
+    };
+  }, [connection, engine, cwd]);
+  return offer;
+}
+const NO_MODELS: SessionModels = { default: "", models: [] };
+
+/** How long the app reads a session for the answer: past the server's own 960 s. */
+const REPLY_LIMIT_MS = 17 * 60_000;
+
+/** A new session on the PC: which program, in which of the folders it trusts, and what to do. */
+function StartSessionView({ styles, connection, onBack, onStarted }: { styles: Styles; connection: Connection; onBack: () => void; onStarted: (session: MachineSession) => void }) {
+  const [folders, setFolders] = useState<Folder[] | null>(null);
+  const [engine, setEngine] = useState<"claude" | "codex">("claude");
+  const [search, setSearch] = useState("");
+  const [cwd, setCwd] = useState("");
+  const [text, setText] = useState("");
+  const [waited, setWaited] = useState<number | null>(null);
+  const [problem, setProblem] = useState("");
+  const files = useAttachments(filesOf(connection));
+  const [model, setModel] = useState("");
+  const [panel, setPanel] = useState<"skills" | "connectors" | "model" | null>(null);
+  const offer = useSessionModels(connection, engine, cwd);
+  /** Which one answers is said, chosen or not. */
+  const [effort, setEffort] = useState("");
+  const efforts = offeredFor(model || offer.default, offer.models)?.efforts || [];
+  const thinks = effort || offer.default_effort || "";
+  const modelLine = model || offer.default ? shortModel(model || offer.default, offer.models) : "Default model";
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+
+  const load = useCallback(async () => {
+    setProblem("");
+    try {
+      setFolders((await listFolders(connection)).folders);
+    } catch (error) {
+      setProblem((error as { message?: string }).message || "Could not read the folders.");
+    }
+  }, [connection]);
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const one = useOneAtATime();
+  const start = (written = text) => one.run(() => startNow(written));
+
+  async function startNow(written: string) {
+    const asked = written.trim();
+    if (!(asked || files.ids.length) || !cwd || waited !== null) return;
+    setProblem("");
+    setWaited(0);
+    const began = Date.now();
+    try {
+      const { id } = await startSession(connection, { engine, cwd, text: asked, files: files.ids, ...(model ? { model } : {}), ...(effort ? { effort } : {}) });
+      while (alive.current && Date.now() - began < REPLY_LIMIT_MS) {
+        await new Promise((resolve) => setTimeout(resolve, 2000));
+        if (!alive.current) return;
+        setWaited(Math.round((Date.now() - began) / 1000));
+        const now = await startState(connection, id);
+        if (!alive.current) return;
+        if (now.state === "done" && now.sid) {
+          return onStarted({ engine, sid: now.sid, short: now.sid.slice(0, 8), name: null, status: "idle", open: engine === "claude", title: titleOf(asked || files.names[0] || "Files"), project: cwd, model: model || null, updated_at: Date.now() / 1000, parent: null });
+        }
+        if (now.state !== "sending") throw { message: now.result || "It did not start." };
+      }
+    } catch (error) {
+      if (alive.current) setProblem((error as { message?: string }).message || "It did not start.");
+    } finally {
+      if (alive.current) setWaited(null);
+    }
+  }
+
+  useSendWhenDue(files.due, start);
+
+  const offered = foldersFor(folders || [], engine, search);
+  return (
+    <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
+      <Header styles={styles} title="New session" left={<Link styles={styles} label="Back" onPress={onBack} />} />
+      <View style={styles.tabs} accessibilityRole="tablist">
+        {(["claude", "codex"] as const).map((one) => (
+          <Pressable
+            key={one}
+            style={[styles.tab, engine === one && styles.tabOn]}
+            disabled={waited !== null}
+            onPress={() => {
+              setEngine(one);
+              setCwd("");
+              setModel("");
+              setEffort("");
+            }}
+            accessibilityRole="tab"
+            accessibilityState={{ selected: engine === one }}
+          >
+            <Text style={[styles.tabText, engine === one && styles.tabTextOn]}>{one === "claude" ? "Claude Code" : "Codex"}</Text>
+          </Pressable>
+        ))}
+      </View>
+      {problem ? <Text style={[styles.error, { marginHorizontal: 16, marginTop: 12 }]}>{problem}</Text> : null}
+      {cwd ? (
+        <View style={{ flex: 1, padding: 16, gap: 8 }}>
+          <Pressable style={styles.row} onPress={() => setCwd("")} disabled={waited !== null} accessibilityRole="button" accessibilityLabel={`Change folder, now ${cwd}`}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.rowTitle}>{projectName(cwd)}</Text>
+              <Text style={styles.muted}>{cwd}</Text>
+            </View>
+            <Text style={styles.link}>Change</Text>
+          </Pressable>
+          <Text style={styles.muted}>
+            {engine === "claude" ? "It opens in a terminal on the PC (tmux) and can work in this folder." : "Codex works in this folder and answers once; it may take minutes."}
+          </Text>
+          {waited === null ? (
+            <View style={{ flexDirection: "row", gap: 20, marginTop: 4 }}>
+              <Link styles={styles} label="Connectors" onPress={() => setPanel("connectors")} />
+            </View>
+          ) : (
+            <Text style={styles.muted}>{`Starting… ${waited}s`}</Text>
+          )}
+        </View>
+      ) : (
+        <>
+          <TextInput
+            style={[styles.field, { marginHorizontal: 16, marginTop: 12 }]}
+            value={search}
+            onChangeText={setSearch}
+            placeholder="Search folders"
+            placeholderTextColor={styles.muted.color}
+            autoCapitalize="none"
+            autoCorrect={false}
+            accessibilityLabel="Search folders"
+          />
+          <FlatList
+            data={offered}
+            keyExtractor={(folder) => folder.path}
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={{ padding: 16, gap: 8 }}
+            ListHeaderComponent={folders ? <Text style={styles.muted}>{`${offered.length} ${offered.length === 1 ? "folder" : "folders"} ${engine === "claude" ? "Claude Code" : "Codex"} trusts`}</Text> : undefined}
+            ListEmptyComponent={folders ? undefined : problem ? <Link styles={styles} label="Try again" onPress={load} /> : <ActivityIndicator style={{ marginTop: 24 }} />}
+            renderItem={({ item }) => (
+              <Pressable style={styles.row} onPress={() => setCwd(item.path)} accessibilityRole="button" accessibilityLabel={item.path}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.rowTitle}>{projectName(item.path)}</Text>
+                  <Text style={styles.muted} numberOfLines={2}>
+                    {item.path}
+                  </Text>
+                </View>
+              </Pressable>
+            )}
+          />
+        </>
+      )}
+      {files.problem ? <Text style={[styles.error, { marginHorizontal: 16 }]}>{files.problem}</Text> : null}
+      {panel === "skills" ? (
+        <SkillsPanel connection={connection} engine={engine} cwd={cwd} onClose={() => setPanel(null)} onPick={(skill, all) => {
+          setPanel(null);
+          setText((now) => withSkill(now, skill.call, all.map((one) => one.call)));
+        }} />
+      ) : panel === "connectors" ? (
+        <ConnectorsPanel connection={connection} engine={engine} cwd={cwd} onClose={() => setPanel(null)} />
+      ) : panel === "model" ? (
+        <ModelPanel models={offer.models} unchosen={offer.default ? `Default: ${labelOf(offer.default, offer.models)}` : "Default"} chosen={model} note="The model this session starts with." onClose={() => setPanel(null)} onPick={(id) => {
+          setModel(id);
+          if (effort && !offeredFor(id || offer.default, offer.models)?.efforts?.includes(effort)) setEffort("");
+          setPanel(null);
+        }} efforts={efforts} effort={thinks} onEffort={(one) => {
+          setEffort(one);
+          setPanel(null);
+        }} />
+      ) : null}
+      {cwd ? (
+        <Composer
+          roomy
+          model={{ label: modelLine, detail: efforts.length ? effortWord(thinks) : "", ...(offer.models.length ? { onPress: () => setPanel("model") } : {}) }}
+          value={text}
+          onChange={setText}
+          onSend={start}
+          label="First message"
+          placeholder="What should it do?"
+          sendLabel="Start"
+          editable={waited === null}
+          blocked={waited !== null}
+          attached={files.attached}
+          onRemove={files.remove}
+          onRecord={files.record}
+          recording={files.recording}
+          actions={[...files.actions, { label: "Skill", icon: "✨", onPress: () => setPanel("skills") }]}
+        />
+      ) : null}
+    </KeyboardAvoidingView>
+  );
+}
+
+const DOING_LABEL: Record<SessionAction, string> = { compact: "Compacting… it may take minutes; you can go back", archive: "Archiving…", unarchive: "Bringing it back…", delete: "Deleting…" };
+const ACTION_LABEL: Record<SessionAction, string> = { compact: "Compact", archive: "Archive", unarchive: "Unarchive", delete: "Delete" };
+
+/** Yes or no before a write that cannot be undone; the browser's own dialog on the web. */
+function confirmed(question: string, detail: string, yes: string): Promise<boolean> {
+  if (Platform.OS === "web") return Promise.resolve(typeof window !== "undefined" && window.confirm(`${question}\n\n${detail}`));
+  return new Promise((answer) =>
+    // The title is cut to two lines on Android: the session's own words go in the body.
+    Alert.alert(question, detail, [
+      { text: "Cancel", style: "cancel", onPress: () => answer(false) },
+      { text: yes, style: "destructive", onPress: () => answer(true) },
+    ], { cancelable: true, onDismiss: () => answer(false) }),
+  );
+}
+
+function MenuItem({ styles, label, danger = false, onPress }: { styles: Styles; label: string; danger?: boolean; onPress: () => void }) {
+  return (
+    <Pressable style={styles.menuItem} onPress={onPress} accessibilityRole="menuitem" accessibilityLabel={`${label} session`}>
+      <Text style={danger ? [styles.danger, { fontSize: 16 }] : styles.text}>{label}</Text>
+    </Pressable>
+  );
+}
+
+/** What was said in one session on the machine, oldest first, what can be done with it, and
+ * a reply: typed into it when it is open in a terminal, resumed when it is closed. */
+function MachineSessionView({
+  styles,
+  connection,
+  session,
+  onBack,
+  onRenamed,
+  onChanged,
+}: {
+  styles: Styles;
+  connection: Connection;
+  session: MachineSession;
+  onBack: () => void;
+  onRenamed: (name: string) => void;
+  onChanged: (said: string, here: boolean) => void;
+}) {
+  const [messages, setMessages] = useState<Said[] | null>(null);
+  const [problem, setProblem] = useState("");
+  const [loading, setLoading] = useState(false);
+  const [doing, setDoing] = useState<SessionAction | null>(null);
+  const [result, setResult] = useState("");
+  /** The new name while it is being typed; null: it is not being renamed. */
+  const [naming, setNaming] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [typed, setTyped] = useState("");
+  const [pending, setPending] = useState<string | null>(null);
+  const [pendingFiles, setPendingFiles] = useState<string[]>([]);
+  const [waited, setWaited] = useState(0);
+  const [activity, setActivity] = useState<Activity | null>(null);
+  const files = useAttachments(filesOf(connection));
+  /** The model the next messages go on with; "": its own. */
+  const [model, setModel] = useState("");
+  const offer = useSessionModels(connection, session.engine, session.project || "");
+  const [effort, setEffort] = useState("");
+  const [switching, setSwitching] = useState(false);
+  const modelNow = model || session.model || "";
+  const modelShown = modelNow ? shortModel(modelNow, offer.models) : offer.models.length ? "Model" : "";
+  const efforts = offeredFor(modelNow, offer.models)?.efforts || [];
+  const thinks = effort || session.effort || "";
+  const [panel, setPanel] = useState<"skills" | "connectors" | "model" | null>(null);
+  /** The turn there was when a reply was sent: its steps are not the reply's. */
+  const turnBefore = useRef("");
+  /** Counts what was sent from here: each shows the end again. */
+  const [sent, setSent] = useState(0);
+  const alive = useRef(true);
+  useEffect(() => () => {
+    alive.current = false;
+  }, []);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setProblem("");
+    try {
+      setMessages((await machineHistory(connection, session.sid)).messages);
+    } catch (error) {
+      setProblem((error as { message?: string }).message || "Could not read the session.");
+    } finally {
+      setLoading(false);
+    }
+  }, [connection, session.sid]);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  const archived = session.status === "archived";
+  useEffect(() => {
+    if (archived) return undefined;
+    return watchSession(connection, session.sid, setActivity);
+  }, [archived, connection, session.sid]);
+
+  // A turn that began has its question in the history, and one that ended its answer.
+  const running = activity?.running ?? false;
+  const wasRunning = useRef(false);
+  useEffect(() => {
+    if (wasRunning.current !== running) load();
+    wasRunning.current = running;
+  }, [running, load]);
+  /** As it is now, not as the list had it when it was opened. */
+  const status = activity === null || archived ? session.status : running ? "busy" : session.status === "busy" ? "idle" : session.status;
+  const fresh = activity !== null && (running || (pending !== null && activity.since !== turnBefore.current));
+  const { shown, earlier } = stepsToShow(fresh ? activity.steps : [], messages || []);
+
+  /** Send, then read the history until the answer is there: a closed session is resumed and
+   * may take minutes; an open one has it typed in and answers in its terminal. */
+  async function sendReply(written: string) {
+    const text = written.trim();
+    if (!(text || files.ids.length) || pending !== null) return;
+    const extra = { ...(files.ids.length ? { files: files.ids } : {}), ...(model && !session.open ? { model } : {}), ...(effort && !session.open ? { effort } : {}) };
+    const giveBack = files.take();
+    const undo = () => {
+      setTyped(text);
+      giveBack();
+    };
+    const before = (messages || []).length;
+    turnBefore.current = activity?.since ?? "";
+    setSent((now) => now + 1);
+    setTyped("");
+    setProblem("");
+    setResult("");
+    setPending(text);
+    setPendingFiles(files.names);
+    setWaited(0);
+    const started = Date.now();
+    try {
+      await sendToSession(connection, session.sid, text, extra);
+      const deadline = started + REPLY_LIMIT_MS;
+      while (alive.current && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 3000));
+        if (!alive.current) return;
+        setWaited(Math.round((Date.now() - started) / 1000));
+        const [state, history] = await Promise.all([
+          sendState(connection, session.sid),
+          machineHistory(connection, session.sid).then((h) => h.messages).catch(() => null),
+        ]);
+        if (history) setMessages(history);
+        if (history && answered(history, before)) return;
+        if (state.state === "failed") {
+          setProblem(state.result || "The message did not get through.");
+          undo();
+          return;
+        }
+        if (state.state === "done") {
+          // Delivered. An open session may still be at work in its terminal: what it said so
+          // far is shown, and the rest comes with Refresh, rather than reading on for minutes.
+          const last = await machineHistory(connection, session.sid).then((h) => h.messages).catch(() => null);
+          if (!alive.current) return;
+          if (last) setMessages(last);
+          if (!(last && answered(last, before))) setResult(state.result || "Sent. Refresh to see the answer.");
+          return;
+        }
+      }
+      if (alive.current) setResult("No answer yet: it is still working. Refresh to see it.");
+    } catch (error) {
+      setProblem((error as { message?: string }).message || "The message did not get through.");
+      undo();
+    } finally {
+      if (alive.current) setPending(null);
+    }
+  }
+
+  const one = useOneAtATime();
+  const run = (action: SessionAction) => one.run(() => act(action));
+  const reply = (written = typed) => one.run(() => sendReply(written));
+  const rename = () => one.run(saveName);
+
+  async function act(action: SessionAction) {
+    const title = session.name || session.title || session.short;
+    // An open one is closed first, which ends what runs in its terminal: that is asked too.
+    const close = session.open === true && (action === "delete" || action === "archive");
+    const also = close ? " It is open in a terminal on the PC, which will be closed." : "";
+    if (action === "delete" && !(await confirmed("Delete this session for good?", `"${title}" and its transcript go too.${also}`, "Delete"))) return;
+    if (action === "archive" && close && !(await confirmed("Archive this session?", `"${title}".${also}`, "Archive"))) return;
+    setDoing(action);
+    setResult("");
+    setProblem("");
+    try {
+      const answer = await actOn(connection, session.sid, action, close);
+      if (action === "compact") {
+        setResult(answer.result || "Compacted.");
+        load();
+      } else {
+        // Out of this list either way: back to it, which reads the machine again and says what happened.
+        onChanged(answer.result || `${ACTION_LABEL[action]}: done.`, alive.current);
+      }
+    } catch (error) {
+      setProblem((error as { message?: string }).message || `${ACTION_LABEL[action]} did not work.`);
+    } finally {
+      setDoing(null);
+    }
+  }
+
+  /** An open session is told at once, in its own program; a closed one with its next message. */
+  const switchTo = (to: { model?: string; effort?: string }) =>
+    one.run(async () => {
+      setPanel(null);
+      setProblem("");
+      setResult("");
+      const keep = () => {
+        if (to.model !== undefined) {
+          setModel(to.model);
+          if (effort && !offeredFor(to.model || session.model || "", offer.models)?.efforts?.includes(effort)) setEffort("");
+        }
+        if (to.effort !== undefined) setEffort(to.effort);
+      };
+      if (!session.open) return keep();
+      setSwitching(true);
+      try {
+        const answer = await switchSession(connection, session.sid, to);
+        if (!alive.current) return;
+        keep();
+        if (answer.result) setResult(answer.result);
+      } catch (error) {
+        if (alive.current) setProblem((error as { message?: string }).message || "It was not changed.");
+      } finally {
+        if (alive.current) setSwitching(false);
+      }
+    });
+
+  useSendWhenDue(files.due, reply);
+
+  const canReply = !archived;
+  const insets = useSafeAreaInsets();
+  const [menu, setMenu] = useState(false);
+  /** Out of the way first: what follows may ask something of its own. */
+  const choose = (then: () => void) => {
+    setMenu(false);
+    then();
+  };
+  const { heading } = sessionHeading(session);
+
+  async function saveName() {
+    const name = (naming || "").replace(/\s+/g, " ").trim();
+    if (!name || saving) return;
+    setSaving(true);
+    setResult("");
+    setProblem("");
+    try {
+      const answer = await renameSession(connection, session.sid, name);
+      setNaming(null);
+      setResult(answer.result || "Renamed.");
+      onRenamed(answer.name);
+    } catch (error) {
+      setProblem((error as { message?: string }).message || "It was not renamed.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <Conversation
+      at={`${messages?.length ?? -1}:${pending ?? ""}`}
+      sent={sent}
+      follow
+      onRefresh={load}
+      head={<>
+      <Header styles={styles} title={heading}
+        left={<Link styles={styles} label="Chats" onPress={onBack} />}
+        right={
+          <View style={{ flexDirection: "row", alignItems: "center", gap: 14 }}>
+            <Pressable onPress={() => setMenu(true)} disabled={one.busy} accessibilityState={{ disabled: one.busy }} hitSlop={12} accessibilityRole="button" accessibilityLabel="Session options">
+              <Text style={[styles.link, styles.dots, one.busy && { opacity: 0.4 }]}>⋮</Text>
+            </Pressable>
+          </View>
+        }
+      />
+      <View style={{ paddingHorizontal: 16, paddingVertical: 8 }}>
+        <Standing
+          model={model && !session.open ? `next: ${labelOf(model, offer.models)}` : shortModel(modelNow, offer.models) || session.engine}
+          place={projectName(session.project)}
+          state={status}
+          tokens={activity?.held?.tokens ?? session.context_tokens}
+          window={activity?.held?.window ?? session.context_window}
+        />
+      </View>
+      <Modal visible={menu} transparent animationType="none" onRequestClose={() => setMenu(false)}>
+        <Pressable style={{ flex: 1 }} onPress={() => setMenu(false)} accessibilityLabel="Close menu">
+          <View style={[styles.menu, { top: insets.top + 52 }]} accessibilityRole="menu">
+            {/* Pulling up at the end does it too; a drag cannot be the only way. */}
+            <MenuItem styles={styles} label="Refresh" onPress={() => choose(load)} />
+            {status === "busy" ? (
+              <Text style={[styles.muted, { padding: 14 }]}>At work: wait for it to finish to act on it.</Text>
+            ) : (
+              <>
+                {archived || !session.project ? null : <MenuItem styles={styles} label="Connectors" onPress={() => choose(() => setPanel("connectors"))} />}
+                {archived ? null : <MenuItem styles={styles} label="Rename" onPress={() => choose(() => setNaming(heading))} />}
+                {actionsFor({ ...session, status }).map((action) => (
+                  <MenuItem key={action} styles={styles} label={ACTION_LABEL[action]} danger={action === "delete"} onPress={() => choose(() => run(action))} />
+                ))}
+              </>
+            )}
+          </View>
+        </Pressable>
+      </Modal>
+      {naming !== null ? (
+        <View style={styles.naming}>
+          <TextInput
+            style={[styles.field, { flex: 1 }]}
+            value={naming}
+            onChangeText={setNaming}
+            onSubmitEditing={rename}
+            maxLength={100}
+            autoFocus
+            selectTextOnFocus
+            editable={!saving}
+            accessibilityLabel="New name"
+          />
+          <Pressable style={[styles.button, (!naming.trim() || saving) && { opacity: 0.5 }]} disabled={!naming.trim() || saving} onPress={rename} accessibilityRole="button" accessibilityLabel="Save name">
+            <Text style={styles.buttonText}>{saving ? "Saving…" : "Save"}</Text>
+          </Pressable>
+          <Link styles={styles} label="Cancel" onPress={() => setNaming(null)} disabled={saving} />
+        </View>
+      ) : null}
+      {result ? <Text style={[styles.notice, { marginHorizontal: 16 }]}>{result}</Text> : null}
+      {problem ? <Text style={[styles.error, { margin: 16 }]}>{problem}</Text> : null}
+      </>}
+      items={messages || []}
+      empty={loading ? <ActivityIndicator style={{ marginTop: 24 }} /> : messages ? <Text style={[styles.muted, { textAlign: "center", marginTop: 32 }]}>Nothing said yet.</Text> : undefined}
+      render={(item) => {
+          if (item.role !== "user") return <Theirs text={item.content} />;
+          return <Wrote styles={styles} content={item.content} />;
+      }}
+      tail={
+          pending !== null || running ? (
+            <View style={{ gap: 10 }}>
+              {pending === null || (messages || []).some((m) => m.role === "user" && writtenOf(m.content).text.trim() === pending && (pending !== "" || writtenOf(m.content).files.length > 0)) ? null : (
+                <Mine text={pending}>{pendingFiles.length ? <Text style={styles.sent}>{`📎 ${pendingFiles.join(", ")}`}</Text> : null}</Mine>
+              )}
+              <Working
+                line={pending !== null ? `Working… ${waited}s` : "Working…"}
+                earlier={earlier}
+                steps={shown.map((step, index) => ({ key: `${step.at}-${index}`, text: step.kind === "text" ? step.text : stepLine(step), words: step.kind === "text", state: step.state }))}
+              />
+            </View>
+          ) : undefined
+      }
+    >
+      {files.problem ? <Text style={[styles.error, { marginHorizontal: 16 }]}>{files.problem}</Text> : null}
+      {panel === "skills" ? (
+        <SkillsPanel connection={connection} engine={session.engine} cwd={session.project || "/"} onClose={() => setPanel(null)} onPick={(skill, all) => {
+          setPanel(null);
+          setTyped((now) => withSkill(now, skill.call, all.map((one) => one.call)));
+        }} />
+      ) : panel === "connectors" ? (
+        <ConnectorsPanel connection={connection} engine={session.engine} cwd={session.project || "/"} onClose={() => setPanel(null)} />
+      ) : panel === "model" ? (
+        <ModelPanel
+          models={session.open ? offer.models.filter((one) => one.efforts?.length) : offer.models}
+          unchosen={session.open ? "" : session.model ? `As it is: ${shortModel(session.model, offer.models)}` : "As it is"}
+          chosen={session.open ? offeredFor(modelNow, offer.models)?.id || "" : model}
+          note={session.open ? "It changes now, in the session open on the PC. What new sessions start with does not change." : "From your next message on, until you leave this screen."}
+          onClose={() => setPanel(null)}
+          onPick={(id) => void switchTo({ model: id })}
+          efforts={efforts}
+          effort={thinks}
+          onEffort={(one) => void switchTo({ effort: one })}
+        />
+      ) : null}
+      {canReply ? (
+        <Composer
+          model={modelShown ? { label: modelShown, detail: efforts.length ? effortWord(thinks) : "", ...(!offer.models.length || status === "busy" ? {} : { onPress: () => setPanel("model") }) } : undefined}
+          value={typed}
+          onChange={setTyped}
+          onSend={reply}
+          label="Reply"
+          placeholder={status === "busy" ? "Queue a reply" : "Reply"}
+          editable={!one.busy}
+          blocked={one.busy}
+          attached={files.attached}
+          onRemove={files.remove}
+          onRecord={files.record}
+          recording={files.recording}
+          actions={[...files.actions, { label: "Skill", icon: "✨", onPress: () => setPanel("skills") }]}
+        />
+      ) : null}
+      {doing !== null || saving || switching ? <Blocking styles={styles} text={switching ? "Changing it in the session…" : saving ? "Saving the name…" : DOING_LABEL[doing as SessionAction]} /> : null}
+    </Conversation>
+  );
+}
+
+function NewChatView({
+  styles,
+  models,
+  fallback,
+  error,
+  onRetry,
+  onBack,
+  onPick,
+}: {
+  styles: Styles;
+  models: Model[];
+  fallback: string;
+  error: string;
+  onRetry: () => void;
+  onBack: () => void;
+  onPick: (model: string) => void;
+}) {
+  return (
+    <View style={{ flex: 1 }}>
+      <Header styles={styles} title="Choose a model" left={<Link styles={styles} label="Back" onPress={onBack} />} />
+      {error ? (
+        <View style={{ margin: 16, gap: 8 }}>
+          <Text style={styles.error}>{error}</Text>
+          <Link styles={styles} label="Try again" onPress={onRetry} />
+        </View>
+      ) : null}
+      {!error && !models.length ? <ActivityIndicator style={{ marginTop: 24 }} /> : null}
+      <ScrollView contentContainerStyle={{ padding: 16, gap: 8 }}>
+        <Text style={styles.muted}>A chat only talks: it sees no files. To work in a folder, go to On the PC and tap New.</Text>
+        {models.map((model) => (
+          <Pressable
+            key={model.id}
+            style={[styles.row, !model.available && { opacity: 0.5 }]}
+            disabled={!model.available}
+            onPress={() => onPick(model.id)}
+            accessibilityRole="button"
+            accessibilityLabel={model.label || model.id}
+          >
+            <View style={{ flex: 1 }}>
+              <Text style={styles.rowTitle}>
+                {model.label || model.id}
+                {model.id === fallback ? "  ·  default" : ""}
+              </Text>
+              <Text style={styles.muted}>
+                {model.engine}
+                {model.context_window ? ` · ${Math.round(model.context_window / 1000)}k context` : ""}
+                {!model.available && model.reason ? ` · ${model.reason}` : ""}
+              </Text>
+            </View>
+          </Pressable>
+        ))}
+      </ScrollView>
+    </View>
+  );
+}
+
+/** What the person wrote, and under it the names of what went with it. */
+function Wrote({ styles, content }: { styles: Styles; content: string }) {
+  const wrote = writtenOf(content);
+  return <Mine text={wrote.text}>{wrote.files.length ? <Text style={styles.sent}>{`📎 ${wrote.files.join(", ")}`}</Text> : null}</Mine>;
+}
+
+function ChatView({
+  styles,
+  connection,
+  opened,
+  models,
+  onAnswered,
+  onBack,
+  onForgotten,
+}: {
+  styles: Styles;
+  connection: Connection;
+  opened: Chat;
+  models: Model[];
+  onAnswered: () => void;
+  onBack: () => void;
+  onForgotten: () => void;
+}) {
+  const insets = useSafeAreaInsets();
+  const [chat, setChat] = useState(opened);
+  /** What was said, as its program has it; null while it is being read. */
+  const [messages, setMessages] = useState<Said[] | null>(opened.sid ? null : []);
+  const [menu, setMenu] = useState(false);
+  const [typed, setTyped] = useState("");
+  const [pending, setPending] = useState<string | null>(null);
+  const [partial, setPartial] = useState("");
+  const [stage, setStage] = useState("");
+  const [problem, setProblem] = useState("");
+  const abort = useRef<(() => void) | null>(null);
+  const files = useAttachments(filesOf(connection));
+
+  useEffect(() => () => abort.current?.(), []);
+
+  const { sid } = chat;
+  const load = useCallback(async () => {
+    if (!sid) return;
+    setProblem("");
+    try {
+      setMessages((await machineHistory(connection, sid)).messages);
+    } catch (error) {
+      setMessages((now) => now || []);
+      setProblem((error as { message?: string }).message || "Could not read the chat.");
+    }
+  }, [connection, sid]);
+  useEffect(() => {
+    if (opened.sid) load();
+    // Only as it opens: what is said here is added as it comes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const one = useOneAtATime();
+  const sendTyped = (written = typed) => one.run(() => sendNow(written));
+
+  async function sendNow(written: string) {
+    const text = written.trim();
+    if (!(text || files.ids.length) || pending !== null) return;
+    const ids = files.ids;
+    const wrote = [text, ...files.names.map((name) => `📎 ${name}`)].filter(Boolean).join("\n");
+    const before = messages || [];
+    const giveBack = files.take();
+    setTyped("");
+    setProblem("");
+    setPending(wrote);
+    setPartial("");
+    setStage("");
+    const turn = send(
+      connection,
+      chat.key,
+      { text, model: chat.model, ...(ids.length ? { files: ids } : {}) },
+      { onStage: setStage, onPartial: (value) => setPartial(replyOf(value)) },
+    );
+    abort.current = turn.abort;
+    const outcome = await turn.result;
+    abort.current = null;
+    setPending(null);
+    setPartial("");
+    if (outcome.ok) {
+      setMessages([...before, { role: "user", content: wrote }, { role: "assistant", content: replyOf(outcome.output, outcome.text) }]);
+      setChat((now) => ({
+        ...now,
+        title: before.length ? now.title : titleOf(text || wrote),
+        sid: outcome.sid || now.sid,
+        ...(outcome.used ? { tokens: outcome.used.tokens, window: outcome.used.window } : {}),
+      }));
+      onAnswered();
+    } else {
+      setTyped(text);
+      giveBack();
+      setProblem(outcome.error.message);
+    }
+  }
+
+  useSendWhenDue(files.due, sendTyped);
+
+  const said = messages || [];
+  const shown: Said[] = pending === null ? said : [...said, { role: "user", content: pending }];
+
+  async function forget() {
+    if (!(await confirmed("Delete this chat?", `"${chat.title}"`, "Delete"))) return;
+    try {
+      await forgetChat(connection, chat.key);
+      onForgotten();
+    } catch (error) {
+      setProblem((error as { message?: string }).message || "It was not deleted.");
+    }
+  }
+
+  return (
+    <Conversation
+      at={messages ? shown.length : -1}
+      onRefresh={sid && pending === null ? load : undefined}
+      follow={pending !== null}
+      sent={pending === null ? undefined : shown.length}
+      head={<>
+        <Header styles={styles} title={chat.title} left={<Link styles={styles} label="Chats" onPress={onBack} />}
+          right={
+            <Pressable onPress={() => setMenu(true)} disabled={pending !== null} accessibilityState={{ disabled: pending !== null }} hitSlop={12} accessibilityRole="button" accessibilityLabel="Chat options">
+              <Text style={[styles.link, styles.dots, pending !== null && { opacity: 0.4 }]}>⋮</Text>
+            </Pressable>
+          }
+        />
+        <Modal visible={menu} transparent animationType="none" onRequestClose={() => setMenu(false)}>
+          <Pressable style={{ flex: 1 }} onPress={() => setMenu(false)} accessibilityLabel="Close menu">
+            <View style={[styles.menu, { top: insets.top + 52 }]} accessibilityRole="menu">
+              {/* Pulling up at the end does it too; a drag cannot be the only way. */}
+              <Pressable style={styles.menuItem} accessibilityRole="menuitem" accessibilityLabel="Refresh chat" onPress={() => {
+                setMenu(false);
+                void load();
+              }}>
+                <Text style={styles.text}>Refresh</Text>
+              </Pressable>
+              <Pressable style={styles.menuItem} accessibilityRole="menuitem" accessibilityLabel="Delete chat" onPress={() => {
+                setMenu(false);
+                void forget();
+              }}>
+                <Text style={[styles.danger, { fontSize: 16 }]}>Delete</Text>
+              </Pressable>
+            </View>
+          </Pressable>
+        </Modal>
+        <View style={{ paddingHorizontal: 16, paddingVertical: 8 }}>
+          <Standing
+            model={modelName(chat.model, models)}
+            state={pending === null ? "idle" : "busy"}
+            tokens={chat.tokens}
+            window={chat.window ?? models.find((one) => one.id === chat.model)?.context_window}
+          />
+        </View>
+      </>}
+      items={shown}
+      empty={messages ? <Text style={[styles.muted, { textAlign: "center", marginTop: 32 }]}>Write the first message.</Text> : <ActivityIndicator style={{ marginTop: 24 }} />}
+      render={(item) => (item.role === "user" ? <Wrote styles={styles} content={item.content} /> : <Theirs text={item.content} />)}
+      tail={
+          pending !== null ? (
+            partial ? <Theirs text={partial} /> : <Working line={stage ? `${stage}…` : "Waiting…"} />
+          ) : undefined
+      }
+    >
+      {problem ? <Text style={[styles.error, { marginHorizontal: 16 }]}>{problem}</Text> : null}
+      {files.problem ? <Text style={[styles.error, { marginHorizontal: 16 }]}>{files.problem}</Text> : null}
+      <Composer
+        value={typed}
+        onChange={setTyped}
+        onSend={sendTyped}
+        onStop={pending !== null ? () => abort.current?.() : undefined}
+        // It is chosen when the chat is begun, and stays.
+        model={{ label: modelName(chat.model, models) }}
+        label="Message"
+        placeholder="Message"
+        editable={pending === null && messages !== null}
+        attached={files.attached}
+        onRemove={files.remove}
+        onRecord={files.record}
+          recording={files.recording}
+        actions={files.actions}
+      />
+    </Conversation>
+  );
+}
+
+function makeStyles(c: Palette) {
+  return StyleSheet.create({
+    screen: { flex: 1, backgroundColor: c.bg },
+    header: { flexDirection: "row", alignItems: "center", paddingHorizontal: 16, paddingVertical: 12, borderBottomWidth: 1, borderColor: c.border, gap: 8 },
+    headerSide: { minWidth: 90 },
+    headerTitle: { flex: 1, textAlign: "center", fontSize: 17, fontWeight: "700", color: c.text },
+    link: { color: c.accent, fontSize: 16, fontWeight: "600" },
+    form: { padding: 16, gap: 8 },
+    label: { color: c.muted, fontSize: 13, fontWeight: "600", marginTop: 8 },
+    field: { backgroundColor: c.card, color: c.text, borderColor: c.border, borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, fontSize: 16 },
+    button: { backgroundColor: c.accent, borderRadius: 10, paddingHorizontal: 18, paddingVertical: 12, alignItems: "center", alignSelf: "flex-end" },
+    buttonText: { color: c.onAccent, fontSize: 16, fontWeight: "700" },
+    dots: { fontSize: 24, lineHeight: 26, width: 14, textAlign: "center" },
+    menu: { position: "absolute", right: 12, minWidth: 180, maxWidth: 260, backgroundColor: c.card, borderColor: c.border, borderWidth: 1, borderRadius: 12, paddingVertical: 6, elevation: 8, boxShadow: "0 4px 16px rgba(0,0,0,0.25)" },
+    menuItem: { paddingHorizontal: 18, paddingVertical: 13 },
+    blocking: { position: "absolute", top: 56, left: 0, right: 0, bottom: 0, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(0,0,0,0.35)" },
+    blockingCard: { flexDirection: "row", alignItems: "center", gap: 12, maxWidth: "85%", backgroundColor: c.card, borderRadius: 12, padding: 18 },
+    naming: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 16, paddingTop: 10 },
+    notice: { color: c.text, backgroundColor: c.card, borderColor: c.accent, borderWidth: 1, borderRadius: 10, padding: 10, fontSize: 14 },
+    tabs: { flexDirection: "row", marginHorizontal: 16, marginTop: 12, borderRadius: 10, borderWidth: 1, borderColor: c.border, overflow: "hidden" },
+    tab: { flex: 1, paddingVertical: 8, alignItems: "center", backgroundColor: c.card },
+    tabOn: { backgroundColor: c.accent },
+    tabText: { color: c.text, fontSize: 14, fontWeight: "600" },
+    tabTextOn: { color: c.onAccent },
+    // Three lines, each shorter: the usual sign for a filter.
+    filter: { width: 48, height: 48, borderRadius: 10, borderWidth: 1, borderColor: c.border, backgroundColor: c.card, alignItems: "center", justifyContent: "center", gap: 4 },
+    filterOn: { borderColor: c.accent },
+    filterLine: { height: 2, borderRadius: 1, backgroundColor: c.text },
+    filterLineOn: { backgroundColor: c.accent },
+    chip: { maxWidth: "100%", minHeight: 36, justifyContent: "center", paddingHorizontal: 12, borderRadius: 18, borderWidth: 1, borderColor: c.accent, backgroundColor: c.card },
+    chipText: { color: c.text, fontSize: 14 },
+    row: { flexDirection: "row", alignItems: "center", backgroundColor: c.card, borderRadius: 12, borderWidth: 1, borderColor: c.border, padding: 14, gap: 12 },
+    rowTitle: { color: c.text, fontSize: 16, fontWeight: "600" },
+    muted: { color: c.muted, fontSize: 14 },
+    error: { color: c.danger, fontSize: 14 },
+    danger: { color: c.danger, fontSize: 14, fontWeight: "600" },
+    text: { color: c.text, fontSize: 16 },
+    sent: { color: c.onMine, fontSize: 14, marginTop: 2 },
+  });
+}

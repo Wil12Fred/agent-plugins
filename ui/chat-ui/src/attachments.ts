@@ -1,0 +1,144 @@
+/* The files that will go with the next message. Each is sent to the PC as soon as it is chosen,
+ * so Send has nothing left to wait for; what is taken off is deleted there too.
+ *
+ * The one part of this package that uses the phone's own modules (its pickers and its microphone),
+ * which both apps carry; it is imported by its path, so the rest loads without them. */
+
+import { RecordingPresets, requestRecordingPermissionsAsync, setAudioModeAsync, useAudioRecorder } from "expo-audio";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { Platform } from "react-native";
+
+import { type Attached, type ComposerAction, type Recording } from "./Composer";
+import { canPhotograph, pickFiles, pickMedia, takePhoto } from "./pick";
+import { MOST_FILES, noteOf, type FileDoor, type KeptFile, type LocalFile } from "./upload";
+
+type Item = Attached & { kept?: KeptFile; abort?: () => void };
+
+export function useAttachments(door: FileDoor) {
+  const [items, setItems] = useState<Item[]>([]);
+  const [problem, setProblem] = useState("");
+  const [seconds, setSeconds] = useState<number | null>(null);
+  /** The voice note to be sent as soon as the PC has it. */
+  const [direct, setDirect] = useState("");
+  const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
+  const doorNow = useRef(door);
+  doorNow.current = door;
+  const count = useRef(0);
+  const alive = useRef(true);
+  const all = useRef<Item[]>([]);
+  all.current = items;
+
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+      for (const one of all.current) one.abort?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (seconds === null) return undefined;
+    const timer = setInterval(() => setSeconds((now) => (now === null ? null : now + 1)), 1000);
+    return () => clearInterval(timer);
+  }, [seconds === null]);
+
+  const add = useCallback(
+    (files: LocalFile[], straight = false) => {
+      const room = MOST_FILES - all.current.length;
+      setProblem(files.length > room ? `At most ${MOST_FILES} files go with a message.` : "");
+      for (const file of files.slice(0, room)) {
+        const key = `file-${(count.current += 1)}`;
+        const { result, abort } = doorNow.current.upload(file);
+        const change = (next: Partial<Item>) => {
+          if (alive.current) setItems((now) => now.map((one) => (one.key === key ? { ...one, ...next } : one)));
+        };
+        setItems((now) => [...now, { key, name: file.name, note: "Sending…", state: "sending", abort }]);
+        if (straight) setDirect(key);
+        result.then(
+          (kept) => change({ state: "ready", note: noteOf(kept), kept, abort: undefined }),
+          (error) => change({ state: "failed", note: (error as { message?: string }).message || "The file could not be sent.", abort: undefined }),
+        );
+      }
+    },
+    [],
+  );
+
+  const choose = (pick: () => Promise<LocalFile[]>) => () => {
+    setProblem("");
+    pick().then((files) => add(files), (error) => setProblem((error as { message?: string }).message || "It could not be opened."));
+  };
+
+  async function startRecording() {
+    setProblem("");
+    try {
+      if (!(await requestRecordingPermissionsAsync()).granted) return setProblem("The microphone is not allowed for this app.");
+      await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
+      await recorder.prepareToRecordAsync();
+      recorder.record();
+      setSeconds(0);
+    } catch (error) {
+      setProblem((error as { message?: string }).message || "It could not record.");
+    }
+  }
+
+  /** `send`: it goes as soon as the PC has it. `keep`: it waits with the message being written. */
+  async function endRecording(then: "send" | "keep" | "drop") {
+    setSeconds(null);
+    try {
+      await recorder.stop();
+      await setAudioModeAsync({ allowsRecording: false });
+      const uri = recorder.uri;
+      if (then === "drop" || !uri) return;
+      const stamp = new Date().toTimeString().slice(0, 5).replace(":", "");
+      if (Platform.OS !== "web") return add([{ uri, name: `voice-${stamp}.m4a`, type: "audio/mp4" }], then === "send");
+      const body = await (await fetch(uri)).blob();
+      add([{ uri: "", name: `voice-${stamp}.webm`, type: body.type || "audio/webm", body }], then === "send");
+    } catch (error) {
+      setProblem((error as { message?: string }).message || "The recording was lost.");
+    }
+  }
+
+  const actions: ComposerAction[] = [
+    { label: "Photo or video", icon: "🖼️", onPress: choose(() => pickMedia(Math.max(1, MOST_FILES - items.length))) },
+    ...(canPhotograph ? [{ label: "Camera", icon: "📷", onPress: choose(takePhoto) }] : []),
+    { label: "File", icon: "📄", onPress: choose(pickFiles) },
+  ];
+  const recording: Recording | null = seconds === null ? null : { seconds, onStop: () => void endRecording("keep"), onSend: () => void endRecording("send"), onCancel: () => void endRecording("drop") };
+
+  return {
+    /** A voice note was sent off and the PC has it, and nothing else is on its way: send now. */
+    due: direct !== "" && items.some((one) => one.key === direct && one.state === "ready") && items.every((one) => one.state !== "sending"),
+    record: () => void startRecording(),
+    attached: items as Attached[],
+    actions,
+    recording,
+    problem,
+    kept: items.flatMap((one) => (one.kept ? [one.kept] : [])),
+    ids: items.flatMap((one) => (one.kept ? [one.kept.id] : [])),
+    names: items.flatMap((one) => (one.kept ? [one.kept.name] : [])),
+    remove: (key: string) => {
+      const gone = items.find((one) => one.key === key);
+      gone?.abort?.();
+      if (gone?.kept) doorNow.current.drop(gone.kept.id).catch(() => {});
+      setItems((now) => now.filter((one) => one.key !== key));
+      if (key === direct) setDirect("");
+    },
+    /** They went with a message: the PC keeps them, this list starts again. `restore` undoes it
+     * when the message did not go. */
+    take: () => {
+      const taken = items;
+      setItems([]);
+      setDirect("");
+      return () => setItems((now) => [...taken, ...now]);
+    },
+  };
+}
+
+/** Send a voice note once the PC has it, with what was written meanwhile. */
+export function useSendWhenDue(due: boolean, send: () => unknown): void {
+  const latest = useRef(send);
+  latest.current = send;
+  useEffect(() => {
+    if (due) void latest.current();
+  }, [due]);
+}

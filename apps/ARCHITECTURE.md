@@ -35,6 +35,8 @@ entry points. Nothing imports a sibling it could discover.
 | `anthropic-models`, `ollama-models`, `openai-models` | `opscore`, `model-gateway` | another provider, a channel, the session manager |
 | `bookkit` (CLI `bookkit`; books, not sessions) | `opscore` | an agent, a channel, the session manager |
 | `review-monitor` (a GitLab review requested in a Slack thread) | `opscore`, `slackctl` | an agent, a terminal, the session manager |
+| `chat-files` (what is attached to a message) | nothing | an agent, a channel, the session manager |
+| `sessions-api` (what a phone may ask of the session manager, over HTTP) | `chat-files`; the session manager is run as a command and the application channel asked over HTTP | another channel |
 | `device-watch` (a device an agent needs; adb, KDE Connect) | `opscore` | an agent, a channel, the session manager |
 
 The model gateway is a second, separate system: `model-gateway` finds its backends and

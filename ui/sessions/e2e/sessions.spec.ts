@@ -1,0 +1,625 @@
+/* In a browser: the web build, the real sessions-api, a scripted channel. */
+
+import { expect, test, type Page } from "@playwright/test";
+
+import { calls, commands, readState } from "./harness";
+
+async function connect(page: Page, token = readState().token) {
+  await page.goto(readState().web);
+  await page.getByLabel("Address").fill(readState().api);
+  await page.getByLabel("Token").fill(token);
+  await page.getByRole("button", { name: "Connect" }).click();
+}
+
+/** Sooner than this after a screen changed, a tap is the second one of a double tap. */
+const settle = (page: Page) => page.waitForTimeout(350);
+
+async function newChat(page: Page, model: string) {
+  await settle(page);
+  await page.getByRole("button", { name: "New", exact: true }).click();
+  await page.getByRole("menuitem", { name: "New chat" }).click();
+  await page.getByRole("button", { name: model, exact: true }).click();
+}
+
+async function say(page: Page, text: string) {
+  await page.getByLabel("Message").fill(text);
+  await page.getByRole("button", { name: "Send" }).click();
+}
+
+async function options(page: Page) {
+  await page.getByRole("button", { name: "Session options" }).click();
+}
+
+test.describe.serial("a chat from start to forgotten", () => {
+  let page: Page;
+
+  test.beforeAll(async ({ browser }) => {
+    page = await (await browser.newContext({ viewport: { width: 390, height: 844 } })).newPage();
+  });
+
+  test("a. the first launch asks for the server; a wrong token is refused, the right one connects", async () => {
+    await connect(page, "wrong-token");
+    await expect(page.getByText("The token is wrong.")).toBeVisible();
+    await page.getByLabel("Token").fill(readState().token);
+    await page.getByRole("button", { name: "Connect" }).click();
+    // One list from the start: the PC's sessions are there already.
+    await expect(page.getByText("3 chats")).toBeVisible();
+  });
+
+  test("b. the models: the default first, an unavailable one shown with why and not choosable", async () => {
+    await settle(page);
+    await page.getByRole("button", { name: "New", exact: true }).click();
+    await page.getByRole("menuitem", { name: "New chat" }).click();
+    const names = page.getByRole("button", { name: /Fast|Local|Signed out/ });
+    await expect(names.first()).toHaveAccessibleName("Fast");
+    await expect(page.getByText("Fast  ·  default")).toBeVisible();
+    await expect(page.getByText(/not signed in/)).toBeVisible();
+    await expect(page.getByRole("button", { name: "Signed out" })).toBeDisabled();
+    await settle(page);
+    await page.getByRole("button", { name: "Back" }).click();
+  });
+
+  test("c. a new chat: the answer streams in, then the next message carries the first exchange", async () => {
+    await newChat(page, "Local");
+    await say(page, "slow hello");
+    await expect(page.getByRole("button", { name: "Stop" })).toBeVisible();
+    await expect(page.getByText("Thinking about", { exact: false })).toBeVisible();
+    await expect(page.getByText("echo: slow hello (after 0 exchanges, on gateway-chat:local)")).toBeVisible({ timeout: 15_000 });
+    await say(page, "and again");
+    await expect(page.getByText("echo: and again (after 1 exchanges, on gateway-chat:local)")).toBeVisible();
+    // Under its name, as in every chat: the model, how it stands, what it holds of what it can.
+    await expect(page.getByLabel("Local · idle")).toBeVisible();
+    await expect(page.getByText("12.4k / 65.5k", { exact: true }).last()).toBeVisible();
+    const posts = (await calls()).filter((call) => call.method === "POST");
+    const last = posts[posts.length - 1];
+    expect(last.path).toMatch(/^\/v1\/apps\/chat\/sessions\/chat-[a-z0-9-]+\/messages$/);
+    expect(last.body).toMatchObject({
+      text: "and again",
+      model: "gateway-chat:local",
+      history: [
+        { role: "user", content: "slow hello" },
+        { role: "assistant", content: "echo: slow hello (after 0 exchanges, on gateway-chat:local)" },
+      ],
+    });
+  });
+
+  test("d. a failed answer says why, keeps the text to send again, and adds nothing to the chat", async () => {
+    await say(page, "please fail");
+    await expect(page.getByText("The model failed.")).toBeVisible();
+    await expect(page.getByLabel("Message")).toHaveValue("please fail");
+    await page.getByLabel("Message").fill("fixed");
+    await page.getByRole("button", { name: "Send" }).click();
+    await expect(page.getByText("echo: fixed (after 2 exchanges, on gateway-chat:local)")).toBeVisible();
+  });
+
+  test("e. Stop ends a slow answer and keeps the question to send again", async () => {
+    await say(page, "slow and stopped");
+    await expect(page.getByText("Thinking", { exact: false }).first()).toBeVisible();
+    await page.getByRole("button", { name: "Stop" }).click();
+    await expect(page.getByText("Stopped.")).toBeVisible();
+    await expect(page.getByLabel("Message")).toHaveValue("slow and stopped");
+  });
+
+  test("f. the list shows the chat with its model; a second chat on another model is its own key", async () => {
+    await settle(page);
+    await page.getByRole("button", { name: "Chats" }).click();
+    await expect(page.getByRole("button", { name: "slow hello, claude, closed" })).toBeVisible();
+    await newChat(page, "Fast");
+    await say(page, "hi fast");
+    await expect(page.getByText("echo: hi fast (after 0 exchanges, on codex:fast)")).toBeVisible();
+    const keys = new Set((await calls()).filter((c) => c.method === "POST").map((c) => c.path.split("/")[5]));
+    expect(keys.size).toBe(2);
+    await settle(page);
+    await page.getByRole("button", { name: "Chats" }).click();
+  });
+
+  test("g. nothing of a chat is kept here: a reload reads it all from the PC, newest first", async () => {
+    const kept = await page.evaluate(() => JSON.stringify({ ...localStorage }));
+    expect(kept).toContain("sessions.connection");
+    expect(kept).not.toContain("hello");
+    await page.reload();
+    const rows = page.getByRole("button", { name: /^(slow hello|hi fast), / });
+    await expect(rows).toHaveCount(2);
+    await expect(rows.first()).toHaveAccessibleName("hi fast, codex, closed");
+    await settle(page);
+    await rows.last().click();
+    await expect(page.getByText("echo: fixed (after 2 exchanges, on gateway-chat:local)")).toBeVisible();
+    // It goes on where it was, on its own model, with what was said before.
+    await say(page, "still there");
+    await expect(page.getByText("echo: still there (after 3 exchanges, on gateway-chat:local)")).toBeVisible();
+    await settle(page);
+    await page.getByRole("button", { name: "Chats" }).click();
+  });
+
+  test("h. Delete forgets the chat here and in the channel", async () => {
+    page.once("dialog", (dialog) => dialog.accept());
+    await settle(page);
+    await page.getByRole("button", { name: "hi fast, codex, closed" }).click();
+    await page.getByRole("button", { name: "Chat options" }).click();
+    await page.getByRole("menuitem", { name: "Delete chat" }).click();
+    await expect(page.getByRole("button", { name: "hi fast, codex, closed" })).toHaveCount(0);
+    const deleted = (await calls()).filter((call) => call.method === "DELETE");
+    expect(deleted).toHaveLength(1);
+    expect(deleted[0].path).toMatch(/^\/v1\/apps\/chat\/sessions\/chat-/);
+  });
+
+  test("i. one list: this app's chats and every session on the machine; one of these opens", async () => {
+    await expect(page.getByText("4 chats")).toBeVisible();
+    const first = page.getByRole("button", { name: "fix the build, claude, busy" });
+    await expect(first).toBeVisible();
+    await expect(page.getByRole("button", { name: "write tests, codex, idle" })).toBeVisible();
+    await settle(page);
+    await first.click();
+    await expect(page.getByText("hello", { exact: true })).toBeVisible();
+    await expect(page.getByText("hi", { exact: true })).toBeVisible();
+    // Not this app's chat composer: a machine session has its own reply box.
+    await expect(page.getByLabel("Message")).toHaveCount(0);
+    await expect(page.getByLabel("Reply")).toBeVisible();
+    await settle(page);
+    await page.getByRole("button", { name: "Chats" }).click();
+    await expect(page.getByRole("button", { name: /^slow hello, / })).toHaveCount(1);
+  });
+
+  test("i2. the filter button: several answers in each tab, counted, said over the list, and taken off", async () => {
+    const rows = page.getByRole("button", { name: /, (claude|codex), \w+$/ });
+    await expect(rows).toHaveCount(4);
+    await page.getByRole("button", { name: "Filters" }).click();
+    await expect(page.getByRole("tab", { name: "From" })).toHaveAttribute("aria-selected", "true");
+    await page.getByRole("checkbox", { name: "On the PC, 3" }).click();
+    await expect(page.getByRole("button", { name: "Show 3" })).toBeVisible();
+    await page.getByRole("checkbox", { name: "Sessions, 1" }).click();
+    await page.getByRole("tab", { name: "Project" }).click();
+    await page.getByRole("checkbox", { name: "q, 2" }).click();
+    await page.getByRole("checkbox", { name: "p, 1" }).click();
+    await page.getByRole("tab", { name: "Agent" }).click();
+    await page.getByRole("checkbox", { name: /^Codex, / }).click();
+    await page.getByRole("button", { name: /^Show \d/ }).click();
+    const now = await rows.count();
+    await expect(page.getByText(`${now} of 4 chats`)).toBeVisible();
+    for (const name of await rows.evaluateAll((all) => all.map((one) => one.getAttribute("aria-label")))) expect(name).toContain("codex");
+    await page.getByRole("button", { name: "Remove the filter Codex" }).click();
+    await expect(rows).toHaveCount(3);
+    await page.getByRole("button", { name: "Filters, 4 on" }).click();
+    await page.getByRole("button", { name: "Clear all" }).click();
+    await page.getByRole("button", { name: "Show 4" }).click();
+    await expect(rows).toHaveCount(4);
+  });
+
+  test("j. Back goes one screen back: from a session to the PC list as it was, from a chat to the list", async () => {
+    await settle(page);
+    await page.getByRole("button", { name: "write tests, codex, idle" }).click();
+    await expect(page.getByRole("button", { name: "Session options" })).toBeVisible();
+    await settle(page);
+    await page.goBack();
+    // The same tab and the list as it was left.
+    await expect(page.getByText("4 chats")).toBeVisible();
+    await expect(page.getByRole("button", { name: "write tests, codex, idle" })).toBeVisible();
+    // A chat opened from a fresh model picker: Back lands on the list, not on the picker.
+    await newChat(page, "Local");
+    await expect(page.getByLabel("Message")).toBeVisible();
+    await settle(page);
+    await page.goBack();
+    // Nothing was said in it, so there is nothing of it.
+    await expect(page.getByText("4 chats")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Filters" })).toBeVisible();
+    await expect(page.getByText("Choose a model")).toHaveCount(0);
+    // The header's own Back link does the same as the browser's.
+    await settle(page);
+    await page.getByRole("button", { name: "Server" }).click();
+    await settle(page);
+    await page.getByRole("button", { name: "Back" }).click();
+    await expect(page.getByRole("button", { name: "Filters" })).toBeVisible();
+  });
+
+  test("k. a machine session: search, compact, archive, the archived list, unarchive, delete after a yes", async () => {
+    await page.getByLabel("Search", { exact: true }).fill("tests");
+    await expect(page.getByText("1 of 4 chats")).toBeVisible();
+    await page.getByLabel("Search", { exact: true }).fill("");
+
+    // A busy one can only be read again; an idle Claude one compacts and stays open.
+    await settle(page);
+    await page.getByRole("button", { name: "fix the build, claude, busy" }).click();
+    await options(page);
+    await expect(page.getByText("At work: wait for it to finish to act on it.")).toBeVisible();
+    await expect(page.getByRole("menuitem")).toHaveText(["Refresh"]);
+    await page.getByLabel("Close menu").click({ position: { x: 5, y: 500 } });
+    await settle(page);
+    await page.goBack();
+
+    // Codex: no compact; archive goes back to the list, which says what happened.
+    await settle(page);
+    await page.getByRole("button", { name: "write tests, codex, idle" }).click();
+    await options(page);
+    await expect(page.getByRole("menuitem", { name: "Archive session" })).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: "Compact session" })).toHaveCount(0);
+    await page.waitForTimeout(100); // the menu listens for Escape once it is drawn
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("menuitem")).toHaveCount(0);
+    await options(page);
+    await page.getByRole("menuitem", { name: "Archive session" }).click();
+    await expect(page.getByText("archive bbbb2222-y done")).toBeVisible();
+
+    // The archived list, asked for while the active one is still being read again: the
+    // slower, older answer must not land over it.
+    await page.getByRole("button", { name: "Archived" }).click();
+    await expect(page.getByText("1 archived")).toBeVisible();
+    await page.waitForTimeout(2000); // past the slow read of the active list
+    await expect(page.getByText("1 archived")).toBeVisible();
+    await settle(page);
+    await page.getByRole("button", { name: "old work, codex, archived" }).click();
+    await options(page);
+    await page.getByRole("menuitem", { name: "Unarchive session" }).click();
+    await expect(page.getByText("unarchive cccc3333-z done")).toBeVisible();
+
+    // Delete asks first: a no changes nothing, a yes deletes.
+    await settle(page);
+    await page.getByRole("button", { name: "old work, codex, archived" }).click();
+    page.once("dialog", (dialog) => dialog.dismiss());
+    await options(page);
+    await page.getByRole("menuitem", { name: "Delete session" }).click();
+    await expect(page.getByRole("button", { name: "Session options" })).toBeVisible();
+    page.once("dialog", (dialog) => dialog.accept());
+    await options(page);
+    await page.getByRole("menuitem", { name: "Delete session" }).click();
+    await expect(page.getByText("delete cccc3333-z done")).toBeVisible();
+    await page.getByRole("button", { name: "Active" }).click();
+  });
+
+  test("l. a reply to a machine session: it goes, the wait shows, the answer appears; an archived one takes none", async () => {
+    await settle(page);
+    await page.getByRole("button", { name: "write tests, codex, idle" }).click();
+    await page.getByLabel("Reply").fill("slow please");
+    await page.getByRole("button", { name: "Send" }).click();
+    await expect(page.getByText(/^Working… \d+s$/)).toBeVisible();
+    await expect(page.getByText("answered: slow please")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByText(/^Working…/)).toHaveCount(0);
+    await settle(page);
+    await page.goBack();
+
+    // A failure says why and gives the text back.
+    await settle(page);
+    await page.getByRole("button", { name: "write tests, codex, idle" }).click();
+    await page.getByLabel("Reply").fill("fail on purpose");
+    await page.getByRole("button", { name: "Send" }).click();
+    await expect(page.getByText("claude timed out (900s)")).toBeVisible({ timeout: 20_000 });
+    await expect(page.getByLabel("Reply")).toHaveValue("fail on purpose");
+    await settle(page);
+    await page.goBack();
+
+    await page.getByRole("button", { name: "Archived" }).click();
+    await settle(page);
+    await page.getByRole("button", { name: "old work, codex, archived" }).click();
+    await expect(page.getByLabel("Reply")).toHaveCount(0);
+    await settle(page);
+    await page.goBack();
+    await page.getByRole("button", { name: "Active" }).click();
+  });
+
+  test("m. a long session opens at its last message", async () => {
+    await settle(page);
+    await page.getByRole("button", { name: "write tests, codex, idle" }).click();
+    await expect(page.getByText(/^message 60\b/)).toBeInViewport({ timeout: 15_000 });
+    await expect(page.getByText(/^message 1\b/)).not.toBeInViewport();
+    await settle(page);
+    await page.goBack();
+  });
+
+  test("n. a busy session says what it is doing: in the list, and step by step as it goes", async () => {
+    await expect(page.getByText("▸ Run the checks")).toBeVisible();
+    await settle(page);
+    await page.getByRole("button", { name: "fix the build, claude, busy" }).click();
+    await expect(page.getByText("Looking at the build")).toBeVisible();
+    await expect(page.getByLabel("Bash: Run the checks, running")).toBeVisible();
+    // The next step arrives by itself, and the one before it is done.
+    await expect(page.getByLabel("Edit: /p/app.py, running")).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByLabel("Bash: Run the checks, done")).toBeVisible();
+    // How full it is, as it works; and the closed field is one line, whatever it says.
+    await expect(page.getByLabel("190,000 of 200,000 tokens of context used, 95 percent", { exact: true })).toHaveText("190k / 200k");
+    expect((await page.getByPlaceholder("Queue a reply").boundingBox())!.height).toBe(54);
+    await expect(page.getByLabel("Edit: /p/app.py, running")).toBeInViewport();
+    await settle(page);
+    await page.goBack();
+    // The control: an idle one shows no work.
+    await settle(page);
+    await page.getByRole("button", { name: "write tests, codex, idle" }).click();
+    await expect(page.getByText(/^message 60\b/)).toBeVisible();
+    await expect(page.getByText(/^Working…/)).toHaveCount(0);
+    await settle(page);
+    await page.goBack();
+  });
+
+  test("o. an answer is drawn as it was meant: no Markdown marks left, code and tables inside the screen", async () => {
+    await settle(page);
+    await page.getByRole("button", { name: "fix the build, claude, busy" }).click();
+    await expect(page.getByRole("heading", { name: "What changed" })).toBeVisible();
+    await expect(page.getByText("passes", { exact: true })).toHaveCSS("font-weight", "700");
+    await expect(page.getByRole("link", { name: "the docs" })).toBeVisible();
+    await expect(page.getByText("Parser", { exact: true })).toBeVisible();
+    for (const mark of ["**", "```", "## ", "|---"]) await expect(page.getByText(mark)).toHaveCount(0);
+    // The long command scrolls inside its box; the page does not grow sideways.
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.screenshot({ path: process.env.E2E_SHOT || "test-results/formatted.png" });
+    await settle(page);
+    await page.goBack();
+  });
+
+  test("p. a session is renamed: a refusal says why, and the new name is its heading", async () => {
+    await settle(page);
+    await page.getByRole("button", { name: "fix the build, claude, busy" }).click();
+    await options(page);
+    await expect(page.getByText("At work: wait for it to finish to act on it.")).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: "Rename session" })).toHaveCount(0);
+    await page.getByLabel("Close menu").click({ position: { x: 5, y: 500 } });
+    await settle(page);
+    await page.goBack();
+    await settle(page);
+    await page.getByRole("button", { name: "write tests, codex, idle" }).click();
+    await options(page);
+    await page.getByRole("menuitem", { name: "Rename session" }).click();
+    await expect(page.getByLabel("New name")).toHaveValue("write tests");
+    await page.getByLabel("New name").fill("refuse me");
+    await page.getByRole("button", { name: "Save name" }).click();
+    await expect(page.getByText("bbbb2222-y is a worker's")).toBeVisible();
+    await page.getByLabel("New name").fill("payments work");
+    await page.getByRole("button", { name: "Save name" }).click();
+    await expect(page.getByText("bbbb2222-y is now payments work")).toBeVisible();
+    await expect(page.getByRole("heading", { name: "payments work" })).toBeVisible();
+    await expect(page.getByLabel("New name")).toHaveCount(0);
+    // Asked for in the menu too: pulling up at the end is not the only way.
+    await settle(page);
+    await options(page);
+    await page.getByRole("menuitem", { name: "Refresh session" }).click();
+    await expect(page.getByRole("menuitem")).toHaveCount(0);
+    // What it began with is the list's to say, under its name; inside, the first message says it.
+    await settle(page);
+    await page.goBack();
+    await expect(page.getByText("write tests", { exact: true }).last()).toBeVisible();
+  });
+
+  test("q. a new session on the PC: only the folders the program trusts, then it opens at work", async () => {
+    await settle(page);
+    await page.getByRole("button", { name: "New", exact: true }).click();
+    await page.getByRole("menuitem", { name: "New session on the PC" }).click();
+    await expect(page.getByText("1 folder Claude Code trusts")).toBeVisible();
+    await page.getByRole("tab", { name: "Codex" }).click();
+    await expect(page.getByText("2 folders Codex trusts")).toBeVisible();
+    await page.getByLabel("Search folders").fill("site");
+    await expect(page.getByText("1 folder Codex trusts")).toBeVisible();
+    await page.getByLabel("Search folders").fill("");
+    await page.getByRole("tab", { name: "Claude Code" }).click();
+    await page.getByRole("button", { name: "/home/u/code/shop" }).click();
+    await page.getByLabel("First message").fill("fail please");
+    await page.getByRole("button", { name: "Start" }).click();
+    await expect(page.getByText("no terminal here")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByLabel("First message")).toHaveValue("fail please");
+    await page.getByLabel("First message").fill("fix the cart");
+    await page.getByRole("button", { name: "Start" }).click();
+    await expect(page.getByRole("heading", { name: "fix the cart" })).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByLabel("Bash: Run the checks, running")).toBeVisible();
+    // Back is the list, not the form.
+    await settle(page);
+    await page.goBack();
+    await expect(page.getByText(/^\d chats$/)).toBeVisible();
+  });
+
+  test("r. an open session: deleting says its terminal closes, and only a done one leaves the screen", async () => {
+    await settle(page);
+    await page.getByRole("button", { name: "left open, claude, idle" }).click();
+    let asked = "";
+    page.once("dialog", (dialog) => {
+      asked = dialog.message();
+      dialog.accept();
+    });
+    await options(page);
+    await page.getByRole("menuitem", { name: "Delete session" }).click();
+    await expect(page.getByText("delete dddd4444-w done")).toBeVisible();
+    expect(asked).toContain("open in a terminal on the PC, which will be closed");
+    // A refusal stays on the session and says why.
+    await page.route("**/v1/sessions/dddd4444-w?close=1", (route) => route.fulfill({ status: 409, headers: { "access-control-allow-origin": "*" }, json: { error: { code: "refused", message: "it did not close" } } }));
+    await settle(page);
+    await page.getByRole("button", { name: "left open, claude, idle" }).click();
+    page.once("dialog", (dialog) => dialog.accept());
+    await options(page);
+    await page.getByRole("menuitem", { name: "Delete session" }).click();
+    await expect(page.getByText("it did not close")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Session options" })).toBeVisible();
+    await settle(page);
+    await page.goBack();
+  });
+
+  /** Attach through the + menu, as a person does. */
+  async function attach(files: { name: string; mimeType: string; buffer: Buffer }[]) {
+    await page.getByRole("button", { name: "Attach", exact: true }).click();
+    const [chooser] = await Promise.all([page.waitForEvent("filechooser"), page.getByRole("menuitem", { name: "File", exact: true }).click()]);
+    await chooser.setFiles(files);
+  }
+
+  test("s. files go with a message to a session, one taken off does not, and the PC's paths are not shown", async () => {
+    await page.getByRole("button", { name: /^write tests/ }).click();
+    await attach([
+      { name: "plan.txt", mimeType: "text/plain", buffer: Buffer.from("one") },
+      { name: "oops.txt", mimeType: "text/plain", buffer: Buffer.from("two") },
+    ]);
+    await expect(page.getByText("1 kB").nth(1)).toBeVisible();
+    await page.getByRole("button", { name: "Remove oops.txt" }).click();
+    await page.getByLabel("Reply").fill("slow read this");
+    await page.getByRole("button", { name: "Send" }).click();
+    await expect(page.getByText("📎 plan.txt")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Remove plan.txt" })).toHaveCount(0);
+    await expect.poll(() => commands().filter((c) => c.includes("send")).at(-1)?.at(-1)).toContain("/plan.txt (text/plain");
+    const told = commands().filter((c) => c.includes("send")).at(-1)!.at(-1)!;
+    expect(told).toContain("slow read this\n\nAttached files, on this computer:");
+    expect(told).not.toContain("oops.txt");
+    await expect(page.getByText("answered: slow read this", { exact: false })).toBeVisible({ timeout: 15_000 });
+  });
+
+  test("t. a voice note is recorded, transcribed by the PC, and sent on its own", async () => {
+    // Beside Send, not in the + menu; sending it is one tap, with nothing to attach first.
+    await page.getByRole("button", { name: "Attach", exact: true }).click();
+    await expect(page.getByRole("menuitem", { name: "File", exact: true })).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: /record/i })).toHaveCount(0);
+    await page.getByLabel("Close", { exact: true }).click({ position: { x: 5, y: 5 } });
+    await page.getByRole("button", { name: "Record a voice note" }).click();
+    await expect(page.getByText("Recording 0:01")).toBeVisible();
+    await page.getByRole("button", { name: "Cancel the recording" }).click();
+    await expect(page.getByRole("button", { name: /^Remove voice/ })).toHaveCount(0);
+    // Stopped, it waits beside the message: nothing is sent until Send.
+    const sent = commands().filter((c) => c.includes("send")).length;
+    await page.getByRole("button", { name: "Record a voice note" }).click();
+    await expect(page.getByText("Recording 0:01")).toBeVisible();
+    await page.getByRole("button", { name: "Stop the recording" }).click();
+    await expect(page.getByText("hello from the recording", { exact: false })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Send", exact: true })).toBeEnabled();
+    await page.waitForTimeout(500);
+    expect(commands().filter((c) => c.includes("send")).length).toBe(sent);
+    await page.getByRole("button", { name: /^Remove voice/ }).click();
+    await page.getByRole("button", { name: "Record a voice note" }).click();
+    await expect(page.getByText("Recording 0:01")).toBeVisible();
+    await page.getByRole("button", { name: "Send the recording" }).click();
+    await expect.poll(() => commands().filter((c) => c.includes("send")).at(-1)?.at(-1)).toContain("What is said in it: hello from the recording");
+    await expect(page.getByRole("button", { name: "Send" })).toBeVisible();
+    await expect(page.getByText("Working…", { exact: false })).toHaveCount(0, { timeout: 15_000 });
+  });
+
+  test("u. a skill is called first in the message, and the next one takes its place", async () => {
+    await page.getByLabel("Reply").fill("the cart page");
+    for (const [name, text] of [["deploy", "/deploy the cart page"], ["review", "/review the cart page"]]) {
+      await page.getByRole("button", { name: "Attach", exact: true }).click();
+      await page.getByRole("menuitem", { name: "Skill" }).click();
+      await page.getByRole("button", { name, exact: true }).click();
+      await expect(page.getByLabel("Reply")).toHaveValue(text);
+    }
+    await page.getByLabel("Reply").fill("");
+  });
+
+  test("v. a closed session goes on with another model; Codex's connectors are shown, not switched", async () => {
+    // The model stands beside the text while one writes, and no longer in the menu.
+    await page.getByLabel("Reply").click();
+    await page.getByRole("button", { name: /^Model: / }).click();
+    await page.getByRole("radio", { name: "Fast" }).click();
+    await expect(page.getByText("next: Fast", { exact: false })).toBeVisible();
+    await page.getByLabel("Reply").fill("go on");
+    await page.getByRole("button", { name: "Send" }).click();
+    await expect.poll(() => commands().filter((c) => c.includes("send")).at(-1)?.join(" ")).toContain("--model fast");
+    await expect(page.getByText("Working…", { exact: false })).toHaveCount(0, { timeout: 15_000 });
+    await settle(page);
+    await page.goBack();
+    // Open in a terminal: its model is changed there, so it is not in the menu.
+    await settle(page);
+    await page.getByRole("button", { name: "left open, claude, idle" }).click();
+    await options(page);
+    await expect(page.getByRole("menuitem", { name: "Rename session" })).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: "Model session" })).toHaveCount(0);
+    await page.getByLabel("Close menu").click({ position: { x: 5, y: 700 } });
+    // An open one is told at once; what it refuses is said, and what was there stays.
+    await page.getByLabel("Reply").click();
+    await page.getByRole("button", { name: /^Model: / }).click();
+    await page.getByRole("radio", { name: "Opus (latest)" }).click();
+    await expect(page.getByText("Set model to Opus")).toBeVisible();
+    expect(commands().filter((c) => c.includes("switch")).at(-1)?.join(" ")).toContain("--model opus");
+    await page.getByLabel("Reply").click();
+    await page.getByRole("button", { name: "Model: Opus" }).click();
+    await page.getByRole("radio", { name: "Low effort" }).click();
+    await expect(page.getByText("Changing it in the session…")).toHaveCount(0);
+    expect(commands().filter((c) => c.includes("switch")).at(-1)?.join(" ")).toContain("--effort low");
+    await page.getByLabel("Reply").click();
+    await expect(page.getByRole("button", { name: "Model: Opus, Low" })).toBeVisible();
+    await settle(page);
+    await page.goBack();
+  });
+
+  test("w. a new Claude session: its folder's connectors are switched one by one", async () => {
+    await settle(page);
+    await page.getByRole("button", { name: "New", exact: true }).click();
+    await page.getByRole("menuitem", { name: "New session on the PC" }).click();
+    await page.getByRole("button", { name: "/home/u/code/shop" }).click();
+    // Which model answers is said before one is chosen, and the PC's own is offered.
+    await page.getByRole("button", { name: "Model: Opus, High" }).click();
+    await expect(page.getByRole("radio", { name: "Default: Opus (latest)" })).toBeChecked();
+    await page.getByRole("radio", { name: "qwen:30b (local GPU)" }).click();
+    await expect(page.getByRole("button", { name: "Model: qwen:30b" })).toBeVisible();
+    await page.getByRole("button", { name: "Connectors" }).click();
+    const mail = page.getByRole("switch", { name: "Mail" });
+    await expect(mail).not.toBeChecked();
+    await mail.click();
+    await expect(mail).toBeChecked();
+    expect(commands().at(-1)).toContain("--on=https://mail.example.com/mcp");
+    await page.getByRole("button", { name: "Close", exact: true }).click();
+    await settle(page);
+    await page.goBack();
+  });
+
+  test("x. a chat gets a file's words, refuses what it cannot see, and draws formulas", async () => {
+    await newChat(page, "Local");
+    // Writing gives the text the whole width, the buttons under it, and it goes back when left empty.
+    const field = page.getByLabel("Message");
+    const send = page.getByRole("button", { name: "Send" });
+    const narrow = (await field.boundingBox())!;
+    expect(narrow.x + narrow.width).toBeLessThan((await send.boundingBox())!.x);
+    await field.click();
+    const wide = (await field.boundingBox())!;
+    expect(wide.width).toBeGreaterThan(narrow.width + 100);
+    expect(wide.y + wide.height).toBeLessThanOrEqual((await send.boundingBox())!.y);
+    await page.keyboard.type("hi");
+    await expect(field).toHaveValue("hi");
+    // It grows with what is written, up to a limit, and Send stays under it.
+    await field.fill("more and more words ".repeat(12));
+    const tall = (await field.boundingBox())!;
+    expect(tall.height).toBeGreaterThan(wide.height + 40);
+    expect(tall.y + tall.height).toBeLessThanOrEqual((await send.boundingBox())!.y);
+    await field.fill("more and more words ".repeat(90));
+    expect((await field.boundingBox())!.height).toBe(240);
+    await field.fill("");
+    await field.blur();
+    expect((await field.boundingBox())!.width).toBe(narrow.width);
+    await attach([{ name: "shot.png", mimeType: "image/png", buffer: Buffer.from([137, 80, 78, 71, 0]) }]);
+    await expect(page.getByText("1 kB")).toBeVisible();
+    await say(page, "what is it");
+    await expect(page.getByText(/does not see pictures/)).toBeVisible();
+    await expect(page.getByLabel("Message")).toHaveValue("what is it");
+    await page.getByRole("button", { name: "Remove shot.png" }).click();
+    await attach([{ name: "notes.md", mimeType: "text/markdown", buffer: Buffer.from("the cart is red") }]);
+    await expect(page.getByText("1 kB")).toBeVisible();
+    await say(page, "so $x^2 + a_1$");
+    await expect(page.getByText(/x² \+ a₁/)).toBeVisible();
+    const sent = (await calls()).filter((c) => c.method === "POST").at(-1)!;
+    expect(sent.body!.text).toContain("the cart is red");
+  });
+
+  test("y. while one thing is done nothing else can be, and a double tap counts once", async () => {
+    await settle(page);
+    await page.getByRole("button", { name: "Chats" }).click();
+    // Two taps on a row open one screen: one Back returns to the list.
+    await settle(page);
+    await page.getByRole("button", { name: "left open, claude, idle" }).dblclick();
+    await expect(page.getByRole("button", { name: "Session options" })).toBeVisible();
+    let deletes = 0;
+    await page.route("**/v1/sessions/dddd4444-w?close=1", async (route) => {
+      if (route.request().method() !== "DELETE") return route.fallback();
+      deletes += 1;
+      await new Promise((done) => setTimeout(done, 1500));
+      await route.fulfill({ status: 409, headers: { "access-control-allow-origin": "*" }, json: { error: { code: "refused", message: "it did not close this time" } } });
+    });
+    await page.getByLabel("Reply").fill("wait for me");
+    page.on("dialog", (dialog) => dialog.accept());
+    await options(page);
+    await page.getByRole("menuitem", { name: "Delete session" }).dblclick();
+    await expect(page.getByText("Deleting…")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Session options" })).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Send" })).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Attach", exact: true })).toBeDisabled();
+    await expect(page.getByText("it did not close this time")).toBeVisible();
+    // Done: everything is back, with what was written.
+    await expect(page.getByText("Deleting…")).toHaveCount(0);
+    await expect(page.getByLabel("Reply")).toHaveValue("wait for me");
+    expect(deletes).toBe(1);
+    const before = commands().filter((c) => c.includes("send")).length;
+    await page.getByRole("button", { name: "Send" }).dblclick();
+    await expect(page.getByText("answered: wait for me", { exact: false })).toBeVisible({ timeout: 15_000 });
+    expect(commands().filter((c) => c.includes("send")).length).toBe(before + 1);
+    await page.waitForTimeout(500);
+    await settle(page);
+    await page.goBack();
+    await expect(page.getByText(/^\d chats$/)).toBeVisible();
+  });
+});

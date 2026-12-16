@@ -63,6 +63,8 @@ an accident the day the configured value goes missing.
 apps/       services and CLIs sharing `opscore` through a uv workspace; `apps/tests` is `make layers`
 plugins/    Claude Code and Codex plugins, installed by copying their directory
             (agent-toolkit: 10 skills, 3 subagents, the `agentctl` CLI + MCP server)
+ui/         what people see, in TypeScript: the Sessions app, and the chat parts any app can use
+workers/    the sessions this repository's own products run, as profiles
 tools/      what is not a package: the name gate, the skill checker, a VS Code extension
 specs/      designs not built yet, and the few that outlive their code (see *Specs*)
 .github/    CI (`ci` job), CODEOWNERS, the pull-request template
@@ -81,6 +83,7 @@ apps share `opscore` because they are installed as packages.
 make check          # lint + typecheck + tests + plugin manifests + layers + namegate
 make integration    # the suites that touch this machine: venvs, real programs, parity
 make fmt            # ruff format + fix
+make ui-check       # the TypeScript of `ui/`; `make ui-e2e` drives the app in a browser
 ```
 
 `make check` is the bar. `mypy --strict` everywhere, no exceptions granted

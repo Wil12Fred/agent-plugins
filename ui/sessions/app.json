@@ -1,0 +1,44 @@
+{
+  "expo": {
+    "name": "Sessions",
+    "slug": "sessions",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "automatic",
+    "android": {
+      "package": "dev.agentplugins.sessions"
+    },
+    "web": {
+      "output": "single",
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "expo-secure-store",
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "usesCleartextTraffic": true
+          }
+        }
+      ],
+      [
+        "expo-audio",
+        {
+          "microphonePermission": "Sessions records the voice notes you send.",
+          "recordAudioAndroid": true,
+          "enableBackgroundPlayback": false
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Sessions attaches the photos and videos you choose.",
+          "cameraPermission": "Sessions attaches the photos you take.",
+          "microphonePermission": "Sessions records the voice notes you send."
+        }
+      ]
+    ]
+  }
+}

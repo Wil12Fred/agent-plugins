@@ -1,0 +1,184 @@
+/* What the app decides by itself: no screen, no network. Jest holds it. */
+
+export type Role = "user" | "assistant";
+export type Message = { role: Role; content: string };
+/** A chat that only talks, as it is opened. `key` is where it is written to, `model` what answers;
+ * `sid` the session it is kept as, none before the first answer. */
+export type Chat = { key: string; title: string; model: string; sid?: string; tokens?: number | null; window?: number | null };
+export type Model = {
+  id: string;
+  label: string;
+  engine: string;
+  available: boolean;
+  reason?: string | null;
+  context_window?: number | null;
+};
+
+/** A new chat's key: a new key is a new session in the channel. */
+export function newKey(now: number = Date.now(), random: () => number = Math.random): string {
+  const tail = Math.floor(random() * 0xffffffff).toString(36);
+  return `chat-${now.toString(36)}-${tail}`;
+}
+
+/** A chat's title: its first message, on one line, cut. */
+export function titleOf(text: string, most = 48): string {
+  const line = text.replace(/\s+/g, " ").trim();
+  return line.length > most ? `${line.slice(0, most - 1)}…` : line || "New chat";
+}
+
+/** The reply in an answer: the `reply` of the object, or the text as it came. */
+export function replyOf(output: unknown, text = ""): string {
+  if (output && typeof output === "object" && typeof (output as { reply?: unknown }).reply === "string") {
+    return (output as { reply: string }).reply;
+  }
+  return text;
+}
+
+/** The models offered first: the available ones, the default at the top. */
+export function orderedModels(models: Model[], fallback: string): Model[] {
+  const rank = (model: Model) => (model.id === fallback ? 0 : model.available ? 1 : 2);
+  return [...models].sort((a, b) => rank(a) - rank(b) || a.label.localeCompare(b.label));
+}
+
+/** A short name for a model in a list: its label, else its id without the engine. */
+export function modelName(id: string, models: Model[]): string {
+  return models.find((model) => model.id === id)?.label || id.split(":").slice(1).join(":") || id;
+}
+
+/** The last folder of a project path: what tells sessions apart at a glance. */
+export function projectName(path: string | null | undefined): string {
+  if (!path) return "";
+  const parts = path.replace(/\/+$/, "").split("/");
+  return parts[parts.length - 1] || path;
+}
+
+/** "now", "5 min", "3 h", "2 d": how long ago, from seconds since the epoch. */
+export function ago(seconds: number | null | undefined, now: number = Date.now()): string {
+  if (!seconds) return "";
+  const minutes = Math.max(0, Math.floor((now / 1000 - seconds) / 60));
+  if (minutes < 1) return "now";
+  if (minutes < 60) return `${minutes} min`;
+  if (minutes < 60 * 24) return `${Math.floor(minutes / 60)} h`;
+  return `${Math.floor(minutes / 60 / 24)} d`;
+}
+
+/** A machine session matches a search when its title, project, name or id holds every word. */
+export function matchesSearch(
+  session: { title?: string | null; project?: string | null; name?: string | null; sid: string; engine: string },
+  search: string,
+): boolean {
+  const haystack = [session.title, session.project, session.name, session.sid, session.engine].filter(Boolean).join(" ").toLowerCase();
+  return search
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean)
+    .every((word) => haystack.includes(word));
+}
+
+/** Which actions a machine session offers: what its engine and its state allow. */
+export function actionsFor(session: { engine: string; status: string }): ("compact" | "archive" | "unarchive" | "delete")[] {
+  if (session.status === "archived") return ["unarchive", "delete"];
+  const busy = session.status === "busy";
+  // Only Claude compacts without its terminal; a session at work is left to finish.
+  return [...(session.engine === "claude" && !busy ? (["compact"] as const) : []), ...(busy ? [] : (["archive", "delete"] as const))];
+}
+
+/** Whether a session's history holds an answer to what was sent after ``before`` messages:
+ * something new, ending with the assistant. */
+export function answered(history: { role: string }[], before: number): boolean {
+  return history.length > before && history[history.length - 1].role === "assistant";
+}
+
+/** A step on one line: the tool and what it is about, or the words said. */
+export function stepLine(step: { kind: string; name?: string; text: string }): string {
+  if (step.kind === "text") return step.text;
+  // `mcp__server__tool` is how a connected server's tool is named: its last part says enough.
+  const name = (step.name || "").split("__").pop() || "Tool";
+  return step.text ? `${name}: ${step.text}` : name;
+}
+
+/** The steps to show under a history: the newest ones, without the words already in it. */
+export function stepsToShow<S extends { kind: string; text: string }>(steps: S[], history: { role: string; content: string }[], most = 8): { shown: S[]; earlier: number } {
+  const said = history.filter((m) => m.role === "assistant").map((m) => m.content);
+  const left = steps.filter((s) => s.kind !== "text" || !said.some((content) => content.includes(s.text.replace(/…$/, ""))));
+  return { shown: left.slice(-most), earlier: Math.max(0, left.length - most) };
+}
+
+/** What a machine session is called: its own name when it has one, and under it what it began
+ * with, which still tells apart two of the same name. */
+export function sessionHeading(session: { name?: string | null; title?: string | null; short: string }): { heading: string; under: string } {
+  const heading = session.name || session.title || session.short;
+  return { heading, under: session.title && session.title !== heading ? session.title : "" };
+}
+
+/** The folders an engine trusts that match a search: every word somewhere in the path. */
+export function foldersFor<F extends { path: string; engines: string[] }>(folders: F[], engine: string, search: string): F[] {
+  const words = search.toLowerCase().split(/\s+/).filter(Boolean);
+  return folders.filter((f) => f.engines.includes(engine) && words.every((word) => f.path.toLowerCase().includes(word)));
+}
+
+const ATTACHED = "Attached files, on this computer:";
+const IN_CHAT = "Attached by the user:";
+
+/** A message as the person wrote it, and the names of what went with it: the session was also
+ * told where each file is, which is nothing to read here. */
+export function writtenOf(content: string): { text: string; files: string[] } {
+  const chat = content.startsWith(IN_CHAT) ? 0 : content.indexOf(`\n\n${IN_CHAT}\n`);
+  if (chat >= 0) return { text: content.slice(0, chat), files: givenTo(content.slice(chat)) };
+  const at = content.startsWith(ATTACHED) ? 0 : content.indexOf(`\n\n${ATTACHED}`);
+  if (at < 0) return { text: content, files: [] };
+  const files = [...content.slice(at).matchAll(/^- \/\S*\/(\S+) \(/gm)].map((found) => found[1]);
+  return files.length ? { text: content.slice(0, at), files } : { text: content, files: [] };
+}
+
+/** What went with a chat's message: its texts by name, a recording by what was said in it. */
+function givenTo(list: string): string[] {
+  const files: string[] = [];
+  // What is inside a text file is between the marks, and may look like anything.
+  for (const line of list.replace(/~~~~\n[\s\S]*?\n~~~~/g, "").split("\n")) {
+    const said = /^ {2}What is said in it: (.*)/.exec(line);
+    if (said && files.length) files[files.length - 1] = `“${said[1]}”`;
+    const one = /^- (?:a (picture): @\S*\/(\S+)|(still frames of a video|a recording)\b|(\S+):$)/.exec(line);
+    if (one) files.push(one[2] || one[4] || (one[3].startsWith("still") ? "video" : "recording"));
+  }
+  return files;
+}
+
+/** A model's name for the person: its label, or its id when it is none of the list. */
+export function labelOf(id: string, models: { id: string; label: string }[]): string {
+  return models.find((one) => one.id === id)?.label || id;
+}
+
+/** A skill's call goes first: only there is it a call. One already there gives way to it. */
+export function withSkill(text: string, call: string, known: string[]): string {
+  const [first, ...rest] = text.trimStart().split(/(?<=^\S+)\s/);
+  const written = known.includes(first) ? rest.join("") : text.trimStart();
+  return `${call} ${written}`;
+}
+
+/** What a connector's row says. "Connected" alone read as "this session has it", and it is only
+ * about the account: the switch is what a session loads. */
+export function connectorNote(one: { on: boolean; status: string }): string {
+  const status = one.status.replace(/^\W+/, "");
+  if (/authentication/i.test(status)) return "Sign in needed in your Claude account";
+  if (!/^connected$/i.test(status)) return status;
+  return one.on ? "On for new sessions" : "Off here · account connected";
+}
+
+type Choice = { id: string; label: string; efforts?: string[] };
+
+/** The offered model a session's own name stands for: "claude-opus-5-5" is what "opus" gives. */
+export function offeredFor(name: string, models: Choice[]): Choice | undefined {
+  return models.find((one) => one.id === name) || models.find((one) => name.startsWith(`claude-${one.id}-`));
+}
+
+/** A model in as few words as there is room for beside the buttons: "Opus 5.5", "Haiku". */
+export function shortModel(name: string, models: Choice[]): string {
+  const exact = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:\[|$)/.exec(name);
+  if (exact) return `${exact[1][0].toUpperCase()}${exact[1].slice(1)} ${exact[2]}${exact[3] ? `.${exact[3]}` : ""}`;
+  return labelOf(name, models).replace(/ \((latest|local GPU)\)$/, "");
+}
+
+export function effortWord(effort: string): string {
+  return effort === "xhigh" ? "Extra high" : effort ? effort[0].toUpperCase() + effort.slice(1) : "";
+}

@@ -19,7 +19,8 @@
           "last_seen_at": "2027-01-15T08:01:00Z",
           "online": true,
           "reason": "offline",
-          "model": "talker:default"
+          "model": "talker:default",
+          "session_id": "sid-tutor-u1-1"
         }
       ]
     }

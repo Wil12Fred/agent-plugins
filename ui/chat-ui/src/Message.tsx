@@ -1,0 +1,88 @@
+/* One message: what the person wrote, on their side, or an answer, with its formatting; and the
+ * steps of an answer that is still being worked on. */
+
+import { type ReactNode } from "react";
+import { StyleSheet, Text, View, type StyleProp, type ViewProps, type ViewStyle } from "react-native";
+
+import { Markdown } from "./Markdown";
+import { useChatStyles, type ChatColors } from "./theme";
+
+export function Bubble({ mine = false, wide = false, style, children, ...rest }: { mine?: boolean; wide?: boolean; style?: StyleProp<ViewStyle>; children: ReactNode } & ViewProps) {
+  const styles = useChatStyles(makeStyles);
+  return (
+    <View style={[styles.bubble, mine ? styles.mine : styles.theirs, wide && styles.wide, style]} {...rest}>
+      {children}
+    </View>
+  );
+}
+
+/** What the person wrote, as they wrote it: no formatting is read into it. */
+export function Mine({ text, label, children }: { text: string; label?: string; children?: ReactNode }) {
+  const styles = useChatStyles(makeStyles);
+  return (
+    <Bubble mine accessible={label ? true : undefined} accessibilityLabel={label}>
+      {text ? (
+        <Text style={styles.mineText} selectable>
+          {text}
+        </Text>
+      ) : null}
+      {children}
+    </Bubble>
+  );
+}
+
+/** An answer. One of several lines takes the whole width: lists, code and tables need it. */
+export function Theirs({ text }: { text: string }) {
+  return (
+    <Bubble wide={text.includes("\n")}>
+      <Markdown text={text} />
+    </Bubble>
+  );
+}
+
+export type StepState = "running" | "done" | "failed" | "stopped";
+/** One thing done on the way to an answer: `words` it said, or something it did. */
+export type StepView = { key: string; text: string; words?: boolean; state: StepState };
+
+const MARK: Record<StepState, string> = { running: "▸", done: "✓", failed: "✗", stopped: "–" };
+
+/** The answer being worked on: a line that says so and its newest steps. */
+export function Working({ line, steps = [], earlier = 0 }: { line: string; steps?: StepView[]; earlier?: number }) {
+  const styles = useChatStyles(makeStyles);
+  return (
+    // Full width: a step's text takes what is left of its row, and a bubble as wide as its
+    // content leaves it none on Android.
+    <Bubble wide={steps.length > 0} accessibilityLiveRegion="polite">
+      <Text style={styles.muted}>{line}</Text>
+      {earlier ? <Text style={styles.muted}>{`${earlier} earlier steps`}</Text> : null}
+      {steps.map((step) => (
+        <View key={step.key} style={styles.step} accessible accessibilityLabel={`${step.text}, ${step.state}`}>
+          <Text style={[styles.mark, step.state === "failed" && styles.failed]}>{MARK[step.state]}</Text>
+          {step.words ? (
+            <View style={styles.rest}>
+              <Markdown text={step.text} />
+            </View>
+          ) : (
+            <Text style={[styles.muted, styles.rest]} numberOfLines={2}>
+              {step.text}
+            </Text>
+          )}
+        </View>
+      ))}
+    </Bubble>
+  );
+}
+
+const makeStyles = (c: ChatColors) =>
+  StyleSheet.create({
+    bubble: { maxWidth: "88%", borderRadius: 14, paddingHorizontal: 14, paddingVertical: 10 },
+    mine: { alignSelf: "flex-end", backgroundColor: c.mine },
+    theirs: { alignSelf: "flex-start", backgroundColor: c.card, borderWidth: 1, borderColor: c.border },
+    wide: { alignSelf: "stretch", maxWidth: "100%" },
+    mineText: { color: c.onMine, fontSize: 16, lineHeight: 22 },
+    muted: { color: c.muted, fontSize: 14 },
+    step: { flexDirection: "row", gap: 8, marginTop: 6 },
+    mark: { color: c.muted, width: 14 },
+    failed: { color: c.danger, fontWeight: "600" },
+    rest: { flex: 1 },
+  });

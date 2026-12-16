@@ -355,6 +355,7 @@ class Pool:
                     "online": e.online,
                     "reason": e.reason,
                     "model": self._model_of(e),
+                    "session_id": self._current_of(e),
                 }
                 for e in self.store
             ]
