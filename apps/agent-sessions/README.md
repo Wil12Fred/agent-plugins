@@ -88,8 +88,9 @@ sessions of its own (a local model) as sessions of that one, and `answer_field` 
 does not say); `sessions history <id>` prints what was said.
 `sessions models --engine <e> --cwd <folder>` lists what a session there can run on, this machine's own models included, and
 which it gets when nobody chooses. `sessions skills --engine <e> --cwd <folder>` lists what a session there can be asked for by name, and what to type for it.
-`sessions send --model <m>` lets a closed session go on with another model; an open one is refused, since its model is
-changed in its own program. `sessions folders` lists the folders Claude Code or Codex was told to trust, where `sessions new --cwd` starts one that waits at
+`sessions send --model <m>` lets a closed session go on with another model; an open one is refused and
+takes it from `sessions switch <id> --model <m>`, which types it into its program. Both take `--effort`, and so does `sessions new`; `sessions models` lists each
+model's efforts. A switch leaves the person's own default for new sessions as it was. `sessions folders` lists the folders Claude Code or Codex was told to trust, where `sessions new --cwd` starts one that waits at
 no question. `sessions watch <id>` follows what it is doing (the tools of its newest turn and what it says as it works), again at each
 change; with `--json`, one object per line. A busy row of `sessions list --json` carries its last step as `doing`. `agent-sessions sessions open <id>` opens a saved session in a terminal (`--terminal` says which), on its own model.
 `sessions list` shows 10 sessions per engine unless `--limit` says more; `--archived` lists the archived ones

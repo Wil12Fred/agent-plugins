@@ -40,6 +40,7 @@ def _row(
         "project": project,
         "pid": pid,
         "model": held.model,
+        "effort": held.effort,
         "context_tokens": held.tokens,
         "context_window": held.window,
         "updated_at": updated_at,

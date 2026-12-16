@@ -27,6 +27,7 @@ DEFAULTS: Mapping[str, str] = {
     "rename_worker": "No se puede renombrar `{short}`: es la sesión del worker `{worker}`.",
     "still_open": "`{short}` sigue abierta: no terminó de cerrarse. Inténtalo otra vez.",
     "cannot_model": "{engine} no sabe seguir una sesión con otro modelo.",
+    "cannot_switch": "{engine} no sabe cambiar el modelo de una sesión abierta.",
     "model_open": "`{short}` está abierta en una terminal: su modelo se cambia allí, con `/model`.",
     "cannot_rename": "{engine} no sabe renombrar una sesión.",
     "bad_name": "Un nombre tiene de 1 a {most} caracteres.",

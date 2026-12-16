@@ -866,6 +866,7 @@ class CodexRuntime:
                     "available": signed_in,
                     "reason": reason,
                     "context_window": one.get("context_window"),
+                    "efforts": one.get("efforts") or [],
                     "category": "GPT",
                 }
             )
@@ -944,6 +945,11 @@ def model_catalog() -> list[dict[str, Any]]:
             "slug": str(m["slug"]),
             "label": str(m.get("display_name") or ""),
             "context_window": effective_window(m),
+            "efforts": [
+                str(e["effort"])
+                for e in m.get("supported_reasoning_levels") or []
+                if isinstance(e, dict) and e.get("effort")
+            ],
         }
         for m in rows
     ]

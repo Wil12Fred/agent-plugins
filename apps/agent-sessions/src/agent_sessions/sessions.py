@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from opscore.errors import ValidationError
+from opscore.errors import NotFoundError, ValidationError
 
 from agent_sessions.ports import Engine
 from agent_sessions.settings import Settings
@@ -317,12 +317,14 @@ class Sessions:
         audience: str = "",
         plain: bool = False,
         model: str = "",
+        effort: str = "",
     ) -> str:
         """Route ``"<sid> [instruction]"`` to its engine and return the answer as text.
 
         ``plain`` sends the words as they are: no reply directive, for a person who reads the
-        answer where it is written rather than in a channel. ``model`` is the one a closed
-        session goes on with: :meth:`model_refusal` says first whether it can."""
+        answer where it is written rather than in a channel. ``model``
+        and ``effort`` are what a closed session goes on with: :meth:`model_refusal` says first
+        whether it can."""
         parts = text.split(None, 1)
         if not parts:
             return self.texts("usage")
@@ -347,6 +349,7 @@ class Sessions:
             fork=fork,
             suffix="" if plain else self.suffix(audience),
             **({"model": model} if model else {}),
+            **({"effort": effort} if effort else {}),
         )
         return self.texts.say(answer, engine)
 
@@ -360,6 +363,25 @@ class Sessions:
         if not getattr(engine, "chooses_model", False):
             return self.texts("cannot_model", engine=engine.label)
         return self.texts("model_open", short=full[:8]) if engine.live_pid(full) else ""
+
+    def switch(self, sid: str, model: str, effort: str) -> dict[str, Any]:
+        """Another model or effort for an open session: ``{open, switched, result}``. A closed one
+        has nothing to switch: they go with its next message (``dispatch``)."""
+        found = self.owner(sid)
+        if not found:
+            raise NotFoundError(self._not_found(sid))
+        engine, full = found
+        if not engine.live_pid(full):
+            return {"open": False, "switched": False, "result": ""}
+        give = getattr(engine, "switch_open", None)
+        if give is None:
+            return {
+                "open": True,
+                "switched": False,
+                "result": self.texts("cannot_switch", engine=engine.label),
+            }
+        done, words = give(full, model, effort)
+        return {"open": True, "switched": done, "result": self.texts.say(words, engine)}
 
     def models_in(self, engine: Engine, cwd: Path) -> dict[str, Any]:
         """What a session of ``engine`` in ``cwd`` can run on: ``{default, models}``, where
@@ -395,6 +417,7 @@ class Sessions:
         prompt: str,
         *,
         model: str = "",
+        effort: str = "",
         terminal: str = "",
         cwd: Path | None = None,
         audience: str = "",
@@ -407,6 +430,7 @@ class Sessions:
             model=model or self.settings["new_session_model"],
             terminal=terminal or self.settings["new_session_terminal"],
             suffix="" if plain else self.suffix(audience),
+            **({"effort": effort} if effort else {}),
         )
         told = None if answer is None else self.texts.say(answer, engine)
         return sid, self.texts.say(where, engine), told

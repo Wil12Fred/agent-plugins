@@ -87,8 +87,11 @@ class CodexEngine:
         fork: bool = False,
         suffix: str = "",
         model: str = "",
+        effort: str = "",
     ) -> str:
-        return sessions.dispatch(sid, instruction, wait_timeout=wait, suffix=suffix, model=model)[1]
+        return sessions.dispatch(
+            sid, instruction, wait_timeout=wait, suffix=suffix, model=model, effort=effort
+        )[1]
 
     def rows(
         self, *, project: Path | None, all_projects: bool, limit: int, include_closed: bool
@@ -153,10 +156,19 @@ class CodexEngine:
         return listing.archived_rows(limit)
 
     def start(
-        self, prompt: str, cwd: Path, *, model: str = "", terminal: str = "auto", suffix: str = ""
+        self,
+        prompt: str,
+        cwd: Path,
+        *,
+        model: str = "",
+        effort: str = "",
+        terminal: str = "auto",
+        suffix: str = "",
     ) -> tuple[str | None, str, str | None]:
         """Codex answers once and exits: the answer is there, with nothing left to poll."""
-        code, thread, answer = sessions.create_session(prompt, cwd, suffix=suffix, model=model)
+        code, thread, answer = sessions.create_session(
+            prompt, cwd, suffix=suffix, model=model, effort=effort
+        )
         return thread, "Codex", answer or f"[error] codex exited {code}"
 
     def healthy(self) -> bool:

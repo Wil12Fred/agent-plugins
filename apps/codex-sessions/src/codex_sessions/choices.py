@@ -12,12 +12,12 @@ from codex_sessions import config
 from codex_sessions.runtime import RUNTIME
 
 
-def default(cwd: Path) -> str:
-    """``model`` of the nearest configuration, the project's before the person's; ``""`` when
+def default(cwd: Path, key: str = "model") -> str:
+    """``key`` of the nearest configuration, the project's before the person's; ``""`` when
     none says it and the program chooses."""
     for folder in [*(f / ".codex" for f in up_to_repository(cwd)), config.current().home]:
         try:
-            found = tomllib.loads((folder / "config.toml").read_text(encoding="utf-8")).get("model")
+            found = tomllib.loads((folder / "config.toml").read_text(encoding="utf-8")).get(key)
         except (OSError, ValueError):
             continue
         if isinstance(found, str) and found.strip():
@@ -26,9 +26,14 @@ def default(cwd: Path) -> str:
 
 
 def available(cwd: Path) -> dict[str, Any]:
-    """``{default, models: [{id, label}]}``; ``id`` is what ``--model`` takes."""
+    """``{default, default_effort, models: [{id, label, efforts}]}``; ``id`` is what
+    ``--model`` takes."""
     models = [m for m in RUNTIME.models() if m["available"]]
     return {
         "default": default(cwd),
-        "models": [{"id": str(m["id"]), "label": str(m["label"])} for m in models],
+        "default_effort": default(cwd, "model_reasoning_effort"),
+        "models": [
+            {"id": str(m["id"]), "label": str(m["label"]), "efforts": m.get("efforts") or []}
+            for m in models
+        ],
     }

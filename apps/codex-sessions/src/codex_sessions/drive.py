@@ -47,8 +47,9 @@ def _command(*arguments: str, prompt: list[str]) -> list[str]:
     return [now.binary, "exec", *now.exec_args, *arguments, "--", *prompt]
 
 
-def _model(name: str) -> list[str]:
-    return ["--model", name] if name else []
+def _model(name: str, effort: str = "") -> list[str]:
+    chosen = ["--model", name] if name else []
+    return [*chosen, *(["-c", f'model_reasoning_effort="{effort}"'] if effort else [])]
 
 
 def _execute(command: list[str], cwd: Path, timeout: float) -> tuple[int, str, str]:
@@ -93,10 +94,11 @@ def resume(
     dry_run: bool = False,
     suffix: str = "",
     model: str = "",
+    effort: str = "",
 ) -> tuple[int, str]:
     """Run ``codex exec resume --all <sid> <prompt>`` from the session's own directory."""
     prompt = instruction.strip() + suffix
-    command = _command("resume", "--all", *_model(model), prompt=[session.sid, prompt])
+    command = _command("resume", "--all", *_model(model, effort), prompt=[session.sid, prompt])
     cwd = Path(session.cwd).expanduser() if session.cwd else Path.cwd()
     if not cwd.is_dir():
         cwd = Path.cwd()
@@ -228,6 +230,7 @@ def dispatch(
     wait_timeout: float | None = None,
     suffix: str = "",
     model: str = "",
+    effort: str = "",
 ) -> tuple[int, str]:
     """Route an instruction to a session: ``(exit code, text)``.
 
@@ -244,7 +247,7 @@ def dispatch(
         return 0, latest(session)
     pid = live_pid(session)
     if not pid:
-        return resume(session, instruction, suffix=suffix, model=model)
+        return resume(session, instruction, suffix=suffix, model=model, effort=effort)
     _, before, _ = last_turn(session.path)
     ok, info = send_live(pid, instruction)
     if not ok:
@@ -264,10 +267,11 @@ def create_session(
     dry_run: bool = False,
     suffix: str = "",
     model: str = "",
+    effort: str = "",
 ) -> tuple[int, str | None, str]:
     """Start a new Codex session; returns ``(exit_code, thread_id, answer)``."""
     final_prompt = prompt.strip() + suffix
-    command = _command("--json", *_model(model), prompt=[final_prompt])
+    command = _command("--json", *_model(model, effort), prompt=[final_prompt])
     if dry_run:
         return 0, None, f'DRY-RUN: {" ".join(command[:-1])} "{final_prompt}" (cwd={cwd})'
     limit = config.current().timeout if timeout is None else timeout

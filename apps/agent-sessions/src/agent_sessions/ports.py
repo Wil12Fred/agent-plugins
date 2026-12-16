@@ -81,8 +81,11 @@ class Engine(Protocol):
     # Optional: ``rename(sid, name) -> (done, words)``: its name in the engine's own program too.
     # Optional: ``chooses_model``, true when ``dispatch`` takes ``model=``: the one a closed
     # session goes on with.
-    # Optional: ``models_in(cwd) -> {default, models: [{id, label}]}``: what a session there can
-    # run on, and what it gets when nobody chooses (``""``: its program does not say).
+    # Such a ``dispatch``, and ``start``, take ``effort=`` too, one of those ``models_in`` gives.
+    # Optional: ``switch_open(sid, model, effort) -> (done, words)``: the same for an open one.
+    # Optional: ``models_in(cwd) -> {default, default_effort?, models: [{id, label,
+    # efforts?}]}``: what a session there can run on, and what it gets when nobody chooses
+    # (``""``: its program does not say).
     # Optional: ``skills(cwd) -> [{name, description, call}]``: what a person can call by name
     # in a session there; ``call`` is what is typed.
     # Optional: ``trusted() -> paths``: the folders its own program was told to trust.

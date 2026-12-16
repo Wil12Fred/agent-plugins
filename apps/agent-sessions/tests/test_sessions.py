@@ -220,6 +220,22 @@ def test_a_closed_session_goes_on_with_the_model_asked_for_an_open_one_does_not(
     assert "/model" in sessions.model_refusal("abc12345")
 
 
+def test_an_open_session_is_switched_and_a_closed_one_is_told_apart() -> None:
+    """Rule: whoever asks learns whether it was open, done or refused; never a silent no."""
+    engine = FakeEngine(sid="abc12345-x")
+    sessions, given = make(engine), []
+    assert sessions.switch("abc12345", "big", "low")["open"] is False
+    engine.pid = 42
+    assert "no sabe" in sessions.switch("abc12345", "big", "low")["result"]
+    engine.switch_open = lambda *a: (given.append(a), (True, "Set"))[1]  # type: ignore[attr-defined]
+    assert sessions.switch("abc12345", "big", "low") == {
+        "open": True,
+        "switched": True,
+        "result": "Set",
+    }
+    assert given == [("abc12345-x", "big", "low")]
+
+
 def test_an_engine_without_skills_has_none(tmp_path: Path) -> None:
     one, two = FakeEngine("one"), FakeEngine("two")
     one.skills = lambda cwd: [{"name": "a", "call": "/a"}]  # type: ignore[attr-defined]

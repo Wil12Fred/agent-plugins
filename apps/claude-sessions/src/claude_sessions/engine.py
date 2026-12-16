@@ -25,6 +25,7 @@ from claude_sessions import (
     requirements,
     sessions,
     skills,
+    switch,
     trusted,
 )
 from claude_sessions.transcripts import matching
@@ -95,10 +96,20 @@ class ClaudeEngine:
         fork: bool = False,
         suffix: str = "",
         model: str = "",
+        effort: str = "",
     ) -> str:
         return sessions.dispatch(
-            sid, instruction, wait_timeout=wait, fork=fork, suffix=suffix, model=model
+            sid,
+            instruction,
+            wait_timeout=wait,
+            fork=fork,
+            suffix=suffix,
+            model=model,
+            effort=effort,
         )[1]
+
+    def switch_open(self, sid: str, model: str, effort: str) -> tuple[bool, str]:
+        return switch.switch_open(sid, model, effort)
 
     def rows(
         self, *, project: Path | None, all_projects: bool, limit: int, include_closed: bool
@@ -148,14 +159,23 @@ class ClaudeEngine:
         return delivery.reopen(sid, terminal)
 
     def start(
-        self, prompt: str, cwd: Path, *, model: str = "", terminal: str = "auto", suffix: str = ""
+        self,
+        prompt: str,
+        cwd: Path,
+        *,
+        model: str = "",
+        effort: str = "",
+        terminal: str = "auto",
+        suffix: str = "",
     ) -> tuple[str | None, str, str | None]:
         """A live terminal session, whose answer arrives later, in the transcript; or with
         ``terminal="headless"`` a single answer, which is there when this returns."""
         if terminal == "headless":
             made, answer = sessions.create_headless(prompt, cwd, model)
             return made, "headless", answer
-        sid, where = sessions.open_terminal_session(prompt, cwd, model=model, terminal=terminal)
+        sid, where = sessions.open_terminal_session(
+            prompt, cwd, model=model, effort=effort, terminal=terminal
+        )
         return sid, where, None
 
     def remote_status(self, names: Sequence[str] | None) -> dict[str, Any]:

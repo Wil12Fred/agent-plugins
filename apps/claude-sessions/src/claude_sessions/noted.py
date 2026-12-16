@@ -143,6 +143,7 @@ class Held:
     tokens: int | None = None
     window: int | None = None
     """The most it can hold; ``None``: the transcript does not say (Claude Code's own never do)."""
+    effort: str = ""
 
 
 def _tail(path: Path) -> list[str]:
@@ -186,5 +187,6 @@ def held(path: Path) -> Held:
             continue  # Claude Code signs its own notices as <synthetic>
         usage = message.get("usage") or {}
         tokens = sum(int(usage.get(k) or 0) for k in COUNTED)
-        return Held(str(message["model"]), tokens or None, record.get(WINDOW))
+        effort = str(record.get("effort") or "")
+        return Held(str(message["model"]), tokens or None, record.get(WINDOW), effort)
     return Held()

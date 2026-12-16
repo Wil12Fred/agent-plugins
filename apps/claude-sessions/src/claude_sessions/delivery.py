@@ -92,6 +92,7 @@ def resume(
     suffix: str = "",
     timeout: int | None = None,
     model: str = "",
+    effort: str = "",
 ) -> tuple[int, str]:
     """Run ``claude --resume <sid> -p <instruction>`` from the session's own project.
 
@@ -111,6 +112,7 @@ def resume(
         full_sid,
         *(["--fork-session"] if fork else []),
         *(["--model", model] if model else []),
+        *(["--effort", effort] if effort else []),
         "-p",
         prompt,
     ]
@@ -148,6 +150,7 @@ def dispatch(
     fork: bool = False,
     suffix: str = "",
     model: str = "",
+    effort: str = "",
 ) -> tuple[int, str]:
     """Route an instruction to a Claude session and return ``(exit_code, text)``.
 
@@ -182,7 +185,7 @@ def dispatch(
             )
         answer = wait_for_new_response(full_sid, previous, timeout=wait_timeout)
         return 0, classify_issue(answer) or answer
-    return resume(full_sid, instruction, fork=fork, suffix=suffix, model=model)
+    return resume(full_sid, instruction, fork=fork, suffix=suffix, model=model, effort=effort)
 
 
 def _runtime_environment(model: str, via: str) -> dict[str, str]:
@@ -207,6 +210,7 @@ def open_terminal_session(
     cwd: Path,
     *,
     model: str = "",
+    effort: str = "",
     terminal: str = "auto",
     mode: str = "",
     permission_prompts: str = "",
@@ -260,6 +264,8 @@ def open_terminal_session(
         command += f" --name {shlex.quote(name)}"
     if model:
         command += f" --model {shlex.quote(model)}"
+    if effort:
+        command += f" --effort {shlex.quote(effort)}"
     if prompt:
         command += f" {shlex.quote(prompt)}"
 

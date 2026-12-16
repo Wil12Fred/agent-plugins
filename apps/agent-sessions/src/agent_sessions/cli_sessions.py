@@ -24,6 +24,7 @@ COLUMNS = ["engine", "short", "status", "started", "model", "context", "title", 
 CloseOption = Annotated[
     bool, typer.Option("--close", help="Close it first when it is open in a terminal.")
 ]
+EffortOption = Annotated[str, typer.Option("--effort", help="How hard it thinks: low, high…")]
 SidArgument = Annotated[str, typer.Argument(help="Full session id or a unique prefix.")]
 
 
@@ -175,6 +176,7 @@ def send(
     model: Annotated[
         str, typer.Option("--model", help="The model a closed session goes on with.")
     ] = "",
+    effort: EffortOption = "",
     dry_run: DryRunOption = False,
     confirm: ConfirmOption = False,
 ) -> None:
@@ -182,7 +184,7 @@ def send(
     text = " ".join(instruction).strip()
     if not text:
         raise ValidationError("empty instruction")
-    if model and (why := _sessions().model_refusal(sid)):
+    if (model or effort) and (why := _sessions().model_refusal(sid)):
         raise ValidationError(why)
     if not permitted(
         Consequence.EXTERNAL,
@@ -193,7 +195,9 @@ def send(
         confirm=confirm,
     ):
         return
-    out = _sessions().dispatch(f"{sid} {text}", wait=wait, fork=fork, plain=plain, model=model)
+    out = _sessions().dispatch(
+        f"{sid} {text}", wait=wait, fork=fork, plain=plain, model=model, effort=effort
+    )
     get_output().result({"sid": sid, "response": out}, human=out)
 
 
@@ -268,6 +272,30 @@ def rename(
     ):
         done, out = _sessions().rename(sid, name)
         get_output().result({"sid": sid, "renamed": done, "result": out}, human=out)
+
+
+@app.command("switch")
+def switch(
+    sid: SidArgument,
+    model: Annotated[str, typer.Option("--model", help="The model it goes on with.")] = "",
+    effort: EffortOption = "",
+    dry_run: DryRunOption = False,
+    confirm: ConfirmOption = False,
+) -> None:
+    """Give an open session another model or effort. A closed one takes them with ``send``."""
+    if not (model or effort):
+        raise ValidationError("say --model, --effort or both")
+    if permitted(
+        Consequence.WORKSTATION,
+        "change what the session runs on",
+        f"session {sid}",
+        {"sid": sid, "model": model, "effort": effort, "switched": False},
+        dry_run=dry_run,
+        confirm=confirm,
+    ):
+        data = _sessions().switch(sid, model, effort)
+        human = data["result"] or "it is closed: give them with `send`"
+        get_output().result({"sid": sid, **data}, human=human)
 
 
 @app.command("unarchive")
@@ -371,6 +399,7 @@ def new(
     prompt: Annotated[list[str], typer.Argument(help="Opening prompt for the session.")],
     engine: Annotated[str, typer.Option("--engine", help="Default: by its first word.")] = "",
     model: Annotated[str, typer.Option("--model", help="A model of that engine.")] = "",
+    effort: EffortOption = "",
     terminal: Annotated[str, typer.Option("--terminal", help="Where to open it.")] = "",
     cwd: Annotated[Path | None, typer.Option("--cwd", help="Where it runs.")] = None,
     plain: Annotated[
@@ -398,7 +427,9 @@ def new(
         confirm=confirm,
     ):
         return
-    sid, where, answer = found.start(*chosen, model=model, terminal=terminal, cwd=cwd, plain=plain)
+    sid, where, answer = found.start(
+        *chosen, model=model, effort=effort, terminal=terminal, cwd=cwd, plain=plain
+    )
     if not sid:
         raise ValidationError(answer or where)
     human = f"{sid} → {where}" + (f"\n\n{answer}" if answer else "")
