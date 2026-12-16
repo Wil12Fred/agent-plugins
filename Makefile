@@ -49,11 +49,11 @@ integration: ## Run the suites that touch this machine and the network
 lint: ## Ruff over every package
 	@# Same as typecheck: `ruff | tail -1` alone reports tail's exit code, so a lint error never failed the gate.
 	@set -e; for p in $(ALL); do printf "%-26s " "$$p"; \
-		out=$$(cd $$p && $(UV) run ruff check src tests --output-format=concise) || { echo; echo "$$out"; exit 1; }; \
+		out=$$(cd $$p && $(UV) run ruff check --no-cache src tests --output-format=concise) || { echo; echo "$$out"; exit 1; }; \
 		echo "$$out" | tail -1; done
 
 fmt: ## Ruff format (writes)
-	@set -e; for p in $(ALL); do (cd $$p && $(UV) run ruff format src tests --quiet && $(UV) run ruff check src tests --fix --quiet) || true; done
+	@set -e; for p in $(ALL); do (cd $$p && $(UV) run ruff format src tests --quiet && $(UV) run ruff check --no-cache src tests --fix --quiet) || true; done
 
 typecheck: ## mypy --strict over every package
 	@# `mypy | tail -1` alone reports tail's exit code, so a type error never failed the gate.
@@ -75,7 +75,7 @@ NAMEGATE_RUFF := --line-length 100 --target-version py311 --select E,F,I,UP,B,SI
 namegate: ## No denylisted name or secret shape in any tracked file
 	@printf "%-26s " "tools/namegate lint"; \
 		out=$$($(UV) run --quiet --no-project --with ruff \
-			ruff check $(NAMEGATE_RUFF) --output-format=concise tools) \
+			ruff check --no-cache $(NAMEGATE_RUFF) --output-format=concise tools) \
 			|| { echo; echo "$$out"; exit 1; }; \
 		echo "$$out" | tail -1
 	@printf "%-26s " "tools/namegate types"; \
@@ -95,7 +95,7 @@ LAYERS_RUFF := --line-length 100 --target-version py311 --select E,F,I,UP,B,SIM
 layers: ## What each package of the stack may import and must never name
 	@printf "%-26s " "apps/tests lint"; \
 		out=$$($(UV) run --quiet --no-project --with ruff \
-			ruff check $(LAYERS_RUFF) --output-format=concise apps/tests) \
+			ruff check --no-cache $(LAYERS_RUFF) --output-format=concise apps/tests) \
 			|| { echo; echo "$$out"; exit 1; }; \
 		echo "$$out" | tail -1
 	@printf "%-26s " "apps/tests types"; \
@@ -121,7 +121,7 @@ SCRIPT_TESTS := plugins/workstation/tests plugins/slack-bridge/tests plugins/ui-
 scripts: ## Lint, type-check and test the skill scripts listed in SCRIPTS
 	@printf "%-26s " "skill scripts lint"; \
 		out=$$($(UV) run --quiet --no-project --with ruff \
-			ruff check $(LAYERS_RUFF) --output-format=concise $(SCRIPTS) $(SCRIPT_TESTS)) \
+			ruff check --no-cache $(LAYERS_RUFF) --output-format=concise $(SCRIPTS) $(SCRIPT_TESTS)) \
 			|| { echo; echo "$$out"; exit 1; }; \
 		echo "$$out" | tail -1
 	@printf "%-26s " "skill scripts types"; \

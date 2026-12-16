@@ -74,3 +74,8 @@ slackctl = { workspace = true }
 claude-sessions = { workspace = true }
 codex-sessions = { workspace = true }
 slack-app = { workspace = true }
+
+[tool.ruff.lint.isort]
+# Said, not found: the parity driver imports modules from before the split, which are no longer here,
+# and ruff took them for somebody else's.
+known-first-party = ["slackbridge"]
