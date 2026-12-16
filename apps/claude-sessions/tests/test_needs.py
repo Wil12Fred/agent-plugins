@@ -120,4 +120,28 @@ def test_only_a_session_at_work_is_stopped_each_in_its_way(monkeypatch: pytest.M
         assert told and told[0] is done
     assert did == [("esc", 7), ("SIGINT", 7)]
     monkeypatch.setattr(live, "session_files", list)
+    monkeypatch.setattr(live, "agents", list)
     assert live.stop(SID) is None
+
+
+@pytest.mark.parametrize("status", ["busy", "idle"])
+def test_one_listed_with_no_state_file_is_stopped_by_what_the_listing_says(
+    monkeypatch: pytest.MonkeyPatch, status: str
+) -> None:
+    """Rule: a file that is missing or unreadable does not make a live session "not alive"."""
+    agent = {"sessionId": SID, "pid": 7, "status": status}
+    monkeypatch.setattr(live, "session_files", list)
+    monkeypatch.setattr(live, "agents", lambda: [agent])
+    monkeypatch.setattr(live, "interrupt_live", lambda pid: (True, "esc"))
+    told = live.stop(SID)
+    assert told is not None and told[0] is (status == "busy")
+
+
+def test_a_command_left_behind_is_not_a_turn_at_work(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Rule: it was listed as busy for hours, with nothing to stop. Control: a turn is busy."""
+    agent = {"sessionId": SID, "pid": 7, "kind": "interactive", "status": "busy", "cwd": "/w"}
+    monkeypatch.setattr(live, "agents", lambda: [agent])
+    for status, shown in (("shell", "idle"), ("busy", "busy")):
+        monkeypatch.setattr(live, "session_files", lambda status=status: [file(status=status)])
+        [row] = listing.list_sessions(all_projects=True, include_closed=False)
+        assert row["status"] == shown

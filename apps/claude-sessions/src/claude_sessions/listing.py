@@ -97,7 +97,11 @@ def list_sessions(
     want = str((project or Path.cwd()).resolve())
 
     agents = live.agents()
-    asked = {d.get("sessionId"): live.needs(d) for d in live.session_files()}
+    states = live.session_files()
+    asked = {d.get("sessionId"): live.needs(d) for d in states}
+    # Its turn is over and a command it left goes on: `claude agents` calls that busy, and then a
+    # session that only watches something looks at work for hours, with nothing to stop.
+    resting = {d.get("sessionId") for d in states if d.get("status") == "shell"}
     for agent in sorted(agents, key=lambda a: a.get("startedAt", 0), reverse=True):
         if agent.get("kind") != "interactive":
             continue
@@ -111,7 +115,7 @@ def list_sessions(
         rows.append(
             _row(
                 sid,
-                status=agent.get("status", "?"),
+                status="idle" if sid in resting else agent.get("status", "?"),
                 started=(
                     time.strftime("%m-%d %H:%M", time.localtime(started_ms)) if started_ms else "?"
                 ),

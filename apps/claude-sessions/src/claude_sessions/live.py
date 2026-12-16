@@ -170,7 +170,10 @@ def stop(sid: str) -> tuple[bool, str] | None:
     idle one opens a menu."""
     file = next((d for d in session_files() if d.get("sessionId") == sid), None)
     if file is None:
-        return None
+        # Listed and with no file that can be read: what the listing says is all there is.
+        if (pid := live_pid(sid)) is None:
+            return None
+        file = {"pid": pid, "status": "busy" if is_busy(sid) else "idle"}
     if file.get("status") == WAITING:
         return False, prompt_is_open()
     if file.get("status") != "busy":
