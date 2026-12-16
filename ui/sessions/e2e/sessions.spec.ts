@@ -699,4 +699,29 @@ test.describe.serial("a chat from start to forgotten", () => {
     await settle(page);
     await page.goBack();
   });
+
+  test("zc. a chat opens at its very end: nothing of the last message is left under the composer", async () => {
+    await page.setViewportSize({ width: 400, height: 420 });
+    await page.route("**/v1/sessions/*/history", async (route) => {
+      const answer = await route.fetch();
+      const told = await answer.json();
+      const many = Array.from({ length: 12 }, (_, n) => ({ role: n % 2 ? "assistant" : "user", content: `message ${n}\n\nwith a second paragraph` }));
+      await route.fulfill({ response: answer, json: { ...told, messages: many } });
+    });
+    await page.getByRole("button", { name: /^write tests, / }).click();
+    const last = page.getByText("message 11");
+    await expect(last).toBeVisible();
+    const short = () =>
+      last.evaluate((node) => {
+        let at: HTMLElement | null = node as HTMLElement;
+        while (at && !(at.scrollHeight > at.clientHeight + 40 && /auto|scroll/.test(getComputedStyle(at).overflowY))) at = at.parentElement;
+        return at ? Math.round(at.scrollHeight - at.scrollTop - at.clientHeight) : -1;
+      });
+    await page.waitForTimeout(1500);
+    expect(await short()).toBeLessThanOrEqual(1);
+    expect(await short()).toBeGreaterThanOrEqual(0);
+    await page.unroute("**/v1/sessions/*/history");
+    await settle(page);
+    await page.goBack();
+  });
 });

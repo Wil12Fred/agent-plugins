@@ -1,7 +1,7 @@
 # A session says when it needs you
 
-Status: built for Claude sessions (`claude_sessions.live.needs`, the Sessions app). Not built: the
-notification, Codex, and the words of a prompt in a terminal session. Two things differ from the
+Status: built for Claude sessions (`claude_sessions.live.needs`, the Sessions app). The notification is
+[`session-alerts`](../../apps/session-alerts). Not built: Codex, and the words of a prompt in a terminal session. Two things differ from the
 proposal: `needs` also says `open` (a prompt is on the screen), and while it is, nothing is typed
 into the session, since an Enter could approve what it asks.
 

@@ -9,14 +9,13 @@ from pathlib import Path
 from typing import Annotated, Any
 
 import typer
+from notifiers import DryRun, Notifier, chosen, runner
 from opscore.config import Config
-from opscore.errors import ConfigError
 from opscore.output import Output, get_output, set_output
 
-from device_watch import config, runner, watchers
+from device_watch import config, watchers
 from device_watch.android import Android
-from device_watch.notifiers import Command, DryRun, KdeConnect, Silent
-from device_watch.ports import NEEDS, Need, Notifier, State
+from device_watch.ports import NEEDS, Need, State
 
 app = typer.Typer(
     name="device-watch",
@@ -59,25 +58,8 @@ def _device(found: Config) -> Android:
 
 def _notifier(found: Config, *, required: bool) -> Notifier | None:
     """The configured notifier; ``required`` refuses an unset one, and a missing program."""
-    kind = found["notifier"]
-    chosen: Notifier
-    if kind is None:
-        if required:
-            raise ConfigError(
-                "notifier is not set: set DEVICE_WATCH_NOTIFIER",
-                detail="kdeconnect, command, or none to wait without pushing",
-            )
-        return None
-    if kind == "kdeconnect":
-        program = found["kdeconnect"]
-        if required:
-            program = runner.locate(program, "DEVICE_WATCH_KDECONNECT")
-        chosen = KdeConnect(program, runner.run, found["kde_device"])
-    elif kind == "command":
-        chosen = Command(found.need("notify_command"), runner.run)
-    else:
-        chosen = Silent()
-    return DryRun(chosen) if found["dry_run"] else chosen
+    place = chosen(found, "DEVICE_WATCH", required=required)
+    return DryRun(place) if place and found["dry_run"] else place
 
 
 def _result(data: dict[str, Any], human: str) -> None:

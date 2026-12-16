@@ -1,4 +1,4 @@
-"""The package on its own: a clean venv with nothing of ours but opscore, against a fake adb."""
+"""The package on its own: a clean venv with opscore, notifiers and nothing else of ours."""
 
 from __future__ import annotations
 
@@ -26,7 +26,7 @@ def venv(tmp_path_factory: pytest.TempPathFactory) -> Path:
     target = tmp_path_factory.mktemp("alone") / "venv"
     subprocess.run([uv, "venv", "-q", str(target)], check=True)
     python = target / "bin" / "python"
-    paths = [str(APPS / "opscore"), str(APPS / NAME)]
+    paths = [str(APPS / "opscore"), str(APPS / "notifiers"), str(APPS / NAME)]
     subprocess.run([uv, "pip", "install", "-q", "--python", str(python), *paths], check=True)
     return target
 

@@ -42,6 +42,8 @@ OURS = {
     "device_watch",
     "chat_files",
     "sessions_api",
+    "notifiers",
+    "session_alerts",
 }
 
 AGENT = r"claude|codex|anthropic|openai|ollama"
@@ -238,7 +240,17 @@ LAYERS = (
         "chat_files",
         {"another channel": r"slack"},
     ),
-    layer("device-watch", "opscore", {"an agent": AGENT, "a channel": CHANNEL, "the session manager": GATEWAY}),  # noqa: E501
+    layer(
+        "notifiers",
+        "opscore",
+        {"an agent": AGENT, "a channel": CHANNEL, "the session manager": GATEWAY},
+    ),
+    layer(
+        "session-alerts",
+        "opscore notifiers",
+        {"an agent": AGENT, "a channel": CHANNEL},
+    ),
+    layer("device-watch", "opscore notifiers", {"an agent": AGENT, "a channel": CHANNEL, "the session manager": GATEWAY}),  # noqa: E501
     *(
         layer(
             package,

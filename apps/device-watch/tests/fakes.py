@@ -12,7 +12,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from device_watch.runner import Result
+from notifiers.runner import Result
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"fake image"
 HEADER = (

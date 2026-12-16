@@ -169,6 +169,21 @@ export function nested<S extends { sid: string; parent?: string | null; needs?: 
   return sessions.filter((one) => !inner.includes(one)).map(build);
 }
 
+/** The session a link asks for: `sessions://<anything readable>?s=<id>`, which a notification
+ * carries. null: the link asks for none. */
+export function sessionInLink(link: string | null): string | null {
+  return /^sessions:\/\/[^?#]*\?(?:[^#]*&)?s=([0-9A-Za-z-]{8,64})(?:[&#]|$)/.exec(link || "")?.[1] ?? null;
+}
+
+/** The session `sid` wherever it is: in the list, or inside the one that opened it. */
+export function findNested<S extends { sid: string; opened?: S[] }>(sessions: S[], sid: string): S | null {
+  for (const one of sessions) {
+    const found = one.sid === sid ? one : findNested(one.opened || [], sid);
+    if (found) return found;
+  }
+  return null;
+}
+
 /** What there is inside a chat, in a line; "": nothing. What runs comes first. */
 export function insideLine(opened: { status: string }[], rows: { kind: string; state: string }[]): string {
   const many = (count: number, word: string) => (count ? [`${count} ${word}${count === 1 ? "" : "s"}`] : []);

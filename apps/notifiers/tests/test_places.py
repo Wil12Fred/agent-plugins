@@ -2,12 +2,31 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
-from fakes import FakeRun, phone
+from notifiers import Command, DryRun, KdeConnect, Silent, runner
 
-from device_watch import runner
-from device_watch.notifiers import Command, DryRun, KdeConnect, Silent
+
+def phone(kde: Sequence[str] = ("kde0001",)) -> dict[str, Any]:
+    return {"kde": list(kde), "pushes": []}
+
+
+class FakeRun:
+    """``kdeconnect-cli`` over a state: which devices are reachable, and what was pushed."""
+
+    def __init__(self, state: dict[str, Any]) -> None:
+        self.state = state
+
+    def __call__(self, argv: Sequence[str], timeout: float) -> runner.Result:
+        args = list(argv[1:])
+        if args == ["-a", "--id-only"]:
+            return runner.Result(0, "".join(f"{d}\n" for d in self.state["kde"]).encode())
+        if args[:1] == ["--device"] and args[2] in ("--ping-msg", "--share"):
+            self.state["pushes"].append(args[3])
+            return runner.Result(0)
+        return runner.Result(1)
 
 
 def test_kde_with_no_id_uses_the_one_reachable_device() -> None:
@@ -19,8 +38,8 @@ def test_kde_with_no_id_uses_the_one_reachable_device() -> None:
 def test_kde_refuses_to_guess_among_several() -> None:
     """Rule: a push to the wrong phone is a push nobody reads. Control: the test above."""
     state = phone(kde=["kde0001", "kde0002"])
-    notifier = KdeConnect("kdeconnect-cli", FakeRun(state))
-    assert "DEVICE_WATCH_KDE_DEVICE" in notifier.send("hello")
+    notifier = KdeConnect("kdeconnect-cli", FakeRun(state), variable="X_KDE_DEVICE")
+    assert "X_KDE_DEVICE" in notifier.send("hello")
     assert state["pushes"] == [] and notifier.reachable() is False
     chosen = KdeConnect("kdeconnect-cli", FakeRun(state), device="kde0002")
     assert chosen.send("hello") == "" and chosen.reachable() is True
@@ -56,3 +75,15 @@ def test_the_runner_times_out_and_reports_a_missing_program() -> None:
     assert runner.run(["sleep", "5"], 0.2).code == runner.TIMED_OUT
     assert runner.run(["/nonexistent/program"], 1).code == runner.MISSING
     assert runner.run(["true"], 5).ok
+
+
+def test_a_link_goes_alone_because_kde_connect_shows_it_as_the_text(tmp_path: Path) -> None:
+    """Rule: with a link the push is one that opens it. Control: without, the text is the push.
+    A command is given both."""
+    state = phone()
+    place = KdeConnect("kdeconnect-cli", FakeRun(state))
+    assert place.send("words", "app://one/needs-you") == "" and place.send("words") == ""
+    assert state["pushes"] == ["app://one/needs-you", "words"]
+    out = tmp_path / "pushed"
+    assert Command(f'printf "%s|%s" "$1" "$2" > {out}', runner.run).send("a b", "x://y") == ""
+    assert out.read_text() == "a b|x://y"

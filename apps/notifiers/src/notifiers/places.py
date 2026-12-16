@@ -3,9 +3,25 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Protocol
 
-from device_watch.ports import Notifier
-from device_watch.runner import Run
+from notifiers.runner import Run
+
+
+class Notifier(Protocol):
+    """Somewhere a short message reaches a person."""
+
+    @property
+    def kind(self) -> str: ...
+
+    def reachable(self) -> bool | None:
+        """Whether a push can arrive now; ``None`` when this notifier cannot tell."""
+        ...
+
+    def send(self, text: str, link: str = "") -> str:
+        """Push ``text``; ``link`` is what a tap on it opens, where the place can. Returns "" when
+        sent, else why not. Never raises for delivery."""
+        ...
 
 
 @dataclass
@@ -21,6 +37,8 @@ class KdeConnect:
     device: str | None = None
     timeout: float = 10.0
     kind: str = "kdeconnect"
+    variable: str = "the KDE Connect device"
+    """What to set when several are reachable."""
 
     def _reachable_ids(self) -> list[str]:
         done = self.run([self.program, "-a", "--id-only"], self.timeout)
@@ -37,22 +55,26 @@ class KdeConnect:
             return found[0], ""
         if not found:
             return "", "no KDE Connect device is reachable"
-        return "", "several KDE Connect devices are reachable: set DEVICE_WATCH_KDE_DEVICE"
+        return "", f"several KDE Connect devices are reachable: set {self.variable}"
 
     def reachable(self) -> bool | None:
         return bool(self._target()[0])
 
-    def send(self, text: str) -> str:
+    def send(self, text: str, link: str = "") -> str:
         device, why = self._target()
         if not device:
             return why
-        done = self.run([self.program, "--device", device, "--ping-msg", text], self.timeout)
+        # A link is shown as it is written, with "tap to open", and no text goes beside it: a ping
+        # has the text and opens nothing but KDE Connect. So the link has to say what it is about.
+        what = ["--share", link] if link else ["--ping-msg", text]
+        done = self.run([self.program, "--device", device, *what], self.timeout)
         return "" if done.ok else f"{self.program} exited {done.code}"
 
 
 @dataclass
 class Command:
-    """Any shell command; the message is ``$1``. ntfy, ``notify-send``, a webhook through curl."""
+    """Any shell command; the message is ``$1``, the link ``$2``. ntfy, ``notify-send``, a webhook
+    through curl."""
 
     command: str
     run: Run
@@ -62,8 +84,8 @@ class Command:
     def reachable(self) -> bool | None:
         return None  # a command cannot say whether its far end is up
 
-    def send(self, text: str) -> str:
-        done = self.run(["sh", "-c", self.command, "device-watch", text], self.timeout)
+    def send(self, text: str, link: str = "") -> str:
+        done = self.run(["sh", "-c", self.command, "notifiers", text, link], self.timeout)
         return "" if done.ok else f"the notify command exited {done.code}"
 
 
@@ -76,7 +98,7 @@ class Silent:
     def reachable(self) -> bool | None:
         return None
 
-    def send(self, text: str) -> str:
+    def send(self, text: str, link: str = "") -> str:
         return "the notifier is none: not pushed"
 
 
@@ -93,5 +115,5 @@ class DryRun:
     def reachable(self) -> bool | None:
         return self.inner.reachable()
 
-    def send(self, text: str) -> str:
+    def send(self, text: str, link: str = "") -> str:
         return ""

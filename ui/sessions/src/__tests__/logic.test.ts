@@ -1,6 +1,6 @@
 /* What the sessions app decides by itself. */
 
-import { actionsFor, connectorNote, effortWord, offeredFor, shortModel, ago, answered, matchesSearch, newKey, projectName, orderedModels, replyOf, titleOf, type Model, stepLine, stepsToShow, sessionHeading, foldersFor, writtenOf, insideLine, nested } from "../logic";
+import { findNested, sessionInLink, actionsFor, connectorNote, effortWord, offeredFor, shortModel, ago, answered, matchesSearch, newKey, projectName, orderedModels, replyOf, titleOf, type Model, stepLine, stepsToShow, sessionHeading, foldersFor, writtenOf, insideLine, nested } from "../logic";
 import { SseDecoder } from "chat-ui/src/stream";
 
 it("a new chat has a new key the channel accepts", () => {
@@ -151,5 +151,18 @@ describe("what a session opened is seen inside it", () => {
     expect(insideLine([], [])).toBe("");
     const rows = [{ kind: "agent", state: "running" }, { kind: "command", state: "done" }, { kind: "command", state: "done" }];
     expect(insideLine([{ status: "idle" }], rows)).toBe("1 running · 1 session · 1 subagent · 2 commands");
+  });
+});
+
+describe("a notification's link", () => {
+  it("says which session, and nothing else is taken for one", () => {
+    expect(sessionInLink("sessions://study-tutor/needs-your-approval?s=417d639d-b85a")).toBe("417d639d-b85a");
+    expect(sessionInLink("sessions://a/b?x=1&s=417d639d#z")).toBe("417d639d");
+    for (const other of [null, "", "sessions://a/b", "https://a/b?s=417d639d", "sessions://a?s=../../etc", "sessions://a?xs=417d639d"]) expect(sessionInLink(other)).toBeNull();
+  });
+  it("finds it inside the one that opened it too", () => {
+    const list = nested([{ sid: "a" }, { sid: "b", parent: "a" }, { sid: "c", parent: "b" }]);
+    expect(findNested(list as never[], "c" as never)).toMatchObject({ sid: "c" });
+    expect(findNested(list as never[], "z" as never)).toBeNull();
   });
 });

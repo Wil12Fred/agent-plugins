@@ -9,10 +9,10 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from notifiers import settings
 from opscore import config
 from opscore.config import Config, Product, Setting
 
-NOTIFIERS = ("kdeconnect", "command", "none")
 DEVICES = ("android",)
 
 
@@ -29,12 +29,6 @@ def choice(options: tuple[str, ...]) -> Any:
 def optional(value: Any) -> str | None:
     found = config.text(value).strip()
     return found or None
-
-
-def notifier(value: Any) -> str | None:
-    """Three states: unset refuses (``None``); ``none`` is the deliberate "do not push"."""
-    found = optional(value)
-    return None if found is None else choice(NOTIFIERS)(found)
 
 
 def _s(key: str, parse: Any, default: Any, help: str) -> Setting:
@@ -61,25 +55,7 @@ PRODUCT = Product(
             "When no device is listed, `adb connect` the first matching wireless-debugging "
             "endpoint advertised over mDNS.",
         ),
-        _s(
-            "notifier",
-            notifier,
-            None,
-            "Where `need` pushes: kdeconnect, command or none. Unset: `need` refuses.",
-        ),
-        _s("kdeconnect", config.program, "kdeconnect-cli", "The KDE Connect CLI."),
-        _s(
-            "kde_device",
-            optional,
-            None,
-            "The KDE Connect device id (`kdeconnect-cli -a`). Unset: the one reachable device.",
-        ),
-        _s(
-            "notify_command",
-            optional,
-            None,
-            "For notifier = command: a shell command; the message is $1.",
-        ),
+        *settings("DEVICE_WATCH"),
         _s("prefix", config.text, "device-watch", "The first words of every push."),
         _s(
             "ready_message",

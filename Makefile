@@ -14,7 +14,7 @@ INTEGRATION := apps/jiractl apps/gitlabctl apps/terminals apps/claude-sessions a
                apps/agent-sessions apps/slack-bridge \
                apps/transbank-sandbox apps/mcp-hub \
                apps/anthropic-models apps/ollama-models apps/openai-models
-APPS    += apps/device-watch apps/chat-files apps/sessions-api
+APPS    += apps/notifiers apps/session-alerts apps/device-watch apps/chat-files apps/sessions-api
 INTEGRATION += apps/device-watch
 PLUGINS := plugins/agent-toolkit
 ALL     := $(APPS) $(PLUGINS)
@@ -151,7 +151,7 @@ ui-e2e: ## The Sessions app's web build in a browser, against scripted programs 
 ABI ?= arm64-v8a
 ui-android: ## The Sessions app's release APK (needs ANDROID_HOME and JAVA_HOME; ABI=x86_64 for an emulator)
 	@test -n "$$ANDROID_HOME" -a -n "$$JAVA_HOME" || { echo "ui-android: set ANDROID_HOME and JAVA_HOME" >&2; exit 1; }
-	cd ui/sessions && { test -d android || ./node_modules/.bin/expo prebuild --platform android --no-install; }
+	cd ui/sessions && { test android/.made -nt app.json || { ./node_modules/.bin/expo prebuild --platform android --no-install && touch android/.made; }; }
 	@# The bundle again each time: Gradle does not see a change in ui/chat-ui.
 	cd ui/sessions/android && ./gradlew :app:createBundleReleaseJsAndAssets --rerun assembleRelease \
 		-PreactNativeArchitectures=$(ABI) --console=plain -q; \

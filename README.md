@@ -67,6 +67,8 @@ apps/                      services and CLIs, sharing `opscore`
 ├── bookkit/               Markdown books as structured sources: check, EPUB, JSON bundle, scaffolding, MCP
 ├── sessions-api/          what a phone may ask of the session manager, over HTTP; the server of ui/sessions
 ├── chat-files/            what is attached to a chat's message: kept, prepared, put in words for a model
+├── notifiers/             where a short message to a person goes: KDE Connect, any command, nowhere
+├── session-alerts/        tells a person, once, that a session waits for them
 ├── device-watch/          the physical device an agent needs: adb state, asking its owner, one-app screenshots
 └── tests/                 what reads the whole stack as text (`make layers`): no package of its own
 ```
@@ -90,7 +92,9 @@ apps/                      services and CLIs, sharing `opscore`
 | `apps/slackctl` | 88 |
 | `apps/gitlabctl` | 61 + 2 integration |
 | `apps/review-monitor` | 66 |
-| `apps/device-watch` | 62 + 2 integration |
+| `apps/device-watch` | 56 + 2 integration |
+| `apps/notifiers` | 7 |
+| `apps/session-alerts` | 9 |
 | `apps/sessions-api` | 47 |
 | `apps/chat-files` | 15 |
 | `ui` (`make ui-check`) | 57 |

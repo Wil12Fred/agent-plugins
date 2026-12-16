@@ -20,8 +20,10 @@ function useStickToEnd(key: string | number, follow: boolean) {
   const settling = useRef(0);
   const atEnd = useRef(true);
   const last = useRef(0);
+  // The scroll view's own end. The list's `scrollToEnd` adds up its rows, without the padding under
+  // the last one: it stopped short, with the end of the last message behind the composer.
   const toEnd = useCallback(() => {
-    requestAnimationFrame(() => list.current?.scrollToEnd({ animated: false }));
+    requestAnimationFrame(() => (list.current?.getScrollResponder() as { scrollToEnd?: (how: { animated: boolean }) => void } | null | undefined)?.scrollToEnd?.({ animated: false }));
   }, []);
   useEffect(() => {
     if (!atEnd.current) return;

@@ -8,6 +8,7 @@ import {
   Alert,
   AppState,
   BackHandler,
+  Linking,
   FlatList,
   Modal,
   Platform,
@@ -22,7 +23,7 @@ import { KeyboardAvoidingView, KeyboardProvider } from "react-native-keyboard-co
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { filesOf, switchSession, sessionModels, type SessionModels, actOn, listFolders, startSession, startState, renameSession, type Folder, forgetChat, sendState, sendToSession, listMachineSessions, listModels, machineHistory, normalizeBase, send, watchSession, type Activity, type Connection, type MachineSession, type Needs, type Inside, listInside, type Said, type SessionAction, type Step } from "./api";
-import { actionsFor, effortWord, offeredFor, shortModel, ago, answered, foldersFor, matchesSearch, modelName, newKey, orderedModels, projectName, replyOf, sessionHeading, stepLine, stepsToShow, titleOf, type Chat, type Model, labelOf, insideLine, needWords, nested, withSkill, writtenOf } from "./logic";
+import { actionsFor, effortWord, offeredFor, shortModel, ago, answered, foldersFor, matchesSearch, modelName, newKey, orderedModels, projectName, replyOf, sessionHeading, stepLine, stepsToShow, titleOf, type Chat, type Model, labelOf, findNested, insideLine, sessionInLink, needWords, nested, withSkill, writtenOf } from "./logic";
 import { useAttachments, useSendWhenDue } from "chat-ui/src/attachments";
 import { InsidePanel } from "./Inside";
 import { ALL, howMany, labelFor, passes, QUESTIONS, rowsOf, toggled, type Filters } from "./filters";
@@ -126,6 +127,42 @@ function Root() {
       setReady(true);
     })();
   }, []);
+
+  // A notification's link opens its session, over the list, whether the app was open or not.
+  const [asked, setAsked] = useState<string | null>(null);
+  useEffect(() => {
+    if (onWeb) return undefined;
+    const take = (link?: string | null) => {
+      const sid = sessionInLink(link ?? null);
+      if (sid) setAsked(sid);
+    };
+    void Linking.getInitialURL().then(take, () => undefined);
+    const listening = Linking.addEventListener("url", ({ url }) => take(url));
+    return () => listening.remove();
+  }, [onWeb]);
+  useEffect(() => {
+    if (!asked || !connection) return undefined;
+    let live = true;
+    const show = (said: string) => {
+      setMachineNotice(said);
+      setStack([{ name: "chats" }]);
+    };
+    show("Opening the session that waits for you…");
+    listMachineSessions(connection)
+      .then(
+        ({ sessions }) => {
+          if (!live) return;
+          const session = findNested<MachineSession>(nested(sessions), asked);
+          show(session ? "" : "That session is not open any more.");
+          if (session) setStack([{ name: "chats" }, { name: "session", session }]);
+        },
+        (error) => live && show((error as { message?: string }).message || "Could not read the sessions."),
+      )
+      .finally(() => live && setAsked(null));
+    return () => {
+      live = false;
+    };
+  }, [asked, connection]);
 
   const loadModels = useCallback(async (using: Connection) => {
     setModelsError("");

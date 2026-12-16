@@ -89,18 +89,3 @@ class Device(Protocol):
     def asks(self, need: Need, state: State) -> str:
         """What the owner has to do for ``need``, as a push says it."""
         ...
-
-
-class Notifier(Protocol):
-    """Somewhere a short message reaches the device's owner."""
-
-    @property
-    def kind(self) -> str: ...
-
-    def reachable(self) -> bool | None:
-        """Whether a push can arrive now; ``None`` when this notifier cannot tell."""
-        ...
-
-    def send(self, text: str) -> str:
-        """Push ``text``. Returns "" when sent, else why not. Never raises for delivery."""
-        ...

@@ -11,8 +11,9 @@ import re
 from dataclasses import dataclass
 from fnmatch import fnmatchcase
 
+from notifiers.runner import Result, Run
+
 from device_watch.ports import Need, State
-from device_watch.runner import Result, Run
 
 TLS_CONNECT = "_adb-tls-connect._tcp"
 KEYGUARD = re.compile(

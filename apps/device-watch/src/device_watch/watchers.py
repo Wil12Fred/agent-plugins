@@ -14,9 +14,10 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
+from notifiers import Notifier
 from opscore.errors import ApiError, BridgeError, GuardError, NotFoundError
 
-from device_watch.ports import Device, Need, Notifier, State
+from device_watch.ports import Device, Need, State
 
 PNG = b"\x89PNG\r\n\x1a\n"
 

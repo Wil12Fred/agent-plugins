@@ -7,11 +7,11 @@ from typing import Any
 
 import pytest
 from fakes import PNG, FakeRun, phone
+from notifiers import DryRun, KdeConnect
 from opscore.errors import ApiError, GuardError, NotFoundError
 
 from device_watch import watchers
 from device_watch.android import Android
-from device_watch.notifiers import DryRun, KdeConnect
 from device_watch.ports import State
 from device_watch.watchers import GaveUp, Timing
 
