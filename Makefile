@@ -19,7 +19,7 @@ INTEGRATION += apps/device-watch
 PLUGINS := plugins/agent-toolkit
 ALL     := $(APPS) $(PLUGINS)
 
-.PHONY: ui-check ui-e2e ui-android help sync test lint fmt typecheck validate layers namegate scripts check integration install-claude install-agents clean
+.PHONY: ui-check ui-e2e ui-android ui-install help sync test lint fmt typecheck validate layers namegate scripts check integration install-claude install-agents clean
 
 help: ## Show the available targets
 	@grep -hE '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) | awk -F':.*?## ' '{printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}'
@@ -152,6 +152,10 @@ ui-android: ## The Sessions app's release APK (needs ANDROID_HOME and JAVA_HOME)
 	@# The bundle again each time: Gradle does not see a change in ui/chat-ui.
 	cd ui/sessions/android && ./gradlew :app:createBundleReleaseJsAndAssets --rerun assembleRelease --console=plain -q; \
 		status=$$?; ./gradlew --stop >/dev/null; exit $$status
+
+ui-install: ## Put that APK on a device and check that it is there: make ui-install DEVICE=<serial>
+	@test -n "$(DEVICE)" || { echo "ui-install: set DEVICE to a serial of `adb devices`" >&2; exit 1; }
+	ui/install.sh "$(DEVICE)" dev.agentplugins.sessions ui/sessions/android/app/build/outputs/apk/release/app-release.apk
 
 install-claude: ## Install the plugins into Claude Code (run from your own terminal)
 	@# Not agent-sessions or slack-bridge: they are loaded per worker (claude --plugin-dir);

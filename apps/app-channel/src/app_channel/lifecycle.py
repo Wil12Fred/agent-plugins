@@ -89,6 +89,9 @@ class Pool:
         self.clock = clock
         self.lock = threading.Lock()
         self.busy: set[str] = set()
+        self.begun: dict[str, str] = {}
+        """The conversation each busy key's turn is in, from its ``start`` until it is recorded: a
+        first answer takes its time, and whoever lists the sessions sees it already."""
 
     @property
     def name(self) -> str:
@@ -271,6 +274,8 @@ class Pool:
                 relay("start", {"session_id": "", "resumed": ticket.resumed})
             if name == "start":
                 started = True
+                with self.lock:
+                    self.begun[ticket.key] = str(data.get("session_id") or "")
                 kept.begin(data)
                 data = {**data, "key": ticket.key, "profile": self.name}
             if name == "usage":
@@ -330,6 +335,7 @@ class Pool:
     def _end(self, ticket: Ticket, record: Mapping[str, Any] | None, session_id: str = "") -> None:
         with self.lock:
             self.busy.discard(ticket.key)
+            self.begun.pop(ticket.key, None)
             entry = self.store.get(ticket.key)
             if entry is None or record is None:
                 return
@@ -355,7 +361,7 @@ class Pool:
                     "online": e.online,
                     "reason": e.reason,
                     "model": self._model_of(e),
-                    "session_id": self._current_of(e),
+                    "session_id": self.begun.get(e.key) or self._current_of(e),
                 }
                 for e in self.store
             ]

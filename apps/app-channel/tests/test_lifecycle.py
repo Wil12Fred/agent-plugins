@@ -374,3 +374,22 @@ def test_a_profile_that_names_what_is_not_there_is_refused(
 ) -> None:
     with pytest.raises(ConfigError, match=said):
         routes.parse(profile_toml(tmp_path, **keys), "r.toml", {"talker": FakeConversant()})
+
+
+def test_a_first_turn_says_its_conversation_before_it_ends(world: World) -> None:
+    """Rule: a listing during a key's first answer names the conversation. It failed: the
+    session was listed already, and nothing said which key it was of. Control: before the engine
+    begins there is none, and afterwards it is the recorded one."""
+    pool = world.channel.pool("tutor")
+    seen: list[str] = []
+
+    def listed(*_: object) -> str:
+        seen.append(str(pool.rows()[0]["session_id"]))
+        return seen[-1]
+
+    ticket = pool.begin("u1")
+    assert listed() == ""
+    pool.run(ticket, "hi", None, listed)
+    after = seen[-1]
+    assert after and set(seen[1:]) == {after} and len(seen) > 3
+    assert listed() == after and pool.begun == {}

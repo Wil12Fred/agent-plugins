@@ -43,6 +43,7 @@ A change there is a change in every app that uses it.
 make ui-check      # types and unit tests (needs `npm ci` in ui/sessions once)
 make ui-e2e        # the web build in a browser, against the real sessions-api and scripted programs
 make ui-android    # the release APK, in ui/sessions/android/app/build/outputs/apk/release
+make ui-install DEVICE=<serial>   # on that device, and checked to be there
 ```
 
 `make ui-android` generates the Android project the first time (`expo prebuild`); it needs

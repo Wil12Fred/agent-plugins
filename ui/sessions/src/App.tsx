@@ -395,7 +395,7 @@ function ChatsView({
           <View style={[styles.menu, { top: insets.top + 52 }]} accessibilityRole="menu">
             <Pressable style={styles.menuItem} onPress={() => open(onNewChat)} accessibilityRole="menuitem" accessibilityLabel="New chat">
               <Text style={styles.text}>Chat</Text>
-              <Text style={styles.muted}>Only talks: it sees no files</Text>
+              <Text style={styles.muted}>Only talks: it does not open the PC's files</Text>
             </Pressable>
             <Pressable style={styles.menuItem} onPress={() => open(onNewSession)} accessibilityRole="menuitem" accessibilityLabel="New session on the PC">
               <Text style={styles.text}>Session on the PC</Text>
@@ -1162,7 +1162,7 @@ function NewChatView({
       ) : null}
       {!error && !models.length ? <ActivityIndicator style={{ marginTop: 24 }} /> : null}
       <ScrollView contentContainerStyle={{ padding: 16, gap: 8 }}>
-        <Text style={styles.muted}>A chat only talks: it sees no files. To work in a folder, go to On the PC and tap New.</Text>
+        <Text style={styles.muted}>A chat only talks, and sees what you attach. To work in a folder, start a session on the PC instead.</Text>
         {models.map((model) => (
           <Pressable
             key={model.id}
