@@ -47,7 +47,7 @@ from typing import Any
 
 from terminals import Tmux
 
-from claude_sessions import backend, worker
+from claude_sessions import backend, live, worker
 from claude_sessions import sessions as claude
 from claude_sessions.spec import WorkerSpec
 
@@ -199,7 +199,7 @@ class Plan:
 AGENTS_VIEW = "describe a task for a new session"
 """The agents view's input: text typed there starts a NEW session instead of reaching ours."""
 VIEW_FOOTER = "enter to return"
-WAITING = "waiting"
+WAITING = live.WAITING
 """``status`` of a session with a dialog or menu open."""
 CHAIN_LIMIT = 8
 """Most ``continued-in`` hops followed from the recorded session."""

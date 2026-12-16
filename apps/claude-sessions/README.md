@@ -71,6 +71,12 @@ claude-sessions new --name my-worker --cwd /path/to/project --terminal tmux \
 
 ### A headless worker: one keyed session
 
+**What a session needs of a person** (`live.needs`). A row, and `activity`, carry `needs`:
+`{kind, text, since, open}`, or `null` when nothing is known to be needed. `kind` is `permission`,
+`answer` or `dialog`; `text` is known only for a background session; `open` says that a prompt is on
+the screen. Then `dispatch`, a rename and a change of model refuse (`claude.prompt_open`): what is
+typed would answer the prompt, and the Enter could approve it.
+
 `terminal = "headless"` is a worker with no process between turns, for a **keyed** profile of
 the session manager (one session per key a channel gives). The runtime's `converse` runs each
 message as one `claude -p` with `--json-schema '<the profile's schema>'` and `--output-format

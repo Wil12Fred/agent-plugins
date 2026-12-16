@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import terminals
+from opscore.said import Said, said
 
 from claude_sessions import paths
 
@@ -42,6 +43,59 @@ def session_files() -> list[dict[str, Any]]:
         if start is not None and start == str(data.get("procStart")):
             found.append(data)
     return found
+
+
+WAITING = "waiting"
+KINDS = {
+    "permission prompt": "permission",
+    "sandbox request": "permission",
+    "worker request": "permission",
+    "input needed": "answer",
+}
+"""What ``waitingFor`` says is open. Any other is a ``dialog``: never dropped."""
+
+
+def needs(data: dict[str, Any]) -> dict[str, Any] | None:
+    """What a running session's state file says that it needs of a person, or ``None``.
+
+    ``{kind, text, since, open}``. ``kind``: ``permission``, ``answer`` or ``dialog``; ``text``:
+    what is asked, which only a background session's job file holds (``""`` otherwise); ``since``:
+    epoch seconds; ``open``: a prompt is on its screen, so that typing there answers it. A
+    background turn that ended asking in prose is ``idle`` and needs an ``answer``. Neither file is
+    a documented interface (measured on 2.1.349): what cannot be read is left out.
+    """
+    waits, job = data.get("status") == WAITING, {}
+    if isinstance(name := data.get("jobId"), str) and name.isalnum():
+        try:
+            job = json.loads((paths.CLAUDE_HOME / "jobs" / name / "state.json").read_text("utf-8"))
+        except (OSError, ValueError):
+            job = {}
+    asks = isinstance(job, dict) and job.get("tempo") == "blocked"
+    text = str(job.get("needs") or "") if asks else ""
+    if not waits and not text:
+        return None
+    kind = KINDS.get(str(data.get("waitingFor") or ""), "dialog") if waits else "answer"
+    at = data.get("statusUpdatedAt")
+    return {
+        "kind": kind,
+        "text": " ".join(text.split()),
+        "since": at / 1000 if isinstance(at, int | float) else None,
+        "open": waits,
+    }
+
+
+def prompt_open(sid: str) -> bool:
+    """A permission, a question or a menu is on the session's screen: what is typed there answers
+    *it*, and an Enter may approve it."""
+    return any(d.get("sessionId") == sid and d.get("status") == WAITING for d in session_files())
+
+
+def prompt_is_open() -> Said:
+    """Why nothing is typed into a session that asks something."""
+    return said(
+        "the session is asking something in its terminal: what is typed now would answer that",
+        "claude.prompt_open",
+    )
 
 
 def session_file(pid: int) -> dict[str, Any] | None:

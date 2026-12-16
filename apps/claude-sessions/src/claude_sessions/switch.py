@@ -38,6 +38,8 @@ def switch_open(sid: str, model: str = "", effort: str = "") -> tuple[bool, str]
         return False, Said(
             "It is at work: wait for it to finish to change its model.", "claude.switch_busy"
         )
+    if live.prompt_open(sid):
+        return False, live.prompt_is_open()
     if (model and not NAME.fullmatch(model)) or (effort and effort not in EFFORTS):
         return False, Said("That model or effort is not one Claude Code has.", "claude.switch_bad")
     transcript = transcripts.find_session(sid)

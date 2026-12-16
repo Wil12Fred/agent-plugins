@@ -115,6 +115,7 @@ LISTED = (
     "updated_at",
     "parent",
     "doing",
+    "needs",
 )
 """What a listed session shows; its process id stays on the machine."""
 CHATS_TIMEOUT = 3

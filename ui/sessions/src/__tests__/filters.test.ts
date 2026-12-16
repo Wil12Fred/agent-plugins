@@ -48,3 +48,9 @@ it("an answer is put on and taken off; a local model kept as a Claude session is
   expect(askedOf("Attached by the user: - a recording (audio/mp4, 124 kB, 10 s) What is said")).toBe("📎 recording");
   expect(askedOf("and this? Attached by the user: - a picture: @/home/u/shot.png")).toBe("and this?");
 });
+
+it("puts who waits for a person first, the newest of them before, and then the rest", () => {
+  const asks = { needs: { kind: "answer" } };
+  const listed = rowsOf([session("new", { updated_at: 9 }), session("old", { updated_at: 1, ...asks }), session("mid", { updated_at: 5, ...asks })]);
+  expect(listed.map((r) => r.session.sid)).toEqual(["mid", "old", "new"]);
+});

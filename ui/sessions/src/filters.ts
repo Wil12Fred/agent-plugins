@@ -12,7 +12,7 @@ export const QUESTIONS: { id: Question; label: string }[] = [
 export type Filters = Record<Question, string[]>;
 export const ALL: Filters = { origin: [], project: [], agent: [] };
 
-type Session = { sid: string; short: string; engine: string; name?: string | null; title?: string | null; project: string | null; model: string | null; status: string; app?: string | null; updated_at: number | null; parent?: string | null };
+type Session = { sid: string; short: string; engine: string; name?: string | null; title?: string | null; project: string | null; model: string | null; status: string; app?: string | null; updated_at: number | null; parent?: string | null; needs?: object | null };
 
 /** A row of the list. `project` is its whole path, "" when it works in none. */
 export type Row<S> = { key: string; heading: string; under: string; origin: string; project: string; agent: string; at: number; session: S };
@@ -33,7 +33,7 @@ export function askedOf(title: string | null | undefined): string {
   return wrote.text.trim() || (wrote.files.length ? `📎 ${wrote.files.join(", ")}` : asked);
 }
 
-/** The sessions as rows, newest first. Whose each is, its worker declares (`app`): no application is
+/** The sessions as rows: the ones that wait for a person first, then the newest. Whose each is, its worker declares (`app`): no application is
  * known here, and whatever is said is an answer to choose. "" is one started by hand. */
 export function rowsOf<S extends Session>(sessions: S[]): Row<S>[] {
   return sessions
@@ -43,7 +43,7 @@ export function rowsOf<S extends Session>(sessions: S[]): Row<S>[] {
       // An application's own folder is no project of anybody's.
       return { key: `${one.engine}:${one.sid}`, heading, under, origin, project: !origin ? one.project || "" : "", agent: agentOf(one.engine, one.model), at: one.updated_at || 0, session: one };
     })
-    .sort((a, b) => b.at - a.at);
+    .sort((a, b) => Number(Boolean(b.session.needs)) - Number(Boolean(a.session.needs)) || b.at - a.at);
 }
 
 export function labelFor(question: Question, value: string): string {

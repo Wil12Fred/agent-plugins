@@ -146,11 +146,15 @@ ui-e2e: ## The Sessions app's web build in a browser, against scripted programs 
 	@test -x ui/sessions/node_modules/.bin/playwright || { echo "ui-e2e: run 'npm ci' in ui/sessions first" >&2; exit 1; }
 	cd ui/sessions && E2E_REBUILD=1 PYTHON=$(CURDIR)/.venv/bin/python ./node_modules/.bin/playwright test
 
-ui-android: ## The Sessions app's release APK (needs ANDROID_HOME and JAVA_HOME)
+# One processor, the phones' own: with all four the file is three times as large. An emulator on a PC
+# needs ABI=x86_64.
+ABI ?= arm64-v8a
+ui-android: ## The Sessions app's release APK (needs ANDROID_HOME and JAVA_HOME; ABI=x86_64 for an emulator)
 	@test -n "$$ANDROID_HOME" -a -n "$$JAVA_HOME" || { echo "ui-android: set ANDROID_HOME and JAVA_HOME" >&2; exit 1; }
 	cd ui/sessions && { test -d android || ./node_modules/.bin/expo prebuild --platform android --no-install; }
 	@# The bundle again each time: Gradle does not see a change in ui/chat-ui.
-	cd ui/sessions/android && ./gradlew :app:createBundleReleaseJsAndAssets --rerun assembleRelease --console=plain -q; \
+	cd ui/sessions/android && ./gradlew :app:createBundleReleaseJsAndAssets --rerun assembleRelease \
+		-PreactNativeArchitectures=$(ABI) --console=plain -q; \
 		status=$$?; ./gradlew --stop >/dev/null; exit $$status
 
 ui-install: ## Put that APK on a device and check that it is there: make ui-install DEVICE=<serial>

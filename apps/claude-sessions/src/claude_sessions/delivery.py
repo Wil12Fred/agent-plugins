@@ -176,6 +176,8 @@ def dispatch(
         )
 
     pid = live.live_pid(full_sid)
+    if pid and live.prompt_open(full_sid):
+        return 3, live.prompt_is_open()
     if pid:
         previous = transcripts.last_response(full_sid)
         ok, info = live.send_live(pid, instruction)

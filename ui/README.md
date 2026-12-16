@@ -46,5 +46,6 @@ make ui-android    # the release APK, in ui/sessions/android/app/build/outputs/a
 make ui-install DEVICE=<serial>   # on that device, and checked to be there
 ```
 
-`make ui-android` generates the Android project the first time (`expo prebuild`); it needs
+`make ui-android` builds for `arm64-v8a`, the phones' own processor; an emulator on a PC needs
+`ABI=x86_64`. It generates the Android project the first time (`expo prebuild`); it needs
 `ANDROID_HOME` and `JAVA_HOME`, and signs with the debug key: it is for installing by hand.

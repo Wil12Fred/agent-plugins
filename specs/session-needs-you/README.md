@@ -1,6 +1,9 @@
 # A session says when it needs you
 
-Status: proposal
+Status: built for Claude sessions (`claude_sessions.live.needs`, the Sessions app). Not built: the
+notification, Codex, and the words of a prompt in a terminal session. Two things differ from the
+proposal: `needs` also says `open` (a prompt is on the screen), and while it is, nothing is typed
+into the session, since an Enter could approve what it asks.
 
 Sessions stop at a permission prompt, a question or a plan, and nobody notices until somebody
 opens them. Claude's own apps mark such a session in their list. This says how they know, what

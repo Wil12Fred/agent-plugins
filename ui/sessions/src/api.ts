@@ -82,14 +82,19 @@ export type MachineSession = {
   open?: boolean;
   /** The application it works for, as its worker declares; empty: started on the PC by hand. */
   app?: string | null;
+  /** What it needs of a person; null: nothing that is known; absent: its program cannot tell. */
+  needs?: Needs | null;
   /** It is a chat that only talks: where it is written to, and what answers. */
   chat?: { key: string; model: string } | null;
   /** The last step of a busy one, in a few words. */
   doing?: string | null;
 };
+/** A session waits for a person. `open`: what it asks is on its screen, and a message would answer
+ * that; not so when it only ended its turn asking. `text` is often empty: then it is seen there. */
+export type Needs = { kind: string; text: string; since: number | null; open: boolean };
 /** One thing a session did in its newest turn: a tool it ran, or words it said. */
 export type Step = { kind: "tool" | "text"; name?: string; text: string; state: "running" | "done" | "failed" | "stopped"; at?: string };
-export type Activity = { running: boolean; since: string; steps: Step[]; held?: Held };
+export type Activity = { running: boolean; since: string; steps: Step[]; held?: Held; needs?: Needs | null };
 /** The same as the list says, but as it is now. */
 export type Held = { model?: string; effort?: string; tokens: number | null; window: number | null };
 export type Said = { role: string; content: string; at?: string };

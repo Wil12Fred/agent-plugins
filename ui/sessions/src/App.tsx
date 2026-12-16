@@ -6,6 +6,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
+  AppState,
   BackHandler,
   FlatList,
   Modal,
@@ -20,8 +21,8 @@ import {
 import { KeyboardAvoidingView, KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { filesOf, switchSession, sessionModels, type SessionModels, actOn, listFolders, startSession, startState, renameSession, type Folder, forgetChat, sendState, sendToSession, listMachineSessions, listModels, machineHistory, normalizeBase, send, watchSession, type Activity, type Connection, type MachineSession, type Said, type SessionAction, type Step } from "./api";
-import { actionsFor, effortWord, offeredFor, shortModel, ago, answered, foldersFor, matchesSearch, modelName, newKey, orderedModels, projectName, replyOf, sessionHeading, stepLine, stepsToShow, titleOf, type Chat, type Model, labelOf, withSkill, writtenOf } from "./logic";
+import { filesOf, switchSession, sessionModels, type SessionModels, actOn, listFolders, startSession, startState, renameSession, type Folder, forgetChat, sendState, sendToSession, listMachineSessions, listModels, machineHistory, normalizeBase, send, watchSession, type Activity, type Connection, type MachineSession, type Needs, type Said, type SessionAction, type Step } from "./api";
+import { actionsFor, effortWord, offeredFor, shortModel, ago, answered, foldersFor, matchesSearch, modelName, newKey, orderedModels, projectName, replyOf, sessionHeading, stepLine, stepsToShow, titleOf, type Chat, type Model, labelOf, needWords, withSkill, writtenOf } from "./logic";
 import { useAttachments, useSendWhenDue } from "chat-ui/src/attachments";
 import { ALL, howMany, labelFor, passes, QUESTIONS, rowsOf, toggled, type Filters } from "./filters";
 import { ConnectorsPanel, FiltersPanel, ModelPanel, SkillsPanel } from "./Panels";
@@ -171,6 +172,7 @@ function Root() {
             <ChatsView
               styles={styles}
               connection={connection}
+              visible={view.name === "chats"}
               version={machineVersion}
               notice={machineNotice}
               modelsError={modelsError}
@@ -320,11 +322,15 @@ function ServerView({
   );
 }
 
-/** Every session, newest first, whoever started it. What is wanted is narrowed behind the filter button; the archived ones are a list of their own, from where they
+/** How often the list is read again while it is looked at: reading it costs the PC two seconds. */
+const LOOK_AGAIN_MS = 30_000;
+
+/** Every session, whoever started it: the ones that wait for a person, then the newest. What is wanted is narrowed behind the filter button; the archived ones are a list of their own, from where they
  * come back. */
 function ChatsView({
   styles,
   connection,
+  visible,
   version,
   notice,
   modelsError,
@@ -335,6 +341,8 @@ function ChatsView({
 }: {
   styles: Styles;
   connection: Connection;
+  /** It is the screen in front. */
+  visible: boolean;
   version: number;
   notice: string;
   modelsError: string;
@@ -355,9 +363,9 @@ function ChatsView({
   // Only the newest read may land: an older one answering last (the active list, read again
   // after an archive, while the archived list was asked for) would show the wrong list.
   const latest = useRef(0);
-  const load = useCallback(async () => {
+  const load = useCallback(async (quietly = false) => {
     const asked = ++latest.current;
-    setLoading(true);
+    if (!quietly) setLoading(true);
     setProblem("");
     try {
       const found = await listMachineSessions(connection, archived);
@@ -377,6 +385,20 @@ function ChatsView({
   useEffect(() => {
     load();
   }, [load, version]);
+  // Who waits for a person has to show without asking: looked at again while the list is in front,
+  // and as soon as one comes back to it.
+  useEffect(() => {
+    if (!visible) return undefined;
+    const again = () => {
+      if (AppState.currentState === "active") void load(true);
+    };
+    const timer = setInterval(again, LOOK_AGAIN_MS);
+    const woken = AppState.addEventListener("change", again);
+    return () => {
+      clearInterval(timer);
+      woken.remove();
+    };
+  }, [visible, load]);
 
   const rows = useMemo(() => rowsOf(sessions || []), [sessions]);
   const shown = rows.filter((row) => passes(row, filters) && matchesSearch({ title: row.heading, project: row.project, name: row.under, sid: row.session.sid, engine: row.agent }, search));
@@ -410,7 +432,7 @@ function ChatsView({
         keyExtractor={(row) => row.key}
         contentContainerStyle={{ padding: 16, gap: 8 }}
         refreshing={loading && sessions !== null}
-        onRefresh={load}
+        onRefresh={() => load()}
         keyboardShouldPersistTaps="handled"
         ListHeaderComponent={
           <View style={{ gap: 8 }}>
@@ -452,7 +474,7 @@ function ChatsView({
             {problem ? (
               <View style={{ gap: 4 }}>
                 <Text style={styles.error}>{problem}</Text>
-                <Link styles={styles} label="Try again" onPress={load} />
+                <Link styles={styles} label="Try again" onPress={() => load()} />
               </View>
             ) : null}
             {modelsError ? <Text style={styles.error}>{modelsError}</Text> : null}
@@ -483,7 +505,7 @@ function ChatsView({
             contextGauge(session.context_tokens, session.context_window)?.text.replace(" tokens", ""),
           ];
           return (
-            <Pressable style={styles.row} onPress={() => onSession(session, item.heading)} accessibilityRole="button" accessibilityLabel={[item.heading, session.engine, session.status].filter(Boolean).join(", ")}>
+            <Pressable style={styles.row} onPress={() => onSession(session, item.heading)} accessibilityRole="button" accessibilityLabel={[item.heading, session.engine, session.status, session.needs ? needWords(session.needs.kind) : ""].filter(Boolean).join(", ")}>
               <View style={{ flex: 1 }}>
                 <View style={{ flexDirection: "row", gap: 10 }}>
                   <Text style={[styles.rowTitle, { flex: 1 }]} numberOfLines={2}>
@@ -491,6 +513,7 @@ function ChatsView({
                   </Text>
                   <Text style={styles.muted}>{ago(item.at)}</Text>
                 </View>
+                {session.needs ? <Need styles={styles} needs={session.needs} lines={2} /> : null}
                 {item.under ? (
                   <Text style={styles.muted} numberOfLines={1}>
                     {item.under}
@@ -510,6 +533,15 @@ function ChatsView({
         }}
       />
     </View>
+  );
+}
+
+/** The session waits for a person: what for, and the words of it when they are known. */
+function Need({ styles, needs, lines }: { styles: Styles; needs: Needs; lines?: number }) {
+  return (
+    <Text style={styles.need} numberOfLines={lines} accessibilityLiveRegion="polite">
+      {`✋ ${needWords(needs.kind)}${needs.text ? `: ${needs.text}` : ""}`}
+    </Text>
   );
 }
 
@@ -695,7 +727,7 @@ function StartSessionView({ styles, connection, onBack, onStarted }: { styles: S
             keyboardShouldPersistTaps="handled"
             contentContainerStyle={{ padding: 16, gap: 8 }}
             ListHeaderComponent={folders ? <Text style={styles.muted}>{`${offered.length} ${offered.length === 1 ? "folder" : "folders"} ${engine === "claude" ? "Claude Code" : "Codex"} trusts`}</Text> : undefined}
-            ListEmptyComponent={folders ? undefined : problem ? <Link styles={styles} label="Try again" onPress={load} /> : <ActivityIndicator style={{ marginTop: 24 }} />}
+            ListEmptyComponent={folders ? undefined : problem ? <Link styles={styles} label="Try again" onPress={() => load()} /> : <ActivityIndicator style={{ marginTop: 24 }} />}
             renderItem={({ item }) => (
               <Pressable style={styles.row} onPress={() => setCwd(item.path)} accessibilityRole="button" accessibilityLabel={item.path}>
                 <View style={{ flex: 1 }}>
@@ -844,6 +876,9 @@ function MachineSessionView({
     if (archived) return undefined;
     return watchSession(connection, session.sid, setActivity);
   }, [archived, connection, session.sid]);
+
+  /** As it is now, else as the list said. */
+  const needs = (activity?.needs !== undefined ? activity.needs : session.needs) || null;
 
   // A turn that began has its question in the history, and one that ended its answer.
   const running = activity?.running ?? false;
@@ -1112,6 +1147,12 @@ function MachineSessionView({
           onEffort={(one) => void switchTo({ effort: one })}
         />
       ) : null}
+      {needs ? (
+        <View style={styles.needs}>
+          <Need styles={styles} needs={needs} />
+          {needs.open ? <Text style={styles.muted}>Answer it on the PC, in its terminal. A message from here would answer it blindly, so none is sent meanwhile.</Text> : null}
+        </View>
+      ) : null}
       {canReply ? (
         <Composer
           model={modelShown ? { label: modelShown, detail: efforts.length ? effortWord(thinks) : "", ...(!offer.models.length || status === "busy" ? {} : { onPress: () => setPanel("model") }) } : undefined}
@@ -1121,7 +1162,7 @@ function MachineSessionView({
           label="Reply"
           placeholder={status === "busy" ? "Queue a reply" : "Reply"}
           editable={!one.busy}
-          blocked={one.busy}
+          blocked={one.busy || Boolean(needs?.open)}
           attached={files.attached}
           onRemove={files.remove}
           onRecord={files.record}
@@ -1407,6 +1448,8 @@ function makeStyles(c: Palette) {
     chip: { maxWidth: "100%", minHeight: 36, justifyContent: "center", paddingHorizontal: 12, borderRadius: 18, borderWidth: 1, borderColor: c.accent, backgroundColor: c.card },
     chipText: { color: c.text, fontSize: 14 },
     row: { flexDirection: "row", alignItems: "center", backgroundColor: c.card, borderRadius: 12, borderWidth: 1, borderColor: c.border, padding: 14, gap: 12 },
+    need: { color: c.text, fontSize: 14, fontWeight: "700" },
+    needs: { marginHorizontal: 16, marginBottom: 4, padding: 10, gap: 4, borderRadius: 10, borderWidth: 1, borderColor: c.accent, backgroundColor: c.card },
     rowTitle: { color: c.text, fontSize: 16, fontWeight: "600" },
     muted: { color: c.muted, fontSize: 14 },
     error: { color: c.danger, fontSize: 14 },

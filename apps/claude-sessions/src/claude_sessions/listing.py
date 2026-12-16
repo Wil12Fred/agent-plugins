@@ -26,6 +26,7 @@ def _row(
     name: str = "",
     updated_at: float = 0.0,
     held: noted.Held = noted.Held(),  # noqa: B008 - frozen
+    needs: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     return {
         "engine": "claude",
@@ -35,6 +36,8 @@ def _row(
         # `claude agents`: what other sessions address it by, e.g. ``support-worker``.
         "name": shorten(name) if name else "",
         "status": status,
+        # What it needs of a person: `live.needs`. ``None``: nothing that is known.
+        "needs": needs,
         "started": started,
         "title": shorten(title),
         "project": project,
@@ -94,6 +97,7 @@ def list_sessions(
     want = str((project or Path.cwd()).resolve())
 
     agents = live.agents()
+    asked = {d.get("sessionId"): live.needs(d) for d in live.session_files()}
     for agent in sorted(agents, key=lambda a: a.get("startedAt", 0), reverse=True):
         if agent.get("kind") != "interactive":
             continue
@@ -119,6 +123,7 @@ def list_sessions(
                 held=noted.held(found)
                 if (found := transcripts.find_session(sid))
                 else noted.Held(),
+                needs=asked.get(sid),
             )
         )
 
@@ -163,6 +168,7 @@ def list_sessions(
                 name=noted.given_name(path),
                 updated_at=path.stat().st_mtime,
                 held=noted.held(path),
+                needs=asked.get(sid),
             )
         )
         added += 1

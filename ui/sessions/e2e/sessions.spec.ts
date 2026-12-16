@@ -622,4 +622,27 @@ test.describe.serial("a chat from start to forgotten", () => {
     await page.goBack();
     await expect(page.getByText(/^\d chats$/)).toBeVisible();
   });
+
+  test("z. a session that waits for a person comes first, says what for, and is not written over", async () => {
+    await page.route("**/v1/sessions", async (route) => {
+      const answer = await route.fetch();
+      const told = await answer.json();
+      for (const one of told.sessions) if (one.sid === "bbbb2222-y") one.needs = { kind: "permission", text: "approve Bash: make check", since: 1, open: true };
+      await route.fulfill({ response: answer, json: told });
+    });
+    await page.getByRole("button", { name: "Archived" }).click();
+    await page.getByRole("button", { name: "Active" }).click();
+    const rows = page.getByRole("button", { name: /, (claude|codex), \w+/ });
+    await expect(rows.first()).toHaveAccessibleName(/Needs your approval$/);
+    await expect(page.getByText("✋ Needs your approval: approve Bash: make check")).toBeVisible();
+    await settle(page);
+    await rows.first().click();
+    await expect(page.getByText("Answer it on the PC, in its terminal", { exact: false })).toBeVisible();
+    await page.getByLabel("Reply").fill("yes");
+    await expect(page.getByRole("button", { name: "Send" })).toBeDisabled();
+    await page.getByLabel("Reply").fill("");
+    await settle(page);
+    await page.goBack();
+    await page.unroute("**/v1/sessions");
+  });
 });

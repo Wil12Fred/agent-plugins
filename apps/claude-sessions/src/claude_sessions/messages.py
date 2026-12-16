@@ -41,6 +41,9 @@ ES: Mapping[str, str] = {
     ),
     "claude.no_answer": "(no hay respuesta previa en esa sesión)",
     "claude.not_typed": "No pude inyectar en la sesión viva: {info}",
+    "claude.prompt_open": (
+        "La sesión está preguntando algo en su terminal: lo que se escriba ahora respondería eso."
+    ),
     "claude.not_created": "No pude crear la sesión: {why}",
     "claude.open_missing": "No se encontró el transcript de `{short}`.",
     "claude.open_live": "`{short}` ya está abierta.",

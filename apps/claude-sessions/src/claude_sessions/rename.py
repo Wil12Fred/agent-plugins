@@ -26,6 +26,8 @@ def rename_session(sid: str, name: str) -> tuple[bool, str]:
                 short=sid[:8],
                 count=len(others),
             )
+        if live.prompt_open(sid):
+            return False, live.prompt_is_open()
         sent, why = live.send_live(int(mine["pid"]), f"/rename {name}")
         if sent:
             return True, said(

@@ -144,6 +144,11 @@ function givenTo(list: string): string[] {
   return files;
 }
 
+/** What a session waits for, in words. */
+export function needWords(kind: string): string {
+  return kind === "permission" ? "Needs your approval" : kind === "answer" ? "Asks you something" : "Waits for you";
+}
+
 /** A model's name for the person: its label, or its id when it is none of the list. */
 export function labelOf(id: string, models: { id: string; label: string }[]): string {
   return models.find((one) => one.id === id)?.label || id;

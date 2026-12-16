@@ -93,7 +93,8 @@ def newest_turn(path: Path) -> tuple[str, list[dict[str, str]]]:
 
 
 def activity(sid: str) -> dict[str, Any]:
-    """``{running, since, steps}`` of the newest turn, and what the model holds (``held``)."""
+    """``{running, since, steps}`` of the newest turn; what the model holds (``held``); and what
+    the session needs of a person (``needs``, as in a listing)."""
     path = transcripts.find_session(sid)
     since, steps = newest_turn(path) if path else ("", [])
     running = any(
@@ -102,6 +103,8 @@ def activity(sid: str) -> dict[str, Any]:
     if not running:  # it was stopped: nothing is running any more
         steps = [{**s, "state": "stopped"} if s["state"] == "running" else s for s in steps]
     now: dict[str, Any] = {"running": running, "since": since, "steps": steps}
+    file = next((d for d in live.session_files() if d.get("sessionId") == sid), None)
+    now["needs"] = live.needs(file) if file else None
     if path and (held := noted.held(path)).model:
         now["held"] = {
             "model": held.model,
