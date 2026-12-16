@@ -127,6 +127,9 @@ def is_noted(path: Path) -> bool:
 
 
 TAIL = 256 * 1024
+MOST_TAIL = 64 * TAIL
+"""How far back the last answer is looked for: summarising a conversation writes more than one
+``TAIL`` after it (508 kB measured), and a session just summarised still has its model."""
 COUNTED = (
     "input_tokens",
     "cache_read_input_tokens",
@@ -146,11 +149,11 @@ class Held:
     effort: str = ""
 
 
-def _tail(path: Path) -> list[str]:
+def _tail(path: Path, most: int = TAIL) -> list[str]:
     try:
         with path.open("rb") as handle:
             handle.seek(0, os.SEEK_END)
-            handle.seek(max(0, handle.tell() - TAIL))
+            handle.seek(max(0, handle.tell() - most))
             return handle.read().decode("utf-8", errors="ignore").splitlines()
     except OSError:
         return []
@@ -183,13 +186,36 @@ def _compacts_at(model: str) -> int | None:
 
 
 def held(path: Path) -> Held:
-    """Read from the end of the transcript: the last call's model and tokens, a subagent's aside."""
-    for line in reversed(_tail(path)):
-        if '"usage"' not in line:
+    """The last call's model and tokens, a subagent's aside, looked for from the end back."""
+    most = TAIL
+    while not (found := _held(_tail(path, most))).model:
+        if most >= MOST_TAIL or most >= _size(path):
+            break
+        most *= 8
+    return found
+
+
+def _size(path: Path) -> int:
+    try:
+        return path.stat().st_size
+    except OSError:
+        return 0
+
+
+def _held(lines: list[str]) -> Held:
+    summarised, left = False, None
+    for line in reversed(lines):
+        if '"usage"' not in line and '"compact_boundary"' not in line:
             continue
         try:
             record = json.loads(line)
         except json.JSONDecodeError:
+            continue
+        if record.get("subtype") == "compact_boundary" and not summarised:
+            # What the last answer counted is no longer held; Claude Code does not always say
+            # what is left, and then the next answer does.
+            summarised = True
+            left = (record.get("compactMetadata") or {}).get("postTokens")
             continue
         message = record.get("message")
         if record.get("type") != "assistant" or record.get("isSidechain"):
@@ -197,7 +223,7 @@ def held(path: Path) -> Held:
         if not isinstance(message, dict) or str(message.get("model") or "<").startswith("<"):
             continue  # Claude Code signs its own notices as <synthetic>
         usage = message.get("usage") or {}
-        tokens = sum(int(usage.get(k) or 0) for k in COUNTED)
+        tokens = left if summarised else sum(int(usage.get(k) or 0) for k in COUNTED)
         effort = str(record.get("effort") or "")
         model = str(message["model"])
         return Held(model, tokens or None, record.get(WINDOW) or _compacts_at(model), effort)

@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from claude_sessions import activity, live, paths
+from claude_sessions import activity, live, noted, paths
 
 SID = "11111111-2222-3333-4444-555555555555"
 
@@ -100,3 +100,19 @@ def test_what_the_model_holds_goes_with_it_and_the_most_is_in_the_settings(told:
     (paths.CLAUDE_HOME / "settings.json").write_text(json.dumps(settings))
     assert told(said("user", "x"), answer)["held"]["window"] == 1000
     assert "held" not in told(said("user", "x"))
+
+
+def test_a_summarised_conversation_keeps_its_model_and_not_its_old_count(told: Any) -> None:
+    """Rule: after a compaction the model is still known and the old count is not shown. It
+    failed: what the compaction wrote pushed the last answer out of the end that was read."""
+    answer = said("assistant", [])
+    answer["message"] |= {"model": "big-1", "usage": {"input_tokens": 900}}
+    filler = said("user", "x" * (noted.TAIL * 2))
+
+    def summed(**left: int) -> dict[str, Any]:
+        return {"type": "system", "subtype": "compact_boundary", "compactMetadata": left}
+
+    held = told(said("user", "x"), answer, summed(), filler)["held"]
+    assert (held["model"], held["tokens"]) == ("big-1", None)
+    assert told(said("user", "x"), answer, summed(postTokens=50), filler)["held"]["tokens"] == 50
+    assert told(said("user", "x"), summed(), answer)["held"]["tokens"] == 900
