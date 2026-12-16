@@ -104,9 +104,13 @@ def test_a_listing_never_shows_a_pid_that_live_pid_refuses(
     started = datetime.fromisoformat(session.started_at.replace("Z", "+00:00")).timestamp()
     for start in (started + 5000, started):
         clients[:] = [(77, str(Path(session.cwd).resolve()), start)]
-        [row] = listing.list_sessions(all_projects=True)
+        [row] = listing.list_sessions(all_projects=True, active_window=0)
         assert row["pid"] == processes.live_pid(session)
         assert row["pid"] == (77 if start == started else None)
+        assert row["status"] == "idle"  # an open client nobody could place: it may be this one
+    clients.clear()
+    [row] = listing.list_sessions(all_projects=True, active_window=0)
+    assert row["status"] == "closed"
 
 
 def test_the_engine_says_what_it_needs(monkeypatch: pytest.MonkeyPatch) -> None:

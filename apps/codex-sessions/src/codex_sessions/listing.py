@@ -25,6 +25,7 @@ def list_sessions(
 
     ``pid`` is the client :func:`codex_sessions.processes.live_pid` answers with, and no other:
     a row that offered one by elimination was a button that then typed into nothing, or worse.
+    Nor is a session called ``closed`` while some open client could not be told apart.
     """
     window = config.current().active_window if active_window is None else active_window
     sessions = load_sessions()
@@ -35,13 +36,21 @@ def list_sessions(
     want = str((project or Path.cwd()).resolve())
     rows = [s for s in sessions if all_projects or s.cwd == want][:limit]
     now = time.time()
-    matched = match_clients(load_sessions(), codex_processes())
+    clients = codex_processes()
+    matched = match_clients(load_sessions(), clients)
+    rest = "closed" if len(matched) >= len(clients) else "idle"
     return [
         {
             "engine": ENGINE_KEY,
             "sid": s.sid,
             "short": s.sid[:8],
-            "status": ("busy" if turn_states.get(s.sid, now - s.mtime <= window) else "idle"),
+            "status": (
+                "busy"
+                if turn_states.get(s.sid, now - s.mtime <= window)
+                else "idle"
+                if s.sid in matched
+                else rest
+            ),
             "started": time.strftime("%m-%d %H:%M", time.localtime(s.mtime)),
             "title": shorten(s.first_user or s.last_response or "(untitled)", 100),
             "project": s.cwd or "",

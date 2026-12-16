@@ -121,7 +121,7 @@ def session_card(row: dict[str, Any]) -> list[dict[str, Any]]:
     """
     sid, short = row.get("sid", ""), row.get("short", "?")
     display_status = str(row.get("label", row.get("status")) or "")
-    emoji = "🟠" if display_status in {"working", "busy"} else "🟢"
+    emoji = {"working": "🟠", "busy": "🟠", "closed": "⚪"}.get(display_status, "🟢")
     badge = row.get("badge") or str(row.get("engine") or "?")
     project = (row.get("project") or "").rstrip("/").split("/")[-1] or "—"
     title = (row.get("title") or "(untitled)")[:140]

@@ -84,15 +84,17 @@ def list_sessions(
     """Claude sessions as uniform rows.
 
     Live rows come from ``claude agents`` (authoritative status + pid); closed sessions
-    are read from the transcripts and reported with ``pid=None``, so a caller can tell
-    "open in a terminal, injectable" from "saved, resumable only".
+    are read from the transcripts and reported as ``closed`` with ``pid=None``, so a caller can
+    tell "open in a terminal, injectable" from "saved, resumable only". One whose process runs
+    out of sight, in the background or parked, is among the latter with its own status.
     """
     titles = transcripts.history_titles()
     archived = archive.archived_sessions()
     rows: list[dict[str, Any]] = []
     want = str((project or Path.cwd()).resolve())
 
-    for agent in sorted(live.agents(), key=lambda a: a.get("startedAt", 0), reverse=True):
+    agents = live.agents()
+    for agent in sorted(agents, key=lambda a: a.get("startedAt", 0), reverse=True):
         if agent.get("kind") != "interactive":
             continue
         cwd = agent.get("cwd", "")
@@ -133,6 +135,9 @@ def list_sessions(
         if paths.PROJECTS.is_dir()
         else []
     )
+    behind = {d.get("sessionId"): d for d in live.session_files()}
+    behind |= {a.get("sessionId"): a for a in agents if a.get("pid")}
+    pids = {a.get("sessionId"): a.get("pid") for a in agents}
     files = [f for d in directories if d.is_dir() for f in d.glob("*.jsonl")]
     files.sort(key=lambda p: p.stat().st_mtime, reverse=True)
     added = 0
@@ -147,14 +152,14 @@ def list_sessions(
         rows.append(
             _row(
                 sid,
-                status="idle",
+                status=str(behind[sid].get("status") or "idle") if sid in behind else "closed",
                 started=time.strftime("%m-%d %H:%M", time.localtime(path.stat().st_mtime)),
                 title=titles.get(sid)
                 or transcripts.ai_title(path)
                 or transcripts.first_prompt(path)
                 or "(untitled)",
                 project=transcripts.session_cwd(path) or "",
-                pid=None,
+                pid=pids.get(sid),
                 name=noted.given_name(path),
                 updated_at=path.stat().st_mtime,
                 held=noted.held(path),

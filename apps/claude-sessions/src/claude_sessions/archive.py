@@ -120,9 +120,11 @@ def history(sid: str) -> list[dict[str, str]]:
 
 # --- the three ----------------------------------------------------------------------
 def running(sid: str) -> bool:
-    agent = next((a for a in live.agents() if a.get("sessionId") == sid), None)
-    if agent and not (agent.get("kind") == "background" and agent.get("state") == "done"):
-        return True
+    """A process holds the session. Claude Code goes on listing a background one after it was
+    stopped, as ``done`` or as ``blocked`` (2.1.348): only ``working`` is believed without one."""
+    for agent in (a for a in live.agents() if a.get("sessionId") == sid):
+        if agent.get("kind") != "background" or agent.get("pid") or agent.get("state") == "working":
+            return True
     # A parked TUI is in no listing, and archiving it cut its worker's history.
     return any(data.get("sessionId") == sid for data in live.session_files())
 

@@ -14,7 +14,7 @@ from conftest import NAME, SID
 from opscore import output
 from opscore.cli import run
 
-from claude_sessions import archive, cli
+from claude_sessions import archive, cli, live
 from claude_sessions import sessions as claude
 from claude_sessions.runtime import RUNTIME
 
@@ -244,6 +244,44 @@ def test_a_running_session_is_neither_archived_nor_deleted(
 ) -> None:
     monkeypatch.setattr(claude, "agents", lambda: [{"sessionId": SID, "pid": 5}])
     assert call(verb, SID, "--confirm-prod-write")[0] == GUARD and sdk == []
+
+
+@pytest.mark.parametrize(
+    ("job", "held"),
+    [
+        ({"state": "blocked"}, False),
+        ({"state": "done"}, False),
+        ({"state": "working"}, True),
+        ({"state": "blocked", "pid": 5}, True),
+    ],
+)
+def test_a_stopped_background_session_is_not_running(
+    monkeypatch: pytest.MonkeyPatch, job: dict[str, Any], held: bool
+) -> None:
+    """Rule: the process decides. It failed: a background session that had been closed is still
+    listed, as ``blocked``, and was refused as open when it was to be deleted."""
+    listed = [{"sessionId": SID, "kind": "background", **job}]
+    monkeypatch.setattr(claude, "agents", lambda: listed)
+    monkeypatch.setattr(live, "session_files", lambda: [])
+    assert archive.running(SID) is held
+
+
+@pytest.mark.parametrize(
+    ("job", "row"),
+    [
+        ({"state": "blocked"}, ("closed", None)),
+        ({"state": "working", "status": "busy", "pid": 5}, ("busy", 5)),
+    ],
+)
+def test_a_saved_session_is_closed_unless_a_process_holds_it(
+    session: Path, monkeypatch: pytest.MonkeyPatch, job: dict[str, Any], row: tuple[str, Any]
+) -> None:
+    """Rule: waiting for a reply and closed are told apart, in the background too."""
+    listed = [{"sessionId": SID, "kind": "background", **job}]
+    monkeypatch.setattr(claude, "agents", lambda: listed)
+    monkeypatch.setattr(live, "session_files", lambda: [])
+    [found] = claude.list_sessions(all_projects=True)
+    assert (found["status"], found["pid"]) == row
 
 
 def test_without_the_sdk_the_answer_says_how_to_install_it(
