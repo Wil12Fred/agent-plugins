@@ -16,6 +16,9 @@ TAIL_BYTES = 2_000_000
 """How much of a transcript's end is read to find its newest turn."""
 MOST_STEPS = 30
 MOST_TEXT = 1000
+AGENT_TEXT = 20_000
+HANDBACK = "SubagentHandback"
+"""The tool a subagent gives its report with: its words, and not something it did."""
 MOST_DETAIL = 200
 DETAILS = ("description", "command", "file_path", "pattern", "query", "url", "skill", "prompt")
 """The inputs that say what a tool call is about, the clearest first. No other is shown: an
@@ -48,8 +51,10 @@ def _detail(given: object) -> str:
     return ""
 
 
-def newest_turn(path: Path) -> tuple[str, list[dict[str, str]]]:
-    """``(when it began, its steps)``: every step since the last thing it was told."""
+def newest_turn(path: Path, *, of_agent: bool = False) -> tuple[str, list[dict[str, str]]]:
+    """``(when it began, its steps)``: every step since the last thing it was told. ``of_agent``:
+    the transcript is a subagent's, whose words are its report and are hardly cut."""
+    most = AGENT_TEXT if of_agent else MOST_TEXT
     since = ""
     steps: list[dict[str, str]] = []
     calls: dict[str, dict[str, str]] = {}
@@ -62,7 +67,9 @@ def newest_turn(path: Path) -> tuple[str, list[dict[str, str]]]:
             continue
         kind = record.get("type") if isinstance(record, dict) else None
         message = record.get("message") if kind in ("user", "assistant") else None
-        if not isinstance(message, dict) or record.get("isSidechain") or record.get("isMeta"):
+        if not isinstance(message, dict) or record.get("isMeta"):
+            continue
+        if record.get("isSidechain") and not of_agent:
             continue
         content, at = message.get("content"), str(record.get("timestamp") or "")
         blocks: list[Any] = content if isinstance(content, list) else []
@@ -77,7 +84,10 @@ def newest_turn(path: Path) -> tuple[str, list[dict[str, str]]]:
             continue
         for block in blocks:
             if block.get("type") == "text" and str(block.get("text") or "").strip():
-                said = _clip(str(block["text"]).strip(), MOST_TEXT)
+                said = _clip(str(block["text"]).strip(), most)
+                steps.append({"kind": "text", "text": said, "state": "done", "at": at})
+            elif block.get("name") == HANDBACK and isinstance(block.get("input"), dict):
+                said = _clip(str(block["input"].get("message") or "").strip(), most)
                 steps.append({"kind": "text", "text": said, "state": "done", "at": at})
             elif block.get("type") == "tool_use":
                 call = {

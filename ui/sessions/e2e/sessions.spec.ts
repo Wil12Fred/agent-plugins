@@ -42,7 +42,7 @@ test.describe.serial("a chat from start to forgotten", () => {
     await expect(page.getByText("The token is wrong.")).toBeVisible();
     await page.getByLabel("Token").fill(readState().token);
     await page.getByRole("button", { name: "Connect" }).click();
-    // One list from the start: the PC's sessions are there already.
+    // One list from the start: the server's sessions are there already.
     await expect(page.getByText("3 chats")).toBeVisible();
   });
 
@@ -113,7 +113,7 @@ test.describe.serial("a chat from start to forgotten", () => {
     await page.getByRole("button", { name: "Chats" }).click();
   });
 
-  test("g. nothing of a chat is kept here: a reload reads it all from the PC, newest first", async () => {
+  test("g. nothing of a chat is kept here: a reload reads it all from the server, newest first", async () => {
     const kept = await page.evaluate(() => JSON.stringify({ ...localStorage }));
     expect(kept).toContain("sessions.connection");
     expect(kept).not.toContain("hello");
@@ -165,7 +165,7 @@ test.describe.serial("a chat from start to forgotten", () => {
     await expect(rows).toHaveCount(4);
     await page.getByRole("button", { name: "Filters" }).click();
     await expect(page.getByRole("tab", { name: "From" })).toHaveAttribute("aria-selected", "true");
-    await page.getByRole("checkbox", { name: "On the PC, 3" }).click();
+    await page.getByRole("checkbox", { name: "On the server, 3" }).click();
     await expect(page.getByRole("button", { name: "Show 3" })).toBeVisible();
     await page.getByRole("checkbox", { name: "Sessions, 1" }).click();
     await page.getByRole("tab", { name: "Project" }).click();
@@ -185,7 +185,7 @@ test.describe.serial("a chat from start to forgotten", () => {
     await expect(rows).toHaveCount(4);
   });
 
-  test("j. Back goes one screen back: from a session to the PC list as it was, from a chat to the list", async () => {
+  test("j. Back goes one screen back: from a session to the server list as it was, from a chat to the list", async () => {
     await settle(page);
     await page.getByRole("button", { name: "write tests, codex, idle" }).click();
     await expect(page.getByRole("button", { name: "Session options" })).toBeVisible();
@@ -376,10 +376,10 @@ test.describe.serial("a chat from start to forgotten", () => {
     await expect(page.getByText("write tests", { exact: true }).last()).toBeVisible();
   });
 
-  test("q. a new session on the PC: only the folders the program trusts, then it opens at work", async () => {
+  test("q. a new session on the server: only the folders the program trusts, then it opens at work", async () => {
     await settle(page);
     await page.getByRole("button", { name: "New", exact: true }).click();
-    await page.getByRole("menuitem", { name: "New session on the PC" }).click();
+    await page.getByRole("menuitem", { name: "New session on the server" }).click();
     await expect(page.getByText("1 folder Claude Code trusts")).toBeVisible();
     await page.getByRole("tab", { name: "Codex" }).click();
     await expect(page.getByText("2 folders Codex trusts")).toBeVisible();
@@ -413,7 +413,7 @@ test.describe.serial("a chat from start to forgotten", () => {
     await options(page);
     await page.getByRole("menuitem", { name: "Delete session" }).click();
     await expect(page.getByText("delete dddd4444-w done")).toBeVisible();
-    expect(asked).toContain("open in a terminal on the PC, which will be closed");
+    expect(asked).toContain("open in a terminal on the server, which will be closed");
     // A refusal stays on the session and says why.
     await page.route("**/v1/sessions/dddd4444-w?close=1", (route) => route.fulfill({ status: 409, headers: { "access-control-allow-origin": "*" }, json: { error: { code: "refused", message: "it did not close" } } }));
     await settle(page);
@@ -434,7 +434,7 @@ test.describe.serial("a chat from start to forgotten", () => {
     await chooser.setFiles(files);
   }
 
-  test("s. files go with a message to a session, one taken off does not, and the PC's paths are not shown", async () => {
+  test("s. files go with a message to a session, one taken off does not, and the server's paths are not shown", async () => {
     await page.getByRole("button", { name: /^write tests/ }).click();
     await attach([
       { name: "plan.txt", mimeType: "text/plain", buffer: Buffer.from("one") },
@@ -453,7 +453,7 @@ test.describe.serial("a chat from start to forgotten", () => {
     await expect(page.getByText("answered: slow read this", { exact: false })).toBeVisible({ timeout: 15_000 });
   });
 
-  test("t. a voice note is recorded, transcribed by the PC, and sent on its own", async () => {
+  test("t. a voice note is recorded, transcribed by the server, and sent on its own", async () => {
     // Beside Send, not in the + menu; sending it is one tap, with nothing to attach first.
     await page.getByRole("button", { name: "Attach", exact: true }).click();
     await expect(page.getByRole("menuitem", { name: "File", exact: true })).toBeVisible();
@@ -531,9 +531,9 @@ test.describe.serial("a chat from start to forgotten", () => {
   test("w. a new Claude session: its folder's connectors are switched one by one", async () => {
     await settle(page);
     await page.getByRole("button", { name: "New", exact: true }).click();
-    await page.getByRole("menuitem", { name: "New session on the PC" }).click();
+    await page.getByRole("menuitem", { name: "New session on the server" }).click();
     await page.getByRole("button", { name: "/home/u/code/shop" }).click();
-    // Which model answers is said before one is chosen, and the PC's own is offered.
+    // Which model answers is said before one is chosen, and the server's own is offered.
     await page.getByRole("button", { name: "Model: Opus, High" }).click();
     await expect(page.getByRole("radio", { name: "Default: Opus (latest)" })).toBeChecked();
     await page.getByRole("radio", { name: "qwen:30b (local GPU)" }).click();
@@ -637,12 +637,66 @@ test.describe.serial("a chat from start to forgotten", () => {
     await expect(page.getByText("✋ Needs your approval: approve Bash: make check")).toBeVisible();
     await settle(page);
     await rows.first().click();
-    await expect(page.getByText("Answer it on the PC, in its terminal", { exact: false })).toBeVisible();
+    await expect(page.getByText("Answer it on the server, in its terminal", { exact: false })).toBeVisible();
     await page.getByLabel("Reply").fill("yes");
     await expect(page.getByRole("button", { name: "Send" })).toBeDisabled();
     await page.getByLabel("Reply").fill("");
     await settle(page);
     await page.goBack();
     await page.unroute("**/v1/sessions");
+  });
+
+  test("za. what runs inside a chat is looked at over it and closed, and a session it opened is not in the list", async () => {
+    await page.route("**/v1/sessions", async (route) => {
+      const answer = await route.fetch();
+      const told = await answer.json();
+      for (const one of told.sessions) if (one.sid === "dddd4444-w") one.parent = "aaaa1111-x";
+      await route.fulfill({ response: answer, json: told });
+    });
+    await page.getByRole("button", { name: "Archived" }).click();
+    await page.getByRole("button", { name: "Active" }).click();
+    const mother = page.getByRole("button", { name: /^fix the build, / });
+    await expect(mother).toBeVisible();
+    await expect(page.getByRole("button", { name: /^left open, / })).toHaveCount(0);
+    await settle(page);
+    await mother.click();
+    const line = page.getByRole("button", { name: "Inside this chat: 1 running · 1 session · 1 subagent · 1 command" });
+    await line.click();
+    await page.getByRole("button", { name: /^Look for the cause, Subagent · running/ }).click();
+    await expect(page.getByText("The parser drops a line")).toBeVisible();
+    await page.getByRole("button", { name: "All", exact: true }).click();
+    await page.getByRole("button", { name: /^Run every test, Command · done/ }).click();
+    await expect(page.getByText("12 passed")).toBeVisible();
+    await page.getByRole("button", { name: "Close", exact: true }).click();
+    await expect(page.getByText("12 passed")).toHaveCount(0);
+    await line.click();
+    await page.getByRole("button", { name: /^left open, Session/ }).click();
+    await expect(page.getByRole("heading", { name: "left open" })).toBeVisible();
+    await settle(page);
+    await page.goBack();
+    await expect(line).toBeVisible();
+    await settle(page);
+    await page.goBack();
+    await page.unroute("**/v1/sessions");
+  });
+
+  test("zb. a session at work can be stopped, and what is written meanwhile is sent instead", async () => {
+    await page.getByRole("button", { name: /^fix the build, / }).click();
+    const stop = page.getByRole("button", { name: "Stop", exact: true });
+    await expect(stop).toBeVisible();
+    await page.getByLabel("Reply").fill("and then this");
+    await expect(stop).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Send" })).toBeEnabled();
+    await page.getByLabel("Reply").fill("");
+    await stop.click();
+    await expect(page.getByText("Stopped.")).toBeVisible();
+    expect(commands().some((c) => c.includes("stop") && c.includes("aaaa1111-x"))).toBe(true);
+    await settle(page);
+    await page.goBack();
+    await page.getByRole("button", { name: /^write tests, / }).click();
+    await expect(page.getByRole("button", { name: "Send" })).toBeVisible();
+    await expect(stop).toHaveCount(0);
+    await settle(page);
+    await page.goBack();
   });
 });

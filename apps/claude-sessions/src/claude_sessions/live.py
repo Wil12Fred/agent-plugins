@@ -11,6 +11,8 @@
 from __future__ import annotations
 
 import json
+import os
+import signal
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -159,6 +161,27 @@ def send_live(pid: int, message: str, *, dry_run: bool = False) -> tuple[bool, s
 def interrupt_live(pid: int) -> tuple[bool, str]:
     """Send ESC to stop the current generation."""
     return terminals.interrupt(pid)
+
+
+def stop(sid: str) -> tuple[bool, str] | None:
+    """Stop what the session ``sid`` is doing; ``None``: it does not run. The session goes on: one
+    in a terminal is sent ESC, and one that answers without a terminal is interrupted, which it
+    writes down as it does an ESC. Only one at work: ESC would answer a prompt, and twice on an
+    idle one opens a menu."""
+    file = next((d for d in session_files() if d.get("sessionId") == sid), None)
+    if file is None:
+        return None
+    if file.get("status") == WAITING:
+        return False, prompt_is_open()
+    if file.get("status") != "busy":
+        return False, said("`{short}` is not working now", "claude.not_busy", short=sid[:8])
+    if file.get("entrypoint") != "sdk-cli":
+        return interrupt_live(int(file["pid"]))
+    try:
+        os.kill(int(file["pid"]), signal.SIGINT)
+    except OSError as exc:
+        return False, str(exc)
+    return True, "SIGINT"
 
 
 def close_live(pid: int) -> tuple[bool, str]:

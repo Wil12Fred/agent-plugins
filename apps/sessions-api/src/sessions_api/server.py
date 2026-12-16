@@ -52,17 +52,18 @@ SID = re.compile(r"^[0-9A-Za-z][0-9A-Za-z-]{3,63}$")
 SESSIONS = re.compile(r"^/v1/sessions$")
 HISTORY = re.compile(r"^/v1/sessions/([^/]+)/history$")
 SESSION = re.compile(r"^/v1/sessions/([^/]+)$")
-ACTION = re.compile(r"^/v1/sessions/([^/]+)/(archive|unarchive|compact)$")
+ACTION = re.compile(r"^/v1/sessions/([^/]+)/(archive|unarchive|compact|stop)$")
 ACTIONS = {
     "archive": ["sessions", "archive", "{sid}", "--confirm-prod-write"],
     "unarchive": ["sessions", "unarchive", "{sid}", "--confirm-prod-write"],
+    "stop": ["sessions", "stop", "{sid}", "--confirm-prod-write"],
     # The session manager's control word: Claude's own `/compact`, in the session.
     "compact": ["sessions", "send", "{sid}", "compact", "--wait", "5", "--confirm-prod-write"],
     "delete": ["sessions", "delete", "{sid}", "--confirm-prod-write"],
 }
 """What each action runs; each answers in words, a refusal included."""
-DONE = {"archive": "archived", "delete": "deleted"}
-"""What says that it was done, for the ones that take a session off the list."""
+DONE = {"archive": "archived", "delete": "deleted", "stop": "stopped"}
+"""What says that it was done, for the ones that can be refused."""
 FILE = re.compile(r"^/v1/files/([0-9a-f]{16})$")
 CONNECTORS_TIMEOUT = 90
 """Seconds the connectors may take to list: each one is asked whether it answers."""
@@ -75,6 +76,8 @@ MAX_NAME = 100
 """The longest name, as the session manager has it."""
 REPLY = re.compile(r"^/v1/sessions/([^/]+)/messages$")
 WATCH = re.compile(r"^/v1/sessions/([^/]+)/activity$")
+INSIDE = re.compile(r"^/v1/sessions/([^/]+)/inside(?:/([0-9A-Za-z-]{4,64}))?$")
+"""What runs inside a session, or one of those things."""
 WATCH_SECONDS = 1800
 """Seconds one watch lasts; the app asks again."""
 PING_SECONDS = 10
@@ -324,6 +327,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._history(found.group(1))
         if method == "GET" and (found := WATCH.match(path)):
             return self._watch(found.group(1))
+        if method == "GET" and (found := INSIDE.match(path)):
+            return self._inside(found.group(1), found.group(2) or "")
         if method == "POST" and (found := MESSAGES.match(path)):
             key = self._key(found.group(1))
             body = self._body()
@@ -419,7 +424,7 @@ class Handler(BaseHTTPRequestHandler):
         except OSError as why:
             self.close_connection = True
             return self._error(
-                507, "not_kept", f"the PC could not keep the file: {why.strerror or why}"
+                507, "not_kept", f"the server could not keep the file: {why.strerror or why}"
             )
         return self._json(201, kept.shown())
 
@@ -523,7 +528,7 @@ class Handler(BaseHTTPRequestHandler):
             return self._error(
                 501,
                 "not_set",
-                "set SESSIONS_API_CONNECTORS_COMMAND on the PC to see the connectors",
+                "set SESSIONS_API_CONNECTORS_COMMAND on the server to see the connectors",
             )
         place = self._place()
         if place is None:
@@ -661,6 +666,16 @@ class Handler(BaseHTTPRequestHandler):
         data = self._run(["sessions", "history", sid, "--limit", str(HISTORY_LIMIT)])
         if data is not None:
             self._json(200, {**data, "messages": spoken(data.get("messages") or [])})
+        return None
+
+    def _inside(self, sid: str, key: str) -> None:
+        if not SID.match(sid):
+            return self._error(
+                400, "invalid_request", "a session id is letters, digits and -, 4 to 64"
+            )
+        data = self._run(["sessions", "inside", sid, *([key] if key else [])])
+        if data is not None:
+            self._json(200, data if key else {"inside": data})
         return None
 
     def _watch(self, sid: str) -> None:
@@ -877,7 +892,7 @@ class Handler(BaseHTTPRequestHandler):
                 400, "invalid_request", "a session id is letters, digits and -, 4 to 64"
             )
         args = [sid if part == "{sid}" else part for part in ACTIONS[action]]
-        if action in DONE and "close=1" in self.path.partition("?")[2].split("&"):
+        if action in ("archive", "delete") and "close=1" in self.path.partition("?")[2].split("&"):
             args.append("--close")
         data = self._run(args, COMPACT_TIMEOUT if action == "compact" else SESSIONS_TIMEOUT)
         if data is not None:

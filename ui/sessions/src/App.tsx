@@ -21,9 +21,10 @@ import {
 import { KeyboardAvoidingView, KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { filesOf, switchSession, sessionModels, type SessionModels, actOn, listFolders, startSession, startState, renameSession, type Folder, forgetChat, sendState, sendToSession, listMachineSessions, listModels, machineHistory, normalizeBase, send, watchSession, type Activity, type Connection, type MachineSession, type Needs, type Said, type SessionAction, type Step } from "./api";
-import { actionsFor, effortWord, offeredFor, shortModel, ago, answered, foldersFor, matchesSearch, modelName, newKey, orderedModels, projectName, replyOf, sessionHeading, stepLine, stepsToShow, titleOf, type Chat, type Model, labelOf, needWords, withSkill, writtenOf } from "./logic";
+import { filesOf, switchSession, sessionModels, type SessionModels, actOn, listFolders, startSession, startState, renameSession, type Folder, forgetChat, sendState, sendToSession, listMachineSessions, listModels, machineHistory, normalizeBase, send, watchSession, type Activity, type Connection, type MachineSession, type Needs, type Inside, listInside, type Said, type SessionAction, type Step } from "./api";
+import { actionsFor, effortWord, offeredFor, shortModel, ago, answered, foldersFor, matchesSearch, modelName, newKey, orderedModels, projectName, replyOf, sessionHeading, stepLine, stepsToShow, titleOf, type Chat, type Model, labelOf, insideLine, needWords, nested, withSkill, writtenOf } from "./logic";
 import { useAttachments, useSendWhenDue } from "chat-ui/src/attachments";
+import { InsidePanel } from "./Inside";
 import { ALL, howMany, labelFor, passes, QUESTIONS, rowsOf, toggled, type Filters } from "./filters";
 import { ConnectorsPanel, FiltersPanel, ModelPanel, SkillsPanel } from "./Panels";
 import { pop, push, replace, top } from "./nav";
@@ -212,10 +213,12 @@ function Root() {
             />
           ) : view.name === "session" ? (
             <MachineSessionView
+              key={view.session.sid}
               styles={styles}
               connection={connection}
               session={view.session}
               onBack={back}
+              onOpen={(session) => go({ name: "session", session })}
               onRenamed={(name) => {
                 setMachineVersion((n) => n + 1);
                 // The screen under way shows it too, and keeps it if it is opened again.
@@ -322,7 +325,7 @@ function ServerView({
   );
 }
 
-/** How often the list is read again while it is looked at: reading it costs the PC two seconds. */
+/** How often the list is read again while it is looked at: reading it costs the server two seconds. */
 const LOOK_AGAIN_MS = 30_000;
 
 /** Every session, whoever started it: the ones that wait for a person, then the newest. What is wanted is narrowed behind the filter button; the archived ones are a list of their own, from where they
@@ -400,7 +403,7 @@ function ChatsView({
     };
   }, [visible, load]);
 
-  const rows = useMemo(() => rowsOf(sessions || []), [sessions]);
+  const rows = useMemo(() => rowsOf(nested(sessions || [])), [sessions]);
   const shown = rows.filter((row) => passes(row, filters) && matchesSearch({ title: row.heading, project: row.project, name: row.under, sid: row.session.sid, engine: row.agent }, search));
   const chosen = howMany(filters);
   const narrowed = chosen > 0 || search.trim() !== "";
@@ -417,10 +420,10 @@ function ChatsView({
           <View style={[styles.menu, { top: insets.top + 52 }]} accessibilityRole="menu">
             <Pressable style={styles.menuItem} onPress={() => open(onNewChat)} accessibilityRole="menuitem" accessibilityLabel="New chat">
               <Text style={styles.text}>Chat</Text>
-              <Text style={styles.muted}>Only talks: it does not open the PC's files</Text>
+              <Text style={styles.muted}>Only talks: it does not open the server's files</Text>
             </Pressable>
-            <Pressable style={styles.menuItem} onPress={() => open(onNewSession)} accessibilityRole="menuitem" accessibilityLabel="New session on the PC">
-              <Text style={styles.text}>Session on the PC</Text>
+            <Pressable style={styles.menuItem} onPress={() => open(onNewSession)} accessibilityRole="menuitem" accessibilityLabel="New session on the server">
+              <Text style={styles.text}>Session on the server</Text>
               <Text style={styles.muted}>Works in a project's folder</Text>
             </Pressable>
           </View>
@@ -467,7 +470,7 @@ function ChatsView({
             ) : null}
             <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
               <Text style={styles.muted} accessibilityLiveRegion="polite">
-                {sessions ? `${narrowed ? `${shown.length} of ` : ""}${rows.length} ${archived ? "archived" : "chats"}` : loading ? "Reading the PC's sessions…" : ""}
+                {sessions ? `${narrowed ? `${shown.length} of ` : ""}${rows.length} ${archived ? "archived" : "chats"}` : loading ? "Reading the server's sessions…" : ""}
               </Text>
               <Link styles={styles} label={archived ? "Active" : "Archived"} onPress={() => setArchived(!archived)} />
             </View>
@@ -577,7 +580,7 @@ function Blocking({ styles, text }: { styles: Styles; text: string }) {
 }
 
 /** What a session of `engine` in `cwd` can run on; nothing until a folder is known or while the
- * PC has not said. */
+ * server has not said. */
 function useSessionModels(connection: Connection, engine: string, cwd: string): SessionModels {
   const [offer, setOffer] = useState<SessionModels>(NO_MODELS);
   useEffect(() => {
@@ -596,7 +599,7 @@ const NO_MODELS: SessionModels = { default: "", models: [] };
 /** How long the app reads a session for the answer: past the server's own 960 s. */
 const REPLY_LIMIT_MS = 17 * 60_000;
 
-/** A new session on the PC: which program, in which of the folders it trusts, and what to do. */
+/** A new session on the server: which program, in which of the folders it trusts, and what to do. */
 function StartSessionView({ styles, connection, onBack, onStarted }: { styles: Styles; connection: Connection; onBack: () => void; onStarted: (session: MachineSession) => void }) {
   const [folders, setFolders] = useState<Folder[] | null>(null);
   const [engine, setEngine] = useState<"claude" | "codex">("claude");
@@ -699,7 +702,7 @@ function StartSessionView({ styles, connection, onBack, onStarted }: { styles: S
             <Text style={styles.link}>Change</Text>
           </Pressable>
           <Text style={styles.muted}>
-            {engine === "claude" ? "It opens in a terminal on the PC (tmux) and can work in this folder." : "Codex works in this folder and answers once; it may take minutes."}
+            {engine === "claude" ? "It opens in a terminal on the server (tmux) and can work in this folder." : "Codex works in this folder and answers once; it may take minutes."}
           </Text>
           {waited === null ? (
             <View style={{ flexDirection: "row", gap: 20, marginTop: 4 }}>
@@ -812,6 +815,7 @@ function MachineSessionView({
   connection,
   session,
   onBack,
+  onOpen,
   onRenamed,
   onChanged,
 }: {
@@ -819,6 +823,8 @@ function MachineSessionView({
   connection: Connection;
   session: MachineSession;
   onBack: () => void;
+  /** One of the sessions it opened; Back returns here. */
+  onOpen: (session: MachineSession) => void;
   onRenamed: (name: string) => void;
   onChanged: (said: string, here: boolean) => void;
 }) {
@@ -845,7 +851,7 @@ function MachineSessionView({
   const modelShown = modelNow ? shortModel(modelNow, offer.models) : offer.models.length ? "Model" : "";
   const efforts = offeredFor(modelNow, offer.models)?.efforts || [];
   const thinks = effort || session.effort || "";
-  const [panel, setPanel] = useState<"skills" | "connectors" | "model" | null>(null);
+  const [panel, setPanel] = useState<"skills" | "connectors" | "model" | "inside" | null>(null);
   /** The turn there was when a reply was sent: its steps are not the reply's. */
   const turnBefore = useRef("");
   /** Counts what was sent from here: each shows the end again. */
@@ -913,6 +919,7 @@ function MachineSessionView({
     setPendingFiles(files.names);
     setWaited(0);
     const started = Date.now();
+    stopped.current = false;
     try {
       await sendToSession(connection, session.sid, text, extra);
       const deadline = started + REPLY_LIMIT_MS;
@@ -926,6 +933,8 @@ function MachineSessionView({
         ]);
         if (history) setMessages(history);
         if (history && answered(history, before)) return;
+        // Nothing to give back: it was sent, and whoever stopped it knows.
+        if (stopped.current && state.state !== "sending") return;
         if (state.state === "failed") {
           setProblem(state.result || "The message did not get through.");
           undo();
@@ -950,6 +959,25 @@ function MachineSessionView({
     }
   }
 
+  /** Besides everything else that is under way: a reply is, while its answer is being written. */
+  const [stopping, setStopping] = useState(false);
+  const stopped = useRef(false);
+  async function halt() {
+    if (stopping) return;
+    setStopping(true);
+    setProblem("");
+    setResult("");
+    try {
+      await actOn(connection, session.sid, "stop");
+      stopped.current = true;
+      if (alive.current) setResult("Stopped.");
+    } catch (error) {
+      if (alive.current) setProblem((error as { message?: string }).message || "It was not stopped.");
+    } finally {
+      if (alive.current) setStopping(false);
+    }
+  }
+
   const one = useOneAtATime();
   const run = (action: SessionAction) => one.run(() => act(action));
   const reply = (written = typed) => one.run(() => sendReply(written));
@@ -959,7 +987,7 @@ function MachineSessionView({
     const title = session.name || session.title || session.short;
     // An open one is closed first, which ends what runs in its terminal: that is asked too.
     const close = session.open === true && (action === "delete" || action === "archive");
-    const also = close ? " It is open in a terminal on the PC, which will be closed." : "";
+    const also = close ? " It is open in a terminal on the server, which will be closed." : "";
     if (action === "delete" && !(await confirmed("Delete this session for good?", `"${title}" and its transcript go too.${also}`, "Delete"))) return;
     if (action === "archive" && close && !(await confirmed("Archive this session?", `"${title}".${also}`, "Archive"))) return;
     setDoing(action);
@@ -1009,6 +1037,32 @@ function MachineSessionView({
     });
 
   useSendWhenDue(files.due, reply);
+
+  const [inside, setInside] = useState<Inside[] | null>(null);
+  const [insideProblem, setInsideProblem] = useState("");
+  const spying = panel === "inside";
+  // Read when a turn begins or ends, and again while one is under way or they are being looked at.
+  useEffect(() => {
+    let live = true;
+    const look = () =>
+      listInside(connection, session.sid).then(
+        (found) => {
+          if (!live) return;
+          setInside(found.inside);
+          setInsideProblem("");
+        },
+        (error) => live && setInsideProblem((error as { message?: string }).message || "Could not read what runs inside."),
+      );
+    void look();
+    const timer = running || spying ? setInterval(look, spying ? 4000 : 15_000) : undefined;
+    return () => {
+      live = false;
+      clearInterval(timer);
+    };
+  }, [connection, session.sid, running, spying]);
+  // Codex lists a subagent as a session too: it is looked at as what it is.
+  const opened = (session.opened || []).filter((one) => !(inside || []).some((row) => row.id === one.sid));
+  const within = insideLine(opened, inside || []);
 
   const canReply = !archived;
   const insets = useSafeAreaInsets();
@@ -1063,6 +1117,12 @@ function MachineSessionView({
           tokens={activity?.held?.tokens ?? session.context_tokens}
           window={activity?.held?.window ?? session.context_window}
         />
+        {within ? (
+          <Pressable style={styles.within} onPress={() => setPanel("inside")} accessibilityRole="button" accessibilityLabel={`Inside this chat: ${within}`}>
+            <Text style={styles.withinText} numberOfLines={1}>{`↳ ${within}`}</Text>
+            <Text style={styles.link}>›</Text>
+          </Pressable>
+        ) : null}
       </View>
       <Modal visible={menu} transparent animationType="none" onRequestClose={() => setMenu(false)}>
         <Pressable style={{ flex: 1 }} onPress={() => setMenu(false)} accessibilityLabel="Close menu">
@@ -1134,12 +1194,17 @@ function MachineSessionView({
         }} />
       ) : panel === "connectors" ? (
         <ConnectorsPanel connection={connection} engine={session.engine} cwd={session.project || "/"} onClose={() => setPanel(null)} />
+      ) : panel === "inside" ? (
+        <InsidePanel connection={connection} sid={session.sid} rows={inside} sessions={opened} problem={insideProblem} onClose={() => setPanel(null)} onSession={(one) => {
+          setPanel(null);
+          onOpen(one);
+        }} />
       ) : panel === "model" ? (
         <ModelPanel
           models={session.open ? offer.models.filter((one) => one.efforts?.length) : offer.models}
           unchosen={session.open ? "" : session.model ? `As it is: ${shortModel(session.model, offer.models)}` : "As it is"}
           chosen={session.open ? offeredFor(modelNow, offer.models)?.id || "" : model}
-          note={session.open ? "It changes now, in the session open on the PC. What new sessions start with does not change." : "From your next message on, until you leave this screen."}
+          note={session.open ? "It changes now, in the session open on the server. What new sessions start with does not change." : "From your next message on, until you leave this screen."}
           onClose={() => setPanel(null)}
           onPick={(id) => void switchTo({ model: id })}
           efforts={efforts}
@@ -1150,7 +1215,7 @@ function MachineSessionView({
       {needs ? (
         <View style={styles.needs}>
           <Need styles={styles} needs={needs} />
-          {needs.open ? <Text style={styles.muted}>Answer it on the PC, in its terminal. A message from here would answer it blindly, so none is sent meanwhile.</Text> : null}
+          {needs.open ? <Text style={styles.muted}>Answer it on the server, in its terminal. A message from here would answer it blindly, so none is sent meanwhile.</Text> : null}
         </View>
       ) : null}
       {canReply ? (
@@ -1159,6 +1224,8 @@ function MachineSessionView({
           value={typed}
           onChange={setTyped}
           onSend={reply}
+          onStop={running && !stopping ? () => void halt() : undefined}
+          queues
           label="Reply"
           placeholder={status === "busy" ? "Queue a reply" : "Reply"}
           editable={!one.busy}
@@ -1203,7 +1270,7 @@ function NewChatView({
       ) : null}
       {!error && !models.length ? <ActivityIndicator style={{ marginTop: 24 }} /> : null}
       <ScrollView contentContainerStyle={{ padding: 16, gap: 8 }}>
-        <Text style={styles.muted}>A chat only talks, and sees what you attach. To work in a folder, start a session on the PC instead.</Text>
+        <Text style={styles.muted}>A chat only talks, and sees what you attach. To work in a folder, start a session on the server instead.</Text>
         {models.map((model) => (
           <Pressable
             key={model.id}
@@ -1450,6 +1517,8 @@ function makeStyles(c: Palette) {
     row: { flexDirection: "row", alignItems: "center", backgroundColor: c.card, borderRadius: 12, borderWidth: 1, borderColor: c.border, padding: 14, gap: 12 },
     need: { color: c.text, fontSize: 14, fontWeight: "700" },
     needs: { marginHorizontal: 16, marginBottom: 4, padding: 10, gap: 4, borderRadius: 10, borderWidth: 1, borderColor: c.accent, backgroundColor: c.card },
+    within: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 44, marginTop: 4 },
+    withinText: { color: c.accent, fontSize: 14, flexShrink: 1 },
     rowTitle: { color: c.text, fontSize: 16, fontWeight: "600" },
     muted: { color: c.muted, fontSize: 14 },
     error: { color: c.danger, fontSize: 14 },

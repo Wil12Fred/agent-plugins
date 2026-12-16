@@ -47,7 +47,7 @@ export function rowsOf<S extends Session>(sessions: S[]): Row<S>[] {
 }
 
 export function labelFor(question: Question, value: string): string {
-  if (question === "origin") return value || "On the PC";
+  if (question === "origin") return value || "On the server";
   if (question === "project") return projectName(value) || "No project";
   return value;
 }

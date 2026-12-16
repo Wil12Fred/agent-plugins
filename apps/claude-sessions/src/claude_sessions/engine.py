@@ -17,6 +17,7 @@ from claude_sessions import (
     archive,
     choices,
     delivery,
+    inside,
     listing,
     live,
     messages,
@@ -118,6 +119,9 @@ class ClaudeEngine:
             project=project, all_projects=all_projects, limit=limit, include_closed=include_closed
         )
 
+    def stop(self, sid: str) -> tuple[bool, str] | None:
+        return live.stop(sid)
+
     def interrupt(self, pid: int) -> tuple[bool, str]:
         return sessions.interrupt_live(pid)
 
@@ -153,6 +157,14 @@ class ClaudeEngine:
 
     def activity(self, sid: str) -> dict[str, Any]:
         return activity.activity(sid)
+
+    session_variable = "CLAUDE_CODE_SESSION_ID"
+
+    def inside(self, sid: str) -> list[dict[str, Any]]:
+        return inside.inside(sid)
+
+    def look(self, sid: str, key: str) -> dict[str, Any] | None:
+        return inside.look(sid, key)
 
     def open(self, sid: str, terminal: str = "") -> tuple[str | None, str]:
         """The saved session in a terminal, on the model it ran on."""

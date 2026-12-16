@@ -164,6 +164,34 @@ def _steps(now: dict[str, Any]) -> str:
     return "\n".join([head, *lines])
 
 
+@app.command("inside")
+def inside(
+    sid: SidArgument,
+    key: Annotated[str, typer.Argument(help="One of them, to look at; none: list them.")] = "",
+) -> None:
+    """The subagents a session runs and the commands it left in the background; with the id of
+    one, what it is doing. Reads what the engine keeps; runs nothing."""
+    owned = _sessions().owner(sid)
+    if not owned:
+        raise NotFoundError(f"session not found: {sid!r}")
+    engine, full = owned
+    read = getattr(engine, "look" if key else "inside", None)
+    if read is None:
+        raise ValidationError(f"{engine.label} cannot say what runs inside a session")
+    if not key:
+        get_output().table(
+            read(full), columns=["id", "kind", "state", "name"], title="inside the session"
+        )
+        return
+    one = read(full, key)
+    if one is None:
+        raise NotFoundError(f"nothing called {key!r} in session {full[:8]}")
+    human = (
+        one["output"] if "output" in one else _steps({"running": one["state"] == "running", **one})
+    )
+    get_output().result(one, human=human)
+
+
 @app.command("send")
 def send(
     sid: SidArgument,
@@ -216,8 +244,8 @@ def stop(sid: SidArgument, dry_run: DryRunOption = False, confirm: ConfirmOption
         dry_run=dry_run,
         confirm=confirm,
     ):
-        out = _sessions().stop(sid)
-        get_output().result({"sid": sid, "result": out}, human=out)
+        done, out = _sessions().halt(sid)
+        get_output().result({"sid": sid, "stopped": done, "result": out}, human=out)
 
 
 @app.command("close")

@@ -312,6 +312,36 @@ elif args[:3] == ["--json", "sessions", "new"]:
             }
         )
     )
+elif args[:3] == ["--json", "sessions", "inside"]:
+    if args[3].startswith("zzzz"):
+        print(json.dumps({"ok": False, "error": "NotFoundError", "message": "session not found"}))
+        sys.exit(4)
+    agent = {
+        "id": "a1b2c3d4",
+        "kind": "agent",
+        "name": "Look for the cause",
+        "about": "Explore",
+        "state": "running",
+        "at": 1.0,
+    }
+    command = {
+        "id": "b5c6d7e8",
+        "kind": "command",
+        "name": "Run every test",
+        "about": "make check",
+        "state": "done",
+        "at": 1.0,
+    }
+    data = [agent, command] if args[3].startswith("aaaa") else []
+    if len(args) > 4:
+        step = {"kind": "tool", "name": "Read", "text": "parser.py", "state": "done", "at": "t"}
+        said = {"kind": "text", "text": "The parser drops a line", "state": "done", "at": "t"}
+        looks = {
+            agent["id"]: {**agent, "steps": [step, said]},
+            command["id"]: {**command, "output": "12 passed\n"},
+        }
+        data = looks[args[4]]
+    print(json.dumps({"ok": True, "command": "sessions inside", "data": data}))
 elif args[:3] == ["--json", "sessions", "watch"]:
     if args[3].startswith("zzzz"):
         print(json.dumps({"ok": False, "error": "NotFoundError", "message": "session not found"}))
@@ -398,6 +428,7 @@ elif (
         ["sessions", "archive"],
         ["sessions", "unarchive"],
         ["sessions", "delete"],
+        ["sessions", "stop"],
         ["sessions", "send"],
     )
     and "--confirm-prod-write" in args
@@ -410,6 +441,11 @@ elif (
             )
         )
         sys.exit(4)
+    if verb == "stop":
+        done = sid.startswith("aaaa")
+        told = {"sid": sid, "stopped": done, "result": "stopped" if done else "it is not working"}
+        print(json.dumps({"ok": True, "command": "sessions stop", "data": told}))
+        sys.exit(0)
     if verb in ("archive", "delete"):
         refused = sid.startswith("dddd") and "--close" not in args
         print(

@@ -79,6 +79,13 @@ class Engine(Protocol):
     # ``{kind: "tool" | "text", name?, text, state: "running" | "done" | "failed" | "stopped",
     # at}``, oldest first. Asked every second while somebody watches: it must be cheap.
     # It may add ``held``: ``{model?, effort?, tokens, window}``, what the model holds by now.
+    # Optional: ``inside(sid) -> [{id, kind: "agent" | "command", name, about, state, at}]``: the
+    # subagents it runs and the commands it left in the background, newest first; ``look(sid,
+    # id)``: one of them, with ``steps`` (as ``activity``) or ``output``; ``None``: no such thing.
+    # Optional: ``stop(sid) -> (done, words)``: end what it is doing and leave the session;
+    # ``None``: it does not run. Without it, ``interrupt`` is asked of the process in a terminal.
+    # Optional: ``session_variable``: the variable its program gives what a session runs, which
+    # holds the session's id. It is how a session that opens another is known.
     # Optional: ``rename(sid, name) -> (done, words)``: its name in the engine's own program too.
     # Optional: ``chooses_model``, true when ``dispatch`` takes ``model=``: the one a closed
     # session goes on with.

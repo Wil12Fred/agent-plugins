@@ -12,15 +12,21 @@ import { listConnectors, listSkills, switchConnector, type Connection, type Conn
 
 const said = (error: unknown, otherwise: string) => (error as { message?: string }).message || otherwise;
 
-function Panel({ title, note, onClose, children }: { title: string; note?: string; onClose: () => void; children: ReactNode }) {
+/** `onBack`: it was opened from another, which Back returns to; Close still closes both. */
+export function Panel({ title, note, onClose, onBack, children }: { title: string; note?: string; onClose: () => void; onBack?: () => void; children: ReactNode }) {
   const styles = useChatStyles(makeStyles);
   const insets = useSafeAreaInsets();
   return (
-    <Modal visible transparent animationType="none" onRequestClose={onClose}>
+    <Modal visible transparent animationType="none" onRequestClose={onBack || onClose}>
       <View style={styles.shade}>
         <Pressable style={styles.above} onPress={onClose} accessibilityLabel={`Close ${title}`} />
         <View style={[styles.panel, { paddingBottom: insets.bottom + 12 }]}>
           <View style={styles.head}>
+            {onBack ? (
+              <Pressable onPress={onBack} hitSlop={12} accessibilityRole="button" accessibilityLabel="All">
+                <Text style={styles.link}>‹ All</Text>
+              </Pressable>
+            ) : null}
             <Text style={styles.title} accessibilityRole="header">
               {title}
             </Text>
@@ -167,7 +173,7 @@ export function ConnectorsPanel({ connection, engine, cwd, onClose }: { connecti
   return (
     <Panel
       title="Connectors"
-      note={fixed ? "What new Codex sessions in this folder load. It is changed on the PC." : "For new sessions in this folder. One already open, or to be resumed, takes them when it starts again."}
+      note={fixed ? "What new Codex sessions in this folder load. It is changed on the server." : "For new sessions in this folder. One already open, or to be resumed, takes them when it starts again."}
       onClose={onClose}
     >
       {problem ? <Text style={styles.problem}>{problem}</Text> : null}

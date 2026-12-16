@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import signal
 from datetime import datetime
 from pathlib import Path
 
@@ -70,6 +71,19 @@ def _markers(s: CodexSession) -> list[float]:
         with contextlib.suppress(OSError):
             epochs.append(snapshot.stat().st_mtime)
     return epochs
+
+
+def interrupt_run(sid: str) -> bool:
+    """Interrupt the ``codex exec resume`` that answers in this thread with no terminal, if one
+    does: Codex writes the turn down as interrupted. The thread's id is one of its arguments."""
+    stopped = False
+    for entry in Path("/proc").glob("[0-9]*/cmdline"):
+        with contextlib.suppress(OSError):
+            args = entry.read_bytes().decode(errors="replace").split("\0")
+            if sid in args and {"exec", "resume"} <= set(args[: args.index(sid)]):
+                os.kill(int(entry.parent.name), signal.SIGINT)
+                stopped = True
+    return stopped
 
 
 def match_clients(sessions: list[CodexSession], processes: list[Process]) -> dict[str, int]:

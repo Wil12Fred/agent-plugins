@@ -14,6 +14,7 @@ from typing import Any
 from codex_sessions import config, state, transcripts
 
 MOST_STEPS = 30
+MOST_INSIDE = 60
 MOST_TEXT = 1000
 MOST_DETAIL = 200
 COMMAND = re.compile(r"""\bcmd"?\s*:\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|`(?:[^`\\]|\\.)*`)""")
@@ -120,3 +121,27 @@ def activity(sid: str) -> dict[str, Any]:
         "steps": steps,
         **({"held": known} if known else {}),
     }
+
+
+def inside(sid: str) -> list[dict[str, Any]]:
+    """The subagents of a session, the newest first: ``{id, kind: "agent", name, about, state,
+    at}``. Each is a thread of its own that names its parent. Codex writes down no command left
+    in the background, so none is given."""
+    return [
+        {
+            "id": s.sid,
+            "kind": "agent",
+            "name": transcripts.shorten(s.first_user or "Subagent", 200),
+            "about": s.model or "",
+            "state": "running" if activity(s.sid)["running"] else "done",
+            "at": s.mtime,
+        }
+        for s in transcripts.load_sessions()
+        if s.parent == sid
+    ][:MOST_INSIDE]
+
+
+def look(sid: str, key: str) -> dict[str, Any] | None:
+    """One of them as it is now, with its ``steps``. ``None``: this session has no such thing."""
+    row = next((r for r in inside(sid) if r["id"] == key), None)
+    return {**row, "steps": activity(key)["steps"]} if row else None

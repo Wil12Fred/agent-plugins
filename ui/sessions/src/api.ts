@@ -78,9 +78,11 @@ export type MachineSession = {
   context_window?: number | null;
   updated_at: number | null;
   parent: string | null;
-  /** It runs in a terminal on the PC. */
+  /** The sessions it opened, as the app nests them: they are not in the list. */
+  opened?: MachineSession[];
+  /** It runs in a terminal on the server. */
   open?: boolean;
-  /** The application it works for, as its worker declares; empty: started on the PC by hand. */
+  /** The application it works for, as its worker declares; empty: started on the server by hand. */
   app?: string | null;
   /** What it needs of a person; null: nothing that is known; absent: its program cannot tell. */
   needs?: Needs | null;
@@ -150,7 +152,7 @@ export function sessionModels(connection: Connection, engine: string, cwd: strin
 
 /** A service of the person's account, and whether sessions in a folder load it. */
 export type Connector = { name: string; url: string; on: boolean; status: string; switchable: boolean };
-/** The PC asks each service whether it answers. */
+/** The server asks each service whether it answers. */
 const CONNECTORS_TIMEOUT_MS = 100_000;
 
 export function listConnectors(connection: Connection, engine: string, cwd: string): Promise<{ connectors: Connector[] }> {
@@ -191,12 +193,25 @@ export type SessionAction = "archive" | "unarchive" | "compact" | "delete";
 const COMPACT_TIMEOUT_MS = 310_000;
 
 /** One action on a machine session; the answer is the session manager's own words. */
-export function actOn(connection: Connection, sid: string, action: SessionAction, close = false): Promise<{ result: string }> {
+export function actOn(connection: Connection, sid: string, action: SessionAction | "stop", close = false): Promise<{ result: string }> {
   const id = encodeURIComponent(sid);
   const first = close ? "?close=1" : "";
   return action === "delete"
     ? call(connection, "DELETE", `/v1/sessions/${id}${first}`, MACHINE_TIMEOUT_MS)
     : call(connection, "POST", `/v1/sessions/${id}/${action}${first}`, action === "compact" ? COMPACT_TIMEOUT_MS : MACHINE_TIMEOUT_MS);
+}
+
+/** Something that runs inside a session: a subagent, or a command left in the background. */
+export type Inside = { id: string; kind: "agent" | "command"; name: string; about: string; state: Step["state"]; at: number };
+/** One of them as it is now: what a subagent did, or the end of what a command printed. */
+export type Looked = Inside & { steps?: Step[]; output?: string };
+
+export function listInside(connection: Connection, sid: string): Promise<{ inside: Inside[] }> {
+  return call(connection, "GET", `/v1/sessions/${encodeURIComponent(sid)}/inside`, MACHINE_TIMEOUT_MS);
+}
+
+export function lookInside(connection: Connection, sid: string, id: string): Promise<Looked> {
+  return call(connection, "GET", `/v1/sessions/${encodeURIComponent(sid)}/inside/${encodeURIComponent(id)}`, MACHINE_TIMEOUT_MS);
 }
 
 export function machineHistory(connection: Connection, sid: string): Promise<{ engine: string; sid: string; messages: Said[] }> {
@@ -268,7 +283,7 @@ export function watchSession(connection: Connection, sid: string, onActivity: (a
 export type Listener = { onStage?: (stage: string) => void; onPartial?: (partial: unknown) => void };
 /** The tokens the model holds after an answer, and the most it can. */
 export type Used = { tokens: number | null; window: number | null };
-export type Outcome = { ok: true; output: unknown; text: string; used?: Used; /** The session it is kept as on the PC. */ sid?: string } | { ok: false; error: ApiError };
+export type Outcome = { ok: true; output: unknown; text: string; used?: Used; /** The session it is kept as on the server. */ sid?: string } | { ok: false; error: ApiError };
 
 /** One message. Resolves once: with the answer, or with what went wrong. */
 export function send(

@@ -99,3 +99,25 @@ def test_nothing_is_typed_while_it_asks(monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.setattr(live, "session_files", lambda: [file()])
     delivery.dispatch(SID, "yes")
     assert typed == ["yes"]
+
+
+def test_only_a_session_at_work_is_stopped_each_in_its_way(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Rule: ESC on a prompt answers it, so there it is refused; one that answers with no terminal
+    has none to send ESC to, and is interrupted."""
+    did: list[tuple[str, int]] = []
+    monkeypatch.setattr(
+        live, "interrupt_live", lambda pid: (did.append(("esc", pid)), (True, ""))[1]
+    )
+    monkeypatch.setattr(live.os, "kill", lambda pid, sig: did.append((sig.name, pid)))
+    for more, done in (
+        ({"status": "busy", "entrypoint": "cli"}, True),
+        ({"status": "busy", "entrypoint": "sdk-cli"}, True),
+        ({"status": "waiting"}, False),
+        ({"status": "idle"}, False),
+    ):
+        monkeypatch.setattr(live, "session_files", lambda more=more: [file(**more)])
+        told = live.stop(SID)
+        assert told and told[0] is done
+    assert did == [("esc", 7), ("SIGINT", 7)]
+    monkeypatch.setattr(live, "session_files", list)
+    assert live.stop(SID) is None

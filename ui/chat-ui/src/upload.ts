@@ -1,7 +1,7 @@
-/* A file on its way to the PC, before the message it goes with. Both servers keep files the same
+/* A file on its way to the server, before the message it goes with. Both servers keep files the same
  * way (`packages/chat-files`); where they are sent and with what key is each app's. */
 
-/** A file the PC kept, ready to go with a message. `said`: the words heard in a recording. */
+/** A file the server kept, ready to go with a message. `said`: the words heard in a recording. */
 export type KeptFile = { id: string; name: string; type: string; size: number; seconds: number | null; said: string; note: string };
 /** A file on this device: where it is, or on the web the file itself. */
 export type LocalFile = { uri: string; name: string; type: string; body?: Blob };
@@ -20,10 +20,10 @@ export function noteOf(kept: { size: number; seconds: number | null; said: strin
   return size + length + heard;
 }
 
-/** A video takes its time over Wi-Fi, and the PC then takes frames of it and transcribes it. */
+/** A video takes its time over Wi-Fi, and the server then takes frames of it and transcribes it. */
 const UPLOAD_TIMEOUT_MS = 10 * 60_000;
 
-/** Send one file to the PC. XMLHttpRequest takes a file's address as a body on Android and iOS,
+/** Send one file to the server. XMLHttpRequest takes a file's address as a body on Android and iOS,
  * so the file is never read into memory here. `refusal` reads the server's own words. */
 export function uploadFile(url: string, headers: Record<string, string>, file: LocalFile, refusal: (status: number, payload: unknown) => string): Upload {
   const xhr = new XMLHttpRequest();

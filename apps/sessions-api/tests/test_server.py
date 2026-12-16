@@ -241,6 +241,30 @@ class SessionsApiTest(ServerCase):
             [["--json", "sessions", "history", "aaaa1111", "--limit", str(server.HISTORY_LIMIT)]],
         )
 
+    def test_a_session_at_work_is_stopped_and_one_that_is_not_says_so(self) -> None:
+        self.assertEqual(self.call("POST", "/v1/sessions/aaaa1111/stop?close=1")[0], 200)
+        self.assertEqual(
+            self.machine_calls(),
+            [["--json", "sessions", "stop", "aaaa1111", "--confirm-prod-write"]],
+        )
+        status, _, text = self.call("POST", "/v1/sessions/bbbb2222/stop")
+        self.assertEqual((status, json.loads(text)["error"]["message"]), (409, "it is not working"))
+
+    def test_what_runs_inside_a_session_is_listed_and_looked_at(self) -> None:
+        """Rule: an id goes to the command only when it is one: never an option or a path."""
+        status, _, text = self.call("GET", "/v1/sessions/aaaa1111/inside")
+        self.assertEqual(status, 200)
+        rows = json.loads(text)["inside"]
+        self.assertEqual([r["kind"] for r in rows], ["agent", "command"])
+        _, _, text = self.call("GET", f"/v1/sessions/aaaa1111/inside/{rows[1]['id']}")
+        self.assertEqual(json.loads(text)["output"], "12 passed\n")
+        asked = self.machine_calls()
+        self.assertEqual(asked[1], ["--json", "sessions", "inside", "aaaa1111", "b5c6d7e8"])
+        self.assertEqual(self.call("GET", "/v1/sessions/--all/inside")[0], 400)
+        self.assertEqual(self.call("GET", "/v1/sessions/aaaa1111/inside/..%2Fx")[0], 404)
+        self.assertEqual(self.call("GET", "/v1/sessions/zzzz9999/inside")[0], 404)
+        self.assertEqual(self.call("GET", "/v1/sessions/aaaa1111/inside", token=None)[0], 401)
+
     def test_what_a_session_is_doing_streams_and_the_watcher_goes_with_the_app(self) -> None:
         """Each change arrives as it happens; leaving stops the watcher, or they would pile up."""
         started: list[subprocess.Popen[str]] = []

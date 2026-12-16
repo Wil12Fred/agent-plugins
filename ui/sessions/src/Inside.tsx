@@ -1,0 +1,165 @@
+/* What runs inside a conversation - the sessions it opened, its subagents, the commands it left in
+ * the background - looked at over the chat and closed again. Nothing can be written to from here. */
+
+import { Theirs, useChatStyles, type ChatColors } from "chat-ui";
+import { useEffect, useRef, useState, type ComponentRef } from "react";
+import { ActivityIndicator, FlatList, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+
+import { lookInside, type Connection, type Inside, type Looked, type MachineSession } from "./api";
+import { ago, sessionHeading, stepLine } from "./logic";
+import { Panel } from "./Panels";
+
+const LOOK_MS = 3000;
+const MARK: Record<string, string> = { running: "▸", done: "✓", failed: "✗", stopped: "–" };
+const KIND: Record<Inside["kind"], string> = { agent: "Subagent", command: "Command" };
+
+type Entry = { key: string; title: string; under: string; mark: string; open: () => void };
+
+export function InsidePanel({ connection, sid, rows, sessions, problem, onSession, onClose }: {
+  connection: Connection;
+  sid: string;
+  /** null: not read yet. */
+  rows: Inside[] | null;
+  sessions: MachineSession[];
+  problem: string;
+  onSession: (session: MachineSession) => void;
+  onClose: () => void;
+}) {
+  const styles = useChatStyles(makeStyles);
+  const [looking, setLooking] = useState<Inside | null>(null);
+  if (looking) return <Look connection={connection} sid={sid} one={looking} onBack={() => setLooking(null)} onClose={onClose} />;
+  const entries: Entry[] = [
+    ...sessions.map((one) => ({
+      key: one.sid,
+      title: sessionHeading(one).heading,
+      under: ["Session", one.needs ? "needs you" : one.status, ago(one.updated_at)].filter(Boolean).join(" · "),
+      mark: one.needs ? "✋" : one.status === "busy" ? MARK.running : MARK.done,
+      open: () => onSession(one),
+    })),
+    ...(rows || []).map((one) => ({
+      key: one.id,
+      title: one.name,
+      under: [KIND[one.kind], one.state, ago(one.at)].filter(Boolean).join(" · "),
+      mark: MARK[one.state] || "",
+      open: () => setLooking(one),
+    })),
+  ];
+  return (
+    <Panel title="Inside this chat" onClose={onClose}>
+      {problem ? <Text style={styles.problem}>{problem}</Text> : !rows ? <ActivityIndicator style={styles.wait} /> : null}
+      <FlatList
+        data={entries}
+        keyExtractor={(one) => one.key}
+        ListEmptyComponent={rows ? <Text style={styles.note}>No sessions, subagents or commands.</Text> : undefined}
+        renderItem={({ item }) => (
+          <Pressable style={styles.row} onPress={item.open} accessibilityRole="button" accessibilityLabel={`${item.title}, ${item.under}`}>
+            <Text style={styles.mark}>{item.mark}</Text>
+            <View style={styles.words}>
+              <Text style={styles.name} numberOfLines={2}>
+                {item.title}
+              </Text>
+              <Text style={styles.note} numberOfLines={1}>
+                {item.under}
+              </Text>
+            </View>
+          </Pressable>
+        )}
+      />
+    </Panel>
+  );
+}
+
+/** One of them, read again while it runs. */
+function Look({ connection, sid, one, onBack, onClose }: { connection: Connection; sid: string; one: Inside; onBack: () => void; onClose: () => void }) {
+  const styles = useChatStyles(makeStyles);
+  const [now, setNow] = useState<Looked | null>(null);
+  const [problem, setProblem] = useState("");
+  const scroll = useRef<ComponentRef<typeof ScrollView>>(null);
+  /** Whoever scrolled up is reading: what arrives does not pull them down. */
+  const atEnd = useRef(true);
+  useEffect(() => {
+    let live = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const look = async () => {
+      let again = true;
+      try {
+        const found = await lookInside(connection, sid, one.id);
+        if (!live) return;
+        setNow(found);
+        setProblem("");
+        again = found.state === "running";
+      } catch (error) {
+        if (!live) return;
+        setProblem((error as { message?: string }).message || "Could not look at it.");
+      }
+      if (again) timer = setTimeout(look, LOOK_MS);
+    };
+    void look();
+    return () => {
+      live = false;
+      clearTimeout(timer);
+    };
+  }, [connection, sid, one.id]);
+  const state = now?.state || one.state;
+  return (
+    <Panel title={KIND[one.kind]} onClose={onClose} onBack={onBack}>
+      <Text style={styles.name} numberOfLines={3}>
+        {one.name}
+      </Text>
+      <Text style={styles.note}>{`${MARK[state] || ""} ${state}`}</Text>
+      {one.kind === "command" && one.about && one.about !== one.name ? (
+        <Text style={[styles.note, styles.mono]} numberOfLines={3}>
+          {one.about}
+        </Text>
+      ) : null}
+      {problem ? <Text style={styles.problem}>{problem}</Text> : !now ? <ActivityIndicator style={styles.wait} /> : null}
+      {now ? (
+        <ScrollView
+          ref={scroll}
+          style={styles.look}
+          contentContainerStyle={styles.steps}
+          scrollEventThrottle={100}
+          onScroll={({ nativeEvent: at }) => {
+            atEnd.current = at.contentOffset.y + at.layoutMeasurement.height >= at.contentSize.height - 40;
+          }}
+          onContentSizeChange={() => atEnd.current && scroll.current?.scrollToEnd({ animated: false })}
+        >
+          {now.steps ? (
+            now.steps.length ? (
+              now.steps.map((step, index) =>
+                step.kind === "text" ? (
+                  <Theirs key={`${step.at}-${index}`} text={step.text} />
+                ) : (
+                  <Text key={`${step.at}-${index}`} style={styles.note} accessibilityLabel={`${stepLine(step)}, ${step.state}`}>
+                    {`${MARK[step.state]} ${stepLine(step)}`}
+                  </Text>
+                ),
+              )
+            ) : (
+              <Text style={styles.note}>It has done nothing yet.</Text>
+            )
+          ) : (
+            <Text style={[styles.output, styles.mono]} selectable>
+              {now.output?.trim() || "No output."}
+            </Text>
+          )}
+        </ScrollView>
+      ) : null}
+    </Panel>
+  );
+}
+
+const makeStyles = (c: ChatColors) =>
+  StyleSheet.create({
+    row: { flexDirection: "row", gap: 10, minHeight: 52, paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: c.border },
+    mark: { color: c.text, fontSize: 16, width: 24, textAlign: "center" },
+    words: { flex: 1, gap: 2 },
+    name: { color: c.text, fontSize: 16, fontWeight: "600" },
+    note: { color: c.muted, fontSize: 14 },
+    problem: { color: c.danger, fontSize: 14 },
+    wait: { marginVertical: 20 },
+    look: { flexGrow: 0, flexShrink: 1 },
+    steps: { gap: 8, paddingBottom: 8 },
+    output: { color: c.text, fontSize: 13, lineHeight: 18, backgroundColor: c.sunken, borderRadius: 8, padding: 10 },
+    mono: { fontFamily: Platform.select({ ios: "Menlo", default: "monospace" }) },
+  });

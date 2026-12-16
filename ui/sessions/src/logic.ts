@@ -144,9 +144,42 @@ function givenTo(list: string): string[] {
   return files;
 }
 
+/** The sessions a person opened, each with the ones it `opened` in turn: those are seen inside it.
+ * One whose opener is not listed stays, or nobody would find it; so does one in a circle. One that
+ * waits for a person makes the one it is in wait too. */
+export function nested<S extends { sid: string; parent?: string | null; needs?: object | null }>(sessions: S[]): (S & { opened: S[] })[] {
+  const known = new Map(sessions.map((one) => [one.sid, one]));
+  const within = (one: S): boolean => {
+    const seen = new Set([one.sid]);
+    let up = one.parent ? known.get(one.parent) : undefined;
+    if (!up) return false;
+    while (up) {
+      if (seen.has(up.sid)) return false;
+      seen.add(up.sid);
+      up = up.parent ? known.get(up.parent) : undefined;
+    }
+    return true;
+  };
+  const inner = sessions.filter(within);
+  const build = (one: S): S & { opened: S[] } => {
+    const opened = inner.filter((child) => child.parent === one.sid).map(build);
+    const asks = !one.needs && opened.some((child) => child.needs);
+    return { ...one, opened, ...(asks ? { needs: { kind: "inside", text: "", since: null, open: false } } : {}) };
+  };
+  return sessions.filter((one) => !inner.includes(one)).map(build);
+}
+
+/** What there is inside a chat, in a line; "": nothing. What runs comes first. */
+export function insideLine(opened: { status: string }[], rows: { kind: string; state: string }[]): string {
+  const many = (count: number, word: string) => (count ? [`${count} ${word}${count === 1 ? "" : "s"}`] : []);
+  const total = [...many(opened.length, "session"), ...many(rows.filter((r) => r.kind === "agent").length, "subagent"), ...many(rows.filter((r) => r.kind === "command").length, "command")];
+  const running = rows.filter((r) => r.state === "running").length + opened.filter((s) => s.status === "busy").length;
+  return total.length ? [...(running ? [`${running} running`] : []), ...total].join(" · ") : "";
+}
+
 /** What a session waits for, in words. */
 export function needWords(kind: string): string {
-  return kind === "permission" ? "Needs your approval" : kind === "answer" ? "Asks you something" : "Waits for you";
+  return kind === "permission" ? "Needs your approval" : kind === "answer" ? "Asks you something" : kind === "inside" ? "A session it opened needs you" : "Waits for you";
 }
 
 /** A model's name for the person: its label, or its id when it is none of the list. */

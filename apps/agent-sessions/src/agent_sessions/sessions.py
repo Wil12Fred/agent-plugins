@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import os
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -15,6 +16,7 @@ from typing import Any
 
 from opscore.errors import BridgeError, NotFoundError, ValidationError
 
+from agent_sessions import openers
 from agent_sessions.ports import Engine
 from agent_sessions.settings import Settings
 from agent_sessions.texts import Texts
@@ -145,7 +147,11 @@ class Sessions:
             if app:
                 raise
             find = NO_APP
-        rows = [{**r, "app": find(r)} for r in rows]
+        opened = openers.read(self.settings.state_file)
+        rows = [
+            {**r, "app": find(r), "parent": r.get("parent") or opened.get(str(r.get("sid")), "")}
+            for r in rows
+        ]
         return [
             r for r in rows if (not app or r["app"] == app) and (not query or matches(r, query))
         ]
@@ -172,8 +178,24 @@ class Sessions:
         return self.lookup_error(sid) or self.texts("not_found", sid=sid)
 
     def stop(self, sid: str) -> str:
-        """Interrupt the current generation. Only a live session can be interrupted."""
-        return self._on_process(sid, "not_live_stop", "stopped", "interrupt")
+        """Interrupt the current generation, in words."""
+        return self.halt(sid)[1]
+
+    def halt(self, sid: str) -> tuple[bool, str]:
+        """:meth:`stop`, and whether it was done."""
+        found = self.owner(sid)
+        if not found:
+            return False, self._not_found(sid)
+        engine, full = found
+        if (stop := getattr(engine, "stop", None)) is not None:
+            told = stop(full)
+        else:
+            pid = engine.live_pid(full)
+            told = engine.interrupt(pid) if pid else None
+        if told is None:
+            return False, self.texts("not_live_stop", short=full[:8])
+        info = self.texts.say(told[1], engine)
+        return told[0], self.texts("stopped", short=full[:8], info=info) if told[0] else info
 
     def close(self, sid: str) -> str:
         """Terminate the session's process."""
@@ -452,8 +474,17 @@ class Sessions:
             suffix="" if plain else self.suffix(audience),
             **({"effort": effort} if effort else {}),
         )
+        if sid and (by := self.calling()):
+            openers.note(self.settings.state_file, sid, by)
         told = None if answer is None else self.texts.say(answer, engine)
         return sid, self.texts.say(where, engine), told
+
+    def calling(self) -> str:
+        """The session this very process runs in, as its engine's program says; ``""``: none, or
+        two do (one program started from the other), and which is the nearer is not known."""
+        names = [str(getattr(e, "session_variable", "")) for e in self.engines()]
+        said = [v for n in names if n and (v := os.environ.get(n, "").strip())]
+        return said[0] if len(said) == 1 and self.owner(said[0]) else ""
 
     def start_headless(
         self, engine: Engine, prompt: str, *, model: str = "", cwd: Path | None = None

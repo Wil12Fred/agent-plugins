@@ -292,3 +292,14 @@ def test_a_new_session_uses_the_configuration_unless_told(tmp_path: Path) -> Non
         {"cwd": tmp_path, "model": "", "terminal": "t"},
         {"cwd": Path("/w"), "model": "big", "terminal": "none"},
     ]
+
+
+def test_an_engine_that_stops_by_itself_is_asked_and_its_refusal_is_not_done() -> None:
+    """Rule: a session can be at work with no terminal, which only its engine can stop."""
+    engine = FakeEngine("uno", sid="abc12345")
+    sessions = make(engine)
+    for told, done in (((True, "x"), True), ((False, "no"), False), (None, False)):
+        engine.stop = lambda sid, told=told: told  # type: ignore[attr-defined]
+        assert sessions.halt("abc12345")[0] is done
+    assert sessions.halt("ffff0000")[0] is False
+    assert engine.acted == []

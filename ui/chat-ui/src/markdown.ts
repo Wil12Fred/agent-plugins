@@ -316,7 +316,7 @@ export function plainText(content: Inline[]): string {
     .join("");
 }
 
-/** The address a link may open: the web or mail. A path on the PC leads nowhere from here. */
+/** The address a link may open: the web or mail. A path on the server leads nowhere from here. */
 export function webLink(href: string): string | null {
   return /^(https?:\/\/|mailto:)/i.test(href) ? href : null;
 }

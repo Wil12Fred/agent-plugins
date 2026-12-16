@@ -1,4 +1,4 @@
-/* The files that will go with the next message. Each is sent to the PC as soon as it is chosen,
+/* The files that will go with the next message. Each is sent to the server as soon as it is chosen,
  * so Send has nothing left to wait for; what is taken off is deleted there too.
  *
  * The one part of this package that uses the phone's own modules (its pickers and its microphone),
@@ -18,7 +18,7 @@ export function useAttachments(door: FileDoor) {
   const [items, setItems] = useState<Item[]>([]);
   const [problem, setProblem] = useState("");
   const [seconds, setSeconds] = useState<number | null>(null);
-  /** The voice note to be sent as soon as the PC has it. */
+  /** The voice note to be sent as soon as the server has it. */
   const [direct, setDirect] = useState("");
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const doorNow = useRef(door);
@@ -81,7 +81,7 @@ export function useAttachments(door: FileDoor) {
     }
   }
 
-  /** `send`: it goes as soon as the PC has it. `keep`: it waits with the message being written. */
+  /** `send`: it goes as soon as the server has it. `keep`: it waits with the message being written. */
   async function endRecording(then: "send" | "keep" | "drop") {
     setSeconds(null);
     try {
@@ -106,7 +106,7 @@ export function useAttachments(door: FileDoor) {
   const recording: Recording | null = seconds === null ? null : { seconds, onStop: () => void endRecording("keep"), onSend: () => void endRecording("send"), onCancel: () => void endRecording("drop") };
 
   return {
-    /** A voice note was sent off and the PC has it, and nothing else is on its way: send now. */
+    /** A voice note was sent off and the server has it, and nothing else is on its way: send now. */
     due: direct !== "" && items.some((one) => one.key === direct && one.state === "ready") && items.every((one) => one.state !== "sending"),
     record: () => void startRecording(),
     attached: items as Attached[],
@@ -123,7 +123,7 @@ export function useAttachments(door: FileDoor) {
       setItems((now) => now.filter((one) => one.key !== key));
       if (key === direct) setDirect("");
     },
-    /** They went with a message: the PC keeps them, this list starts again. `restore` undoes it
+    /** They went with a message: the server keeps them, this list starts again. `restore` undoes it
      * when the message did not go. */
     take: () => {
       const taken = items;
@@ -134,7 +134,7 @@ export function useAttachments(door: FileDoor) {
   };
 }
 
-/** Send a voice note once the PC has it, with what was written meanwhile. */
+/** Send a voice note once the server has it, with what was written meanwhile. */
 export function useSendWhenDue(due: boolean, send: () => unknown): void {
   const latest = useRef(send);
   latest.current = send;

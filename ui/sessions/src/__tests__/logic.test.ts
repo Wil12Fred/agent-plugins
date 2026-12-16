@@ -1,6 +1,6 @@
 /* What the sessions app decides by itself. */
 
-import { actionsFor, connectorNote, effortWord, offeredFor, shortModel, ago, answered, matchesSearch, newKey, projectName, orderedModels, replyOf, titleOf, type Model, stepLine, stepsToShow, sessionHeading, foldersFor, writtenOf } from "../logic";
+import { actionsFor, connectorNote, effortWord, offeredFor, shortModel, ago, answered, matchesSearch, newKey, projectName, orderedModels, replyOf, titleOf, type Model, stepLine, stepsToShow, sessionHeading, foldersFor, writtenOf, insideLine, nested } from "../logic";
 import { SseDecoder } from "chat-ui/src/stream";
 
 it("a new chat has a new key the channel accepts", () => {
@@ -129,4 +129,27 @@ it("shows what the person wrote and the names of what went with it, not how the 
   // A text file's own words may look like the list.
   expect(chat("- notes.md:\n\n~~~~\n- fake.md:\n~~~~\n- b.txt:\n\n~~~~\nx\n~~~~").files).toEqual(["notes.md", "b.txt"]);
   expect(writtenOf("plain words")).toEqual({ text: "plain words", files: [] });
+});
+
+describe("what a session opened is seen inside it", () => {
+  const one = (sid: string, parent = "", needs: object | null = null) => ({ sid, parent, needs });
+  it("nests each in its opener, and the ones of those in turn", () => {
+    const [a, d] = nested([one("a"), one("b", "a"), one("c", "b"), one("d")]);
+    expect([a.sid, d.sid]).toEqual(["a", "d"]);
+    expect(a.opened.map((s) => s.sid)).toEqual(["b"]);
+    expect((a.opened[0] as typeof a).opened.map((s) => s.sid)).toEqual(["c"]);
+  });
+  it("loses none: one whose opener is gone stays, and so do two that name each other", () => {
+    expect(nested([one("a", "gone"), one("b", "c"), one("c", "b")]).map((s) => s.sid)).toEqual(["a", "b", "c"]);
+  });
+  it("says outside that one inside waits for a person, and keeps its own need when it has one", () => {
+    const asks = { kind: "answer" };
+    const [a, b] = nested([one("a"), one("x", "a", asks), one("b", "", { kind: "permission" }), one("y", "b", asks)]);
+    expect([a.needs, b.needs]).toMatchObject([{ kind: "inside" }, { kind: "permission" }]);
+  });
+  it("says in a line what there is, and nothing when there is none", () => {
+    expect(insideLine([], [])).toBe("");
+    const rows = [{ kind: "agent", state: "running" }, { kind: "command", state: "done" }, { kind: "command", state: "done" }];
+    expect(insideLine([{ status: "idle" }], rows)).toBe("1 running · 1 session · 1 subagent · 2 commands");
+  });
 });

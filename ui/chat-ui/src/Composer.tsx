@@ -19,6 +19,8 @@ export type ComposerProps = {
   onSend: (text: string) => void;
   /** While an answer is on its way, Stop takes Send's place. */
   onStop?: () => void;
+  /** What is written meanwhile waits its turn: with something to send, Send is there and not Stop. */
+  queues?: boolean;
   /** The field is named by this, for a screen reader. */
   label: string;
   placeholder?: string;
@@ -41,7 +43,7 @@ export type ComposerProps = {
   recording?: Recording | null;
 };
 
-export function Composer({ value, onChange, onSend, onStop, label, placeholder, sendLabel = "Send", sendName, stopName, editable = true, blocked = false, maxLength, attached = [], onRemove, actions = [], onRecord, model, roomy = false, recording }: ComposerProps) {
+export function Composer({ value, onChange, onSend, onStop: stop, queues = false, label, placeholder, sendLabel = "Send", sendName, stopName, editable = true, blocked = false, maxLength, attached = [], onRemove, actions = [], onRecord, model, roomy = false, recording }: ComposerProps) {
   const styles = useChatStyles(makeStyles);
   const [adding, setAdding] = useState(false);
   const latest = useRef(value);
@@ -56,9 +58,11 @@ export function Composer({ value, onChange, onSend, onStop, label, placeholder, 
     const hidden = Keyboard.addListener("keyboardDidHide", () => field.current?.blur());
     return () => hidden.remove();
   }, []);
-  const besides = onRecord && !onStop ? 2 : 1;
   const waiting = attached.some((one) => one.state === "sending");
   const something = value.trim() !== "" || attached.some((one) => one.state === "ready");
+  const onStop = queues && something ? undefined : stop;
+  const records = onRecord && (queues || !onStop);
+  const besides = records ? 2 : 1;
   const off = blocked || !something || waiting || Boolean(recording);
   return (
     <View style={styles.composer}>
@@ -136,7 +140,7 @@ export function Composer({ value, onChange, onSend, onStop, label, placeholder, 
             ) : null}
           </View>
           <View style={styles.right} {...KEEPS_FOCUS}>
-            {onRecord && !onStop ? (
+            {records ? (
               <Pressable style={[styles.add, !editable && styles.off]} disabled={!editable} onPress={onRecord} hitSlop={6} accessibilityRole="button" accessibilityLabel="Record a voice note">
                 <MicIcon />
               </Pressable>

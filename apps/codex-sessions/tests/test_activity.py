@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from codex_sessions import activity, state, transcripts
+from codex_sessions import activity, processes, state, transcripts
 
 SID = "aaaaaaaa-0000-4000-8000-000000000001"
 STARTED = {"type": "task_started"}
@@ -98,3 +99,46 @@ def test_what_the_model_holds_goes_with_it(told: Any) -> None:
         "tokens": 7,
         "window": 100,
     }
+
+
+def test_a_session_gives_its_own_subagents_and_no_others(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Rule: a thread is looked at only from the one that spawned it."""
+
+    def thread(sid: str, parent: str | None) -> transcripts.CodexSession:
+        return transcripts.CodexSession(
+            sid, tmp_path, None, None, "m", None, f"do {sid}", "", 1.0, parent
+        )
+
+    threads = [thread("one", SID), thread("two", "other"), thread(SID, None)]
+    monkeypatch.setattr(transcripts, "load_sessions", lambda: threads)
+    step = {"kind": "text", "text": "pear", "state": "done", "at": "t"}
+    now = {"running": False, "since": "t", "steps": [step]}
+    monkeypatch.setattr(activity, "activity", lambda sid: now)
+    assert [(r["id"], r["name"], r["state"]) for r in activity.inside(SID)] == [
+        ("one", "do one", "done")
+    ]
+    assert (activity.look(SID, "one") or {})["steps"] == [step]
+    assert activity.look(SID, "two") is None
+
+
+def test_only_the_run_that_answers_in_this_thread_is_interrupted(tmp_path: Path) -> None:
+    """Rule: the id as a whole argument after ``exec resume``; a program that only names it, such
+    as an editor with its transcript open, is left alone."""
+    import subprocess
+    import sys
+
+    idle = "import time; time.sleep(30)"
+    mine = subprocess.Popen([sys.executable, "-c", idle, "exec", "resume", "--", SID, "hi"])
+    other = subprocess.Popen([sys.executable, "-c", idle, "open", SID])
+    try:
+        time.sleep(0.5)
+        assert processes.interrupt_run(SID) is True
+        mine.wait(timeout=5)
+        assert other.poll() is None
+        assert processes.interrupt_run(SID) is False
+    finally:
+        for one in (mine, other):
+            one.kill()
+            one.wait()

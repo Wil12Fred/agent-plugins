@@ -17,6 +17,7 @@ from codex_sessions import (
     config,
     listing,
     messages,
+    processes,
     saved,
     sessions,
     skills,
@@ -98,6 +99,12 @@ class CodexEngine:
     ) -> list[dict[str, Any]]:
         return sessions.list_sessions(project=project, all_projects=all_projects, limit=limit)
 
+    def stop(self, sid: str) -> tuple[bool, str] | None:
+        if processes.interrupt_run(sid):
+            return True, "SIGINT"
+        pid = self.live_pid(sid)
+        return self.interrupt(pid) if pid else None
+
     def interrupt(self, pid: int) -> tuple[bool, str]:
         return terminals.interrupt(pid)
 
@@ -110,6 +117,14 @@ class CodexEngine:
 
     def activity(self, sid: str) -> dict[str, Any]:
         return activity.activity(sid)
+
+    session_variable = "CODEX_THREAD_ID"
+
+    def inside(self, sid: str) -> list[dict[str, Any]]:
+        return activity.inside(sid)
+
+    def look(self, sid: str, key: str) -> dict[str, Any] | None:
+        return activity.look(sid, key)
 
     def archive(self, sid: str) -> str:
         try:

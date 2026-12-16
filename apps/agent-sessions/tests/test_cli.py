@@ -146,6 +146,18 @@ def test_watch_prints_each_change_once_and_a_busy_row_says_its_last_step(
     assert invoke("--json", "sessions", "watch", "ffff0000", "--for", "0.1")[0] == 4
 
 
+def test_inside_lists_and_looks_or_the_engine_cannot_tell(stack: World, invoke: Invoke) -> None:
+    assert invoke("--json", "sessions", "inside", "0a1b2c3d")[0] == 7
+    row = {"id": "t1", "kind": "command", "name": "n", "about": "", "state": "done", "at": 1.0}
+    engine = stack.engines[0]
+    engine.inside = lambda sid: [row]  # type: ignore[attr-defined]
+    engine.look = lambda sid, key: {**row, "output": "ok"} if key == "t1" else None  # type: ignore[attr-defined]
+    assert invoke("--json", "sessions", "inside", "0a1b2c3d")[1]["data"] == [row]
+    assert invoke("--json", "sessions", "inside", "0a1b2c3d", "t1")[1]["data"]["output"] == "ok"
+    assert invoke("--json", "sessions", "inside", "0a1b2c3d", "t2")[0] == 4
+    assert invoke("--json", "sessions", "inside", "ffff0000")[0] == 4
+
+
 WRITES = [
     ["sessions", "send", "0a1b2c3d", "sigue"],
     ["sessions", "stop", "0a1b2c3d"],
