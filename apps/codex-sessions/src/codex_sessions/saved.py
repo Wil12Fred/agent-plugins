@@ -9,7 +9,11 @@ versions. So nothing here writes to either: it is asked of Codex.
 
 from __future__ import annotations
 
+import json
+import subprocess
+import threading
 from pathlib import Path
+from typing import Any
 
 from opscore.errors import ApiError, NotFoundError, ValidationError
 from opscore.said import said
@@ -19,6 +23,7 @@ from codex_sessions.state import thread_metadata
 from codex_sessions.transcripts import UUID_RE, shorten
 
 TIMEOUT = 60.0
+RENAME_TIMEOUT = 30.0
 
 
 def _codex(verb: str, sid: str, *flags: str) -> None:
@@ -91,4 +96,110 @@ def archive_session(sid: str) -> str:
         "📦 Session `{short}` archived (its transcript was kept).",
         "codex.archived",
         short=sid[:8],
+    )
+
+
+def unarchive_session(sid: str) -> str:
+    """:func:`unarchive`, said in words."""
+    try:
+        unarchive(find_archived(sid))
+    except (ApiError, NotFoundError, ValidationError) as exc:
+        return said(
+            "Codex did not bring back `{short}`: {why}",
+            "codex.not_unarchived",
+            short=sid[:8],
+            why=exc.message,
+        )
+    return said("📤 Session `{short}` is back in the listings.", "codex.unarchived", short=sid[:8])
+
+
+def delete_session(sid: str) -> str:
+    """:func:`delete`, said in words."""
+    try:
+        gone = delete(sid)
+    except (ApiError, ValidationError) as exc:
+        return said(
+            "Codex did not delete `{short}`: {why}",
+            "codex.not_deleted",
+            short=sid[:8],
+            why=exc.message,
+        )
+    if not gone:
+        return said("There was nothing left of `{short}`.", "codex.delete_nothing", short=sid[:8])
+    return said("🗑️ Session `{short}` deleted for good.", "codex.deleted", short=sid[:8])
+
+
+def rename(sid: str, name: str) -> None:
+    """Asked of ``codex app-server``: no command of Codex's names a session."""
+    if not UUID_RE.fullmatch(sid):
+        raise ValidationError(f"not a whole session id: {sid!r}")
+    hello = {"clientInfo": {"name": "codex-sessions", "title": None, "version": "1"}}
+    _ask_server(
+        ("initialize", {**hello, "capabilities": None}),
+        ("thread/name/set", {"threadId": sid, "name": name}),
+    )
+
+
+def _ask_server(*requests: tuple[str, dict[str, Any]]) -> None:
+    """Each request in turn, each waiting for the answer to the one before; the first refusal
+    raises."""
+    command = [config.current().binary, "app-server"]
+    try:
+        server = subprocess.Popen(
+            command,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            cwd=Path.home(),
+            env=drive._environment(),
+        )
+    except OSError as exc:
+        raise ApiError(f"codex app-server: {exc}") from exc
+    late = threading.Timer(RENAME_TIMEOUT, server.kill)
+    late.start()
+    try:
+        assert server.stdin and server.stdout
+        for number, (method, params) in enumerate(requests, 1):
+            server.stdin.write(
+                json.dumps({"id": number, "method": method, "params": params}) + "\n"
+            )
+            server.stdin.flush()
+            answer = next((a for a in map(_message, server.stdout) if a.get("id") == number), None)
+            if answer is None:
+                raise ApiError(f"codex app-server did not answer {method}")
+            if "error" in answer:
+                why = (answer["error"] or {}).get("message") or "refused"
+                raise ApiError(f"codex {method}: {shorten(str(why), 200)}")
+            if method == "initialize":
+                server.stdin.write(json.dumps({"method": "initialized"}) + "\n")
+    except OSError as exc:
+        raise ApiError(f"codex app-server: {exc}") from exc
+    finally:
+        late.cancel()
+        server.kill()
+        server.communicate()
+
+
+def _message(line: str) -> dict[str, Any]:
+    try:
+        found = json.loads(line)
+    except json.JSONDecodeError:
+        return {}
+    return found if isinstance(found, dict) else {}
+
+
+def rename_session(sid: str, name: str) -> tuple[bool, str]:
+    """:func:`rename`, said in words."""
+    try:
+        rename(sid, name)
+    except (ApiError, ValidationError) as exc:
+        return False, said(
+            "Codex did not rename `{short}`: {why}",
+            "codex.not_renamed",
+            short=sid[:8],
+            why=exc.message,
+        )
+    return True, said(
+        "✏️ Session `{short}` is now «{name}».", "codex.renamed", short=sid[:8], name=name
     )

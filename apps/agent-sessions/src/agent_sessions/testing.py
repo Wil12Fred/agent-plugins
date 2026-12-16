@@ -43,6 +43,7 @@ class FakeEngine:
         wake_word: str = "",
         answer: str | None = "hecho",
         order: int = 10,
+        archived: Sequence[str] = (),
     ) -> None:
         self.key, self.label, self.order, self.wake_word = key, key.upper(), order, wake_word
         self.sids = tuple(sids) or ((sid,) if sid else ())
@@ -50,8 +51,10 @@ class FakeEngine:
         self.last, self.ok = "última", True
         self.needs: list[dict[str, Any]] = []
         self.sent: list[tuple[str, str, str]] = []
+        self.models_used: list[str] = []
         self.started: list[dict[str, Any]] = []
         self.acted: list[str] = []
+        self.archived_sids = list(archived)
 
     def resolve(self, sid: str) -> str | None:
         found = [s for s in self.sids if sid and s.startswith(sid)]
@@ -71,9 +74,17 @@ class FakeEngine:
         return self.pid
 
     def dispatch(
-        self, sid: str, instruction: str, *, wait: int, fork: bool = False, suffix: str = ""
+        self,
+        sid: str,
+        instruction: str,
+        *,
+        wait: int,
+        fork: bool = False,
+        suffix: str = "",
+        model: str = "",
     ) -> str:
         self.sent.append((sid, instruction, suffix))
+        self.models_used.append(model)
         return f"{self.key}: {instruction}"
 
     def rows(
@@ -91,6 +102,22 @@ class FakeEngine:
 
     def archive(self, sid: str) -> str:
         return "archivada"
+
+    def archived(self, limit: int) -> list[dict[str, Any]]:
+        rows = [{"engine": self.key, "sid": s, "status": "archived"} for s in self.archived_sids]
+        return rows[:limit]
+
+    def unarchive(self, sid: str) -> str:
+        self.acted.append(f"unarchive {sid}")
+        return "desarchivada"
+
+    def rename(self, sid: str, name: str) -> tuple[bool, str]:
+        self.acted.append(f"rename {sid} {name}")
+        return True, "renombrada"
+
+    def delete(self, sid: str) -> str:
+        self.acted.append(f"delete {sid}")
+        return "eliminada"
 
     def start(
         self, prompt: str, cwd: Path, *, model: str = "", terminal: str = "auto", suffix: str = ""

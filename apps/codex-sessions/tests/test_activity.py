@@ -1,0 +1,87 @@
+"""What a session is doing is told step by step, and only for its newest turn."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from codex_sessions import activity, state, transcripts
+
+SID = "aaaaaaaa-0000-4000-8000-000000000001"
+STARTED = {"type": "task_started"}
+
+
+def call(key: str, text: str, name: str = "exec") -> dict[str, Any]:
+    return {"type": "custom_tool_call", "call_id": key, "name": name, "input": text}
+
+
+def output(key: str) -> dict[str, Any]:
+    return {"type": "custom_tool_call_output", "call_id": key, "output": "x"}
+
+
+def note(text: str) -> dict[str, Any]:
+    content = [{"type": "output_text", "text": text}]
+    return {"type": "message", "role": "assistant", "phase": "commentary", "content": content}
+
+
+@pytest.fixture
+def told(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
+    path = tmp_path / f"rollout-{SID}.jsonl"
+    monkeypatch.setattr(transcripts, "transcript_of", lambda sid: path if sid == SID else None)
+
+    def ask(*payloads: dict[str, Any], age: float = 0, goes_on: bool = False) -> dict[str, Any]:
+        rows = [{"timestamp": f"t{n}", "payload": p} for n, p in enumerate(payloads)]
+        path.write_text("\n".join(json.dumps(r) for r in rows) + "\n")
+        then = path.stat().st_mtime - age
+        os.utime(path, (then, then))
+        monkeypatch.setattr(state, "active_turns", lambda: {SID: goes_on})
+        return activity.activity(SID)
+
+    return ask
+
+
+def test_the_steps_of_the_newest_turn_with_how_each_went(told: Any) -> None:
+    """Rule: the command is shown, not the script around it; the turn before is not."""
+    now = told(
+        STARTED,
+        call("0", 'tools.exec_command({cmd: "old"})'),
+        {"type": "task_complete"},
+        STARTED,
+        note("voy"),
+        {"type": "agent_message", "message": "voy"},
+        call("1", 'await tools.exec_command({"cmd": "echo \\"a\\"", workdir: "/x"})'),
+        output("1"),
+        call("2", "await tools.apply_patch(`SECRET`)"),
+    )
+    assert now["running"] is True and now["since"] == "t3"
+    assert [(s.get("name"), s["text"], s["state"]) for s in now["steps"]] == [
+        (None, "voy", "done"),
+        ("exec_command", 'echo "a"', "done"),
+        ("apply_patch", "", "running"),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("end", "age", "goes_on", "running"),
+    [
+        ([], 0, False, True),
+        ([], 1e6, False, False),  # its process died: the transcript never says so
+        ([], 1e6, True, True),  # a long command writes nothing for minutes
+        ([{"type": "task_complete"}], 0, True, False),
+        ([{"type": "turn_aborted"}], 0, False, False),
+    ],
+)
+def test_whether_it_is_still_working(
+    told: Any, end: list[dict[str, Any]], age: float, goes_on: bool, running: bool
+) -> None:
+    now = told(STARTED, call("1", "tools.wait()"), *end, age=age, goes_on=goes_on)
+    assert now["running"] is running
+    assert now["steps"][0]["state"] == ("running" if running else "stopped")
+
+
+def test_an_unknown_session_does_nothing(told: Any) -> None:
+    assert activity.activity("nope") == {"running": False, "since": "", "steps": []}

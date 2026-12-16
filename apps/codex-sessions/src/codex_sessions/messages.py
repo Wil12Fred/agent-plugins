@@ -33,7 +33,15 @@ ES: Mapping[str, str] = {
     "codex.no_answer": "(no hay respuesta previa en esa sesión)",
     "codex.not_typed": "No pude inyectar en la sesión Codex viva: {info}",
     "codex.archived": "📦 Sesión `{short}` archivada (el transcript no se borró).",
+    "codex.renamed": "✏️ La sesión `{short}` ahora se llama «{name}».",
+    "codex.not_renamed": "Codex no renombró `{short}`: {why}",
     "codex.not_archived": "Codex no archivó `{short}`: {why}",
+    "codex.not_unarchived": "Codex no desarchivó `{short}`: {why}",
+    "codex.unarchived": "📤 Sesión `{short}` desarchivada: vuelve a aparecer en la lista.",
+    "codex.not_deleted": "Codex no eliminó `{short}`: {why}",
+    "codex.delete_nothing": "No quedaba nada de `{short}`.",
+    "codex.deleted": "🗑️ Sesión `{short}` eliminada para siempre.",
+    "codex.delete_open": "No se puede eliminar `{short}`: sigue abierta.",
     "codex.archive_open": "No se puede archivar `{short}` porque sigue activa.",
     "codex.ambiguous": (
         "El id '{sid}' corresponde a {count} sesiones de Codex; escribe más de él: {choices}"

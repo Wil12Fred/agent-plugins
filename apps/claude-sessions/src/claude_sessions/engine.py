@@ -12,7 +12,21 @@ from typing import Any
 
 from opscore.said import said
 
-from claude_sessions import archive, delivery, live, messages, remotecontrol, requirements, sessions
+from claude_sessions import (
+    activity,
+    archive,
+    choices,
+    delivery,
+    listing,
+    live,
+    messages,
+    remotecontrol,
+    rename,
+    requirements,
+    sessions,
+    skills,
+    trusted,
+)
 from claude_sessions.transcripts import matching
 
 FULL_ID = 36
@@ -32,6 +46,8 @@ class ClaudeEngine:
     """Model names it understands, offered where one can be chosen."""
     headless = True
     """``start(terminal="headless")`` answers once and opens nothing."""
+    chooses_model = True
+    """``dispatch(model=)``: a closed session can go on with another model."""
     texts = {"es": messages.ES}
     """Its sentences in other languages, by the code they carry."""
 
@@ -71,9 +87,18 @@ class ClaudeEngine:
         return sessions.live_pid(sid)
 
     def dispatch(
-        self, sid: str, instruction: str, *, wait: int, fork: bool = False, suffix: str = ""
+        self,
+        sid: str,
+        instruction: str,
+        *,
+        wait: int,
+        fork: bool = False,
+        suffix: str = "",
+        model: str = "",
     ) -> str:
-        return sessions.dispatch(sid, instruction, wait_timeout=wait, fork=fork, suffix=suffix)[1]
+        return sessions.dispatch(
+            sid, instruction, wait_timeout=wait, fork=fork, suffix=suffix, model=model
+        )[1]
 
     def rows(
         self, *, project: Path | None, all_projects: bool, limit: int, include_closed: bool
@@ -91,8 +116,32 @@ class ClaudeEngine:
     def archive(self, sid: str) -> str:
         return sessions.archive_session(sid)
 
+    def unarchive(self, sid: str) -> str:
+        return archive.unarchive_session(sid)
+
+    def delete(self, sid: str) -> str:
+        return archive.delete_session(sid)
+
+    def models_in(self, cwd: Path) -> dict[str, Any]:
+        return choices.available(cwd)
+
+    def skills(self, cwd: Path) -> list[dict[str, str]]:
+        return skills.available(cwd)
+
+    def trusted(self) -> list[str]:
+        return trusted.folders()
+
+    def rename(self, sid: str, name: str) -> tuple[bool, str]:
+        return rename.rename_session(sid, name)
+
+    def archived(self, limit: int) -> list[dict[str, Any]]:
+        return listing.archived_rows(limit)
+
     def history(self, sid: str) -> list[dict[str, str]]:
         return archive.history(sid)
+
+    def activity(self, sid: str) -> dict[str, Any]:
+        return activity.activity(sid)
 
     def open(self, sid: str, terminal: str = "") -> tuple[str | None, str]:
         """The saved session in a terminal, on the model it ran on."""

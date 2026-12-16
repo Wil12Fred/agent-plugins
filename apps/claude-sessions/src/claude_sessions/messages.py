@@ -49,6 +49,16 @@ ES: Mapping[str, str] = {
     "claude.archive_no_transcript": "No se encontró el transcript de `{short}`.",
     "claude.archive_failed": "No pude archivar `{short}`: {why}",
     "claude.archived": "📦 Sesión `{short}` archivada (el transcript no se borró).",
+    "claude.rename_shared": "`{short}` comparte nombre con {count} sesión(es) abierta(s) más, y "
+    "/rename también las renombraría.",
+    "claude.rename_typed": "✏️ Escribí `/rename {name}` en `{short}`, que está abierta.",
+    "claude.renamed": "✏️ La sesión `{short}` ahora se llama «{name}».",
+    "claude.rename_failed": "No pude renombrar `{short}`: {why}",
+    "claude.unarchive_failed": "No pude desarchivar `{short}`: {why}",
+    "claude.unarchived": "📤 Sesión `{short}` desarchivada: vuelve a aparecer en la lista.",
+    "claude.delete_live": "No se puede eliminar `{short}` porque sigue activa.",
+    "claude.delete_failed": "No pude eliminar `{short}`: {why}",
+    "claude.deleted": "🗑️ Sesión `{short}` eliminada para siempre.",
     # --- what to do about a worker
     "claude.advice_backend": (
         "levantar Ollama/Qwen o cambiar este agente a `claude-code` antes de reintentar."

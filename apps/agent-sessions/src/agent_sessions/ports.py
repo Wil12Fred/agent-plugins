@@ -75,8 +75,23 @@ class Engine(Protocol):
     # Optional: ``history(sid) -> [{role, content, at}]``: what was said, ``user`` and
     # ``assistant``, oldest first. Rows may say ``context_tokens`` and ``context_window``: what
     # the model holds after the last answer, and the most it can; ``None``: not known.
+    # Optional: ``activity(sid) -> {running, since, steps}``: the newest turn, each step
+    # ``{kind: "tool" | "text", name?, text, state: "running" | "done" | "failed" | "stopped",
+    # at}``, oldest first. Asked every second while somebody watches: it must be cheap.
+    # Optional: ``rename(sid, name) -> (done, words)``: its name in the engine's own program too.
+    # Optional: ``chooses_model``, true when ``dispatch`` takes ``model=``: the one a closed
+    # session goes on with.
+    # Optional: ``models_in(cwd) -> {default, models: [{id, label}]}``: what a session there can
+    # run on, and what it gets when nobody chooses (``""``: its program does not say).
+    # Optional: ``skills(cwd) -> [{name, description, call}]``: what a person can call by name
+    # in a session there; ``call`` is what is typed.
+    # Optional: ``trusted() -> paths``: the folders its own program was told to trust.
     # Optional: ``open(sid, terminal) -> (sid | None, where)``: the session in a terminal
     # (``""``: the one the engine prefers).
+    # Optional: ``archived(limit) -> rows``: the archived sessions, newest first, as ``rows``
+    # gives them with ``status="archived"``; ``unarchive(sid) -> str``: one of them back in the
+    # listings (``sid`` whole, as ``archived`` gave it); ``delete(sid) -> str``: a closed or an
+    # archived session, for good. Each answers in words, a refusal included.
 
     def healthy(self) -> bool: ...
     def requirements(self) -> list[dict[str, Any]]:

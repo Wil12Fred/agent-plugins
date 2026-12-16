@@ -145,16 +145,34 @@ class Held:
     """The most it can hold; ``None``: the transcript does not say (Claude Code's own never do)."""
 
 
-def held(path: Path) -> Held:
-    """Read from the end of the transcript: the last call's model and tokens, a subagent's aside."""
+def _tail(path: Path) -> list[str]:
     try:
         with path.open("rb") as handle:
             handle.seek(0, os.SEEK_END)
             handle.seek(max(0, handle.tell() - TAIL))
-            tail = handle.read().decode("utf-8", errors="ignore").splitlines()
+            return handle.read().decode("utf-8", errors="ignore").splitlines()
     except OSError:
-        return Held()
-    for line in reversed(tail):
+        return []
+
+
+def given_name(path: Path) -> str:
+    """The name a saved session was given (``/rename``, ``--name``), which Claude Code writes
+    again as the transcript grows; ``""`` when it was given none."""
+    for line in reversed(_tail(path)):
+        if '"custom-title"' not in line:
+            continue
+        try:
+            record = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if record.get("type") == "custom-title":
+            return str(record.get("customTitle") or "")
+    return ""
+
+
+def held(path: Path) -> Held:
+    """Read from the end of the transcript: the last call's model and tokens, a subagent's aside."""
+    for line in reversed(_tail(path)):
         if '"usage"' not in line:
             continue
         try:

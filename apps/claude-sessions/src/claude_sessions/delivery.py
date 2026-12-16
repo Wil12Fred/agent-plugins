@@ -91,20 +91,26 @@ def resume(
     fork: bool = False,
     suffix: str = "",
     timeout: int | None = None,
+    model: str = "",
 ) -> tuple[int, str]:
     """Run ``claude --resume <sid> -p <instruction>`` from the session's own project.
 
     ``--fork-session`` branches a new session id, which is the only way to drive a target
-    that is still open in a terminal without injecting into it.
+    that is still open in a terminal without injecting into it. ``model`` is for this turn and
+    the ones after it; without it the session goes on with its own.
     """
     limit = paths.RESUME_TIMEOUT if timeout is None else timeout
     transcript = transcripts.find_session(full_sid)
+    # One on a local model goes on there: resumed without its address and name, Claude Code
+    # would send the conversation to the vendor's default model.
+    model = model or _local_model(transcript)
     prompt = instruction + suffix
     command = [
         paths.CLAUDE_BIN,
         "--resume",
         full_sid,
         *(["--fork-session"] if fork else []),
+        *(["--model", model] if model else []),
         "-p",
         prompt,
     ]
@@ -116,6 +122,7 @@ def resume(
             timeout=limit,
             cwd=transcripts.session_cwd(transcript),
             stdin=subprocess.DEVNULL,
+            env={**os.environ, **_runtime_environment(model, "")},
             check=False,
         )
     except FileNotFoundError:
@@ -127,6 +134,12 @@ def resume(
     return (0 if issue else result.returncode), (issue or out)
 
 
+def _local_model(transcript: Path | None) -> str:
+    """The model that answered last in a session, when it was one of this machine's."""
+    model = noted.held(transcript).model if transcript else ""
+    return model if model.lower().startswith("qwen") else ""
+
+
 def dispatch(
     sid: str,
     instruction: str,
@@ -134,6 +147,7 @@ def dispatch(
     wait_timeout: float | None = None,
     fork: bool = False,
     suffix: str = "",
+    model: str = "",
 ) -> tuple[int, str]:
     """Route an instruction to a Claude session and return ``(exit_code, text)``.
 
@@ -168,7 +182,7 @@ def dispatch(
             )
         answer = wait_for_new_response(full_sid, previous, timeout=wait_timeout)
         return 0, classify_issue(answer) or answer
-    return resume(full_sid, instruction, fork=fork, suffix=suffix)
+    return resume(full_sid, instruction, fork=fork, suffix=suffix, model=model)
 
 
 def _runtime_environment(model: str, via: str) -> dict[str, str]:

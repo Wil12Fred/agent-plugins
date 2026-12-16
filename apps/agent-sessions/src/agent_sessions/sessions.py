@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -25,6 +26,12 @@ def matches(row: dict[str, Any], query: str) -> bool:
     """Case-insensitive AND-match of a free-text query against title/id/project."""
     haystack = " ".join(str(row.get(k, "")) for k in ("title", "short", "sid", "project")).lower()
     return all(term in haystack for term in query.lower().split())
+
+
+CLOSE_WAIT = 10.0
+"""Seconds a session that was told to close is given to be gone."""
+MOST_NAME = 100
+"""The longest name a session is given."""
 
 
 @dataclass
@@ -170,6 +177,16 @@ class Sessions:
         read = getattr(found[0], "history", None) if found else None
         return [dict(m) for m in read(found[1])] if found and read else None
 
+    def doing(self, row: dict[str, Any]) -> str:
+        """The last step of a busy row in a few words; ``""`` when there is none to tell."""
+        engine = self.engine(str(row.get("engine")))
+        read = getattr(engine, "activity", None)
+        if row.get("status") != "busy" or read is None:
+            return ""
+        steps = read(str(row["sid"]))["steps"]
+        last = steps[-1] if steps else {}
+        return str(last.get("text") or last.get("name") or "")
+
     def open(self, sid: str, terminal: str = "") -> tuple[str | None, str]:
         """``(id, where)`` of the session opened in a terminal; ``(None, why)`` when not."""
         found = self.owner(sid)
@@ -182,8 +199,24 @@ class Sessions:
         opened, where = opener(full, terminal)
         return opened, self.texts.say(where, engine)
 
-    def archive(self, sid: str) -> str:
-        """Archive an inactive session without deleting its transcript."""
+    def _closed_first(self, engine: Engine, full: str) -> str:
+        """Close an open session and wait for it to be gone; why not, or ``""``."""
+        pid = engine.live_pid(full)
+        if not pid:
+            return ""
+        done, info = engine.close(pid)
+        if not done:
+            return self.texts.say(info, engine)
+        end = time.monotonic() + CLOSE_WAIT
+        while engine.live_pid(full):
+            if time.monotonic() >= end:
+                return self.texts("still_open", short=full[:8])
+            time.sleep(0.3)
+        return ""
+
+    def archive(self, sid: str, *, close: bool = False) -> str:
+        """Archive an inactive session without deleting its transcript; with ``close``, an open
+        one is closed first."""
         found = self.owner(sid)
         if not found:
             return self._not_found(sid)
@@ -191,12 +224,105 @@ class Sessions:
         worker = self.worker_of(full)
         if worker:
             return self.texts("archive_worker", short=full[:8], worker=worker)
+        if close and (why := self._closed_first(engine, full)):
+            return why
         return self.texts.say(engine.archive(full), engine)
 
+    def rename(self, sid: str, name: str) -> tuple[bool, str]:
+        """Name a session, in its engine's own program too. A worker is found by its name, so
+        its session keeps it."""
+        found = self.owner(sid)
+        if not found:
+            return False, self._not_found(sid)
+        engine, full = found
+        wanted = " ".join("".join(c if c.isprintable() else " " for c in name).split())
+        if not wanted or len(wanted) > MOST_NAME:
+            return False, self.texts("bad_name", most=MOST_NAME)
+        worker = self.worker_of(full)
+        if worker:
+            return False, self.texts("rename_worker", short=full[:8], worker=worker)
+        give = getattr(engine, "rename", None)
+        if give is None:
+            return False, self.texts("cannot_rename", engine=engine.label)
+        done, words = give(full, wanted)
+        return done, self.texts.say(words, engine)
+
+    def archived(
+        self, *, engine: str = "all", limit: int = 10, query: str = ""
+    ) -> list[dict[str, Any]]:
+        """The archived sessions of every engine that can list them."""
+        rows: list[dict[str, Any]] = []
+        for plugin in self.engines():
+            listed = getattr(plugin, "archived", None)
+            if listed and engine in ("all", plugin.key):
+                rows += listed(limit)
+        return [r for r in rows if matches(r, query)] if query else rows
+
+    def _archived_owner(self, sid: str) -> tuple[Engine, str] | str | None:
+        """The engine and whole id of the one archived session ``sid`` starts; ``None`` when
+        none does; why not, in words, when several do."""
+        wanted = sid.strip().lower()
+        found = [
+            (plugin, str(row["sid"]))
+            for plugin in self.engines()
+            if wanted and (listed := getattr(plugin, "archived", None))
+            for row in listed(10_000)
+            if str(row.get("sid", "")).lower().startswith(wanted)
+        ]
+        if len(found) > 1:
+            return self.texts("ambiguous_archived", sid=sid, count=len(found))
+        return found[0] if found else None
+
+    def unarchive(self, sid: str) -> str:
+        """Bring an archived session back to the listings."""
+        found = self._archived_owner(sid)
+        if found is None:
+            return self.texts("not_archived", sid=sid)
+        if isinstance(found, str):
+            return found
+        engine, full = found
+        bring = getattr(engine, "unarchive", None)
+        if bring is None:
+            return self.texts("cannot_unarchive", engine=engine.label)
+        return self.texts.say(bring(full), engine)
+
+    def is_archived(self, sid: str) -> bool:
+        return isinstance(self._archived_owner(sid), tuple)
+
+    def delete(self, sid: str, *, close: bool = False) -> str:
+        """Delete a closed or an archived session for good; a worker's own session is refused.
+        With ``close``, an open one is closed first."""
+        found = self.owner(sid) or self._archived_owner(sid)
+        if found is None:
+            return self._not_found(sid)
+        if isinstance(found, str):
+            return found
+        engine, full = found
+        worker = self.worker_of(full)
+        if worker:
+            return self.texts("delete_worker", short=full[:8], worker=worker)
+        remove = getattr(engine, "delete", None)
+        if remove is None:
+            return self.texts("cannot_delete", engine=engine.label)
+        if close and (why := self._closed_first(engine, full)):
+            return why
+        return self.texts.say(remove(full), engine)
+
     def dispatch(
-        self, text: str, *, wait: int | None = None, fork: bool = False, audience: str = ""
+        self,
+        text: str,
+        *,
+        wait: int | None = None,
+        fork: bool = False,
+        audience: str = "",
+        plain: bool = False,
+        model: str = "",
     ) -> str:
-        """Route ``"<sid> [instruction]"`` to its engine and return the answer as text."""
+        """Route ``"<sid> [instruction]"`` to its engine and return the answer as text.
+
+        ``plain`` sends the words as they are: no reply directive, for a person who reads the
+        answer where it is written rather than in a channel. ``model`` is the one a closed
+        session goes on with: :meth:`model_refusal` says first whether it can."""
         parts = text.split(None, 1)
         if not parts:
             return self.texts("usage")
@@ -219,9 +345,49 @@ class Sessions:
             instruction,
             wait=self.settings["wait"] if wait is None else wait,
             fork=fork,
-            suffix=self.suffix(audience),
+            suffix="" if plain else self.suffix(audience),
+            **({"model": model} if model else {}),
         )
         return self.texts.say(answer, engine)
+
+    def model_refusal(self, sid: str) -> str:
+        """Why a message to ``sid`` cannot choose its model; ``""`` when it can. An open one is
+        typed into: its model is changed in its own program."""
+        found = self.owner(sid)
+        if not found:
+            return self._not_found(sid)
+        engine, full = found
+        if not getattr(engine, "chooses_model", False):
+            return self.texts("cannot_model", engine=engine.label)
+        return self.texts("model_open", short=full[:8]) if engine.live_pid(full) else ""
+
+    def models_in(self, engine: Engine, cwd: Path) -> dict[str, Any]:
+        """What a session of ``engine`` in ``cwd`` can run on: ``{default, models}``, where
+        ``default`` (``""``: the program does not say) is what it gets when nobody chooses."""
+        read = getattr(engine, "models_in", None)
+        found = dict(read(cwd)) if read else {"default": "", "models": []}
+        return {**found, "default": self.settings["new_session_model"] or found["default"]}
+
+    def skills(self, engine: Engine, cwd: Path) -> list[dict[str, str]]:
+        """What a person can call by name in a session of ``engine`` in ``cwd``."""
+        read = getattr(engine, "skills", None)
+        return [dict(s) for s in read(cwd)] if read else []
+
+    def folders(self) -> list[dict[str, Any]]:
+        """Where a session may start unattended: each folder some engine was told to trust, and
+        which ones; the last worked in first, then by path."""
+        trusting: dict[str, list[str]] = {}
+        for engine in self.engines():
+            for path in getattr(engine, "trusted", list)():
+                trusting.setdefault(str(path), []).append(engine.key)
+        used: dict[str, float] = {}
+        for row in self.list_all(limit=200):
+            path = str(row.get("project") or "")
+            used[path] = max(used.get(path, 0.0), float(row.get("updated_at") or 0.0))
+        return [
+            {"path": path, "engines": trusting[path], "used_at": used.get(path)}
+            for path in sorted(trusting, key=lambda p: (-used.get(p, 0.0), p))
+        ]
 
     def start(
         self,
@@ -232,6 +398,7 @@ class Sessions:
         terminal: str = "",
         cwd: Path | None = None,
         audience: str = "",
+        plain: bool = False,
     ) -> tuple[str | None, str, str | None]:
         """Open a new session; ``(id, where, answer)``, ``answer`` ``None`` if it comes later."""
         sid, where, answer = engine.start(
@@ -239,7 +406,7 @@ class Sessions:
             cwd or self.settings.new_session_cwd,
             model=model or self.settings["new_session_model"],
             terminal=terminal or self.settings["new_session_terminal"],
-            suffix=self.suffix(audience),
+            suffix="" if plain else self.suffix(audience),
         )
         told = None if answer is None else self.texts.say(answer, engine)
         return sid, self.texts.say(where, engine), told

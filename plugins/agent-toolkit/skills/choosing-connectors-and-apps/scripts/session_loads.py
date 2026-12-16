@@ -3,7 +3,8 @@
 
 Claude Code lists only what the allowlists let through, so seeing the rest means allowing every
 https server for one listing. That goes into the project's `.claude/settings.local.json` and the
-file is put back exactly as it was, also when the listing fails. Nothing else is written.
+file is put back exactly as it was, also when the listing fails. Nothing else is written, unless
+`--on` or `--off` asks for one connector in this project.
 
 Stdlib only: it is copied with its skill.
 """
@@ -11,6 +12,7 @@ Stdlib only: it is copied with its skill.
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import json
 import os
 import re
@@ -91,6 +93,32 @@ def claude(project: Path, go: Run = run) -> list[dict[str, Any]]:
     return [{**row, "on": row["name"] in on} for row in found]
 
 
+def switch(project: Path, url: str, on: bool) -> None:
+    """Let the project load one connector, or stop it, in its own local settings. Only an exact
+    entry is added or taken out: a wider one somebody wrote is not this script's to change."""
+    if not re.fullmatch(r"https://[^\s*]+", url):
+        raise Refused("give the connector's URL, as the list shows it")
+    path = project / ".claude/settings.local.json"
+    if path.is_symlink() or path.parent.is_symlink():
+        raise Refused(f"{path} goes through a link: edit it by hand")
+    try:
+        settings: Any = json.loads(path.read_bytes()) if path.exists() else {}
+    except ValueError as exc:
+        raise Refused(f"{path} is not valid JSON ({exc}): fix it first") from None
+    allowed = settings.get("allowedMcpServers", []) if isinstance(settings, dict) else None
+    if not isinstance(allowed, list):
+        raise Refused(f"{path}: expected an object whose allowedMcpServers is a list")
+    kept = [one for one in allowed if one != {"serverUrl": url}]
+    wider = [str(one["serverUrl"]) for one in kept if isinstance(one, dict) and "serverUrl" in one]
+    if not on and (by := next((w for w in wider if fnmatch.fnmatchcase(url, w)), "")):
+        raise Refused(f"{path} lets it through with {by!r}: take that out by hand")
+    path.parent.mkdir(exist_ok=True)
+    changed = {**settings, "allowedMcpServers": [*kept, {"serverUrl": url}] if on else kept}
+    written = path.with_name(path.name + ".new")
+    written.write_text(json.dumps(changed, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    written.replace(path)
+
+
 def ids(tree: object) -> Iterator[tuple[str, str]]:
     """Every (connector_id, connector_name) anywhere in Codex's tool cache."""
     if isinstance(tree, dict):
@@ -131,9 +159,20 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     parser.add_argument("--project", type=Path, default=Path.cwd())
     parser.add_argument("--json", action="store_true")
+    change = parser.add_mutually_exclusive_group()
+    change.add_argument("--on", metavar="URL", help="let the project load this connector")
+    change.add_argument("--off", metavar="URL", help="stop the project from loading it")
     args = parser.parse_args(argv)
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # so that the file is restored
     project = args.project.resolve()
+    if args.on or args.off:
+        try:
+            switch(project, args.on or args.off, bool(args.on))
+        except (Refused, OSError) as exc:
+            print(exc, file=sys.stderr)
+            return 1
+        print("{}" if args.json else "Done: sessions started from now on follow it.")
+        return 0
     home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
     found: dict[str, Any] = {}
     failed = False

@@ -43,6 +43,8 @@ opening the tool there once asks for it.
 { "allowedMcpServers": [ { "serverUrl": "https://mcp.example.com/*" } ] }
 ```
 
+The script does the same for one connector: `--on <url>`, or `--off <url>` to take that entry out.
+
 Two connectors may share a host: then give the whole URL instead of `/*`.
 
 **Codex**, in the project's `.codex/config.toml`, the id from the list:

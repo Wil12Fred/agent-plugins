@@ -198,6 +198,42 @@ def test_what_was_said_is_the_words_and_not_the_machinery(
     assert said == [("user", "arréglalo"), ("assistant", "hecho")]
 
 
+def test_a_compacted_session_begins_at_its_summary(
+    session: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule: after /compact the summary is the first message, as it is for the model.
+
+    Failure it comes from: Claude Code marks the summary meta, so a compacted session read as
+    if nothing had been said. Control: another meta message is still left out."""
+    summary = "This session is being continued from a previous conversation."
+    messages = [
+        {
+            "type": "user",
+            "message": {"role": "user", "content": summary},
+            "timestamp": "t",
+            "is_meta": True,
+            "isCompactSummary": True,
+        },
+        {
+            "type": "user",
+            "message": {"role": "user", "content": "<command-name>/compact"},
+            "timestamp": "t",
+        },
+        {
+            "type": "user",
+            "message": {"role": "user", "content": "nota"},
+            "timestamp": "t",
+            "is_meta": True,
+        },
+    ]
+    answer = json.dumps({"ok": True, "result": messages})
+    monkeypatch.setattr(
+        archive, "_run", lambda argv, env: subprocess.CompletedProcess(argv, 0, answer, "")
+    )
+    monkeypatch.setenv("CLAUDE_SESSIONS_NODE_BINARY", sys.executable)
+    assert [m["content"] for m in archive.history(SID)] == [summary]
+
+
 @pytest.mark.parametrize("verb", ["archive", "delete"])
 def test_a_running_session_is_neither_archived_nor_deleted(
     call: Any,

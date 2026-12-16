@@ -152,11 +152,40 @@ def list_sessions(
                 or transcripts.ai_title(path)
                 or transcripts.first_prompt(path)
                 or "(untitled)",
-                project="",
+                project=transcripts.session_cwd(path) or "",
                 pid=None,
+                name=noted.given_name(path),
                 updated_at=path.stat().st_mtime,
                 held=noted.held(path),
             )
         )
         added += 1
     return rows
+
+
+def archived_rows(limit: int = 10) -> list[dict[str, Any]]:
+    """The archived sessions whose transcript is still there, newest first, as rows with
+    ``status="archived"``: what can be brought back or deleted."""
+    archived = archive.archived_sessions()
+    if not archived or not paths.PROJECTS.is_dir():
+        return []
+    titles = transcripts.history_titles()
+    files = [f for f in paths.PROJECTS.glob("*/*.jsonl") if f.stem in archived]
+    files.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+    return [
+        _row(
+            path.stem,
+            status="archived",
+            started=time.strftime("%m-%d %H:%M", time.localtime(path.stat().st_mtime)),
+            title=titles.get(path.stem)
+            or transcripts.ai_title(path)
+            or transcripts.first_prompt(path)
+            or "(untitled)",
+            project=transcripts.session_cwd(path) or "",
+            pid=None,
+            name=noted.given_name(path),
+            updated_at=path.stat().st_mtime,
+            held=noted.held(path),
+        )
+        for path in files[:limit]
+    ]

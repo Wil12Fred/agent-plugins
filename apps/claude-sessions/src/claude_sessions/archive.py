@@ -52,7 +52,7 @@ def _run(argv: list[str], env: dict[str, str]) -> subprocess.CompletedProcess[st
     )
 
 
-def _sdk(verb: str, sid: str) -> Any:
+def _sdk(verb: str, sid: str, *rest: str) -> Any:
     node = config.get("node_binary")
     if not shutil.which(node):
         raise ConfigError(
@@ -61,7 +61,7 @@ def _sdk(verb: str, sid: str) -> Any:
         )
     env = {**cleanenv.clean_environ(os.environ), "CLAUDE_CONFIG_DIR": str(paths.CLAUDE_HOME)}
     try:
-        done = _run([node, str(NODE_DIR / "saved.mjs"), verb, sid], env)
+        done = _run([node, str(NODE_DIR / "saved.mjs"), verb, sid, *rest], env)
         answer = json.loads(done.stdout.strip().splitlines()[-1])
     except (OSError, subprocess.TimeoutExpired, ValueError, IndexError) as exc:
         raise ApiError(f"cannot {verb} session {sid[:8]}: {exc}") from exc
@@ -104,7 +104,9 @@ def history(sid: str) -> list[dict[str, str]]:
     said: list[dict[str, str]] = []
     for one in _sdk("messages", sid) or []:
         role, message = one.get("type"), one.get("message")
-        if role not in ("user", "assistant") or not isinstance(message, dict) or one.get("is_meta"):
+        # A compaction's summary is marked meta too, but it is what the model goes on from.
+        meta = one.get("is_meta") and not one.get("isCompactSummary")
+        if role not in ("user", "assistant") or not isinstance(message, dict) or meta:
             continue
         content = message.get("content")
         if isinstance(content, list):
@@ -180,3 +182,38 @@ def archive_session(sid: str) -> str:
         "claude.archived",
         short=sid[:8],
     )
+
+
+def unarchive_session(sid: str) -> str:
+    """:func:`unarchive`, said in words."""
+    try:
+        unarchive(sid)
+    except (ApiError, ConfigError, NotFoundError) as exc:
+        why = f"{exc.message}. {exc.detail}" if exc.detail else exc.message
+        return said(
+            "could not bring back `{short}`: {why}",
+            "claude.unarchive_failed",
+            short=sid[:8],
+            why=why,
+        )
+    return said("📤 session `{short}` is back in the listings", "claude.unarchived", short=sid[:8])
+
+
+def delete_session(sid: str) -> str:
+    """:func:`delete`, said in words. A running session is refused: it would write it back."""
+    if running(sid):
+        return said(
+            "cannot delete `{short}`: it is still running", "claude.delete_live", short=sid[:8]
+        )
+    try:
+        gone = delete(sid)
+    except (ApiError, ConfigError, GuardError) as exc:
+        why = f"{exc.message}. {exc.detail}" if exc.detail else exc.message
+        return said(
+            "could not delete `{short}`: {why}", "claude.delete_failed", short=sid[:8], why=why
+        )
+    if not gone:
+        return said(
+            "no transcript of `{short}` was found", "claude.archive_no_transcript", short=sid[:8]
+        )
+    return said("🗑️ session `{short}` deleted for good", "claude.deleted", short=sid[:8])

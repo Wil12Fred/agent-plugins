@@ -42,6 +42,8 @@ def test_a_conversation_is_listed_read_and_goes_on(kept: str, tmp_path: Path) ->
     assert claude.last_response(kept) == "entendido"
     [row] = claude.list_sessions(all_projects=True)
     assert (row["sid"], row["title"], row["model"]) == (kept, "el color es azul", "qwen:30b")
+    # A closed session says its folder too: what can be done in one depends on it.
+    assert row["project"] == str(tmp_path / "a.b")
 
 
 def test_the_tokens_are_the_ones_the_model_counted(tmp_path: Path) -> None:

@@ -25,6 +25,15 @@ class TestDispatch:
         assert sessions.dispatch("abc12345 Cerrar") == "🗙 Sesión abc12345 cerrada (ok)"
         assert engine.sent == [] and engine.acted == ["interrupt 7", "close 7"]
 
+    def test_plain_sends_the_words_without_the_reply_directive(self) -> None:
+        """Rule: a person reading in the session needs no channel's directive. Control: without
+        plain, the directive goes as before."""
+        engine = FakeEngine(sid="abc12345")
+        make(engine).dispatch("abc12345 hola", plain=True)
+        make(engine).dispatch("abc12345 hola")
+        assert engine.sent[0] == ("abc12345", "hola", "")
+        assert engine.sent[1][2].startswith("\n\n(Responde")
+
     def test_a_closed_session_cannot_be_stopped(self) -> None:
         engine = FakeEngine(sid="abc12345")
         assert "no está viva" in make(engine).dispatch("abc12345 stop")
@@ -137,6 +146,125 @@ def test_a_workers_own_session_is_never_archived() -> None:
     assert "es la sesión del worker `support`" in sessions.archive("abc12345")
     assert sessions.archive("def67890") == "archivada"
     assert "No se encontró" in sessions.archive("ffff0000")
+
+
+def test_the_archived_sessions_are_listed_apart_and_come_back_by_their_whole_id() -> None:
+    """Rule: an archived session is out of the listings, so it is found among the archived.
+    Control: a live id is not one of them."""
+    engine = FakeEngine(sids=["live0001-x"], archived=["abc12345-full", "def67890-full"])
+    sessions = make(engine)
+    assert [r["sid"] for r in sessions.archived()] == ["abc12345-full", "def67890-full"]
+    assert sessions.unarchive("abc1") == "desarchivada"
+    assert engine.acted == ["unarchive abc12345-full"]
+    assert "No hay una sesión archivada" in sessions.unarchive("live0001")
+    assert engine.acted == ["unarchive abc12345-full"]
+
+
+def test_an_id_two_archived_sessions_start_with_is_not_guessed() -> None:
+    engine = FakeEngine(archived=["abc12345-a", "abc12345-b"])
+    assert "2 sesiones archivadas" in make(engine).unarchive("abc1")
+    assert "2 sesiones archivadas" in make(engine).delete("abc1")
+    assert engine.acted == []
+
+
+def test_delete_reaches_a_closed_and_an_archived_session_never_a_workers() -> None:
+    """Rule: a worker's next launch resumes its session, so it is never deleted.
+    Control: a closed and an archived one are."""
+    engine = FakeEngine(sids=["abc12345-x", "work0001-x"], archived=["def67890-x"])
+    sessions = make(engine, worker_of=lambda sid: "support" if sid == "work0001-x" else None)
+    assert "es la sesión del worker `support`" in sessions.delete("work0001")
+    assert sessions.delete("abc12345") == "eliminada"
+    assert sessions.delete("def67890") == "eliminada"
+    assert "No se encontró" in sessions.delete("ffff0000")
+    assert engine.acted == ["delete abc12345-x", "delete def67890-x"]
+
+
+def test_a_session_is_renamed_on_one_line_and_a_workers_never() -> None:
+    """Rule: a worker is found by its name. Control: another session takes the new one."""
+    engine = FakeEngine(sids=["abc12345-x", "work0001-x"])
+    sessions = make(engine, worker_of=lambda sid: "support" if sid == "work0001-x" else None)
+    assert sessions.rename("abc12345", "  Pagos\nnuevos\x1b ") == (True, "renombrada")
+    assert sessions.rename("work0001", "otro")[0] is False
+    assert sessions.rename("ffff0000", "otro")[0] is False
+    for bad in ("", " \n", "x" * 101):
+        assert sessions.rename("abc12345", bad) == (False, "Un nombre tiene de 1 a 100 caracteres.")
+    assert engine.acted == ["rename abc12345-x Pagos nuevos"]
+
+
+def test_the_trusted_folders_are_the_engines_own_the_last_used_first() -> None:
+    """Rule: only what a program was told to trust; one that cannot tell adds none."""
+    rows = [{"sid": "a", "project": "/b", "updated_at": 5.0}, {"sid": "b", "project": "/no"}]
+    one, two, three = FakeEngine("one", rows=rows), FakeEngine("two"), FakeEngine("three")
+    one.trusted = lambda: ["/a", "/b"]  # type: ignore[attr-defined]
+    two.trusted = lambda: ["/b", "/c"]  # type: ignore[attr-defined]
+    found = make(one, two, three).folders()
+    assert [(f["path"], f["engines"]) for f in found] == [
+        ("/b", ["one", "two"]),
+        ("/a", ["one"]),
+        ("/c", ["two"]),
+    ]
+
+
+def test_a_closed_session_goes_on_with_the_model_asked_for_an_open_one_does_not() -> None:
+    """Rule: an open session is typed into, so a model given with a message would be ignored in
+    silence. Control: without a model nothing is passed on."""
+    engine = FakeEngine(sid="abc12345-x")
+    sessions = make(engine)
+    assert "no sabe" in sessions.model_refusal("abc12345")
+    engine.chooses_model = True  # type: ignore[attr-defined]
+    assert sessions.model_refusal("abc12345") == ""
+    sessions.dispatch("abc12345 hola", model="small")
+    sessions.dispatch("abc12345 hola")
+    assert engine.models_used == ["small", ""]
+    engine.pid = 42
+    assert "/model" in sessions.model_refusal("abc12345")
+
+
+def test_an_engine_without_skills_has_none(tmp_path: Path) -> None:
+    one, two = FakeEngine("one"), FakeEngine("two")
+    one.skills = lambda cwd: [{"name": "a", "call": "/a"}]  # type: ignore[attr-defined]
+    sessions = make(one, two)
+    assert [s["call"] for s in sessions.skills(one, tmp_path)] == ["/a"]
+    assert sessions.skills(two, tmp_path) == []
+
+
+def test_an_open_session_is_closed_before_it_goes_never_a_workers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Failure it comes from: an open session was refused, and read as deleted. Control: a
+    worker is not even closed, and one that does not close is kept."""
+    monkeypatch.setattr("agent_sessions.sessions.CLOSE_WAIT", 0.0)
+
+    class Open(FakeEngine):
+        stuck = False
+
+        def close(self, pid: int) -> tuple[bool, str]:
+            self.pid = self.pid if self.stuck else None
+            return super().close(pid)
+
+    engine = Open(sids=["abc12345-x", "work0001-x"], pid=7)
+    sessions = make(engine, worker_of=lambda sid: "support" if sid == "work0001-x" else None)
+    sessions.delete("work0001", close=True)
+    sessions.archive("work0001", close=True)
+    assert engine.acted == []
+    engine.stuck = True
+    assert "sigue abierta" in sessions.delete("abc12345", close=True)
+    assert engine.acted == ["close 7"]
+    engine.stuck = False
+    assert sessions.delete("abc12345", close=True) == "eliminada"
+    assert engine.acted == ["close 7", "close 7", "delete abc12345-x"]
+
+
+def test_an_engine_without_the_verbs_says_so() -> None:
+    class Plain(FakeEngine):
+        unarchive = None  # type: ignore[assignment]
+        delete = None  # type: ignore[assignment]
+        rename = None  # type: ignore[assignment]
+
+    sessions = make(Plain("plain", sids=["abc12345-x"], archived=["def67890-x"]))
+    assert sessions.unarchive("def67890") == "PLAIN no sabe desarchivar una sesión."
+    assert sessions.delete("abc12345") == "PLAIN no sabe eliminar una sesión."
+    assert sessions.rename("abc12345", "n") == (False, "PLAIN no sabe renombrar una sesión.")
 
 
 def test_a_new_session_uses_the_configuration_unless_told(tmp_path: Path) -> None:

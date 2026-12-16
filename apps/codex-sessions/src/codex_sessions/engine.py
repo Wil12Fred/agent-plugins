@@ -11,7 +11,18 @@ from opscore.errors import BridgeError
 from opscore.said import said
 from terminals import hosts
 
-from codex_sessions import config, messages, sessions, transcripts
+from codex_sessions import (
+    activity,
+    choices,
+    config,
+    listing,
+    messages,
+    saved,
+    sessions,
+    skills,
+    transcripts,
+    trusted,
+)
 from codex_sessions.listing import ENGINE_KEY
 from codex_sessions.transcripts import describe
 
@@ -24,6 +35,8 @@ class CodexEngine:
     order = 20
     wake_word = "codex"
     """A new conversation opening with this word is for this engine."""
+    chooses_model = True
+    """``dispatch(model=)``: a closed session can go on with another model."""
     texts = {"es": messages.ES}
     """Its sentences in other languages, by the code they carry."""
 
@@ -66,9 +79,16 @@ class CodexEngine:
         return sessions.live_pid(session) if session else None
 
     def dispatch(
-        self, sid: str, instruction: str, *, wait: int, fork: bool = False, suffix: str = ""
+        self,
+        sid: str,
+        instruction: str,
+        *,
+        wait: int,
+        fork: bool = False,
+        suffix: str = "",
+        model: str = "",
     ) -> str:
-        return sessions.dispatch(sid, instruction, wait_timeout=wait, suffix=suffix)[1]
+        return sessions.dispatch(sid, instruction, wait_timeout=wait, suffix=suffix, model=model)[1]
 
     def rows(
         self, *, project: Path | None, all_projects: bool, limit: int, include_closed: bool
@@ -85,6 +105,9 @@ class CodexEngine:
         path = transcripts.transcript_of(sid)
         return transcripts.history(path) if path else []
 
+    def activity(self, sid: str) -> dict[str, Any]:
+        return activity.activity(sid)
+
     def archive(self, sid: str) -> str:
         try:
             full = sessions.find_session(sid).sid
@@ -98,11 +121,42 @@ class CodexEngine:
             )
         return sessions.archive_session(full)
 
+    def unarchive(self, sid: str) -> str:
+        return saved.unarchive_session(sid)
+
+    def delete(self, sid: str) -> str:
+        try:
+            full = sessions.find_session(sid).sid
+        except sessions.AmbiguousSessionError as exc:
+            return describe(exc)
+        except BridgeError:
+            full = sid  # archived: its transcript was moved aside
+        if self.live_pid(full):
+            return said(
+                "Cannot delete `{short}`: it is still open.", "codex.delete_open", short=full[:8]
+            )
+        return saved.delete_session(full)
+
+    def models_in(self, cwd: Path) -> dict[str, Any]:
+        return choices.available(cwd)
+
+    def skills(self, cwd: Path) -> list[dict[str, str]]:
+        return skills.available(cwd)
+
+    def trusted(self) -> list[str]:
+        return trusted.folders()
+
+    def rename(self, sid: str, name: str) -> tuple[bool, str]:
+        return saved.rename_session(sid, name)
+
+    def archived(self, limit: int) -> list[dict[str, Any]]:
+        return listing.archived_rows(limit)
+
     def start(
         self, prompt: str, cwd: Path, *, model: str = "", terminal: str = "auto", suffix: str = ""
     ) -> tuple[str | None, str, str | None]:
         """Codex answers once and exits: the answer is there, with nothing left to poll."""
-        code, thread, answer = sessions.create_session(prompt, cwd, suffix=suffix)
+        code, thread, answer = sessions.create_session(prompt, cwd, suffix=suffix, model=model)
         return thread, "Codex", answer or f"[error] codex exited {code}"
 
     def healthy(self) -> bool:

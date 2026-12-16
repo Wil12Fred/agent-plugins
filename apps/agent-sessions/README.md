@@ -85,7 +85,19 @@ keyed needs no `[[route]]`. `agent_sessions.keyed` validates them.
 **Sessions for an engine that has none.** `sessions_in = "<engine>"` keeps the conversations of an engine without
 sessions of its own (a local model) as sessions of that one, and `answer_field` says which text of the answer is kept.
 `sessions list` says each session's model and what it holds of the most it can (`2.3k / 65.5k`; `?`: its engine
-does not say); `sessions history <id>` prints what was said. `agent-sessions sessions open <id>` opens a saved session in a terminal (`--terminal` says which), on its own model.
+does not say); `sessions history <id>` prints what was said.
+`sessions models --engine <e> --cwd <folder>` lists what a session there can run on, this machine's own models included, and
+which it gets when nobody chooses. `sessions skills --engine <e> --cwd <folder>` lists what a session there can be asked for by name, and what to type for it.
+`sessions send --model <m>` lets a closed session go on with another model; an open one is refused, since its model is
+changed in its own program. `sessions folders` lists the folders Claude Code or Codex was told to trust, where `sessions new --cwd` starts one that waits at
+no question. `sessions watch <id>` follows what it is doing (the tools of its newest turn and what it says as it works), again at each
+change; with `--json`, one object per line. A busy row of `sessions list --json` carries its last step as `doing`. `agent-sessions sessions open <id>` opens a saved session in a terminal (`--terminal` says which), on its own model.
+`sessions list` shows 10 sessions per engine unless `--limit` says more; `--archived` lists the archived ones
+instead, which `sessions unarchive <id>` brings back. `sessions rename <id> <name>` names one, in Claude Code or Codex too (an
+open Claude session has `/rename` typed into its terminal); a worker's session, which is found by its name, is refused. `sessions delete <id>` deletes a closed or an archived
+session for good, transcript included. With `--close`, `archive` and `delete` close an open session first. Like `archive`, both refuse a worker's own session, and an engine that
+cannot do one says so. A compacted Claude session's history begins at its summary. `sessions send --plain` sends the words as they
+are, without the directive about answering for a channel.
 
 **Several models.** Instead of one `engine`, a keyed profile may offer models, each an
 `engine:model` id; each transcript runs on one:

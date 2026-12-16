@@ -1,0 +1,104 @@
+"""What a session is doing: the tools it runs and what it says, in its newest turn.
+
+Read from the end of the transcript, which Claude Code writes to as each step is done or
+starts, so it can be asked every second. Nothing is run."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+from typing import Any
+
+from claude_sessions import live, transcripts
+
+TAIL_BYTES = 2_000_000
+"""How much of a transcript's end is read to find its newest turn."""
+MOST_STEPS = 30
+MOST_TEXT = 1000
+MOST_DETAIL = 200
+DETAILS = ("description", "command", "file_path", "pattern", "query", "url", "skill", "prompt")
+"""The inputs that say what a tool call is about, the clearest first. No other is shown: an
+input can hold a whole file."""
+
+
+def _tail(path: Path) -> list[str]:
+    try:
+        with path.open("rb") as handle:
+            handle.seek(0, os.SEEK_END)
+            start = max(0, handle.tell() - TAIL_BYTES)
+            handle.seek(start)
+            lines = handle.read().decode("utf-8", errors="replace").splitlines()
+    except OSError:
+        return []
+    return lines[1:] if start else lines
+
+
+def _clip(text: str, most: int) -> str:
+    return text if len(text) <= most else text[: most - 1] + "…"
+
+
+def _detail(given: object) -> str:
+    if not isinstance(given, dict):
+        return ""
+    for key in DETAILS:
+        value = given.get(key)
+        if isinstance(value, str) and value.strip():
+            return _clip(" ".join(value.split()), MOST_DETAIL)
+    return ""
+
+
+def newest_turn(path: Path) -> tuple[str, list[dict[str, str]]]:
+    """``(when it began, its steps)``: every step since the last thing it was told."""
+    since = ""
+    steps: list[dict[str, str]] = []
+    calls: dict[str, dict[str, str]] = {}
+    for line in _tail(path):
+        if '"user"' not in line and '"assistant"' not in line:
+            continue
+        try:
+            record = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        kind = record.get("type") if isinstance(record, dict) else None
+        message = record.get("message") if kind in ("user", "assistant") else None
+        if not isinstance(message, dict) or record.get("isSidechain") or record.get("isMeta"):
+            continue
+        content, at = message.get("content"), str(record.get("timestamp") or "")
+        blocks: list[Any] = content if isinstance(content, list) else []
+        blocks = [b for b in blocks if isinstance(b, dict)]
+        if kind == "user":
+            results = [b for b in blocks if b.get("type") == "tool_result"]
+            for result in results:
+                if call := calls.get(str(result.get("tool_use_id"))):
+                    call["state"] = "failed" if result.get("is_error") else "done"
+            if not results:
+                since, steps, calls = at, [], {}
+            continue
+        for block in blocks:
+            if block.get("type") == "text" and str(block.get("text") or "").strip():
+                said = _clip(str(block["text"]).strip(), MOST_TEXT)
+                steps.append({"kind": "text", "text": said, "state": "done", "at": at})
+            elif block.get("type") == "tool_use":
+                call = {
+                    "kind": "tool",
+                    "name": str(block.get("name") or ""),
+                    "text": _detail(block.get("input")),
+                    "state": "running",
+                    "at": at,
+                }
+                calls[str(block.get("id"))] = call
+                steps.append(call)
+    return since, steps[-MOST_STEPS:]
+
+
+def activity(sid: str) -> dict[str, Any]:
+    """``{running, since, steps}`` of the newest turn."""
+    path = transcripts.find_session(sid)
+    since, steps = newest_turn(path) if path else ("", [])
+    running = any(
+        d.get("sessionId") == sid and d.get("status") == "busy" for d in live.session_files()
+    )
+    if not running:  # it was stopped: nothing is running any more
+        steps = [{**s, "state": "stopped"} if s["state"] == "running" else s for s in steps]
+    return {"running": running, "since": since, "steps": steps}

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+import time
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -19,6 +21,9 @@ from agent_sessions.sessions import Sessions
 app = cli_common.group("sessions", "Sessions: list, read, send, stop, close, archive, open.")
 
 COLUMNS = ["engine", "short", "status", "started", "model", "context", "title", "project"]
+CloseOption = Annotated[
+    bool, typer.Option("--close", help="Close it first when it is open in a terminal.")
+]
 SidArgument = Annotated[str, typer.Argument(help="Full session id or a unique prefix.")]
 
 
@@ -54,11 +59,20 @@ def list_(
     ] = None,
     query: Annotated[str, typer.Option("--query", help="Filter by title / id / project.")] = "",
     limit: Annotated[int, typer.Option("--limit", help="Max sessions per engine.")] = 10,
+    archived: Annotated[
+        bool, typer.Option("--archived", help="Only the archived ones, which can come back.")
+    ] = False,
 ) -> None:
     """List sessions with their opening prompt as the title."""
     found = _sessions()
     if engine != "all":
         _engine(found, engine)
+    if archived:
+        rows = found.archived(engine=engine, limit=limit, query=query)
+        if not get_output().json_mode:
+            rows = [{**r, "context": _context(r)} for r in rows]
+        get_output().table(rows, columns=COLUMNS, title="archived sessions")
+        return
     rows = found.list_all(
         project=project,
         all_projects=all_projects,
@@ -67,6 +81,7 @@ def list_(
         limit=limit,
         query=query,
     )
+    rows = [{**r, "doing": found.doing(r)} for r in rows]
     if not get_output().json_mode:
         rows = [{**r, "context": _context(r)} for r in rows]
     get_output().table(rows, columns=COLUMNS, title="sessions")
@@ -104,6 +119,46 @@ def history(
     get_output().result({"engine": engine.key, "sid": full, "messages": said}, human=human)
 
 
+@app.command("watch")
+def watch(
+    sid: SidArgument,
+    seconds: Annotated[
+        float, typer.Option("--for", help="Stop after N seconds; 0: until interrupted.")
+    ] = 0,
+    every: Annotated[float, typer.Option("--every", help="Seconds between looks.")] = 1,
+) -> None:
+    """Follow what a session is doing: its newest turn, again at each change.
+
+    With ``--json``, one ``{running, since, steps}`` per line, with no envelope: it is a
+    stream. Reads a transcript; runs nothing."""
+    owned = _sessions().owner(sid)
+    if not owned:
+        raise NotFoundError(f"session not found: {sid!r}")
+    engine, full = owned
+    read = getattr(engine, "activity", None)
+    if read is None:
+        raise ValidationError(f"{engine.label} cannot say what a session is doing")
+    end = time.monotonic() + seconds if seconds > 0 else None
+    shown: Any = None
+    while True:
+        now = read(full)
+        if now != shown:
+            typer.echo(json.dumps(now) if get_output().json_mode else _steps(now))
+            shown = now
+        if end is not None and time.monotonic() >= end:
+            return
+        time.sleep(max(0.1, every))
+
+
+def _steps(now: dict[str, Any]) -> str:
+    head = "working" if now["running"] else "not working"
+    lines = [
+        f"  [{s['state']}] " + ": ".join(p for p in (s.get("name"), s["text"]) if p)
+        for s in now["steps"]
+    ]
+    return "\n".join([head, *lines])
+
+
 @app.command("send")
 def send(
     sid: SidArgument,
@@ -114,6 +169,12 @@ def send(
     wait: Annotated[
         int | None, typer.Option("--wait", help="Seconds to wait for the new answer.")
     ] = None,
+    plain: Annotated[
+        bool, typer.Option("--plain", help="The words as they are, with no reply directive.")
+    ] = False,
+    model: Annotated[
+        str, typer.Option("--model", help="The model a closed session goes on with.")
+    ] = "",
     dry_run: DryRunOption = False,
     confirm: ConfirmOption = False,
 ) -> None:
@@ -121,6 +182,8 @@ def send(
     text = " ".join(instruction).strip()
     if not text:
         raise ValidationError("empty instruction")
+    if model and (why := _sessions().model_refusal(sid)):
+        raise ValidationError(why)
     if not permitted(
         Consequence.EXTERNAL,
         f"run an agent instruction ({text[:60]!r})",
@@ -130,7 +193,7 @@ def send(
         confirm=confirm,
     ):
         return
-    out = _sessions().dispatch(f"{sid} {text}", wait=wait, fork=fork)
+    out = _sessions().dispatch(f"{sid} {text}", wait=wait, fork=fork, plain=plain, model=model)
     get_output().result({"sid": sid, "response": out}, human=out)
 
 
@@ -166,7 +229,10 @@ def close(sid: SidArgument, dry_run: DryRunOption = False, confirm: ConfirmOptio
 
 @app.command("archive")
 def archive(
-    sid: SidArgument, dry_run: DryRunOption = False, confirm: ConfirmOption = False
+    sid: SidArgument,
+    close: CloseOption = False,
+    dry_run: DryRunOption = False,
+    confirm: ConfirmOption = False,
 ) -> None:
     """Hide an inactive session from listings; a worker's own session is refused."""
     if permitted(
@@ -177,8 +243,72 @@ def archive(
         dry_run=dry_run,
         confirm=confirm,
     ):
-        out = _sessions().archive(sid)
+        found = _sessions()
+        out = found.archive(sid, close=close)
+        # In words it can be a refusal: whether it was done is looked at, not read.
+        done = found.is_archived(sid)
+        get_output().result({"sid": sid, "archived": done, "result": out}, human=out)
+
+
+@app.command("rename")
+def rename(
+    sid: SidArgument,
+    name: Annotated[str, typer.Argument(help="Its new name.")],
+    dry_run: DryRunOption = False,
+    confirm: ConfirmOption = False,
+) -> None:
+    """Name a session, in its engine's own program too; a worker's own session is refused."""
+    if permitted(
+        Consequence.WORKSTATION,
+        "rename the session",
+        f"session {sid}",
+        {"sid": sid, "name": name, "renamed": False},
+        dry_run=dry_run,
+        confirm=confirm,
+    ):
+        done, out = _sessions().rename(sid, name)
+        get_output().result({"sid": sid, "renamed": done, "result": out}, human=out)
+
+
+@app.command("unarchive")
+def unarchive(
+    sid: SidArgument, dry_run: DryRunOption = False, confirm: ConfirmOption = False
+) -> None:
+    """Bring an archived session back to the listings (``list --archived`` shows them)."""
+    if permitted(
+        Consequence.WORKSTATION,
+        "bring the session back",
+        f"session {sid}",
+        {"sid": sid, "archived": True},
+        dry_run=dry_run,
+        confirm=confirm,
+    ):
+        out = _sessions().unarchive(sid)
         get_output().result({"sid": sid, "result": out}, human=out)
+
+
+@app.command("delete")
+def delete(
+    sid: SidArgument,
+    close: CloseOption = False,
+    dry_run: DryRunOption = False,
+    confirm: ConfirmOption = False,
+) -> None:
+    """Delete a closed or an archived session for good, transcript included; a worker's own
+    session is refused."""
+    if permitted(
+        Consequence.WORKSTATION,
+        "delete the session for good",
+        f"session {sid}",
+        {"sid": sid, "deleted": False},
+        dry_run=dry_run,
+        confirm=confirm,
+    ):
+        found = _sessions()
+        out = found.delete(sid, close=close)
+        # In words it can be a refusal: whether it was done is looked at, not read.
+        done = found.owner(sid) is None and not found.is_archived(sid)
+        get_output().result({"sid": sid, "deleted": done, "result": out}, human=out)
 
 
 @app.command("open")
@@ -204,6 +334,38 @@ def open_(
     get_output().result({"sid": opened, "where": where}, human=where)
 
 
+@app.command("folders")
+def folders() -> None:
+    """The folders an engine was told to trust, the last worked in first: where ``new --cwd``
+    starts a session that waits at no question."""
+    rows = [{**f, "engines": ", ".join(f["engines"])} for f in _sessions().folders()]
+    get_output().table(rows, columns=["path", "engines"], title="trusted folders")
+
+
+@app.command("models")
+def models(
+    engine: Annotated[str, typer.Option("--engine", help="Whose models.")],
+    cwd: Annotated[Path, typer.Option("--cwd", help="Where the session runs.")],
+) -> None:
+    """The models a session of an engine can run on in a folder, and which it gets by default."""
+    found = _sessions()
+    data = found.models_in(_engine(found, engine), cwd.expanduser().resolve())
+    lines = [f"default: {data['default'] or '(the program chooses)'}"]
+    lines += [f"{one['id']}  {one['label']}" for one in data["models"]]
+    get_output().result(data, human="\n".join(lines))
+
+
+@app.command("skills")
+def skills(
+    engine: Annotated[str, typer.Option("--engine", help="Whose skills.")],
+    cwd: Annotated[Path, typer.Option("--cwd", help="Where the session runs.")],
+) -> None:
+    """What can be called by name in a session of an engine in a folder."""
+    found = _sessions()
+    rows = found.skills(_engine(found, engine), cwd.expanduser().resolve())
+    get_output().table(rows, columns=["call", "description"], title="skills")
+
+
 @app.command("new")
 def new(
     prompt: Annotated[list[str], typer.Argument(help="Opening prompt for the session.")],
@@ -211,6 +373,9 @@ def new(
     model: Annotated[str, typer.Option("--model", help="A model of that engine.")] = "",
     terminal: Annotated[str, typer.Option("--terminal", help="Where to open it.")] = "",
     cwd: Annotated[Path | None, typer.Option("--cwd", help="Where it runs.")] = None,
+    plain: Annotated[
+        bool, typer.Option("--plain", help="The words as they are, for no channel.")
+    ] = False,
     dry_run: DryRunOption = False,
     confirm: ConfirmOption = False,
 ) -> None:
@@ -233,7 +398,7 @@ def new(
         confirm=confirm,
     ):
         return
-    sid, where, answer = found.start(*chosen, model=model, terminal=terminal, cwd=cwd)
+    sid, where, answer = found.start(*chosen, model=model, terminal=terminal, cwd=cwd, plain=plain)
     if not sid:
         raise ValidationError(answer or where)
     human = f"{sid} → {where}" + (f"\n\n{answer}" if answer else "")

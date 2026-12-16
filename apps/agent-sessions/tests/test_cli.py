@@ -120,6 +120,32 @@ def test_the_history_is_printed_or_the_engine_cannot_tell(stack: World, invoke: 
     assert invoke("--json", "sessions", "history", "ffff0000")[0] == 4
 
 
+def test_watch_prints_each_change_once_and_a_busy_row_says_its_last_step(
+    stack: World,
+    invoke: Invoke,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Rule: a stream of one object per line, nothing repeated while nothing changes."""
+    assert invoke("--json", "sessions", "watch", "0a1b2c3d", "--for", "0.1")[0] == 7
+    step = {"kind": "tool", "name": "Bash", "text": "make check", "state": "running", "at": "t"}
+    one = {"running": True, "since": "t", "steps": [step]}
+    looks = [one, one, {**one, "running": False}]
+    engine = stack.engines[0]
+    engine.activity = lambda sid: looks.pop(0) if len(looks) > 1 else looks[0]  # type: ignore[attr-defined]
+    row = {"engine": engine.key, "sid": "0a1b2c3d-x"}
+    engine._rows = [{**row, "status": "busy"}, {**row, "status": "idle"}]
+    listed = invoke("--json", "sessions", "list")[1]["data"]
+    assert [r["doing"] for r in listed] == ["make check", ""]
+    looks[:] = [one, one, {**one, "running": False}]
+    capsys.readouterr()
+    with pytest.raises(SystemExit):
+        run(cli.app, ["--json", "sessions", "watch", "0a1b2c3d", "--for", "0.5", "--every", "0.1"])
+    lines = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
+    assert lines == [one, {**one, "running": False}]
+    assert invoke("--json", "sessions", "watch", "ffff0000", "--for", "0.1")[0] == 4
+
+
 WRITES = [
     ["sessions", "send", "0a1b2c3d", "sigue"],
     ["sessions", "stop", "0a1b2c3d"],
