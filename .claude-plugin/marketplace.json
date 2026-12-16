@@ -8,7 +8,7 @@
     {
       "name": "agent-toolkit",
       "source": "./plugins/agent-toolkit",
-      "description": "Nine skills and three subagents about making an agent's claims checkable and its code well structured. No project knowledge of any kind.",
+      "description": "Ten skills and three subagents about making an agent's claims checkable and its code well structured. No project knowledge of any kind.",
       "author": {
         "name": "Wil12Fred"
       }

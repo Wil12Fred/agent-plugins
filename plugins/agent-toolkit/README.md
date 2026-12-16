@@ -1,11 +1,12 @@
 # agent-toolkit
 
-Nine skills and three subagents about **making an agent's claims checkable**, and
+Ten skills and three subagents about **making an agent's claims checkable**, and
 its code well structured. No project knowledge, no company knowledge, no host names, no ticket keys.
 
 | | |
 |---|---|
 | `verifying-a-claim` | fourteen ways a check passes while proving nothing, and the thirteen questions to answer before writing "verified", "blocked" or "ready" |
+| `proving-a-test` | defining a case with its controls, breaking the rule on purpose to see the test fail, a verdict and a cause for each, and the evidence to leave; crash and load tests, and comparing a migrated system with the old one |
 | `authoring-skills-and-subagents` | command vs skill vs subagent; writing a `description` that routes; turning "must not edit" into a guarantee; getting the thing loaded at all |
 | `vetting-third-party-tooling` | never install a third-party MCP — clone, read, score 1-10, adapt or escalate |
 | `verified-state-contract` | every claim about a live system carries the commit it was measured against, re-checked at the moment of use |
@@ -20,7 +21,7 @@ its code well structured. No project knowledge, no company knowledge, no host na
 
 ## Install
 
-**`SKILL.md` is a cross-vendor standard**, so the nine skills run unmodified on
+**`SKILL.md` is a cross-vendor standard**, so the ten skills run unmodified on
 Claude Code, Codex CLI, Gemini CLI and Cursor. The *packaging* is what differs.
 
 **Claude Code** — the plugin, which carries the skills *and* the three subagents:
@@ -38,7 +39,7 @@ codex plugin marketplace add https://<host>/<user>/agent-plugins.git
 codex plugin add agent-toolkit@agent-plugins            # per user; on or off per project in .codex/config.toml
 ```
 
-It carries the nine skills and the `agentctl` MCP server (`.codex-mcp.json`: Codex does
+It carries the ten skills and the `agentctl` MCP server (`.codex-mcp.json`: Codex does
 not expand `${VAR:-default}`, so the URL is written out). Codex asks before each MCP call,
 and `codex exec` cancels the call because it cannot ask.
 

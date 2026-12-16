@@ -16,6 +16,7 @@ test fixtures or default values. `AGENTS.md` explains why and what follows.
 They are not only shipped from here, they are the standard held here:
 
 - `verifying-a-claim` — before writing "verified", "blocked" or "ready"
+- `proving-a-test` — when writing a test or deciding what evidence a change needs
 - `authoring-skills-and-subagents` — before adding either
 - `vetting-third-party-tooling` — before adding any dependency you did not write
 - `verified-state-contract` — before documenting how a live system behaves

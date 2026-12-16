@@ -12,7 +12,7 @@ tools/skillcheck.py             both vendors' plugin rules; skills route, link a
 
 plugins/agent-toolkit/     Claude Code and Codex (Codex: skills and MCP, not the subagents or hook)
 ├── src/agentctl/          the CLI and the MCP server
-├── skills/                9 skills — SKILL.md, so Claude Code, Codex, Gemini and Cursor all read them
+├── skills/                10 skills — SKILL.md, so Claude Code, Codex, Gemini and Cursor all read them
 ├── agents/                3 subagents — Claude Code only
 ├── hooks/                 a SessionStart hook: injects the project's agent registry, if it has one
 ├── examples/              an agent registry for a fictitious project
@@ -173,6 +173,7 @@ Codex CLI, Gemini CLI and Cursor.
 | | |
 |---|---|
 | `verifying-a-claim` | fourteen ways a check passes while proving nothing, and the questions to answer before writing "verified", "blocked" or "ready" |
+| `proving-a-test` | defining a case with its controls, breaking the rule on purpose to see the test fail, a verdict and a cause for each, and the evidence to leave; crash and load tests, and comparing a migrated system with the old one |
 | `authoring-skills-and-subagents` | command vs skill vs subagent; a `description` that routes; declaring guarantees instead of requesting them |
 | `vetting-third-party-tooling` | never install a third-party MCP — clone, read, score 1-10, adapt or escalate |
 | `verified-state-contract` | every claim about a live system carries the commit it was measured against |

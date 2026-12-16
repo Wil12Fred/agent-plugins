@@ -62,7 +62,7 @@ an accident the day the configured value goes missing.
 ```
 apps/       services and CLIs sharing `opscore` through a uv workspace; `apps/tests` is `make layers`
 plugins/    Claude Code and Codex plugins, installed by copying their directory
-            (agent-toolkit: 9 skills, 3 subagents, the `agentctl` CLI + MCP server)
+            (agent-toolkit: 10 skills, 3 subagents, the `agentctl` CLI + MCP server)
 tools/      what is not a package: the name gate, the skill checker, a VS Code extension
 specs/      designs not built yet, and the few that outlive their code (see *Specs*)
 .github/    CI (`ci` job), CODEOWNERS, the pull-request template
@@ -92,6 +92,8 @@ tests were reclassified this way after extraction removed the `.env` that had
 been quietly making them look like unit tests.
 
 ## Writing a test
+
+The procedure is the `proving-a-test` skill, which lives here. What this repository adds:
 
 Each test **names the rule it enforces** in its docstring, and where the rule
 came from a real failure, says what the failure looked like. The point is not

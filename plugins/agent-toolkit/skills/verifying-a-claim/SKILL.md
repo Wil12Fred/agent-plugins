@@ -6,8 +6,9 @@ description: >
   proving nothing, each one drawn from a real incident, and the questions that
   separate a check that measured the thing from one that measured nothing. Also
   use when a result looks too clean, when a search returns no hits, or when a
-  gate has never once failed. Do not use for deciding *which* evidence a change
-  needs, or for reading a debt register — that is `measuring-technical-debt`.
+  gate has never once failed. Do not use for writing a test or
+  deciding *which* evidence a change needs (`proving-a-test`), or for reading a
+  debt register (`measuring-technical-debt`).
 ---
 
 # Verifying a claim
