@@ -13,13 +13,16 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from opscore.errors import NotFoundError, ValidationError
+from opscore.errors import BridgeError, NotFoundError, ValidationError
 
 from agent_sessions.ports import Engine
 from agent_sessions.settings import Settings
 from agent_sessions.texts import Texts
 
 NOBODY: Callable[[str], str | None] = lambda sid: None  # noqa: E731
+
+
+NO_APP: Callable[[dict[str, Any]], str] = lambda row: ""  # noqa: E731
 
 
 def matches(row: dict[str, Any], query: str) -> bool:
@@ -44,6 +47,8 @@ class Sessions:
     """The worker whose own session an id is: its next launch resumes it."""
     audience: Callable[[], str] = str
     """Who reads the answers when the caller does not say (the channel's label)."""
+    apps: Callable[[], Callable[[dict[str, Any]], str]] = lambda: NO_APP
+    """Finds the application of a row (:func:`agent_sessions.core.app_of`), asked per listing."""
 
     @property
     def texts(self) -> Texts:
@@ -108,6 +113,7 @@ class Sessions:
         engine: str = "all",
         limit: int = 10,
         query: str = "",
+        app: str = "",
     ) -> list[dict[str, Any]]:
         """Merged session rows of every engine.
 
@@ -128,7 +134,21 @@ class Sessions:
             rows = [r for r in rows if r.get("pid")]
         elif active_only:
             rows = [r for r in rows if r.get("pid") or r.get("status") == "busy" or r.get("name")]
-        return [r for r in rows if matches(r, query)] if query else rows
+        return self._of(rows, query, app)
+
+    def _of(self, rows: list[dict[str, Any]], query: str, app: str) -> list[dict[str, Any]]:
+        """``rows``, each with its ``app``, those ``query`` and ``app`` ask for. Routes that do
+        not validate name no application; they must not stop a listing."""
+        try:
+            find = self.apps()
+        except BridgeError:
+            if app:
+                raise
+            find = NO_APP
+        rows = [{**r, "app": find(r)} for r in rows]
+        return [
+            r for r in rows if (not app or r["app"] == app) and (not query or matches(r, query))
+        ]
 
     def is_live(self, sid: str) -> bool:
         """True when the session has a live process (open in a terminal)."""
@@ -248,7 +268,7 @@ class Sessions:
         return done, self.texts.say(words, engine)
 
     def archived(
-        self, *, engine: str = "all", limit: int = 10, query: str = ""
+        self, *, engine: str = "all", limit: int = 10, query: str = "", app: str = ""
     ) -> list[dict[str, Any]]:
         """The archived sessions of every engine that can list them."""
         rows: list[dict[str, Any]] = []
@@ -256,7 +276,7 @@ class Sessions:
             listed = getattr(plugin, "archived", None)
             if listed and engine in ("all", plugin.key):
                 rows += listed(limit)
-        return [r for r in rows if matches(r, query)] if query else rows
+        return self._of(rows, query, app)
 
     def _archived_owner(self, sid: str) -> tuple[Engine, str] | str | None:
         """The engine and whole id of the one archived session ``sid`` starts; ``None`` when

@@ -6,6 +6,7 @@ import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from logging import getLogger
+from pathlib import Path
 from typing import Any
 
 from agent_sessions import routes as routes_mod
@@ -98,6 +99,31 @@ def worker_of(routes: Routes, records: AlertStore) -> Callable[[str], str | None
     return find
 
 
+def app_of(routes: Routes, records: AlertStore) -> Callable[[dict[str, Any]], str]:
+    """Which application a listed session works for, as the profile that started it declares
+    (``app``). A worker's own session is known by its record; a keyed profile's by its folder,
+    which is its sessions' alone. Two that say different things of one folder: neither."""
+    folders: dict[str, str] = {}
+    for profile in routes.profiles.values():
+        if profile.keyed is not None and profile.app:
+            folder = str(Path(str(profile.keys["cwd"])).expanduser().resolve())
+            same = folders.setdefault(folder, profile.app) == profile.app
+            folders[folder] = profile.app if same else ""
+    named = [
+        (worker, records.worker_record(name), app)
+        for name, worker in sorted(routes.workers(records.instances(), records.engines()).items())
+        if (app := routes.profiles[worker.profile].app if worker.profile in routes.profiles else "")
+    ]
+
+    def find(row: dict[str, Any]) -> str:
+        if app := folders.get(str(row.get("project") or "").rstrip("/")):
+            return app
+        sid = str(row.get("sid") or "")
+        return next((app for worker, record, app in named if worker.runtime.owns(record, sid)), "")
+
+    return find
+
+
 def audience(plugins: Registry) -> Callable[[], str]:
     """The label of the channel people read answers in when the caller does not say."""
 
@@ -118,7 +144,11 @@ def sessions_only(settings: Settings, seams: Seams | None = None) -> Sessions:
         routes = routes_mod.load(settings, plugins.workers())
         return worker_of(routes, store(settings, routes, seams))(sid)
 
-    return Sessions(plugins.engines, settings, find, audience(plugins))
+    def apps() -> Callable[[dict[str, Any]], str]:
+        routes = routes_mod.load(settings, plugins.workers())
+        return app_of(routes, store(settings, routes, seams))
+
+    return Sessions(plugins.engines, settings, find, audience(plugins), apps)
 
 
 def build(
@@ -136,7 +166,13 @@ def build(
     routes = routes_mod.load(settings, plugins.workers())
     routes_mod.check_via(routes, plugins.channels())
     records = store(settings, routes, seams)
-    sessions = Sessions(plugins.engines, settings, worker_of(routes, records), audience(plugins))
+    sessions = Sessions(
+        plugins.engines,
+        settings,
+        worker_of(routes, records),
+        audience(plugins),
+        lambda: app_of(routes, records),
+    )
     core = Core(
         settings=settings,
         registry=plugins,

@@ -59,7 +59,9 @@ TOP_KEYS = frozenset({"workspace_url", "route", "profile", "agents_dir", "mcp_se
 AGENT_KEYS = frozenset({"agent", "mcp_servers"})
 """A profile's agent and the servers its capabilities map to: given to every engine of the
 profile, since the same agent runs on whichever engine starts it."""
-PROFILE_KEYS = frozenset({"engine", "instances", "cwd", "enabled"}) | keyed_mod.KEYS
+MOST_APP = 40
+"""The longest name an application is given."""
+PROFILE_KEYS = frozenset({"engine", "instances", "cwd", "enabled", "app"}) | keyed_mod.KEYS
 """A profile's own keys; the rest are its runtime's."""
 WORKER_KEYS = frozenset({"session", "cwd", "worker"})
 """A route's keys that a profile holds instead, when the route names one."""
@@ -445,6 +447,9 @@ class Profile:
     """Signs a session's name for those servers (:mod:`agent_sessions.caller`)."""
     keyed: keyed_mod.Keyed | None = None
     """Set for a keyed profile: one session per key a channel gives, ``<profile>-<key>``."""
+    app: str = ""
+    """The application its sessions work for, in its own words: listings say it and can be asked
+    for it. Nothing here knows any; ``""``: the profile does not say."""
 
     @property
     def engine(self) -> str:
@@ -514,6 +519,14 @@ class Profile:
                 headers[HEADER] = signed
                 marked[name] = {**entry, "headers": headers}
         return {**own, "mcp_servers": marked}
+
+
+def _app(value: Any, where: str) -> str:
+    if not isinstance(value, str) or not value.isprintable() or not 0 < len(value) <= MOST_APP:
+        raise ConfigError(
+            f"{where}: key 'app' must be a name of 1 to {MOST_APP} characters, got {value!r}"
+        )
+    return value
 
 
 def _instances(value: Any, where: str) -> int:
@@ -689,7 +702,17 @@ def _profile(
         "instances": count,
         "enabled": enabled,
     }
-    profile = Profile(name, runtime, keys, where, engines, identify if agent else (), signer, keyed)
+    profile = Profile(
+        name,
+        runtime,
+        keys,
+        where,
+        engines,
+        identify if agent else (),
+        signer,
+        keyed,
+        _app(raw["app"], where) if "app" in raw else "",
+    )
     return profile, [*warnings, *more]
 
 

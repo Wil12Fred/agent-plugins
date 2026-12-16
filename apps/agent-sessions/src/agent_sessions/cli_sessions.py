@@ -59,6 +59,9 @@ def list_(
         Path | None, typer.Option("--project", help="Directory for --this-project.")
     ] = None,
     query: Annotated[str, typer.Option("--query", help="Filter by title / id / project.")] = "",
+    of_app: Annotated[
+        str, typer.Option("--app", help="Only those of this application (a profile's `app`).")
+    ] = "",
     limit: Annotated[int, typer.Option("--limit", help="Max sessions per engine.")] = 10,
     archived: Annotated[
         bool, typer.Option("--archived", help="Only the archived ones, which can come back.")
@@ -69,7 +72,7 @@ def list_(
     if engine != "all":
         _engine(found, engine)
     if archived:
-        rows = found.archived(engine=engine, limit=limit, query=query)
+        rows = found.archived(engine=engine, limit=limit, query=query, app=of_app)
         if not get_output().json_mode:
             rows = [{**r, "context": _context(r)} for r in rows]
         get_output().table(rows, columns=COLUMNS, title="archived sessions")
@@ -81,6 +84,7 @@ def list_(
         engine=engine,
         limit=limit,
         query=query,
+        app=of_app,
     )
     rows = [{**r, "doing": found.doing(r)} for r in rows]
     if not get_output().json_mode:

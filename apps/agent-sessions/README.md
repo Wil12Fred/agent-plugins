@@ -219,6 +219,10 @@ routes = ["workers/desk/profile.toml"]   # other files, relative to path
 - A profile, a route name or a channel belongs to one project: a second one is refused.
   `workspace_url` and `agents_dir` may be set by several only if they agree; a profile can name
   its agent by folder instead, `agent = "{project}/agents/<name>"`.
+- `app = "<name>"` in a profile says which application its sessions work for. `sessions list` gives it
+  with each row and takes `--app <name>`, so a face can tell them apart and filter by it. It is the
+  project's own word: nothing here knows any application. A keyed profile's sessions are known by its
+  `cwd`, so give it a folder of its own; another worker's by what was recorded when it started.
 - A broken or missing project stops the load, naming it: skipped in silence, it would read like
   a project with no alerts. One project's mistake therefore keeps every listener from starting,
   so run `routes check` before a restart.
