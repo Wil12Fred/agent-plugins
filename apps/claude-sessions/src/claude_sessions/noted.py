@@ -142,7 +142,7 @@ class Held:
     model: str = ""
     tokens: int | None = None
     window: int | None = None
-    """The most it can hold; ``None``: the transcript does not say (Claude Code's own never do)."""
+    """The most it can hold; ``None``: neither the transcript nor Claude Code's settings say."""
     effort: str = ""
 
 
@@ -171,6 +171,17 @@ def given_name(path: Path) -> str:
     return ""
 
 
+def _compacts_at(model: str) -> int | None:
+    """The tokens at which Claude Code summarises a conversation on ``model``, as its settings say
+    for each model. Its own transcripts never say the most a model holds."""
+    try:
+        kept = json.loads((paths.CLAUDE_HOME / "settings.json").read_text(encoding="utf-8"))
+        found = kept["modelSettings"][model]["autoCompactWindow"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return found if isinstance(found, int) and found > 0 else None
+
+
 def held(path: Path) -> Held:
     """Read from the end of the transcript: the last call's model and tokens, a subagent's aside."""
     for line in reversed(_tail(path)):
@@ -188,5 +199,6 @@ def held(path: Path) -> Held:
         usage = message.get("usage") or {}
         tokens = sum(int(usage.get(k) or 0) for k in COUNTED)
         effort = str(record.get("effort") or "")
-        return Held(str(message["model"]), tokens or None, record.get(WINDOW), effort)
+        model = str(message["model"])
+        return Held(model, tokens or None, record.get(WINDOW) or _compacts_at(model), effort)
     return Held()

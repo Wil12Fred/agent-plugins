@@ -10,7 +10,7 @@ import os
 from pathlib import Path
 from typing import Any
 
-from claude_sessions import live, transcripts
+from claude_sessions import live, noted, transcripts
 
 TAIL_BYTES = 2_000_000
 """How much of a transcript's end is read to find its newest turn."""
@@ -93,7 +93,7 @@ def newest_turn(path: Path) -> tuple[str, list[dict[str, str]]]:
 
 
 def activity(sid: str) -> dict[str, Any]:
-    """``{running, since, steps}`` of the newest turn."""
+    """``{running, since, steps}`` of the newest turn, and what the model holds (``held``)."""
     path = transcripts.find_session(sid)
     since, steps = newest_turn(path) if path else ("", [])
     running = any(
@@ -101,4 +101,12 @@ def activity(sid: str) -> dict[str, Any]:
     )
     if not running:  # it was stopped: nothing is running any more
         steps = [{**s, "state": "stopped"} if s["state"] == "running" else s for s in steps]
-    return {"running": running, "since": since, "steps": steps}
+    now: dict[str, Any] = {"running": running, "since": since, "steps": steps}
+    if path and (held := noted.held(path)).model:
+        now["held"] = {
+            "model": held.model,
+            "effort": held.effort,
+            "tokens": held.tokens,
+            "window": held.window,
+        }
+    return now

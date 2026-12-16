@@ -83,3 +83,20 @@ def test_what_is_written_and_a_subagents_steps_stay_out(told: Any) -> None:
 
 def test_an_unknown_session_does_nothing(told: Any) -> None:
     assert activity.activity("99999999-2222-3333-4444-555555555555")["steps"] == []
+
+
+def test_what_the_model_holds_goes_with_it_and_the_most_is_in_the_settings(told: Any) -> None:
+    """Rule: the count follows the session as it works; a limit nobody states is not guessed."""
+    answer = said("assistant", [])
+    answer["message"] |= {"model": "big-1", "usage": {"input_tokens": 90}}
+    answer["effort"] = "low"
+    assert told(said("user", "x"), answer)["held"] == {
+        "model": "big-1",
+        "effort": "low",
+        "tokens": 90,
+        "window": None,
+    }
+    settings = {"modelSettings": {"big-1": {"autoCompactWindow": 1000}}}
+    (paths.CLAUDE_HOME / "settings.json").write_text(json.dumps(settings))
+    assert told(said("user", "x"), answer)["held"]["window"] == 1000
+    assert "held" not in told(said("user", "x"))

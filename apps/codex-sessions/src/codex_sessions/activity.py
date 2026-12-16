@@ -84,8 +84,24 @@ def newest_turn(path: Path) -> tuple[bool, str, list[dict[str, str]]]:
     return unfinished, since, steps[-MOST_STEPS:]
 
 
+def held(path: Path) -> dict[str, Any]:
+    """``{tokens, window}`` after the last answer; ``{}`` before any says them."""
+    for line in reversed(transcripts._tail(path)):
+        if '"token_count"' not in line:
+            continue
+        try:
+            payload = json.loads(line).get("payload") or {}
+        except (ValueError, AttributeError):
+            continue
+        info = payload.get("info") if payload.get("type") == "token_count" else None
+        tokens = (info.get("last_token_usage") or {}).get("total_tokens") if info else None
+        if info and tokens:
+            return {"tokens": tokens, "window": info.get("model_context_window")}
+    return {}
+
+
 def activity(sid: str) -> dict[str, Any]:
-    """``{running, since, steps}`` of the newest turn."""
+    """``{running, since, steps}`` of the newest turn, and what the model holds (``held``)."""
     path = transcripts.transcript_of(sid)
     if path is None:
         return {"running": False, "since": "", "steps": []}
@@ -97,4 +113,10 @@ def activity(sid: str) -> dict[str, Any]:
         running = fresh or state.active_turns().get(sid, False)
     if not running:
         steps = [{**s, "state": "stopped"} if s["state"] == "running" else s for s in steps]
-    return {"running": running, "since": since, "steps": steps}
+    known = held(path)
+    return {
+        "running": running,
+        "since": since,
+        "steps": steps,
+        **({"held": known} if known else {}),
+    }

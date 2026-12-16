@@ -78,6 +78,7 @@ class Engine(Protocol):
     # Optional: ``activity(sid) -> {running, since, steps}``: the newest turn, each step
     # ``{kind: "tool" | "text", name?, text, state: "running" | "done" | "failed" | "stopped",
     # at}``, oldest first. Asked every second while somebody watches: it must be cheap.
+    # It may add ``held``: ``{model?, effort?, tokens, window}``, what the model holds by now.
     # Optional: ``rename(sid, name) -> (done, words)``: its name in the engine's own program too.
     # Optional: ``chooses_model``, true when ``dispatch`` takes ``model=``: the one a closed
     # session goes on with.

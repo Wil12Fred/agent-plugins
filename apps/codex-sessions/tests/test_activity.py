@@ -85,3 +85,16 @@ def test_whether_it_is_still_working(
 
 def test_an_unknown_session_does_nothing(told: Any) -> None:
     assert activity.activity("nope") == {"running": False, "since": "", "steps": []}
+
+
+def test_what_the_model_holds_goes_with_it(told: Any) -> None:
+    """Rule: the newest count, and nothing at all before there is one."""
+    counts = [
+        {"type": "token_count", "info": {"last_token_usage": {"total_tokens": n}, **more}}
+        for n, more in ((5, {}), (7, {"model_context_window": 100}))
+    ]
+    assert "held" not in told(STARTED)
+    assert told(STARTED, *counts, {"type": "token_count", "info": None})["held"] == {
+        "tokens": 7,
+        "window": 100,
+    }
