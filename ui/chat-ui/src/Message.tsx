@@ -5,6 +5,7 @@ import { type ReactNode } from "react";
 import { StyleSheet, Text, View, type StyleProp, type ViewProps, type ViewStyle } from "react-native";
 
 import { Markdown } from "./Markdown";
+import { Dots } from "./Pulse";
 import { useChatStyles, type ChatColors } from "./theme";
 
 export function Bubble({ mine = false, wide = false, style, children, ...rest }: { mine?: boolean; wide?: boolean; style?: StyleProp<ViewStyle>; children: ReactNode } & ViewProps) {
@@ -46,14 +47,35 @@ export type StepView = { key: string; text: string; words?: boolean; state: Step
 
 const MARK: Record<StepState, string> = { running: "▸", done: "✓", failed: "✗", stopped: "–" };
 
+/** "Working… 12s": the word, the dots that move, and what comes after them. A reader is told the word
+ * when it appears, and nothing at each second. */
+function Line({ line }: { line: string }) {
+  const styles = useChatStyles(makeStyles);
+  const [, word, after] = /^(.*\S)…(.*)$/.exec(line) || [];
+  if (!word) return <Text style={styles.muted}>{line}</Text>;
+  return (
+    <View style={styles.line} testID="working">
+      <Text style={[styles.muted, styles.word]} accessibilityLiveRegion="polite">
+        {word}
+      </Text>
+      <Dots />
+      {after ? (
+        <Text style={[styles.muted, styles.after]} importantForAccessibility="no" accessibilityElementsHidden aria-hidden>
+          {after.trim()}
+        </Text>
+      ) : null}
+    </View>
+  );
+}
+
 /** The answer being worked on: a line that says so and its newest steps. */
 export function Working({ line, steps = [], earlier = 0 }: { line: string; steps?: StepView[]; earlier?: number }) {
   const styles = useChatStyles(makeStyles);
   return (
     // Full width: a step's text takes what is left of its row, and a bubble as wide as its
     // content leaves it none on Android.
-    <Bubble wide={steps.length > 0} accessibilityLiveRegion="polite">
-      <Text style={styles.muted}>{line}</Text>
+    <Bubble wide={steps.length > 0}>
+      <Line line={line} />
       {earlier ? <Text style={styles.muted}>{`${earlier} earlier steps`}</Text> : null}
       {steps.map((step) => (
         <View key={step.key} style={styles.step} accessible accessibilityLabel={`${step.text}, ${step.state}`}>
@@ -81,6 +103,9 @@ const makeStyles = (c: ChatColors) =>
     wide: { alignSelf: "stretch", maxWidth: "100%" },
     mineText: { color: c.onMine, fontSize: 16, lineHeight: 22 },
     muted: { color: c.muted, fontSize: 14 },
+    line: { flexDirection: "row" },
+    word: { flexShrink: 1 },
+    after: { marginLeft: 6 },
     step: { flexDirection: "row", gap: 8, marginTop: 6 },
     mark: { color: c.muted, width: 14 },
     failed: { color: c.danger, fontWeight: "600" },

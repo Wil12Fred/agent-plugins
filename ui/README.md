@@ -49,3 +49,19 @@ make ui-install DEVICE=<serial>   # on that device, and checked to be there
 `make ui-android` builds for `arm64-v8a`, the phones' own processor; an emulator on a PC needs
 `ABI=x86_64`. It generates the Android project the first time and after `app.json` changes (`expo prebuild`); it needs
 `ANDROID_HOME` and `JAVA_HOME`, and signs with the debug key: it is for installing by hand.
+
+## What moves, and why
+
+Agreed on 2026-12-16, from a proposal of the `ui-review` agent (its skill, section 6, asks for the
+reason of each). The parts are `Pulse` and `Dots` in `chat-ui`.
+
+| What | Rests on |
+|---|---|
+| A light beats on the card of a session at work, and beside its state in the chat | The owner asked to tell it at a glance. Apple's guidelines: an indicator keeps moving so that people know that something goes on, and is shown in a consistent place |
+| The word "busy" stays, whole at any letter size | WCAG 1.4.1 and 1.4.4; the light at its dimmest has less contrast than 1.4.11 asks, which the word makes up for |
+| "Working" with three dots one after another, and no light in that bubble | The owner's wish and a known chat pattern; two signs of one fact in one bubble were discarded |
+| One beat for all, 1.8 s | WCAG 2.3.1 (under three flashes a second); several lights read as one rhythm. The exact time is taste |
+| "Moving lights" on the Server screen stops them all, and so does the system's setting for less motion | WCAG 2.2.2: they move for over five seconds beside other content, and are not essential, since the word says it |
+| A screen reader hears "Working" and "Finished", and no tick | The intent of WCAG 4.1.3: not to interrupt without need |
+
+Not checked: what TalkBack says, and iOS. This is no claim of conformance.

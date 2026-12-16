@@ -5,6 +5,7 @@
 import { StyleSheet, Text, View } from "react-native";
 
 import { Meter } from "./Meter";
+import { Pulse } from "./Pulse";
 import { useChatStyles, type ChatColors } from "./theme";
 import { contextGauge } from "./usage";
 
@@ -26,7 +27,8 @@ export function Standing({ model, place, state, tokens, window }: StandingProps)
       <View style={styles.line}>
         {/* Two texts: a long model or project is cut, and how it stands never is. */}
         <View style={styles.state} accessible accessibilityLabel={[model, place, state].filter(Boolean).join(" · ")}>
-          <Text style={[styles.text, styles.cut]} numberOfLines={1}>
+          {state === "busy" ? <Pulse /> : null}
+          <Text style={[styles.text, styles.cut, state === "busy" && styles.after]} numberOfLines={1}>
             {[model, place].filter(Boolean).join(" · ")}
           </Text>
           <Text style={styles.text}>{model || place ? ` · ${state}` : state}</Text>
@@ -46,7 +48,8 @@ const makeStyles = (c: ChatColors) =>
   StyleSheet.create({
     standing: { gap: 6 },
     line: { flexDirection: "row", gap: 10 },
-    state: { flex: 1, flexDirection: "row" },
+    state: { flex: 1, flexDirection: "row", alignItems: "center" },
     cut: { flexShrink: 1 },
+    after: { marginLeft: 8 },
     text: { color: c.muted, fontSize: 14 },
   });

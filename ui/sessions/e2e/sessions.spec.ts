@@ -270,9 +270,9 @@ test.describe.serial("a chat from start to forgotten", () => {
     await page.getByRole("button", { name: "write tests, codex, idle" }).click();
     await page.getByLabel("Reply").fill("slow please");
     await page.getByRole("button", { name: "Send" }).click();
-    await expect(page.getByText(/^Working… \d+s$/)).toBeVisible();
+    await expect(page.getByTestId("working")).toHaveText(/^Working\.\.\.\d+s$/);
     await expect(page.getByText("answered: slow please")).toBeVisible({ timeout: 20_000 });
-    await expect(page.getByText(/^Working…/)).toHaveCount(0);
+    await expect(page.getByTestId("working")).toHaveCount(0);
     await settle(page);
     await page.goBack();
 
@@ -323,7 +323,7 @@ test.describe.serial("a chat from start to forgotten", () => {
     await settle(page);
     await page.getByRole("button", { name: "write tests, codex, idle" }).click();
     await expect(page.getByText(/^message 60\b/)).toBeVisible();
-    await expect(page.getByText(/^Working…/)).toHaveCount(0);
+    await expect(page.getByTestId("working")).toHaveCount(0);
     await settle(page);
     await page.goBack();
   });
@@ -478,7 +478,7 @@ test.describe.serial("a chat from start to forgotten", () => {
     await page.getByRole("button", { name: "Send the recording" }).click();
     await expect.poll(() => commands().filter((c) => c.includes("send")).at(-1)?.at(-1)).toContain("What is said in it: hello from the recording");
     await expect(page.getByRole("button", { name: "Send" })).toBeVisible();
-    await expect(page.getByText("Working…", { exact: false })).toHaveCount(0, { timeout: 15_000 });
+    await expect(page.getByTestId("working")).toHaveCount(0, { timeout: 15_000 });
   });
 
   test("u. a skill is called first in the message, and the next one takes its place", async () => {
@@ -501,7 +501,7 @@ test.describe.serial("a chat from start to forgotten", () => {
     await page.getByLabel("Reply").fill("go on");
     await page.getByRole("button", { name: "Send" }).click();
     await expect.poll(() => commands().filter((c) => c.includes("send")).at(-1)?.join(" ")).toContain("--model fast");
-    await expect(page.getByText("Working…", { exact: false })).toHaveCount(0, { timeout: 15_000 });
+    await expect(page.getByTestId("working")).toHaveCount(0, { timeout: 15_000 });
     await settle(page);
     await page.goBack();
     // Open in a terminal: its model is changed there, so it is not in the menu.
@@ -721,6 +721,60 @@ test.describe.serial("a chat from start to forgotten", () => {
     expect(await short()).toBeLessThanOrEqual(1);
     expect(await short()).toBeGreaterThanOrEqual(0);
     await page.unroute("**/v1/sessions/*/history");
+    await settle(page);
+    await page.goBack();
+  });
+
+  test("zd. what is at work has a light that beats, still for whoever asked for less motion", async () => {
+    const busy = page.getByRole("button", { name: /^fix the build, claude, busy/ });
+    const light = busy.getByTestId("pulse");
+    const values = async () => {
+      const seen = new Set<string>();
+      for (let n = 0; n < 5; n += 1) {
+        seen.add(await light.evaluate((node) => getComputedStyle(node).opacity));
+        await page.waitForTimeout(150);
+      }
+      return seen.size;
+    };
+    await expect(light).toBeVisible();
+    await expect(page.getByTestId("pulse")).toHaveCount(1);
+    expect(await values()).toBeGreaterThan(1);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.waitForTimeout(300);
+    expect(await values()).toBe(1);
+    await page.emulateMedia({ reducedMotion: null });
+    await page.waitForTimeout(300);
+    expect(await values()).toBeGreaterThan(1);
+    // Off for good from the Server screen, and fully lit wherever the beat was.
+    await settle(page);
+    await page.getByRole("button", { name: "Server" }).click();
+    await page.getByRole("switch", { name: "Moving lights" }).click();
+    await settle(page);
+    await page.goBack();
+    expect(await values()).toBe(1);
+    expect(await light.evaluate((node) => getComputedStyle(node).opacity)).toBe("1");
+    await page.reload();
+    await expect(light).toBeVisible();
+    expect(await values()).toBe(1);
+    await page.evaluate(() => localStorage.removeItem("sessions.moving"));
+    await page.reload();
+    await expect(light).toBeVisible();
+  });
+
+  test("ze. the three dots take their room from the start: the seconds after them do not move", async () => {
+    await page.getByRole("button", { name: /^fix the build, claude, busy/ }).click();
+    const dots = page.getByTestId("dots");
+    await expect(dots).toBeVisible();
+    const lit = new Set<number>();
+    const widths = new Set<number>();
+    for (let n = 0; n < 16; n += 1) {
+      const [count, width] = await dots.evaluate((node) => [[...node.children].filter((one) => Number(getComputedStyle(one).opacity) > 0.5).length, node.getBoundingClientRect().width] as const);
+      lit.add(count);
+      widths.add(width);
+      await page.waitForTimeout(130);
+    }
+    expect([...lit].sort()).toEqual([1, 2, 3]);
+    expect(widths.size).toBe(1);
     await settle(page);
     await page.goBack();
   });

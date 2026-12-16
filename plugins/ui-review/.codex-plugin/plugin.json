@@ -1,6 +1,6 @@
 {
   "name": "ui-review",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Reviewing an interface while it runs: the interaction principles of ISO 9241-110:2020, WCAG 2.2 on a phone, the platform's own sizes and the app's shared components, with a checker for Android screens and a reviewer agent that reports and never edits. Every fact cites a public page and the day it was read. No project knowledge.",
   "author": {
     "name": "Wil12Fred",

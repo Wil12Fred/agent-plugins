@@ -42,6 +42,9 @@ Never change a file of the project.
 
 ## The report
 
+A proposal you were asked for comes first, in the form of the skill's section 6: never without what it
+rests on.
+
 Scope; findings worst first in the skill's form; up to three suggestions apart; what works; *Not
 reviewed*, with why. Plain words: whoever reads it may not know the standards. At most twenty
 findings: merge those with one cause and name the cause once.

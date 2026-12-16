@@ -6,6 +6,7 @@ export * from "./usage";
 export { Conversation, type ConversationProps } from "./Conversation";
 export { Standing, type StandingProps } from "./Standing";
 export { Meter } from "./Meter";
+export { Dots, Pulse, setMovingLights, useMovingLights } from "./Pulse";
 export { Formula } from "./Formula";
 export { InlineMarkdown, Markdown, type MarkdownProps } from "./Markdown";
 export { Bubble, Mine, Theirs, Working, type StepState, type StepView } from "./Message";

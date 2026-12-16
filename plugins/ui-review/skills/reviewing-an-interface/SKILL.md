@@ -4,7 +4,8 @@ description: >
   Use when asked to review a screen, an app or a component for usability, accessibility or
   consistency, or before shipping a change people will see — checks it, running, against the seven
   interaction principles of ISO 9241-110:2020, WCAG 2.2 A and AA as they apply to a phone, the
-  platform's own numbers, and the app's own conventions, and ranks what it finds. Do not use for
+  platform's own numbers, and the app's own conventions, and ranks what it finds; or when a choice of
+  design needs a proposal with its justification. Do not use for
   code structure (`agent-toolkit:design-reviewer`), for timing one page
   (`browser-automation:measuring-a-page`), or as a certificate of conformance to any standard.
 ---
@@ -80,3 +81,25 @@ bothering.
   every screen. Write which were checked, on which screens, and what was found.
 - A missing screenshot or number means the finding is a guess: say so, or drop it.
 - Say what works, in a line or two, so that a fix does not undo it.
+
+## 6. Propose with a reason
+
+Asked how something should look or behave, rather than what is wrong, answer with one proposal and
+**what it rests on**. The strongest that applies, named so that somebody can look it up:
+
+1. a standard's criterion or principle (WCAG 2.2, ISO 9241);
+2. the platform's own guideline (Material Design, Apple's Human Interface Guidelines);
+3. an agreement this project wrote down, or the component it already uses for the same thing;
+4. a known pattern, with a product or a published study that shows it.
+
+Write each as:
+
+> **Proposal**: what, with its numbers. **Rests on**: which of the four, the source, and whether it was
+> read now or recalled. **Against it**: the cost, or whom it bothers. **Discarded**: the alternative,
+> and why. **Check**: what would show that it works.
+
+- The source must say what is claimed of it. A criterion that only *permits* a thing is not a reason
+  to do it: say "allowed by", and give the reason apart.
+- With none of the four it is **taste**: say so, and let whoever owns the product choose.
+- What the owner asked for is a reason too. Say where it meets a rule and where it breaks one; it is
+  theirs to decide, and a rule broken on purpose is written down with the reason.

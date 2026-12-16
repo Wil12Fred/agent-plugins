@@ -18,6 +18,9 @@ import {
   Text,
   TextInput,
   View,
+  AccessibilityInfo,
+  Switch,
+  useWindowDimensions,
 } from "react-native";
 import { KeyboardAvoidingView, KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
@@ -29,9 +32,9 @@ import { InsidePanel } from "./Inside";
 import { ALL, howMany, labelFor, passes, QUESTIONS, rowsOf, toggled, type Filters } from "./filters";
 import { ConnectorsPanel, FiltersPanel, ModelPanel, SkillsPanel } from "./Panels";
 import { pop, push, replace, top } from "./nav";
-import { ChatTheme, Composer, Conversation, Mine, Theirs, Working, Standing, contextGauge } from "chat-ui";
+import { Pulse, setMovingLights, useMovingLights, ChatTheme, Composer, Conversation, Mine, Theirs, Working, Standing, contextGauge } from "chat-ui";
 import { usePalette, type Palette } from "./palette";
-import { readConnection, saveConnection } from "./store";
+import { readConnection, saveConnection, readMoving, saveMoving } from "./store";
 
 type View_ =
   | { name: "server" }
@@ -121,6 +124,7 @@ function Root() {
 
   useEffect(() => {
     (async () => {
+      setMovingLights(await readMoving());
       const kept = await readConnection();
       if (kept?.base && kept.token) setConnection(kept);
       else setStack([{ name: "server" }]);
@@ -327,6 +331,7 @@ function ServerView({
   const [token, setToken] = useState(initial?.token || "");
   const [problem, setProblem] = useState("");
   const [busy, setBusy] = useState(false);
+  const moving = useMovingLights();
 
   const one = useOneAtATime();
   const test = () => one.run(connectNow);
@@ -357,6 +362,16 @@ function ServerView({
         <Pressable style={[styles.button, busy && { opacity: 0.6 }]} disabled={busy || !base.trim() || !token.trim()} onPress={test} accessibilityRole="button">
           <Text style={styles.buttonText}>{busy ? "Connecting…" : "Connect"}</Text>
         </Pressable>
+        <View style={styles.setting}>
+          <View style={{ flex: 1 }}>
+            <Text style={styles.text}>Moving lights</Text>
+            <Text style={styles.muted}>On what is at work. Off, they stay still.</Text>
+          </View>
+          <Switch value={moving} onValueChange={(on) => {
+            setMovingLights(on);
+            void saveMoving(on);
+          }} accessibilityLabel="Moving lights" />
+        </View>
       </View>
     </View>
   );
@@ -392,6 +407,7 @@ function ChatsView({
   onServer: () => void;
 }) {
   const insets = useSafeAreaInsets();
+  const { fontScale } = useWindowDimensions();
   const [archived, setArchived] = useState(false);
   const [search, setSearch] = useState("");
   const [filters, setFilters] = useState<Filters>(ALL);
@@ -541,13 +557,17 @@ function ChatsView({
             // Most were started by hand: only an application's says whose it is.
             !item.origin ? projectName(item.project) : labelFor("origin", item.origin),
             shortModel(session.model || "", []) || item.agent,
-            session.status,
             contextGauge(session.context_tokens, session.context_window)?.text.replace(" tokens", ""),
           ];
           return (
             <Pressable style={styles.row} onPress={() => onSession(session, item.heading)} accessibilityRole="button" accessibilityLabel={[item.heading, session.engine, session.status, session.needs ? needWords(session.needs.kind) : ""].filter(Boolean).join(", ")}>
               <View style={{ flex: 1 }}>
                 <View style={{ flexDirection: "row", gap: 10 }}>
+                  {session.status === "busy" ? (
+                    <View style={[styles.rowLight, { height: 22 * fontScale }]}>
+                      <Pulse />
+                    </View>
+                  ) : null}
                   <Text style={[styles.rowTitle, { flex: 1 }]} numberOfLines={2}>
                     {item.heading}
                   </Text>
@@ -559,9 +579,13 @@ function ChatsView({
                     {item.under}
                   </Text>
                 ) : null}
-                <Text style={styles.muted} numberOfLines={1}>
-                  {about.filter(Boolean).join(" · ")}
-                </Text>
+                {/* Two texts: with large letters a long line is cut, and how it stands never is. */}
+                <View style={{ flexDirection: "row" }}>
+                  <Text style={styles.muted}>{session.status}</Text>
+                  <Text style={[styles.muted, { flexShrink: 1 }]} numberOfLines={1}>
+                    {["", ...about.filter(Boolean)].join(" · ")}
+                  </Text>
+                </View>
                 {session.doing ? (
                   <Text style={styles.muted} numberOfLines={1}>
                     {`▸ ${session.doing.replace(/\s+/g, " ")}`}
@@ -928,6 +952,7 @@ function MachineSessionView({
   const wasRunning = useRef(false);
   useEffect(() => {
     if (wasRunning.current !== running) load();
+    if (wasRunning.current && !running) AccessibilityInfo.announceForAccessibility("Finished");
     wasRunning.current = running;
   }, [running, load]);
   /** As it is now, not as the list had it when it was opened. */
@@ -1556,7 +1581,10 @@ function makeStyles(c: Palette) {
     needs: { marginHorizontal: 16, marginBottom: 4, padding: 10, gap: 4, borderRadius: 10, borderWidth: 1, borderColor: c.accent, backgroundColor: c.card },
     within: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 44, marginTop: 4 },
     withinText: { color: c.accent, fontSize: 14, flexShrink: 1 },
+    setting: { flexDirection: "row", alignItems: "center", gap: 12, marginTop: 24 },
     rowTitle: { color: c.text, fontSize: 16, fontWeight: "600" },
+    // In the middle of the title's first line, however many it has.
+    rowLight: { justifyContent: "center" },
     muted: { color: c.muted, fontSize: 14 },
     error: { color: c.danger, fontSize: 14 },
     danger: { color: c.danger, fontSize: 14, fontWeight: "600" },
