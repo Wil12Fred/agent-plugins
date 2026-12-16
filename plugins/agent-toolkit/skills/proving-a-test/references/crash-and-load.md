@@ -9,9 +9,12 @@ For work that has an effect and is then acknowledged, the points that matter are
 
 | Point | What a crash there must leave |
 |---|---|
-| before the effect | nothing done; it is done after the restart, once |
+| before the effect | nothing done; after the restart it is done once, or it is refused and parked so that the caller can ask again |
 | after the effect, before the reply | done; the retry does not do it twice |
 | after the reply, before the acknowledgement | done and answered; the redelivery changes nothing |
+
+Run again or park is the design's choice, and both are valid; twice never is. The test asserts the one
+the design promises, so find out which it is before writing the case.
 
 - Kill with `SIGKILL`. A polite signal runs the cleanup that a power cut does not.
 - The pause is a hook the test turns on, off by default and impossible to turn on in production.

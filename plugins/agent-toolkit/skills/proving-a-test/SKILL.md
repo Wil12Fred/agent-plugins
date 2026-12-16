@@ -82,8 +82,8 @@ Skipped and inconclusive are never added to passed, and "skipped on both sides" 
 | the expectation | the old version fails the same way; the rule was read off the code | correct the case, or record an old defect; it is no regression |
 | the infrastructure | a node went away, a tunnel hung, another project's database did not answer | run it again and record both runs; **never a pass** |
 
-Something that looks like a loss may be a copy: 26 tasks turned up in a queue's failed list after a
-restart, and all 26 had completed. Follow the identifiers before calling it lost.
+Something in a failed list may not be a loss: 26 tasks were moved there during a restart because they
+had waited too long, and all 26 completed. Follow the identifiers before calling it lost.
 
 ## 4. Leave evidence
 
