@@ -186,6 +186,14 @@ def test_what_was_said_is_the_words_and_not_the_machinery(
         one("user", "recuerda esto", is_meta=True),
         one("user", "arréglalo"),
         one("assistant", [{"type": "tool_use"}]),
+        {  # what Claude Code writes where nobody answered
+            "type": "assistant",
+            "message": {
+                "role": "assistant",
+                "model": "<synthetic>",
+                "content": [{"type": "text", "text": "No response requested."}],
+            },
+        },
         one("user", [{"type": "tool_result", "content": "x"}]),
         one("assistant", blocks),
     ]

@@ -108,6 +108,8 @@ def history(sid: str) -> list[dict[str, str]]:
         meta = one.get("is_meta") and not one.get("isCompactSummary")
         if role not in ("user", "assistant") or not isinstance(message, dict) or meta:
             continue
+        if message.get("model") == "<synthetic>":
+            continue  # Claude Code's own line where nobody answered, not an answer
         content = message.get("content")
         if isinstance(content, list):
             texts = [b for b in content if isinstance(b, dict) and b.get("type") == "text"]
