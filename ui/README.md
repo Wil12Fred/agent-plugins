@@ -52,7 +52,8 @@ with what key, is the app's (`FileDoor`); `apps/chat-files` is the server's side
   headers is fetched once and kept in memory only.
 - `words` on a recording is its transcript, closed until it is asked for; `alt` is its short name.
 - `stopSound()` silences whatever plays or is about to: call it when the chat is left.
-- `<Conversation startOfLong>` shows a new answer taller than the screen from its beginning.
+- `<Conversation startOfLong>`: an answer taller than the screen is followed, while it streams, only until
+  its first line reaches the top; it stays there when the answer ends. A scroll by hand ends that.
 - An app that draws its own bubble uses `<MediaList media={media} under />` in it; `under` leaves room below words.
 - Both need `expo-audio`, `expo-image` and `react-native-safe-area-context` in the app.
 

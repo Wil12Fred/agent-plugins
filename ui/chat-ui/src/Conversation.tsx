@@ -1,8 +1,8 @@
 /* A conversation on the whole screen: a head that stays, the messages, and what is written with,
  * always at the bottom and above the keyboard. Both apps' chats are this one. */
 
-import { useCallback, useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
-import { ActivityIndicator, FlatList, StyleSheet, Text, View, type GestureResponderEvent, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentRef, type ReactElement, type ReactNode } from "react";
+import { ActivityIndicator, FlatList, Platform, StyleSheet, Text, View, type GestureResponderEvent, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 
 import { useChatStyles, type ChatColors } from "./theme";
@@ -17,36 +17,19 @@ const EDGE = 16;
  * streams in).
  * A change of size at another time moves nothing: something was opened in order to be read.
  * Only while the reader is at the end: whoever scrolled up to read is not thrown back down. */
-function useStickToEnd(key: string | number, follow: boolean, count: number, startOfLong: boolean) {
+function useStickToEnd(key: string | number, follow: boolean) {
   const list = useRef<FlatList>(null);
   const settling = useRef(0);
   const atEnd = useRef(true);
   const last = useRef(0);
+  /** An answer is held by its first line (`useHeldStart`): nothing goes to the end meanwhile. */
+  const held = useRef(false);
   // The scroll view's own end. The list's `scrollToEnd` adds up its rows, without the padding under
   // the last one: it stopped short, with the end of the last message behind the composer.
   const toEnd = useCallback(() => {
-    requestAnimationFrame(() => (list.current?.getScrollResponder() as { scrollToEnd?: (how: { animated: boolean }) => void } | null | undefined)?.scrollToEnd?.({ animated: false }));
-  }, []);
-  /** A message has just been added to others, with the reader at the end: if it turns out taller
-   * than the list, its beginning is shown. `at`: its place. */
-  const arrived = useRef<{ at: number; until: number } | null>(null);
-  const had = useRef(count);
-  const room = useRef(0);
-  useEffect(() => {
-    const more = had.current > 0 && count > had.current;
-    had.current = count;
-    if (startOfLong && more && atEnd.current) arrived.current = { at: count - 1, until: Date.now() + SETTLE_MS };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [count]);
-  const onLastLayout = useCallback((height: number) => {
-    const one = arrived.current;
-    if (!one || !room.current || height + EDGE <= room.current) return;
-    arrived.current = null;
-    if (Date.now() > one.until) return;
-    settling.current = 0;
-    atEnd.current = false;
-    // After the list has measured it too, and after a move to the end already asked for.
-    requestAnimationFrame(() => requestAnimationFrame(() => list.current?.scrollToIndex({ index: one.at, viewPosition: 0, viewOffset: EDGE, animated: false })));
+    requestAnimationFrame(() => {
+      if (!held.current) scrollerOf(list.current)?.scrollToEnd?.({ animated: false });
+    });
   }, []);
   useEffect(() => {
     if (!atEnd.current) return;
@@ -66,11 +49,118 @@ function useStickToEnd(key: string | number, follow: boolean, count: number, sta
     last.current = contentOffset.y;
   }, []);
   // The keyboard and a field of more lines take their height from the list: its end stays in view.
-  const onLayout = useCallback((event: LayoutChangeEvent) => {
-    room.current = event.nativeEvent.layout.height;
+  const onLayout = useCallback(() => {
     if (atEnd.current) toEnd();
   }, [toEnd]);
-  return { list, atEnd, toEnd, onContentSizeChange, onScroll, onLayout, onLastLayout };
+  return { list, atEnd, held, settling, toEnd, onContentSizeChange, onScroll, onLayout };
+}
+
+type Scroller = { scrollToEnd?: (how: { animated: boolean }) => void; scrollTo?: (to: { y: number; animated: boolean }) => void; getInnerViewRef?: () => unknown };
+
+const scrollerOf = (list: FlatList | null) => list?.getScrollResponder() as Scroller | null | undefined;
+
+/** Where a message is in the list's content, as it is laid out now. */
+function placeOf(view: ComponentRef<typeof View>, inner: unknown, then: (top: number, height: number) => void) {
+  if (Platform.OS === "web") {
+    const [own, all] = [view, inner].map((one) => (one as unknown as HTMLElement).getBoundingClientRect());
+    return then(own.top - all.top, own.height);
+  }
+  view.measureLayout(inner as Parameters<ComponentRef<typeof View>["measureLayout"]>[0], (_x, y, _width, height) => then(y, height), () => undefined);
+}
+
+/** A scroll this soon after ours may still be the news of an older one. */
+const ECHO_MS = 250;
+
+/** An answer taller than the list is read from its top. While it streams its end is followed only
+ * until its first line reaches the top of the list; there it is held, and the rest grows below. It
+ * stays there when the answer ends and becomes a message, whatever changes over it in that same
+ * moment. A scroll by hand ends the holding, for that answer. */
+function useHeldStart(on: boolean, stick: ReturnType<typeof useStickToEnd>, { count, follow, sent }: { count: number; follow: boolean; sent?: string | number }) {
+  const { list, atEnd, held, settling } = stick;
+  const tail = useRef<ComponentRef<typeof View>>(null);
+  const lastItem = useRef<ComponentRef<typeof View>>(null);
+  /** The answer: the one under way, or the message it became. */
+  const answer = useRef<"tail" | "item" | null>(null);
+  const released = useRef(false);
+  const room = useRef(0);
+  const content = useRef(0);
+  /** `early`: asked before the list had grown enough to go there; it is asked again when it has. */
+  const target = useRef({ y: 0, at: 0, early: false });
+  const seen = useRef(0);
+  const before = useRef({ count, follow, sent });
+
+  const place = useCallback(() => {
+    const view = answer.current === "tail" ? tail.current : answer.current === "item" ? lastItem.current : null;
+    const scroller = scrollerOf(list.current);
+    const inner = scroller?.getInnerViewRef?.();
+    if (!on || !view || !inner || !room.current || released.current) return;
+    // One that is over and was not held is placed only while it is being laid out: what is opened
+    // in it later was opened in order to be read.
+    if (!held.current && (!atEnd.current || (answer.current === "item" && Date.now() > settling.current))) return;
+    placeOf(view, inner, (top, height) => {
+      if (!held.current && height + 2 * EDGE <= room.current) return;
+      const end = Math.max(content.current, top + height + EDGE) - room.current;
+      const y = Math.max(0, Math.min(top - EDGE, end));
+      const moved = !held.current || target.current.early || Math.abs(y - target.current.y) > 1;
+      held.current = true;
+      atEnd.current = false;
+      if (!moved) return;
+      target.current = { y, at: Date.now(), early: y > content.current - room.current + 1 };
+      scroller?.scrollTo?.({ y, animated: false });
+    });
+  }, [on, list, atEnd, held, settling]);
+
+  // In the same moment as what changed is drawn: later, it would be seen elsewhere first.
+  useLayoutEffect(() => {
+    const was = before.current;
+    before.current = { count, follow, sent };
+    if (!on) return;
+    const begins = follow && !was.follow;
+    const ends = was.follow && !follow;
+    const asked = sent !== undefined && sent !== was.sent;
+    if (begins || asked) {
+      held.current = false;
+      released.current = false;
+      answer.current = follow ? "tail" : null;
+    } else if (count > was.count && was.count > 0 && !follow) {
+      if (!ends) {
+        released.current = false;
+        held.current = false;
+      }
+      answer.current = "item";
+      if (atEnd.current) settling.current = Date.now() + SETTLE_MS;
+    }
+    place();
+  });
+
+  return {
+    tail,
+    lastItem,
+    onContentSizeChange: (height: number) => {
+      content.current = height;
+      place();
+    },
+    onLayout: (event: LayoutChangeEvent) => {
+      room.current = event.nativeEvent.layout.height;
+      place();
+    },
+    /** The finger took the list. */
+    release: () => {
+      if (!held.current) return;
+      held.current = false;
+      released.current = true;
+    },
+    /** The list moved. Nothing tells of a wheel, a key or a screen reader but where it is now. */
+    scrolled: (y: number) => {
+      if (held.current && Date.now() - target.current.at > ECHO_MS && Math.abs(y - target.current.y) > 8) {
+        held.current = false;
+        released.current = true;
+      }
+      // Up is away from the end, also when the end is still near: the growth must not take it back.
+      if (released.current && y < seen.current - 1) atEnd.current = false;
+      seen.current = y;
+    },
+  };
 }
 
 /** Pulled this far up, in points, when the messages do not fill the screen. */
@@ -159,8 +249,9 @@ export type ConversationProps<T> = {
   at: string | number;
   /** A new one always shows the end, wherever the reader is: what they sent themselves. */
   sent?: string | number;
-  /** A new message taller than the list is shown from its beginning, and not at its end: for
-   * answers that are read from the top. Without it the end is always shown. */
+  /** An answer taller than the list is read from its top: while it streams (`follow`, in `tail`) its
+   * first line stops at the top of the list, and stays there when it becomes the last item. Draw
+   * both alike, with nothing over the answer in `tail`. Without it the end is always shown. */
   startOfLong?: boolean;
   /** The composer, and what stands over it. */
   children?: ReactNode;
@@ -168,7 +259,9 @@ export type ConversationProps<T> = {
 };
 
 export function Conversation<T>({ onRefresh, head, items, keyOf, render, empty, top, tail, follow = false, at, sent, startOfLong = false, children, label }: ConversationProps<T>) {
-  const { list, atEnd, toEnd, onContentSizeChange, onScroll, onLayout, onLastLayout } = useStickToEnd(at, follow, items.length, startOfLong);
+  const stick = useStickToEnd(at, follow);
+  const { list, atEnd, toEnd, onContentSizeChange, onScroll, onLayout } = stick;
+  const start = useHeldStart(startOfLong, stick, { count: items.length, follow, sent });
   const styles = useChatStyles(makeStyles);
   const { looking, moved, on } = usePullAtEnd(onRefresh);
   useEffect(() => {
@@ -192,25 +285,41 @@ export function Conversation<T>({ onRefresh, head, items, keyOf, render, empty, 
           contentContainerStyle={{ padding: EDGE, gap: 10 }}
           // Every message laid out at once: the end is where it is.
           initialNumToRender={Math.max(10, items.length)}
-          onContentSizeChange={onContentSizeChange}
-          onLayout={onLayout}
+          onContentSizeChange={(_width, height) => {
+            start.onContentSizeChange(height);
+            onContentSizeChange();
+          }}
+          onLayout={(event) => {
+            start.onLayout(event);
+            onLayout();
+          }}
           onScroll={(event) => {
             onScroll(event);
+            start.scrolled(event.nativeEvent.contentOffset.y);
             moved(event.nativeEvent);
           }}
           {...on}
+          onScrollBeginDrag={(event) => {
+            start.release();
+            on.onScrollBeginDrag?.(event);
+          }}
           scrollEventThrottle={100}
           // A tap on a button of a message acts at once, with the keyboard up too.
           keyboardShouldPersistTaps="handled"
           ListHeaderComponent={top}
           ListEmptyComponent={empty}
           renderItem={({ item, index }) =>
-            startOfLong ? <View onLayout={index === items.length - 1 ? (event) => onLastLayout(event.nativeEvent.layout.height) : undefined}>{render(item, index)}</View> : render(item, index)
+            startOfLong ? <View ref={index === items.length - 1 ? start.lastItem : undefined} collapsable={false}>{render(item, index)}</View> : render(item, index)
           }
-          onScrollToIndexFailed={() => undefined}
           ListFooterComponent={
             <>
-              {tail}
+              {startOfLong && tail ? (
+                <View ref={start.tail} collapsable={false}>
+                  {tail}
+                </View>
+              ) : (
+                tail
+              )}
               {looking ? (
                 <View style={styles.looking} accessibilityLiveRegion="polite">
                   <ActivityIndicator size="small" color={styles.lookingText.color} />
