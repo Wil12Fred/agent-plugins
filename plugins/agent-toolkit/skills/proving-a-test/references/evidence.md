@@ -34,6 +34,8 @@ Defined <n> · selected <n> · run <n> · passed <n> · failed <n> · skipped <n
 
 `<query>` → 0, at <time>
 
+Scratch files and processes: <removed, with the listing that shows it; or kept: path, size, why>
+
 ## Not checked
 
 - <what a reader would assume and is not here, and why>

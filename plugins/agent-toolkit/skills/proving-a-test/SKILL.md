@@ -30,7 +30,7 @@ Write this down for each case. A case that cannot fill it in is not ready to be 
 | before | every precondition, made by the case or checked by it; never "there should be some data" |
 | steps | which of them write, and where |
 | observed | the answer **and** what it left behind: rows, messages, files, calls made |
-| cleanup | how what it wrote is removed, and the query that then returns 0 |
+| cleanup | how what it wrote is removed, files and processes included, and the query that then returns 0 |
 
 Then look at the list as a whole:
 
@@ -104,6 +104,25 @@ failing.
 
 ---
 
+## 5. Leave the machine as it was
+
+Remove what the run left outside the repository in the same turn it ends, also when it failed or was
+interrupted. `/tmp` is often memory (`findmnt /tmp` says `tmpfs`): what stays there fills RAM and then
+swap, and nobody else knows whether it can go. Measured once: 9.5 GiB, mostly clones, builds and test
+databases of finished sessions.
+
+1. **Keep first** what is evidence or is still needed: move it out of `/tmp`.
+2. **Stop what you started**, by its process id: servers, emulators, build daemons.
+3. **Delete what you made**: copied databases, builds, clones, recordings, downloads. Remove a git
+   worktree with `git worktree remove`, not by deleting its directory.
+4. **Look again**: `du -sh` of the scratch directory, and no process of yours left.
+
+Only what this session made, by its exact path. Never a wildcard over `/tmp`, and never another
+session's directory: it may be in use. Something kept on purpose is named in the final report, with its
+path, size and reason.
+
+---
+
 ## Read when it applies
 
 - [Crash, load and long runs](references/crash-and-load.md): killing a process at chosen points, one
@@ -117,7 +136,7 @@ failing.
 2. When did each one last fail, and for what?
 3. How many were defined, selected, run, passed, skipped?
 4. Did every failure get a cause, and was it repeated?
-5. Is what it wrote gone? Which query says so?
+5. Is what it wrote gone, in the store and in `/tmp`? Which query or listing says so?
 6. Could somebody else run it from what I leave?
 
 Then read `verifying-a-claim`: it is the list of ways that all of this can still be green and wrong.
