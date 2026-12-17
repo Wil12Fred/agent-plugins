@@ -26,6 +26,15 @@ async function say(page: Page, text: string) {
   await page.getByRole("button", { name: "Send" }).click();
 }
 
+/** Which sessions are listed: chosen in the filters' last tab. */
+async function show(page: Page, status: "Active" | "Active and closed" | "Archived") {
+  await settle(page);
+  await page.getByRole("button", { name: /^Filters/ }).click();
+  await page.getByRole("tab", { name: "Status" }).click();
+  await page.getByRole("radio", { name: new RegExp(`^${status}(,|$)`) }).click();
+  await page.getByRole("button", { name: /^Show (\d|archived)/ }).last().click();
+}
+
 async function options(page: Page) {
   await page.getByRole("button", { name: "Session options" }).click();
 }
@@ -103,7 +112,7 @@ test.describe.serial("a chat from start to forgotten", () => {
   test("f. the list shows the chat with its model; a second chat on another model is its own key", async () => {
     await settle(page);
     await page.getByRole("button", { name: "Chats" }).click();
-    await expect(page.getByRole("button", { name: "slow hello, claude, closed" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "slow hello, claude, idle" })).toBeVisible();
     await newChat(page, "Fast");
     await say(page, "hi fast");
     await expect(page.getByText("echo: hi fast (after 0 exchanges, on codex:fast)")).toBeVisible();
@@ -120,7 +129,7 @@ test.describe.serial("a chat from start to forgotten", () => {
     await page.reload();
     const rows = page.getByRole("button", { name: /^(slow hello|hi fast), / });
     await expect(rows).toHaveCount(2);
-    await expect(rows.first()).toHaveAccessibleName("hi fast, codex, closed");
+    await expect(rows.first()).toHaveAccessibleName("hi fast, codex, idle");
     await settle(page);
     await rows.last().click();
     await expect(page.getByText("echo: fixed (after 2 exchanges, on gateway-chat:local)")).toBeVisible();
@@ -134,10 +143,10 @@ test.describe.serial("a chat from start to forgotten", () => {
   test("h. Delete forgets the chat here and in the channel", async () => {
     page.once("dialog", (dialog) => dialog.accept());
     await settle(page);
-    await page.getByRole("button", { name: "hi fast, codex, closed" }).click();
+    await page.getByRole("button", { name: "hi fast, codex, idle" }).click();
     await page.getByRole("button", { name: "Chat options" }).click();
     await page.getByRole("menuitem", { name: "Delete chat" }).click();
-    await expect(page.getByRole("button", { name: "hi fast, codex, closed" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "hi fast, codex, idle" })).toHaveCount(0);
     const deleted = (await calls()).filter((call) => call.method === "DELETE");
     expect(deleted).toHaveLength(1);
     expect(deleted[0].path).toMatch(/^\/v1\/apps\/chat\/sessions\/chat-/);
@@ -241,7 +250,7 @@ test.describe.serial("a chat from start to forgotten", () => {
 
     // The archived list, asked for while the active one is still being read again: the
     // slower, older answer must not land over it.
-    await page.getByRole("button", { name: "Archived" }).click();
+    await show(page, "Archived");
     await expect(page.getByText("1 archived")).toBeVisible();
     await page.waitForTimeout(2000); // past the slow read of the active list
     await expect(page.getByText("1 archived")).toBeVisible();
@@ -262,7 +271,7 @@ test.describe.serial("a chat from start to forgotten", () => {
     await options(page);
     await page.getByRole("menuitem", { name: "Delete session" }).click();
     await expect(page.getByText("delete cccc3333-z done")).toBeVisible();
-    await page.getByRole("button", { name: "Active" }).click();
+    await show(page, "Active");
   });
 
   test("l. a reply to a machine session: it goes, the wait shows, the answer appears; an archived one takes none", async () => {
@@ -286,13 +295,13 @@ test.describe.serial("a chat from start to forgotten", () => {
     await settle(page);
     await page.goBack();
 
-    await page.getByRole("button", { name: "Archived" }).click();
+    await show(page, "Archived");
     await settle(page);
     await page.getByRole("button", { name: "old work, codex, archived" }).click();
     await expect(page.getByLabel("Reply")).toHaveCount(0);
     await settle(page);
     await page.goBack();
-    await page.getByRole("button", { name: "Active" }).click();
+    await show(page, "Active");
   });
 
   test("m. a long session opens at its last message", async () => {
@@ -631,8 +640,8 @@ test.describe.serial("a chat from start to forgotten", () => {
       for (const one of told.sessions) if (one.sid === "bbbb2222-y") one.needs = { kind: "permission", text: "approve Bash: make check", since: 1, open: true };
       await route.fulfill({ response: answer, json: told });
     });
-    await page.getByRole("button", { name: "Archived" }).click();
-    await page.getByRole("button", { name: "Active" }).click();
+    await show(page, "Archived");
+    await show(page, "Active");
     const rows = page.getByRole("button", { name: /, (claude|codex), \w+/ });
     await expect(rows.first()).toHaveAccessibleName(/Needs your approval$/);
     await expect(page.getByText("✋ Needs your approval: approve Bash: make check")).toBeVisible();
@@ -703,8 +712,107 @@ test.describe.serial("a chat from start to forgotten", () => {
     await page.unroute("**/v1/sessions/bbbb2222-y/answer");
   });
 
+  test("z5. the closed ones are asked for with one tap; one opened here or with a draft stays, and a draft is there on coming back", async () => {
+    await page.route("**/v1/sessions", async (route) => {
+      const answer = await route.fetch();
+      const told = await answer.json();
+      const like = told.sessions.find((one: { sid: string }) => one.sid === "bbbb2222-y");
+      for (const n of [1, 2, 3]) told.sessions.push({ ...like, sid: `eeee000${n}-v`, short: `eeee000${n}`, title: `old thing ${n}`, name: null, status: "closed", project: n === 3 ? "/only-closed" : "/q", updated_at: 0.5 });
+      await route.fulfill({ response: answer, json: told });
+    });
+    await show(page, "Archived");
+    await expect(page.getByRole("heading", { name: "Archived" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Filters, 1 on" })).toBeVisible();
+    await page.getByRole("button", { name: "Remove the filter Archived" }).click();
+    const old = page.getByRole("button", { name: /^old thing \d, / });
+    const all = page.getByRole("button", { name: "Show 3 closed" });
+    await expect(all).toBeVisible();
+    await expect(old).toHaveCount(0);
+    await all.click();
+    await expect(old).toHaveCount(3);
+    // Read and left: it stays, also when the closed ones are hidden again.
+    await settle(page);
+    await page.getByRole("button", { name: /^old thing 1, / }).click();
+    const reply = page.getByLabel("Reply");
+    await expect(reply).toBeVisible();
+    await settle(page);
+    await page.goBack();
+    await page.getByRole("button", { name: "Hide closed" }).click();
+    await expect(old).toHaveCount(1);
+    await expect(page.getByRole("button", { name: "Show 2 closed" })).toBeVisible();
+    // A search looks through them all, and offers no link.
+    await page.getByLabel("Search", { exact: true }).fill("old thing");
+    await expect(old).toHaveCount(3);
+    await expect(page.getByRole("button", { name: /^(Show \d+|Hide) closed$/ })).toHaveCount(0);
+    await page.getByLabel("Search", { exact: true }).fill("");
+    // The tab and the link are one choice; a project of closed ones only can be chosen, and says so.
+    await page.getByRole("button", { name: "Filters", exact: true }).click();
+    await page.getByRole("tab", { name: "Status" }).click();
+    await expect(page.getByRole("radio", { name: /^Active, / })).toBeChecked();
+    await page.getByRole("tab", { name: "Project" }).click();
+    await page.getByRole("checkbox", { name: "only-closed, 0" }).click();
+    await page.getByRole("button", { name: "Show 0" }).click();
+    await expect(page.getByText("No active chat matches.")).toBeVisible();
+    await page.getByRole("button", { name: "Show 1 closed" }).click();
+    await expect(old).toHaveCount(1);
+    await page.getByRole("button", { name: "Hide closed" }).click();
+    await page.getByRole("button", { name: "Show all" }).click();
+    // What was written and not sent.
+    await settle(page);
+    await page.getByRole("button", { name: /^old thing 1, / }).click();
+    await reply.fill("half a thought,\nand more");
+    await settle(page);
+    await page.goBack();
+    await expect(page.getByText("Draft: half a thought, and more")).toBeVisible();
+    await expect(page.getByRole("button", { name: "old thing 1, codex, closed, draft" })).toBeVisible();
+    await page.getByRole("button", { name: /^old thing 1, / }).click();
+    await expect(reply).toHaveValue("half a thought,\nand more");
+    await reply.fill("");
+    await settle(page);
+    await page.goBack();
+    await expect(page.getByText(/^Draft:/)).toHaveCount(0);
+    // Files that the server has stay too.
+    await page.getByRole("button", { name: /^old thing 1, / }).click();
+    await page.getByRole("button", { name: "Attach", exact: true }).click();
+    const [chooser] = await Promise.all([page.waitForEvent("filechooser"), page.getByRole("menuitem", { name: "File", exact: true }).click()]);
+    await chooser.setFiles({ name: "kept.txt", mimeType: "text/plain", buffer: Buffer.from("x") });
+    await expect(page.getByRole("button", { name: "Send" })).toBeEnabled();
+    await settle(page);
+    await page.goBack();
+    await expect(page.getByText("Draft: 1 file")).toBeVisible();
+    await page.getByRole("button", { name: /^old thing 1, / }).click();
+    await page.getByRole("button", { name: "Remove kept.txt" }).click();
+    await settle(page);
+    await page.goBack();
+    await expect(page.getByText(/^Draft:/)).toHaveCount(0);
+    await page.unroute("**/v1/sessions");
+  });
+
+  test("z4. a message of several lines is shown once, though the session keeps it on one", async () => {
+    let went = false;
+    const at = new Date().toISOString();
+    await page.route("**/v1/sessions/bbbb2222-y/activity", (route) => route.fulfill({ contentType: "text/event-stream", headers: { "Access-Control-Allow-Origin": "*" }, body: `event: activity\ndata: ${JSON.stringify({ running: went, since: went ? "t2" : "t1", steps: [], needs: null })}\n\n` }));
+    await page.route("**/v1/sessions/bbbb2222-y/history", (route) => route.fulfill({ headers: { "Access-Control-Allow-Origin": "*" }, json: { engine: "codex", sid: "bbbb2222-y", messages: [{ role: "assistant", content: "Ready.", at: "2026-01-01T00:00:00Z" }, ...(went ? [{ role: "user", content: "- first thing - second thing", at }] : [])] } }));
+    await page.route("**/v1/sessions/bbbb2222-y/messages", (route) => {
+      if (route.request().method() === "POST") went = true;
+      return route.request().method() === "OPTIONS" ? route.fallback() : route.fulfill({ status: 202, headers: { "Access-Control-Allow-Origin": "*" }, json: { state: "sending", result: "" } });
+    });
+    await settle(page);
+    await page.getByRole("button", { name: /^write tests, codex, / }).click();
+    await expect(page.getByText("Ready.")).toBeVisible();
+    await page.getByLabel("Reply").fill("- first thing\n- second thing");
+    await page.getByRole("button", { name: "Send" }).click();
+    await expect(page.getByText(/first thing/)).toHaveCount(1);
+    await page.waitForTimeout(4000);
+    await expect(page.getByText("- first thing - second thing")).toBeVisible();
+    await expect(page.getByText(/first thing/)).toHaveCount(1);
+    await settle(page);
+    await page.goBack();
+    for (const path of ["activity", "history", "messages"]) await page.unroute(`**/v1/sessions/bbbb2222-y/${path}`);
+  });
+
   test("z3. what a session may do without asking is in the + menu, and it is changed there; unknown, it is not offered", async () => {
-    const told = { running: false, since: "t1", steps: [], needs: null, mode: { now: "auto", offered: ["manual", "acceptEdits", "plan", "auto"] } };
+    const told = { running: false, since: "t1", steps: [], needs: null, mode: { now: "auto", offered: ["manual", "acceptEdits", "plan", "auto"], why: undefined as string | undefined } };
     await page.route("**/v1/sessions/bbbb2222-y/activity", (route) => route.fulfill({ contentType: "text/event-stream", headers: { "Access-Control-Allow-Origin": "*" }, body: `event: activity\ndata: ${JSON.stringify(told)}\n\n` }));
     await page.route("**/v1/sessions/bbbb2222-y/mode", async (route) => {
       if (route.request().method() === "OPTIONS") return route.fallback();
@@ -731,6 +839,34 @@ test.describe.serial("a chat from start to forgotten", () => {
     await add.click();
     await expect(entry("Plan")).toBeVisible();
     await page.getByLabel("Close", { exact: true }).click({ position: { x: 5, y: 5 } });
+    // One left waiting by another test would answer first.
+    page.removeAllListeners("dialog");
+    // Started in Don't ask: it is told, it can be left after a yes, and it is not offered again.
+    told.mode.now = "dontAsk";
+    await add.click();
+    await entry("Don't ask").click();
+    await expect(page.getByRole("radio")).toHaveCount(5);
+    await expect(page.getByText("cannot be put back in it from here", { exact: false })).toBeVisible();
+    page.once("dialog", (dialog) => dialog.dismiss());
+    await page.getByRole("radio", { name: /^Auto/ }).click();
+    await add.click();
+    await entry("Don't ask").click();
+    page.once("dialog", (dialog) => dialog.accept());
+    await page.getByRole("radio", { name: /^Auto/ }).click();
+    await expect(page.getByText("Permission: Auto.")).toBeVisible();
+    await add.click();
+    await entry("Auto").click();
+    await expect(page.getByRole("radio")).toHaveCount(4);
+    await page.getByRole("button", { name: "Close", exact: true }).click();
+    // Where it cannot be changed it is told with why, and there is nothing to choose.
+    told.mode = { now: "dontAsk", offered: [], why: "`3ee90e12` is a worker: its profile sets its mode." };
+    await add.click();
+    await entry("Don't ask").click();
+    await expect(page.getByRole("radio")).toHaveCount(1);
+    await expect(page.getByText("3ee90e12 is a worker: its profile sets its mode.")).toBeVisible();
+    await page.getByRole("button", { name: "Close", exact: true }).click();
+    await add.click();
+    await page.getByLabel("Close", { exact: true }).click({ position: { x: 5, y: 5 } });
     await settle(page);
     await page.goBack();
     await page.unroute("**/v1/sessions/bbbb2222-y/activity");
@@ -752,8 +888,8 @@ test.describe.serial("a chat from start to forgotten", () => {
       for (const one of told.sessions) if (one.sid === "dddd4444-w") one.parent = "aaaa1111-x";
       await route.fulfill({ response: answer, json: told });
     });
-    await page.getByRole("button", { name: "Archived" }).click();
-    await page.getByRole("button", { name: "Active" }).click();
+    await show(page, "Archived");
+    await show(page, "Active");
     const mother = page.getByRole("button", { name: /^fix the build, / });
     await expect(mother).toBeVisible();
     await expect(page.getByRole("button", { name: /^left open, / })).toHaveCount(0);

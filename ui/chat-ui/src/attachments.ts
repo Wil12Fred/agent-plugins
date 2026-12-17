@@ -14,8 +14,23 @@ import { MOST_FILES, noteOf, type FileDoor, type KeptFile, type LocalFile } from
 
 type Item = Attached & { kept?: KeptFile; abort?: () => void };
 
-export function useAttachments(door: FileDoor) {
-  const [items, setItems] = useState<Item[]>([]);
+/** Those the server has and no message took, by what they are for. In memory only. */
+const left = new Map<string, Item[]>();
+let made = 0;
+
+export function attachmentsLeft(keepAs: string): number {
+  return left.get(keepAs)?.length ?? 0;
+}
+
+export function forgetAttachments(keepAs?: string): void {
+  if (keepAs === undefined) left.clear();
+  else left.delete(keepAs);
+}
+
+/** With `keepAs` (a conversation's id) what is ready is still there when its screen is opened
+ * again; what was on its way is not. */
+export function useAttachments(door: FileDoor, keepAs = "") {
+  const [items, setItems] = useState<Item[]>(() => left.get(keepAs) ?? []);
   const [problem, setProblem] = useState("");
   const [seconds, setSeconds] = useState<number | null>(null);
   /** The voice note to be sent as soon as the server has it. */
@@ -23,7 +38,6 @@ export function useAttachments(door: FileDoor) {
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const doorNow = useRef(door);
   doorNow.current = door;
-  const count = useRef(0);
   const alive = useRef(true);
   const all = useRef<Item[]>([]);
   all.current = items;
@@ -37,6 +51,13 @@ export function useAttachments(door: FileDoor) {
   }, []);
 
   useEffect(() => {
+    if (!keepAs) return;
+    const ready = items.filter((one) => one.state === "ready");
+    if (ready.length) left.set(keepAs, ready);
+    else left.delete(keepAs);
+  }, [items, keepAs]);
+
+  useEffect(() => {
     if (seconds === null) return undefined;
     const timer = setInterval(() => setSeconds((now) => (now === null ? null : now + 1)), 1000);
     return () => clearInterval(timer);
@@ -47,7 +68,7 @@ export function useAttachments(door: FileDoor) {
       const room = MOST_FILES - all.current.length;
       setProblem(files.length > room ? `At most ${MOST_FILES} files go with a message.` : "");
       for (const file of files.slice(0, room)) {
-        const key = `file-${(count.current += 1)}`;
+        const key = `file-${(made += 1)}`;
         const { result, abort } = doorNow.current.upload(file);
         const change = (next: Partial<Item>) => {
           if (alive.current) setItems((now) => now.map((one) => (one.key === key ? { ...one, ...next } : one)));
@@ -129,7 +150,11 @@ export function useAttachments(door: FileDoor) {
       const taken = items;
       setItems([]);
       setDirect("");
-      return () => setItems((now) => [...taken, ...now]);
+      return () => {
+        // The message failed after its screen was left: they wait there for whoever comes back.
+        if (!alive.current && keepAs) left.set(keepAs, [...taken.filter((one) => one.state === "ready"), ...(left.get(keepAs) ?? [])]);
+        setItems((now) => [...taken, ...now]);
+      };
     },
   };
 }

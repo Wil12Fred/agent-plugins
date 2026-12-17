@@ -1,6 +1,6 @@
 /* What the sessions app decides by itself. */
 
-import { findNested, sessionInLink, actionsFor, connectorNote, effortWord, offeredFor, shortModel, ago, answered, matchesSearch, newKey, projectName, orderedModels, replyOf, titleOf, type Model, stepLine, stepsToShow, sessionHeading, foldersFor, writtenOf, insideLine, nested, formAnswers, picked, type Draft } from "../logic";
+import { findNested, sessionInLink, actionsFor, connectorNote, effortWord, offeredFor, shortModel, ago, answered, arrived, standing, matchesSearch, newKey, projectName, orderedModels, replyOf, titleOf, type Model, stepLine, stepsToShow, sessionHeading, foldersFor, writtenOf, insideLine, nested, formAnswers, picked, modeChoices, modeWords, type Draft } from "../logic";
 import { SseDecoder } from "chat-ui/src/stream";
 
 it("a new chat has a new key the channel accepts", () => {
@@ -70,10 +70,29 @@ it("offers what the engine and the state allow: compact is Claude's, a busy sess
 });
 
 it("counts a reply as answered only when something new ends with the assistant", () => {
-  const before = [{ role: "user" }, { role: "assistant" }];
-  expect(answered(before, 2)).toBe(false);
-  expect(answered([...before, { role: "user" }], 2)).toBe(false);
-  expect(answered([...before, { role: "user" }, { role: "assistant" }], 2)).toBe(true);
+  const before: { role: string; at?: string }[] = [{ role: "user" }, { role: "assistant" }];
+  const stood = standing(before);
+  expect(answered(before, stood)).toBe(false);
+  expect(answered([...before, { role: "user" }], stood)).toBe(false);
+  expect(answered([...before, { role: "user" }, { role: "assistant" }], stood)).toBe(true);
+  // A long one is read by its newest messages: as many as before, and others.
+  const long = [{ role: "user", at: "1" }, { role: "assistant", at: "2" }];
+  expect(answered([{ role: "user", at: "3" }, { role: "assistant", at: "4" }], standing(long))).toBe(true);
+});
+
+describe("a message just sent", () => {
+  const old = [{ role: "user", content: "yes", at: "1" }, { role: "assistant", content: "done", at: "2" }];
+  const then = (content: string) => [...old, { role: "user", content, at: "3" }];
+  it("is known in the history though the session kept it on one line, files and all", () => {
+    expect(arrived(then("- one - two three"), standing(old), "- one\n- two\n\nthree")).toBe(true);
+    const files = "look Attached files, on this computer: - /home/u/files/ab/shot.jpg (image/jpeg, 9 kB)";
+    expect(arrived(then(files), standing(old), "look")).toBe(true);
+    expect(writtenOf(files)).toEqual({ text: "look", files: ["shot.jpg"] });
+  });
+  it("is not taken for another: the same word said before, or other words", () => {
+    expect(arrived(old, standing(old), "yes")).toBe(false);
+    expect(arrived(then("yes please"), standing(old), "yes")).toBe(false);
+  });
 });
 
 describe("what a session is doing", () => {
@@ -189,5 +208,16 @@ describe("a form a session asks with", () => {
   it("does not send words that were written and then left for an option", () => {
     const back = picked(form.questions[0], { choices: [], other: true, text: "mine" }, 1);
     expect(formAnswers({ questions: [form.questions[0]] }, [back])).toEqual([{ choices: [1], text: "" }]);
+  });
+});
+
+describe("the permission mode", () => {
+  it("never offers Don't ask or Bypass, not even when the session says they can be chosen", () => {
+    const all = ["dontAsk", "bypassPermissions", "auto", "plan", "acceptEdits", "manual"];
+    expect(modeChoices({ now: "auto", offered: all })).toEqual({ choices: ["manual", "acceptEdits", "plan", "auto"], oneWay: false });
+  });
+  it("tells that a session started in Don't ask does not come back to it", () => {
+    expect(modeChoices({ now: "dontAsk", offered: ["auto", "plan"] })).toEqual({ choices: ["plan", "auto"], oneWay: true });
+    expect(modeWords("dontAsk").name).toBe("Don't ask");
   });
 });

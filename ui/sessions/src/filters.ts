@@ -12,7 +12,28 @@ export const QUESTIONS: { id: Question; label: string }[] = [
 export type Filters = Record<Question, string[]>;
 export const ALL: Filters = { origin: [], project: [], agent: [] };
 
-type Session = { sid: string; short: string; engine: string; name?: string | null; title?: string | null; project: string | null; model: string | null; status: string; app?: string | null; updated_at: number | null; parent?: string | null; needs?: object | null };
+/** Which sessions are looked at. The closed ones are most of them, and are asked for; the archived
+ * come from another, slower read. */
+export type Shown = "active" | "all" | "archived";
+export const SHOWN: { id: Shown; label: string }[] = [
+  { id: "active", label: "Active" },
+  { id: "all", label: "Active and closed" },
+  { id: "archived", label: "Archived" },
+];
+
+/** How a session stands, in a word. A chat that only talks has no program to close between two
+ * messages: it is as ready as any. */
+export function statusOf(session: { status: string; chat?: object | null }): string {
+  return session.chat && session.status === "closed" ? "idle" : session.status;
+}
+
+/** Whether a row is there without asking for the closed ones: it is not closed, it needs somebody,
+ * or it was opened here or has a draft (`stays`): what one has just read does not vanish. */
+export function isActive<S extends Session>(row: Row<S>, stays: (session: S) => boolean): boolean {
+  return statusOf(row.session) !== "closed" || Boolean(row.session.needs) || stays(row.session);
+}
+
+type Session = { sid: string; short: string; engine: string; name?: string | null; title?: string | null; project: string | null; model: string | null; status: string; app?: string | null; updated_at: number | null; parent?: string | null; needs?: object | null; chat?: object | null };
 
 /** A row of the list. `project` is its whole path, "" when it works in none. */
 export type Row<S> = { key: string; heading: string; under: string; origin: string; project: string; agent: string; at: number; session: S };
@@ -59,13 +80,14 @@ export function passes<S>(row: Row<S>, filters: Filters, but?: Question): boolea
 export type Choice = { value: string; label: string; note: string; count: number };
 
 /** The answers to a question, the most used first, with how many each would show given what the
- * other questions already leave out. A chosen one stays though it shows none. */
-export function choicesOf<S>(rows: Row<S>[], question: Question, filters: Filters): Choice[] {
+ * other questions already leave out. A chosen one stays though it shows none, and so does one whose
+ * sessions are not `listed` now, as the closed ones. */
+export function choicesOf<S>(rows: Row<S>[], question: Question, filters: Filters, listed: Row<S>[] = rows): Choice[] {
   const counts = new Map<string, number>(filters[question].map((value) => [value, 0]));
   for (const row of rows) {
     if (!counts.has(row[question])) counts.set(row[question], 0);
-    if (passes(row, filters, question)) counts.set(row[question], counts.get(row[question])! + 1);
   }
+  for (const row of listed) if (passes(row, filters, question)) counts.set(row[question], (counts.get(row[question]) ?? 0) + 1);
   const labels = [...counts.keys()].map((value) => labelFor(question, value));
   return [...counts]
     .map(([value, count], index) => {

@@ -6,8 +6,8 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import { ActivityIndicator, FlatList, Modal, Pressable, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { ALL, choicesOf, howMany, passes, QUESTIONS, toggled, type Filters, type Question, type Row } from "./filters";
-import { connectorNote, effortWord, modeWords } from "./logic";
+import { ALL, choicesOf, howMany, passes, QUESTIONS, SHOWN, toggled, type Filters, type Question, type Row, type Shown } from "./filters";
+import { connectorNote, effortWord, modeChoices, modeWords } from "./logic";
 import { listConnectors, listSkills, switchConnector, type Connection, type Connector, type ModelChoice, type Skill } from "./api";
 
 const said = (error: unknown, otherwise: string) => (error as { message?: string }).message || otherwise;
@@ -44,23 +44,51 @@ export function Panel({ title, note, onClose, onBack, children }: { title: strin
 
 /** What the list is narrowed by: a tab for each question, several answers in each. It is applied
  * as it is chosen, so the list behind and the count say what it does. */
-export function FiltersPanel<S>({ rows, filters, onChange, onClose }: { rows: Row<S>[]; filters: Filters; onChange: (filters: Filters) => void; onClose: () => void }) {
+export function FiltersPanel<S>({ rows, listed, filters, onChange, shown, counts, count, onShown, onClose }: {
+  rows: Row<S>[];
+  /** Those of them that are looked at now. */
+  listed: Row<S>[];
+  filters: Filters;
+  onChange: (filters: Filters) => void;
+  shown: Shown;
+  /** How many each would show; undefined: not read yet. */
+  counts: Partial<Record<Shown, number>>;
+  /** How many are listed as it is now; undefined while they are read. */
+  count: number | undefined;
+  onShown: (shown: Shown) => void;
+  onClose: () => void;
+}) {
   const styles = useChatStyles(makeStyles);
-  const [question, setQuestion] = useState<Question>("origin");
-  const choices = choicesOf(rows, question, filters);
-  const count = rows.filter((row) => passes(row, filters)).length;
+  const [tab, setTab] = useState<Question | "status">("origin");
+  const question: Question = tab === "status" ? "origin" : tab;
+  const choices = choicesOf(rows, question, filters, listed);
+  const changed = howMany(filters) > 0 || shown !== "active";
   return (
     <Panel title="Filters" onClose={onClose}>
       <View style={styles.tabs} accessibilityRole="tablist">
         {QUESTIONS.map(({ id, label }) => {
           const on = filters[id].length;
           return (
-            <Pressable key={id} style={[styles.tab, question === id && styles.tabOn]} onPress={() => setQuestion(id)} accessibilityRole="tab" accessibilityLabel={on ? `${label}, ${on} chosen` : label} accessibilityState={{ selected: question === id }} aria-selected={question === id}>
-              <Text style={[styles.tabText, question === id && styles.tabTextOn]}>{on ? `${label} (${on})` : label}</Text>
+            <Pressable key={id} style={[styles.tab, tab === id && styles.tabOn]} onPress={() => setTab(id)} accessibilityRole="tab" accessibilityLabel={on ? `${label}, ${on} chosen` : label} accessibilityState={{ selected: tab === id }} aria-selected={tab === id}>
+              <Text style={[styles.tabText, tab === id && styles.tabTextOn]}>{on ? `${label} (${on})` : label}</Text>
             </Pressable>
           );
         })}
+        <Pressable style={[styles.tab, tab === "status" && styles.tabOn]} onPress={() => setTab("status")} accessibilityRole="tab" accessibilityLabel="Status" accessibilityState={{ selected: tab === "status" }} aria-selected={tab === "status"}>
+          <Text style={[styles.tabText, tab === "status" && styles.tabTextOn]}>Status</Text>
+        </Pressable>
       </View>
+      {tab === "status" ? (
+        <View style={styles.choices} accessibilityRole="radiogroup" accessibilityLabel="Status">
+          {SHOWN.map(({ id, label }) => (
+            <Pressable key={id} style={styles.option} onPress={() => onShown(id)} accessibilityRole="radio" accessibilityState={{ checked: id === shown }} aria-checked={id === shown} accessibilityLabel={counts[id] === undefined ? label : `${label}, ${counts[id]}`}>
+              <View style={[styles.box, styles.round, id === shown && styles.boxOn]}>{id === shown ? <View style={styles.dot} /> : null}</View>
+              <Text style={[styles.optionText, styles.words]}>{label}</Text>
+              <Text style={styles.note}>{counts[id] ?? ""}</Text>
+            </Pressable>
+          ))}
+        </View>
+      ) : (
       <FlatList
         data={choices}
         keyExtractor={(one) => one.value}
@@ -85,12 +113,23 @@ export function FiltersPanel<S>({ rows, filters, onChange, onClose }: { rows: Ro
           );
         }}
       />
+      )}
       <View style={styles.foot}>
-        <Pressable onPress={() => onChange(ALL)} disabled={!howMany(filters)} hitSlop={10} accessibilityRole="button" accessibilityState={{ disabled: !howMany(filters) }} style={!howMany(filters) && { opacity: 0.4 }}>
+        <Pressable
+          onPress={() => {
+            onChange(ALL);
+            onShown("active");
+          }}
+          disabled={!changed}
+          hitSlop={10}
+          accessibilityRole="button"
+          accessibilityState={{ disabled: !changed }}
+          style={!changed && { opacity: 0.4 }}
+        >
           <Text style={styles.link}>Clear all</Text>
         </Pressable>
         <Pressable style={styles.done} onPress={onClose} accessibilityRole="button">
-          <Text style={styles.doneText}>{`Show ${count}`}</Text>
+          <Text style={styles.doneText}>{count === undefined ? "Show archived" : `Show ${count}`}</Text>
         </Pressable>
       </View>
     </Panel>
@@ -251,17 +290,18 @@ export function ModelPanel({ models, unchosen, chosen, note, onPick, efforts = [
 }
 
 /** What a session may do without asking. */
-export function ModePanel({ now, offered, onPick, onClose }: { now: string; offered: string[]; onPick: (mode: string) => void; onClose: () => void }) {
+export function ModePanel({ now, offered, why = "", onPick, onClose }: { now: string; offered: string[]; why?: string; onPick: (mode: string) => void; onClose: () => void }) {
   const styles = useChatStyles(makeStyles);
+  const { choices, oneWay } = modeChoices({ now, offered });
   return (
-    <Panel title="Permission" note="It changes now, in this session only." onClose={onClose}>
+    <Panel title="Permission" note={!choices.length ? why.replace(/`/g, "") || "It cannot be changed from here." : oneWay ? `This session was started in ${modeWords(now).name}. Once changed, it cannot be put back in it from here.` : "It changes now, in this session only."} onClose={onClose}>
       <FlatList
-        data={offered}
+        data={oneWay || !choices.length ? [now, ...choices] : choices}
         keyExtractor={(one) => one}
         renderItem={({ item }) => {
           const { name, about } = modeWords(item);
           return (
-            <Pressable style={[styles.row, styles.beside]} onPress={() => onPick(item)} accessibilityRole="radio" accessibilityState={{ checked: item === now }} aria-checked={item === now} accessibilityLabel={[name, about].filter(Boolean).join(". ")}>
+            <Pressable style={[styles.row, styles.beside]} onPress={() => (item === now ? onClose() : onPick(item))} accessibilityRole="radio" accessibilityState={{ checked: item === now }} aria-checked={item === now} accessibilityLabel={[name, about].filter(Boolean).join(". ")}>
               <View style={styles.words}>
                 <Text style={styles.name}>{name}</Text>
                 {about ? <Text style={styles.note}>{about}</Text> : null}
@@ -296,13 +336,15 @@ const makeStyles = (c: ChatColors) =>
     chipOn: { backgroundColor: c.accent, borderColor: c.accent },
     chipText: { color: c.text, fontSize: 15 },
     chipTextOn: { color: c.onAccent, fontSize: 15, fontWeight: "600" },
-    tabs: { flexDirection: "row", borderRadius: 10, borderWidth: 1, borderColor: c.border, overflow: "hidden" },
-    tab: { flex: 1, minHeight: 48, alignItems: "center", justifyContent: "center", backgroundColor: c.sunken },
+    tabs: { flexDirection: "row", flexWrap: "wrap", borderRadius: 10, borderWidth: 1, borderColor: c.border, overflow: "hidden" },
+    tab: { flexGrow: 1, paddingHorizontal: 10, minHeight: 48, alignItems: "center", justifyContent: "center", backgroundColor: c.sunken },
     tabOn: { backgroundColor: c.accent },
     tabText: { color: c.text, fontSize: 15, fontWeight: "600" },
     tabTextOn: { color: c.onAccent },
     // As tall whatever the question, so that the tabs do not move under the finger.
     choices: { height: 320 },
+    round: { borderRadius: 12 },
+    dot: { width: 10, height: 10, borderRadius: 5, backgroundColor: c.onAccent },
     option: { flexDirection: "row", alignItems: "center", gap: 12, minHeight: 52, paddingVertical: 6 },
     optionText: { color: c.text, fontSize: 16 },
     optionNone: { color: c.muted },

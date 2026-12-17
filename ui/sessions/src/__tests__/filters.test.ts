@@ -1,4 +1,4 @@
-import { agentOf, ALL, askedOf, choicesOf, howMany, passes, rowsOf, toggled } from "../filters";
+import { agentOf, ALL, askedOf, choicesOf, howMany, isActive, passes, rowsOf, statusOf, toggled } from "../filters";
 
 const session = (sid: string, more: object = {}) => ({ sid, short: sid.slice(0, 8), engine: "claude", name: "", title: `about ${sid}`, project: "/home/u/shop", model: "claude-opus-5-5", status: "idle", app: "", updated_at: 100, ...more });
 
@@ -53,4 +53,25 @@ it("puts who waits for a person first, the newest of them before, and then the r
   const asks = { needs: { kind: "answer" } };
   const listed = rowsOf([session("new", { updated_at: 9 }), session("old", { updated_at: 1, ...asks }), session("mid", { updated_at: 5, ...asks })]);
   expect(listed.map((r) => r.session.sid)).toEqual(["mid", "old", "new"]);
+});
+
+describe("the closed ones", () => {
+  const listed = rowsOf([
+    session("open"),
+    session("shut", { status: "closed" }),
+    session("asks", { status: "closed", needs: { kind: "answer" } }),
+    session("read", { status: "closed" }),
+    session("talk", { status: "closed", chat: { key: "k", model: "m" } }),
+  ]);
+  const active = listed.filter((row) => isActive(row, (one) => one.sid === "read")).map((row) => row.session.sid);
+  it("are left out, but for one that needs somebody, or was opened here or has a draft", () => {
+    expect(active.sort()).toEqual(["asks", "open", "read", "talk"]);
+  });
+  it("a chat that only talks is not one: nothing of it runs between two messages", () => {
+    expect([statusOf({ status: "closed", chat: {} }), statusOf({ status: "closed", chat: null }), statusOf({ status: "busy", chat: {} })]).toEqual(["idle", "closed", "busy"]);
+  });
+  it("a project of closed ones only can still be chosen, and counts none", () => {
+    const rows = rowsOf([session("a"), session("b", { project: "/old", status: "closed" })]);
+    expect(choicesOf(rows, "project", ALL, rows.filter((row) => isActive(row, () => false))).map((c) => [c.label, c.count])).toEqual([["shop", 1], ["old", 0]]);
+  });
 });

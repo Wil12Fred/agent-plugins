@@ -83,10 +83,35 @@ export function actionsFor(session: { engine: string; status: string }): ("compa
   return [...(session.engine === "claude" && !busy ? (["compact"] as const) : []), ...(busy ? [] : (["archive", "delete"] as const))];
 }
 
-/** Whether a session's history holds an answer to what was sent after ``before`` messages:
- * something new, ending with the assistant. */
-export function answered(history: { role: string }[], before: number): boolean {
-  return history.length > before && history[history.length - 1].role === "assistant";
+/** Where a history stood when something was sent: how many messages it had, and when the last one
+ * was said. A long one is read by its newest 200, and its number then stays the same. */
+export type Stood = { count: number; at: string };
+
+export function standing(history: { at?: string }[]): Stood {
+  return { count: history.length, at: history[history.length - 1]?.at || "" };
+}
+
+function since<M extends { at?: string }>(history: M[], stood: Stood): M[] {
+  return stood.at && history.every((m) => m.at) ? history.filter((m) => (m.at || "") > stood.at) : history.slice(stood.count);
+}
+
+/** Whether a session's history holds an answer to what was sent when it stood there: something
+ * new, ending with the assistant. */
+export function answered(history: { role: string; at?: string }[], stood: Stood): boolean {
+  const said = since(history, stood);
+  return said[said.length - 1]?.role === "assistant";
+}
+
+const flat = (text: string) => text.replace(/\s+/g, " ").trim();
+
+/** Whether what was sent is in the history already, and need not be drawn apart. It is typed into
+ * the session, which may keep it on one line: the same words are the same message. */
+export function arrived(history: { role: string; content: string; at?: string }[], stood: Stood, sent: string): boolean {
+  return since(history, stood).some((m) => {
+    if (m.role !== "user") return false;
+    const { text, files } = writtenOf(m.content);
+    return flat(text) === flat(sent) && (sent !== "" || files.length > 0);
+  });
 }
 
 /** A step on one line: the tool and what it is about, or the words said. */
@@ -125,9 +150,10 @@ const IN_CHAT = "Attached by the user:";
 export function writtenOf(content: string): { text: string; files: string[] } {
   const chat = content.startsWith(IN_CHAT) ? 0 : content.indexOf(`\n\n${IN_CHAT}\n`);
   if (chat >= 0) return { text: content.slice(0, chat), files: givenTo(content.slice(chat)) };
-  const at = content.startsWith(ATTACHED) ? 0 : content.indexOf(`\n\n${ATTACHED}`);
+  // After an empty line, or on the same one: a session may keep all of it on one line.
+  const at = content.startsWith(ATTACHED) ? 0 : content.search(/\s+Attached files, on this computer:\s+- \//);
   if (at < 0) return { text: content, files: [] };
-  const files = [...content.slice(at).matchAll(/^- \/\S*\/(\S+) \(/gm)].map((found) => found[1]);
+  const files = [...content.slice(at).matchAll(/(?:^|\s)- \/\S*\/(\S+) \(/g)].map((found) => found[1]);
   return files.length ? { text: content.slice(0, at), files } : { text: content, files: [] };
 }
 
@@ -268,7 +294,18 @@ const MODES: Record<string, [string, string]> = {
   acceptEdits: ["Accept edits", "Edits files by itself; asks before other commands"],
   plan: ["Plan", "Reads and proposes a plan; changes nothing"],
   auto: ["Auto", "Works by itself; what looks risky is checked first"],
+  dontAsk: ["Don't ask", "Refuses, without asking, what was not allowed beforehand"],
+  bypassPermissions: ["Bypass permissions", "Does everything without asking"],
 };
+/** Those a session can be put in from here. The others belong to how it was started: they are shown,
+ * and one that leaves them does not come back from here. */
+const FROM_HERE = ["manual", "acceptEdits", "plan", "auto"];
+
+/** What can be chosen of what a session offers, and whether the mode it is in would be lost. */
+export function modeChoices(mode: { now: string; offered: string[] }): { choices: string[]; oneWay: boolean } {
+  const choices = FROM_HERE.filter((one) => mode.offered.includes(one));
+  return { choices, oneWay: !FROM_HERE.includes(mode.now) };
+}
 
 /** A permission mode in words: its name, and what the session does in it. One not known here keeps
  * the name its program gives it. */

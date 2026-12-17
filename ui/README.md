@@ -18,6 +18,9 @@ phone / browser ──token──► sessions-api ──► agent-sessions (a co
 - **One list.** Every session of Claude Code and Codex, whoever started it, newest first, narrowed by
   application, project and agent, several at once. Which application a session is of is what its worker
   declares (`app` in its profile): none is named here.
+- **Closed sessions are asked for** ("Show 87 closed"), unless one needs somebody, has a draft or was opened
+  since the app started; a search looks through them all. The archived ones are in the filters, under Status.
+- What is written and not sent waits in its session, with the files the server has, for as long as the app runs.
 - **Nothing of a conversation is kept on the device**: only the server's address and its token, in the
   keystore. What was said is read from the programs' own transcripts each time.
 - A **session** works in a folder one of the programs was told to trust; a **chat** only talks, in an

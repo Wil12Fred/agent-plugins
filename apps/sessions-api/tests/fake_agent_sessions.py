@@ -394,6 +394,11 @@ elif args[1:3] == ["sessions", "answer"] and "--confirm-prod-write" in args:
     told = "Answered." if done else "finish it in its terminal" if half else "it is no longer open"
     data = {"sid": args[3], "answered": done, "half": half, "result": told}
     print(json.dumps({"ok": True, "command": "sessions answer", "data": data}))
+elif args[1:3] == ["sessions", "mode"] and "--confirm-prod-write" in args:
+    stuck = args[4] == "manual"
+    told = {"changed": not stuck, "mode": "auto" if stuck else args[4]}
+    data = {"sid": args[3], **told, "result": "a dialog is open in it" if stuck else ""}
+    print(json.dumps({"ok": True, "command": "sessions mode", "data": data}))
 elif args[1:3] == ["sessions", "rename"] and "--confirm-prod-write" in args:
     cut = args.index("--")
     sid, name = args[cut - 1], args[cut + 1]

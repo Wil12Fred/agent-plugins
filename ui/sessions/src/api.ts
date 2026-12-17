@@ -105,7 +105,7 @@ export type FormAnswer = { choices: number[]; text: string };
 export type Step = { kind: "tool" | "text"; name?: string; text: string; state: "running" | "done" | "failed" | "stopped"; at?: string };
 export type Activity = { running: boolean; since: string; steps: Step[]; held?: Held; needs?: Needs | null; mode?: Mode | null };
 /** What an open session may do without asking, and what it can be put in; absent: it cannot tell. */
-export type Mode = { now: string; offered: string[] };
+export type Mode = { now: string; offered: string[]; /** Why it cannot be changed from here, when nothing is offered. */ why?: string };
 /** The same as the list says, but as it is now. */
 export type Held = { model?: string; effort?: string; tokens: number | null; window: number | null };
 export type Said = { role: string; content: string; at?: string };

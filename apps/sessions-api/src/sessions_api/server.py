@@ -77,6 +77,10 @@ back."""
 MOST_QUESTIONS = 20
 MOST_WORDS = 1000
 """The longest answer in one's own words, as the session manager has it."""
+MODE = re.compile(r"^/v1/sessions/([^/]+)/mode$")
+MODES = ("manual", "acceptEdits", "plan", "auto")
+"""The permission modes a session can be put in from here. Not those that ask nobody: a session is
+only started in them, by its configuration."""
 SWITCH = re.compile(r"^/v1/sessions/([^/]+)/model$")
 RENAME = re.compile(r"^/v1/sessions/([^/]+)/name$")
 MAX_NAME = 100
@@ -350,6 +354,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._act(found.group(2), found.group(1))
         if method == "POST" and (found := ANSWER.match(path)):
             return self._answer(found.group(1))
+        if method == "POST" and (found := MODE.match(path)):
+            return self._mode(found.group(1))
         if method == "PUT" and (found := SWITCH.match(path)):
             return self._switch(found.group(1))
         if method == "PUT" and (found := RENAME.match(path)):
@@ -928,6 +934,30 @@ class Handler(BaseHTTPRequestHandler):
         if data.get("answered") is not True:
             return self._error(409, "refused", said or "it was not answered")
         return self._json(200, {"sid": sid, "result": said})
+
+    def _mode(self, sid: str) -> None:
+        """Put an open session in another permission mode: ``{mode, result}``, the mode being the
+        one it is in afterwards; ``409`` with why when it did not change."""
+        if not SID.match(sid):
+            return self._error(
+                400, "invalid_request", "a session id is letters, digits and -, 4 to 64"
+            )
+        raw = self._body()
+        if raw is None:
+            return None
+        payload = json.loads(raw or b"{}")
+        mode = payload.get("mode") if isinstance(payload, dict) else None
+        if mode not in MODES:
+            return self._error(
+                400, "invalid_request", f'send {{"mode"}}: one of {", ".join(MODES)}'
+            )
+        data = self._run(["sessions", "mode", sid, mode, "--confirm-prod-write"])
+        if data is None:
+            return None
+        said = str(data.get("result") or "")
+        if data.get("changed") is not True or data.get("mode") != mode:
+            return self._error(409, "not_changed", said or "the permission was not changed")
+        return self._json(200, {"sid": sid, "mode": mode, "result": said})
 
     def _rename(self, sid: str) -> None:
         """Name a session, in Claude Code or Codex too; ``409`` with why when it is refused."""

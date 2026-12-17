@@ -540,6 +540,11 @@ class SessionsApiTest(ServerCase):
         self.assertEqual((status, error["code"]), (502, "sessions_unavailable"))
         self.assertIn("SESSIONS_API_SESSIONS_COMMAND", error["message"])
 
+    def commands(self) -> list[list[str]]:
+        """What was run; what was given to a command's input is not one."""
+        calls = [json.loads(line) for line in self.fake_calls.read_text().splitlines()]
+        return [c for c in calls if c[0] != "stdin"]
+
     # --- files, skills, connectors, models ------------------------------------------
 
     def wait_for(self, met) -> None:
@@ -754,6 +759,24 @@ class SessionsApiTest(ServerCase):
             {"id": "toolu_1", "answers": ["yes"]},
         ):
             self.assertEqual(post(bad)[0], 400, bad)
+        self.assertEqual(len(self.sent()), before)
+
+    def test_a_session_is_never_put_where_it_asks_nobody(self) -> None:
+        """Rule, the owner's: from here a session goes between the modes that ask or check; the
+        ones that ask nobody are only for how it is started. Control: an allowed one goes through,
+        and one that did not change is not told as done."""
+
+        def post(body: object) -> tuple[int, dict[str, Any]]:
+            status, _, text = self.call("POST", "/v1/sessions/dddd4444-w/mode", body)
+            return status, json.loads(text)
+
+        status, told = post({"mode": "plan"})
+        self.assertEqual((status, told["mode"]), (200, "plan"))
+        status, told = post({"mode": "manual"})
+        self.assertEqual((status, told["error"]["message"]), (409, "a dialog is open in it"))
+        before = len(self.sent())
+        for bad in ("dontAsk", "bypassPermissions", "--x", "", None, ["plan"]):
+            self.assertEqual(post({"mode": bad})[0], 400, bad)
         self.assertEqual(len(self.sent()), before)
 
     def test_the_skills_of_a_place(self) -> None:

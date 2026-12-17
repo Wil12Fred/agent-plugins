@@ -26,16 +26,20 @@ import { KeyboardAvoidingView, KeyboardProvider } from "react-native-keyboard-co
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { answerForm, changeMode, type FormAnswer, filesOf, switchSession, sessionModels, type SessionModels, actOn, listFolders, startSession, startState, renameSession, type Folder, forgetChat, sendState, sendToSession, listMachineSessions, listModels, machineHistory, normalizeBase, send, watchSession, type Activity, type Connection, type MachineSession, type Needs, type Inside, listInside, type Said, type SessionAction, type Step } from "./api";
-import { actionsFor, modeWords, effortWord, offeredFor, shortModel, ago, answered, foldersFor, matchesSearch, modelName, newKey, orderedModels, projectName, replyOf, sessionHeading, stepLine, stepsToShow, titleOf, type Chat, type Model, labelOf, findNested, insideLine, sessionInLink, needWords, nested, withSkill, writtenOf } from "./logic";
-import { useAttachments, useSendWhenDue } from "chat-ui/src/attachments";
+import { actionsFor, modeChoices, modeWords, effortWord, offeredFor, shortModel, ago, answered, arrived, standing, type Stood, foldersFor, matchesSearch, modelName, newKey, orderedModels, projectName, replyOf, sessionHeading, stepLine, stepsToShow, titleOf, type Chat, type Model, labelOf, findNested, insideLine, sessionInLink, needWords, nested, withSkill, writtenOf } from "./logic";
+import { attachmentsLeft, forgetAttachments, useAttachments, useSendWhenDue } from "chat-ui/src/attachments";
+import { draftOf, forgetDrafts, givenBack, keepDraft, useDraft } from "./drafts";
 import { FormView } from "./Form";
 import { InsidePanel } from "./Inside";
-import { ALL, howMany, labelFor, passes, QUESTIONS, rowsOf, toggled, type Filters } from "./filters";
+import { ALL, howMany, isActive, labelFor, passes, QUESTIONS, rowsOf, statusOf, toggled, type Filters, type Shown } from "./filters";
 import { ConnectorsPanel, FiltersPanel, ModelPanel, ModePanel, SkillsPanel } from "./Panels";
 import { pop, push, replace, top } from "./nav";
 import { Pulse, setMovingLights, useMovingLights, ChatTheme, Composer, Conversation, Mine, Theirs, Working, Standing, contextGauge } from "chat-ui";
 import { usePalette, type Palette } from "./palette";
 import { readConnection, saveConnection, readMoving, saveMoving } from "./store";
+
+/** What is written for a session that does not exist yet. */
+const NEW_SESSION = "new session";
 
 type View_ =
   | { name: "server" }
@@ -70,6 +74,9 @@ function Root() {
   const [modelsError, setModelsError] = useState("");
   const [stack, setStack] = useState<View_[]>([{ name: "chats" }]);
   const view = top(stack);
+  // However it was opened: a tap, a notification, just started.
+  const front = view.name === "session" ? view.session.sid : view.name === "chat" ? view.chat.sid : "";
+  if (front) openedHere.add(front);
   const depth = useRef(stack.length);
   depth.current = stack.length;
   const onWeb = Platform.OS === "web" && typeof window !== "undefined";
@@ -200,6 +207,11 @@ function Root() {
           styles={styles}
           initial={connection}
           onSaved={async (saved) => {
+            if (saved.base !== connection?.base) {
+              forgetDrafts();
+              forgetAttachments();
+              openedHere.clear();
+            }
             await saveConnection(saved);
             setConnection(saved);
             if (stack.length > 1) back();
@@ -283,6 +295,8 @@ function Root() {
               onAnswered={() => setMachineVersion((n) => n + 1)}
               onBack={back}
               onForgotten={() => {
+                keepDraft(view.chat.key, "");
+                forgetAttachments(view.chat.key);
                 leave();
                 setMachineNotice("Chat deleted.");
                 setMachineVersion((n) => n + 1);
@@ -383,6 +397,16 @@ const LOOK_AGAIN_MS = 30_000;
 
 /** Every session, whoever started it: the ones that wait for a person, then the newest. What is wanted is narrowed behind the filter button; the archived ones are a list of their own, from where they
  * come back. */
+/** What waits unsent for a session, in a line; "" when nothing does. */
+function draftLine(session: MachineSession): string {
+  const key = session.chat?.key ?? session.sid;
+  const files = attachmentsLeft(key);
+  return draftOf(key).replace(/\s+/g, " ").trim() || (files ? `${files} ${files === 1 ? "file" : "files"}` : "");
+}
+
+/** The sessions opened here since the app started: they stay in the list though they are closed. */
+const openedHere = new Set<string>();
+
 function ChatsView({
   styles,
   connection,
@@ -409,7 +433,8 @@ function ChatsView({
 }) {
   const insets = useSafeAreaInsets();
   const { fontScale } = useWindowDimensions();
-  const [archived, setArchived] = useState(false);
+  const [shownOnes, setShownOnes] = useState<Shown>("active");
+  const archived = shownOnes === "archived";
   const [search, setSearch] = useState("");
   const [filters, setFilters] = useState<Filters>(ALL);
   const [panel, setPanel] = useState<"filters" | "new" | null>(null);
@@ -458,9 +483,18 @@ function ChatsView({
   }, [visible, load]);
 
   const rows = useMemo(() => rowsOf(nested(sessions || [])), [sessions]);
-  const shown = rows.filter((row) => passes(row, filters) && matchesSearch({ title: row.heading, project: row.project, name: row.under, sid: row.session.sid, engine: row.agent }, search));
-  const chosen = howMany(filters);
-  const narrowed = chosen > 0 || search.trim() !== "";
+  const searching = search.trim() !== "";
+  const stays = (session: MachineSession) => openedHere.has(session.sid) || draftLine(session) !== "";
+  // A search looks through them all.
+  const looked = shownOnes === "active" && !searching ? rows.filter((row) => isActive(row, stays)) : rows;
+  const shown = looked.filter((row) => passes(row, filters) && matchesSearch({ title: row.heading, project: row.project, name: row.under, sid: row.session.sid, engine: row.agent }, search));
+  /** Closed ones that the other filters let through: what the link shows or hides. */
+  const closed = archived || searching ? 0 : rows.filter((row) => passes(row, filters) && !isActive(row, stays)).length;
+  const chosen = howMany(filters) + (archived ? 1 : 0);
+  const narrowed = howMany(filters) > 0 || searching;
+  const through = (list: typeof rows) => list.filter((row) => passes(row, filters)).length;
+  const closedLink = shownOnes === "all" ? "Hide closed" : `Show ${closed} closed`;
+  const turnClosed = () => setShownOnes(shownOnes === "all" ? "active" : "all");
   const open = (then: () => void) => {
     setPanel(null);
     then();
@@ -483,7 +517,16 @@ function ChatsView({
           </View>
         </Pressable>
       </Modal>
-      {panel === "filters" ? <FiltersPanel rows={rows} filters={filters} onChange={setFilters} onClose={() => setPanel(null)} /> : null}
+      {panel === "filters" ? <FiltersPanel
+          rows={rows}
+          listed={looked}
+          filters={filters}
+          onChange={setFilters}
+          shown={shownOnes}
+          counts={archived ? (sessions ? { archived: through(rows) } : {}) : { active: through(rows.filter((row) => isActive(row, stays))), all: through(rows) }}
+          count={sessions ? shown.length : undefined}
+          onShown={setShownOnes}
+          onClose={() => setPanel(null)} /> : null}
       <FlatList
         data={shown}
         keyExtractor={(row) => row.key}
@@ -520,13 +563,22 @@ function ChatsView({
                     </Pressable>
                   )),
                 )}
+                {archived ? (
+                  <Pressable style={styles.chip} hitSlop={6} onPress={() => setShownOnes("active")} accessibilityRole="button" accessibilityLabel="Remove the filter Archived">
+                    <Text style={styles.chipText}>Archived  ✕</Text>
+                  </Pressable>
+                ) : null}
               </View>
             ) : null}
-            <View style={{ flexDirection: "row", justifyContent: "space-between", alignItems: "center" }}>
+            <View style={styles.countLine}>
               <Text style={styles.muted} accessibilityLiveRegion="polite">
-                {sessions ? `${narrowed ? `${shown.length} of ` : ""}${rows.length} ${archived ? "archived" : "chats"}` : loading ? "Reading the server's sessions…" : ""}
+                {sessions ? `${narrowed ? `${shown.length} of ` : ""}${looked.length} ${archived ? "archived" : "chats"}` : loading ? "Reading the server's sessions…" : ""}
               </Text>
-              <Link styles={styles} label={archived ? "Active" : "Archived"} onPress={() => setArchived(!archived)} />
+              {closed && shown.length ? (
+                <Pressable style={styles.closedLink} onPress={turnClosed} accessibilityRole="button">
+                  <Text style={styles.link}>{closedLink}</Text>
+                </Pressable>
+              ) : null}
             </View>
             {problem ? (
               <View style={{ gap: 4 }}>
@@ -540,13 +592,16 @@ function ChatsView({
         ListEmptyComponent={
           sessions === null && !problem ? (
             <ActivityIndicator style={{ marginTop: 24 }} />
-          ) : narrowed ? (
+          ) : closed || narrowed ? (
             <View style={{ alignItems: "center", marginTop: 32, gap: 12 }}>
-              <Text style={styles.muted}>Nothing matches.</Text>
-              <Link styles={styles} label="Show all" onPress={() => {
-                setFilters(ALL);
-                setSearch("");
-              }} />
+              <Text style={styles.muted}>{!closed ? "Nothing matches." : narrowed ? "No active chat matches." : "Nothing active."}</Text>
+              {closed ? <Link styles={styles} label={closedLink} onPress={turnClosed} /> : null}
+              {narrowed ? (
+                <Link styles={styles} label="Show all" onPress={() => {
+                  setFilters(ALL);
+                  setSearch("");
+                }} />
+              ) : null}
             </View>
           ) : problem ? undefined : (
             <Text style={[styles.muted, { textAlign: "center", marginTop: 32 }]}>{archived ? "Nothing archived." : "No chats yet. Tap New to start one."}</Text>
@@ -554,6 +609,8 @@ function ChatsView({
         }
         renderItem={({ item }) => {
           const { session } = item;
+          const status = statusOf(session);
+          const draft = draftLine(session);
           const about = [
             // Most were started by hand: only an application's says whose it is.
             !item.origin ? projectName(item.project) : labelFor("origin", item.origin),
@@ -561,7 +618,7 @@ function ChatsView({
             contextGauge(session.context_tokens, session.context_window)?.text.replace(" tokens", ""),
           ];
           return (
-            <Pressable style={styles.row} onPress={() => onSession(session, item.heading)} accessibilityRole="button" accessibilityLabel={[item.heading, session.engine, session.status, session.needs ? needWords(session.needs.kind) : ""].filter(Boolean).join(", ")}>
+            <Pressable style={styles.row} onPress={() => onSession(session, item.heading)} accessibilityRole="button" accessibilityLabel={[item.heading, session.engine, status, session.needs ? needWords(session.needs.kind) : "", draft ? "draft" : ""].filter(Boolean).join(", ")}>
               <View style={{ flex: 1 }}>
                 <View style={{ flexDirection: "row", gap: 10 }}>
                   {session.status === "busy" ? (
@@ -575,6 +632,12 @@ function ChatsView({
                   <Text style={styles.muted}>{ago(item.at)}</Text>
                 </View>
                 {session.needs ? <Need styles={styles} needs={session.needs} lines={2} /> : null}
+                {draft ? (
+                  <Text style={styles.muted} numberOfLines={1}>
+                    <Text style={styles.draft}>Draft: </Text>
+                    {draft}
+                  </Text>
+                ) : null}
                 {item.under ? (
                   <Text style={styles.muted} numberOfLines={1}>
                     {item.under}
@@ -582,7 +645,7 @@ function ChatsView({
                 ) : null}
                 {/* Two texts: with large letters a long line is cut, and how it stands never is. */}
                 <View style={{ flexDirection: "row" }}>
-                  <Text style={styles.muted}>{session.status}</Text>
+                  <Text style={styles.muted}>{status}</Text>
                   <Text style={[styles.muted, { flexShrink: 1 }]} numberOfLines={1}>
                     {["", ...about.filter(Boolean)].join(" · ")}
                   </Text>
@@ -667,10 +730,10 @@ function StartSessionView({ styles, connection, onBack, onStarted }: { styles: S
   const [engine, setEngine] = useState<"claude" | "codex">("claude");
   const [search, setSearch] = useState("");
   const [cwd, setCwd] = useState("");
-  const [text, setText] = useState("");
+  const [text, setText] = useDraft(NEW_SESSION);
   const [waited, setWaited] = useState<number | null>(null);
   const [problem, setProblem] = useState("");
-  const files = useAttachments(filesOf(connection));
+  const files = useAttachments(filesOf(connection), NEW_SESSION);
   const [model, setModel] = useState("");
   const [panel, setPanel] = useState<"skills" | "connectors" | "model" | null>(null);
   const offer = useSessionModels(connection, engine, cwd);
@@ -708,8 +771,13 @@ function StartSessionView({ styles, connection, onBack, onStarted }: { styles: S
     setProblem("");
     setWaited(0);
     const began = Date.now();
+    const name = files.names[0];
+    let giveBack = () => {};
     try {
       const { id } = await startSession(connection, { engine, cwd, text: asked, files: files.ids, ...(model ? { model } : {}), ...(effort ? { effort } : {}) });
+      // The server has it: whoever leaves now does not find it waiting to be sent again.
+      keepDraft(NEW_SESSION, "");
+      giveBack = files.take();
       while (alive.current && Date.now() - began < REPLY_LIMIT_MS) {
         await new Promise((resolve) => setTimeout(resolve, 2000));
         if (!alive.current) return;
@@ -717,11 +785,13 @@ function StartSessionView({ styles, connection, onBack, onStarted }: { styles: S
         const now = await startState(connection, id);
         if (!alive.current) return;
         if (now.state === "done" && now.sid) {
-          return onStarted({ engine, sid: now.sid, short: now.sid.slice(0, 8), name: null, status: "idle", open: engine === "claude", title: titleOf(asked || files.names[0] || "Files"), project: cwd, model: model || null, updated_at: Date.now() / 1000, parent: null });
+          return onStarted({ engine, sid: now.sid, short: now.sid.slice(0, 8), name: null, status: "idle", open: engine === "claude", title: titleOf(asked || name || "Files"), project: cwd, model: model || null, updated_at: Date.now() / 1000, parent: null });
         }
         if (now.state !== "sending") throw { message: now.result || "It did not start." };
       }
     } catch (error) {
+      keepDraft(NEW_SESSION, written);
+      giveBack();
       if (alive.current) setProblem((error as { message?: string }).message || "It did not start.");
     } finally {
       if (alive.current) setWaited(null);
@@ -896,12 +966,12 @@ function MachineSessionView({
   /** The new name while it is being typed; null: it is not being renamed. */
   const [naming, setNaming] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [typed, setTyped] = useState("");
+  const [typed, setTyped] = useDraft(session.sid);
   const [pending, setPending] = useState<string | null>(null);
   const [pendingFiles, setPendingFiles] = useState<string[]>([]);
   const [waited, setWaited] = useState(0);
   const [activity, setActivity] = useState<Activity | null>(null);
-  const files = useAttachments(filesOf(connection));
+  const files = useAttachments(filesOf(connection), session.sid);
   /** The model the next messages go on with; "": its own. */
   const [model, setModel] = useState("");
   const offer = useSessionModels(connection, session.engine, session.project || "");
@@ -913,6 +983,7 @@ function MachineSessionView({
   const thinks = effort || session.effort || "";
   const [panel, setPanel] = useState<"skills" | "connectors" | "model" | "mode" | "running" | "inside" | null>(null);
   /** The turn there was when a reply was sent: its steps are not the reply's. */
+  const stood = useRef<Stood>({ count: 0, at: "" });
   const turnBefore = useRef("");
   /** Counts what was sent from here: each shows the end again. */
   const [sent, setSent] = useState(0);
@@ -951,7 +1022,9 @@ function MachineSessionView({
   const putIn = (to: string) =>
     one.run(async () => {
       setPanel(null);
-      if (to === mode?.now) return;
+      if (!mode || to === mode.now) return;
+      const was = modeWords(mode.now).name;
+      if (modeChoices(mode).oneWay && !(await confirmed(`Leave ${was}?`, `The session goes to ${modeWords(to).name}. It was started in ${was}, and it cannot be put back in it from here.`, "Change"))) return;
       setProblem("");
       setResult("");
       setChanging(true);
@@ -1015,10 +1088,11 @@ function MachineSessionView({
     const extra = { ...(files.ids.length ? { files: files.ids } : {}), ...(model && !session.open ? { model } : {}), ...(effort && !session.open ? { effort } : {}) };
     const giveBack = files.take();
     const undo = () => {
-      setTyped(text);
+      setTyped((now) => givenBack(text, now));
       giveBack();
     };
-    const before = (messages || []).length;
+    const before = standing(messages || []);
+    stood.current = before;
     turnBefore.current = activity?.since ?? "";
     setSent((now) => now + 1);
     setTyped("");
@@ -1108,6 +1182,10 @@ function MachineSessionView({
         setResult(answer.result || "Compacted.");
         load();
       } else {
+        if (action === "delete") {
+          keepDraft(session.sid, "");
+          forgetAttachments(session.sid);
+        }
         // Out of this list either way: back to it, which reads the machine again and says what happened.
         onChanged(answer.result || `${ACTION_LABEL[action]}: done.`, alive.current);
       }
@@ -1285,7 +1363,7 @@ function MachineSessionView({
       tail={
           pending !== null || running ? (
             <View style={{ gap: 10 }}>
-              {pending === null || (messages || []).some((m) => m.role === "user" && writtenOf(m.content).text.trim() === pending && (pending !== "" || writtenOf(m.content).files.length > 0)) ? null : (
+              {pending === null || arrived(messages || [], stood.current, pending) ? null : (
                 <Mine text={pending}>{pendingFiles.length ? <Text style={styles.sent}>{`📎 ${pendingFiles.join(", ")}`}</Text> : null}</Mine>
               )}
               <Working
@@ -1306,7 +1384,7 @@ function MachineSessionView({
       ) : panel === "connectors" ? (
         <ConnectorsPanel connection={connection} engine={session.engine} cwd={session.project || "/"} onClose={() => setPanel(null)} />
       ) : panel === "mode" && mode ? (
-        <ModePanel now={mode.now} offered={mode.offered} onPick={(to) => void putIn(to)} onClose={() => setPanel(null)} />
+        <ModePanel now={mode.now} offered={mode.offered} why={mode.why} onPick={(to) => void putIn(to)} onClose={() => setPanel(null)} />
       ) : panel === "inside" || panel === "running" ? (
         <InsidePanel all={panel === "inside"} connection={connection} sid={session.sid} rows={inside} sessions={opened} problem={insideProblem} onClose={() => setPanel(null)} onSession={(one) => {
           setPanel(null);
@@ -1355,7 +1433,7 @@ function MachineSessionView({
             ...files.actions,
             { label: "Skill", icon: "skill", apart: true, onPress: () => setPanel("skills") },
             ...(session.project ? [{ label: "Connectors", icon: "connectors" as const, onPress: () => setPanel("connectors"), ...(status === "busy" ? { disabled: true, detail: "When it finishes" } : {}) }] : []),
-            ...(mode?.offered.length ? [{ label: "Permission", icon: "permission" as const, detail: modeWords(mode.now).name, onPress: () => setPanel("mode") }] : []),
+            ...(mode?.now ? [{ label: "Permission", icon: "permission" as const, detail: modeWords(mode.now).name, onPress: () => setPanel("mode") }] : []),
           ]}
         />
       ) : null}
@@ -1448,13 +1526,13 @@ function ChatView({
   /** What was said, as its program has it; null while it is being read. */
   const [messages, setMessages] = useState<Said[] | null>(opened.sid ? null : []);
   const [menu, setMenu] = useState(false);
-  const [typed, setTyped] = useState("");
+  const [typed, setTyped] = useDraft(opened.key);
   const [pending, setPending] = useState<string | null>(null);
   const [partial, setPartial] = useState("");
   const [stage, setStage] = useState("");
   const [problem, setProblem] = useState("");
   const abort = useRef<(() => void) | null>(null);
-  const files = useAttachments(filesOf(connection));
+  const files = useAttachments(filesOf(connection), opened.key);
 
   useEffect(() => () => abort.current?.(), []);
 
@@ -1511,7 +1589,7 @@ function ChatView({
       }));
       onAnswered();
     } else {
-      setTyped(text);
+      setTyped((now) => givenBack(text, now));
       giveBack();
       setProblem(outcome.error.message);
     }
@@ -1637,6 +1715,9 @@ function makeStyles(c: Palette) {
     chip: { maxWidth: "100%", minHeight: 36, justifyContent: "center", paddingHorizontal: 12, borderRadius: 18, borderWidth: 1, borderColor: c.accent, backgroundColor: c.card },
     chipText: { color: c.text, fontSize: 14 },
     row: { flexDirection: "row", alignItems: "center", backgroundColor: c.card, borderRadius: 12, borderWidth: 1, borderColor: c.border, padding: 14, gap: 12 },
+    draft: { color: c.accent, fontSize: 14 },
+    countLine: { flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", minHeight: 48 },
+    closedLink: { minHeight: 48, justifyContent: "center" },
     need: { color: c.text, fontSize: 14, fontWeight: "700" },
     needs: { marginHorizontal: 16, marginBottom: 4, padding: 10, gap: 4, borderRadius: 10, borderWidth: 1, borderColor: c.accent, backgroundColor: c.card },
     within: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 44, marginTop: 4 },
