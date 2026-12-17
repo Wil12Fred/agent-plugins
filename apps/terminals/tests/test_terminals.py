@@ -169,3 +169,22 @@ def test_rule_a_command_tmux_would_refuse_goes_through_a_self_removing_script(
     assert built[-2] == "/bin/sh" and oct(script.stat().st_mode)[-3:] == "700"
     body = script.read_text()
     assert 'rm -f -- "$0"' in body and f"exec prog --agents {'y' * 20_000}" in body
+
+
+def test_keys_go_with_no_enter_and_only_where_there_is_a_way() -> None:
+    """Rule: an Enter would send the draft a person left in the box. Control: a host that cannot
+    be read says so, and is not taken for an empty screen."""
+
+    class Full(FakeHost):
+        def press(self, target: str, keys: str) -> str:
+            self.sent.append(keys)
+            return self.name
+
+        def screen(self, target: str) -> str:
+            return "shown"
+
+    full, plain = Full("a", "t"), FakeHost("b", "t")
+    assert terminals.press(1, "\x1b[Z", hosts=(full,)) == (True, "a")
+    assert full.sent == ["\x1b[Z"] and terminals.screen(1, hosts=(full,)) == "shown"
+    assert terminals.press(1, "x", hosts=(plain,))[0] is False and plain.sent == []
+    assert terminals.screen(1, hosts=(plain,)) is None

@@ -98,7 +98,7 @@ which it gets when nobody chooses. `sessions skills --engine <e> --cwd <folder>`
 takes it from `sessions switch <id> --model <m>`, which types it into its program. Both take `--effort`, and so does `sessions new`; `sessions models` lists each
 model's efforts. A switch leaves the person's own default for new sessions as it was. `sessions folders` lists the folders Claude Code or Codex was told to trust, where `sessions new --cwd` starts one that waits at
 no question. `sessions answer <id>` answers the form of questions an open Claude session shows (`needs.form` in `sessions watch --json`), read
-from stdin as `{"id", "answers": [{"choices": [0], "text": ""}]}`. `sessions watch <id>` follows what it is doing (the tools of its newest turn and what it says as it works), again at each
+from stdin as `{"id", "answers": [{"choices": [0], "text": ""}]}`. `sessions mode <id> <manual|acceptEdits|plan|auto>` changes the permission mode of an open and idle Claude session in tmux or Konsole. `sessions watch <id>` follows what it is doing (the tools of its newest turn and what it says as it works), again at each
 change; with `--json`, one object per line. A busy row of `sessions list --json` carries its last step as `doing`. `agent-sessions sessions open <id>` opens a saved session in a terminal (`--terminal` says which), on its own model.
 `sessions list` shows 10 sessions per engine unless `--limit` says more; `--archived` lists the archived ones
 instead, which `sessions unarchive <id>` brings back. `sessions rename <id> <name>` names one, in Claude Code or Codex too (an

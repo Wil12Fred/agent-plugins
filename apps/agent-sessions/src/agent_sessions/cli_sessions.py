@@ -137,7 +137,8 @@ def watch(
 
     With ``--json``, one ``{running, since, steps}`` per line, with no envelope: it is a
     stream. Reads a transcript; runs nothing."""
-    owned = _sessions().owner(sid)
+    found = _sessions()
+    owned = found.owner(sid)
     if not owned:
         raise NotFoundError(f"session not found: {sid!r}")
     engine, full = owned
@@ -146,8 +147,9 @@ def watch(
         raise ValidationError(f"{engine.label} cannot say what a session is doing")
     end = time.monotonic() + seconds if seconds > 0 else None
     shown: Any = None
+    complete = found.mode_words(engine, full)
     while True:
-        now = read(full)
+        now = complete(read(full))
         if now != shown:
             typer.echo(json.dumps(now) if get_output().json_mode else _steps(now))
             shown = now
@@ -350,6 +352,26 @@ def answer(sid: SidArgument, dry_run: DryRunOption = False, confirm: ConfirmOpti
         confirm=confirm,
     ):
         data = _sessions().answer(sid, given["id"], given.get("answers"))
+        get_output().result({"sid": sid, **data}, human=data["result"])
+
+
+@app.command("mode")
+def mode(
+    sid: SidArgument,
+    wanted: Annotated[str, typer.Argument(metavar="MODE", help="manual|acceptEdits|plan|auto.")],
+    dry_run: DryRunOption = False,
+    confirm: ConfirmOption = False,
+) -> None:
+    """Give an open session another permission mode, read back from its terminal."""
+    if permitted(
+        Consequence.WORKSTATION,
+        "change what the session may do without asking",
+        f"session {sid}",
+        {"sid": sid, "mode": wanted, "changed": False},
+        dry_run=dry_run,
+        confirm=confirm,
+    ):
+        data = _sessions().mode(sid, wanted)
         get_output().result({"sid": sid, **data}, human=data["result"])
 
 

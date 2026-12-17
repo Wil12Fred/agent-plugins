@@ -23,9 +23,11 @@ refuse without `--confirm-prod-write`; `--dry-run` says what they would do.
 ```python
 import terminals
 
-terminals.locate(pid)                       # (host, target) or None
+terminals.locate(pid)  # (host, target) or None
 terminals.send(pid, "hello", unsent=check)  # (ok, where or why not)
 terminals.interrupt(pid)
+terminals.press(pid, keys)  # no Enter after them; tmux and Konsole
+terminals.screen(pid)  # what it shows, or None: VS Code gives no way
 terminals.open_terminal("command", cwd, name="tab")
 ```
 
@@ -57,7 +59,7 @@ only together with it. `CLAUDE_HOME` still moves the file when the key is unset 
 ## Another kind of terminal
 
 A package that exposes an object with `name`, `find`, `describe`, `send` and `interrupt` (and
-optionally `available`, `open`) under the entry point group `terminals.hosts` adds a host; it
+optionally `available`, `open`, `press`, `screen`) under the entry point group `terminals.hosts` adds a host; it
 is used once its entry point name is listed in `hosts`. See `terminals.hosts.Host`.
 
 ## Konsole

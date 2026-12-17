@@ -112,14 +112,14 @@ class Konsole:
         now = config.current()
         for _ in range(now.retries):
             time.sleep(now.recheck)
-            if not unsent(self._screen(target), message):
+            if not unsent(self.screen(target), message):
                 return True
             subprocess.run(
                 [qbin, service, path, "org.kde.konsole.Session.sendText", "\r"], check=False
             )
-        return not unsent(self._screen(target), message)
+        return not unsent(self.screen(target), message)
 
-    def _screen(self, target: tuple[str, str, str]) -> str:
+    def screen(self, target: tuple[str, str, str]) -> str:
         qbin, service, path = target
         return subprocess.run(
             [qbin, service, path, "org.kde.konsole.Session.getAllDisplayedText", "false"],
@@ -129,16 +129,19 @@ class Konsole:
         ).stdout
 
     def interrupt(self, target: tuple[str, str, str]) -> str:
+        return f"{self.press(target, chr(27))} (ESC)"
+
+    def press(self, target: tuple[str, str, str], keys: str) -> str:
         qbin, service, path = target
         pressed = subprocess.run(
-            [qbin, service, path, "org.kde.konsole.Session.sendText", "\x1b"],
+            [qbin, service, path, "org.kde.konsole.Session.sendText", keys],
             capture_output=True,
             text=True,
             check=False,
         )
         if pressed.returncode != 0:
             raise OSError(f"Konsole refused the key: {_reason(pressed)}")
-        return f"konsole:{service}{path} (ESC)"
+        return f"konsole:{service}{path}"
 
     def open(self, command: str, cwd: Path, name: str) -> str:
         open_window(command, cwd)

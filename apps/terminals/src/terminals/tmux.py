@@ -65,6 +65,18 @@ class TmuxPane:
             raise OSError(f"tmux refused the key for {target}: {problem}")
         return f"tmux:{target} (ESC)"
 
+    def press(self, target: str, keys: str) -> str:
+        if problem := self._keys(target, "-l", "--", keys):
+            raise OSError(f"tmux refused the keys for {target}: {problem}")
+        return f"tmux:{target}"
+
+    def screen(self, target: str) -> str:
+        try:
+            shown = _exec(["tmux", "capture-pane", "-p", "-t", target], None)
+        except subprocess.TimeoutExpired:
+            return ""
+        return shown.stdout if shown.returncode == 0 else ""
+
     def open(self, command: str, cwd: object, name: str) -> str:
         """Start a detached named tmux session with the supplied shell command."""
         argv = shlex.split(command)

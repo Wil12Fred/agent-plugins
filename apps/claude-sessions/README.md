@@ -84,6 +84,11 @@ form with previews have none: they are answered in the terminal. The questions c
 the [`agent-sessions` plugin](../../plugins/agent-sessions#questions-answered-from-elsewhere);
 without it, from the transcript, where Claude Code often writes them too late.
 
+**The permission mode** (`modes`). `activity` of an open session carries `mode: {now, offered, why?}`. In
+tmux and Konsole it is read from the footer and can be changed with Shift+Tab, read back after each
+key. A VS Code terminal cannot be read: there `now` is the mode of the last prompt, and nothing is
+offered, with the reason in `why`. "Don't ask" and "bypass permissions" are told, and never offered.
+
 `terminal = "headless"` is a worker with no process between turns, for a **keyed** profile of
 the session manager (one session per key a channel gives). The runtime's `converse` runs each
 message as one `claude -p` with `--json-schema '<the profile's schema>'` and `--output-format

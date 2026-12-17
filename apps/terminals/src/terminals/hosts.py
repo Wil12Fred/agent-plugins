@@ -18,7 +18,8 @@ class Host(Protocol):
 
     ``interrupt`` raises ``OSError`` when the key did not go. Optional, looked up by name:
     ``available() -> bool`` (usable on this machine) and ``open(command, cwd, name) -> str``
-    (a new terminal, or ``OSError``).
+    (a new terminal, or ``OSError``), ``press(target, keys) -> str`` (keys with no Enter, or
+    ``OSError``) and ``screen(target) -> str`` (what it shows; ``""``: it cannot be read).
     """
 
     @property

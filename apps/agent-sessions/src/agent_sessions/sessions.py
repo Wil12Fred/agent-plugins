@@ -439,6 +439,39 @@ class Sessions:
         answered, half, words = give(full, form, answers)
         return {"answered": answered, "half": half, "result": self.texts.say(words, engine)}
 
+    def mode_words(self, engine: Engine, full: str) -> Callable[[dict[str, Any]], dict[str, Any]]:
+        """Completes what an engine says a session is doing: why its mode is not changed from
+        here, in this manager's words. A worker's never is."""
+        worker = self.worker_of(full)
+        fixed = self.texts("mode_worker", short=full[:8], worker=worker) if worker else ""
+
+        def complete(now: dict[str, Any]) -> dict[str, Any]:
+            if not (mode := now.get("mode")):
+                return now
+            if fixed:
+                return {**now, "mode": {**mode, "offered": [], "why": fixed}}
+            why = mode.get("why")
+            return {**now, "mode": {**mode, "why": self.texts.say(why, engine)}} if why else now
+
+        return complete
+
+    def mode(self, sid: str, wanted: str) -> dict[str, Any]:
+        """Another permission mode for an open session: ``{changed, mode, result}``, ``mode`` as
+        read back. A worker keeps its profile's: it would be started again in it."""
+        found = self.owner(sid)
+        if not found:
+            raise NotFoundError(self._not_found(sid))
+        engine, full = found
+        give = getattr(engine, "change_mode", None)
+        if give is None:
+            words = self.texts("cannot_mode", engine=engine.label)
+            return {"changed": False, "mode": "", "result": words}
+        if worker := self.worker_of(full):
+            words = self.texts("mode_worker", short=full[:8], worker=worker)
+            return {"changed": False, "mode": "", "result": words}
+        changed, now, words = give(full, wanted)
+        return {"changed": changed, "mode": now, "result": self.texts.say(words, engine)}
+
     def models_in(self, engine: Engine, cwd: Path) -> dict[str, Any]:
         """What a session of ``engine`` in ``cwd`` can run on: ``{default, models}``, where
         ``default`` (``""``: the program does not say) is what it gets when nobody chooses."""

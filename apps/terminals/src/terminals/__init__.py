@@ -69,6 +69,26 @@ def interrupt(pid: int, hosts: tuple[Host, ...] | None = None) -> tuple[bool, st
         )
 
 
+def press(pid: int, keys: str, hosts: tuple[Host, ...] | None = None) -> tuple[bool, str]:
+    """Press ``keys`` in the terminal running ``pid``, with no Enter after them: whatever waits in
+    its input box stays there."""
+    found = locate(pid, hosts)
+    give = getattr(found[0], "press", None) if found else None
+    if found is None or give is None:
+        return False, f"no terminal of pid {pid} takes single keys"
+    try:
+        return True, give(found[1], keys)
+    except OSError as exc:
+        return False, str(exc)
+
+
+def screen(pid: int, hosts: tuple[Host, ...] | None = None) -> str | None:
+    """What the terminal running ``pid`` shows now; ``None`` when it cannot be read."""
+    found = locate(pid, hosts)
+    give = getattr(found[0], "screen", None) if found else None
+    return (give(found[1]) or None) if found and give else None
+
+
 def no_route(pid: int, hosts: tuple[Host, ...] | None = None) -> str:
     """Why nothing hosts ``pid``, and what would."""
     chain = sorted({name for p in ancestors(pid) if (name := comm(p))})
@@ -127,6 +147,8 @@ __all__ = [
     "locate",
     "no_route",
     "open_terminal",
+    "press",
+    "screen",
     "send",
     "terminate",
 ]

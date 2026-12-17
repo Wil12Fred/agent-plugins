@@ -66,6 +66,11 @@ ES: Mapping[str, str] = {
     "claude.form_half": (
         "Se escribieron las respuestas, pero el formulario no terminó: complétalo en su terminal."
     ),
+    "claude.mode_bad": "Ese modo no se puede poner desde aquí.",
+    "claude.mode_unread": ("No se puede leer su terminal para comprobar el modo: cámbialo allí."),
+    "claude.mode_busy": "Está trabajando: espera a que termine para cambiarle el modo.",
+    "claude.mode_not": "El modo no quedó como pediste; ahora es {mode}.",
+    "claude.mode_is": "Modo de permisos: {mode}.",
     "claude.switch_closed": "`{short}` no está abierta",
     "claude.switch_busy": "Está trabajando: espera a que termine para cambiarle el modelo.",
     "claude.switch_bad": "Ese modelo o esfuerzo no existe en Claude Code.",

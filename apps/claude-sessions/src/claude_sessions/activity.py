@@ -9,7 +9,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from claude_sessions import forms, live, noted, transcripts
+from claude_sessions import forms, live, modes, noted, transcripts
 
 MOST_STEPS = 30
 MOST_TEXT = 1000
@@ -90,7 +90,8 @@ def newest_turn(path: Path, *, of_agent: bool = False) -> tuple[str, list[dict[s
 def activity(sid: str) -> dict[str, Any]:
     """``{running, since, steps}`` of the newest turn; what the model holds (``held``); and what
     the session needs of a person (``needs``, as in a listing, and with the ``form`` it shows when
-    that is what is open and can be answered: :mod:`claude_sessions.forms`)."""
+    that is what is open and can be answered: :mod:`claude_sessions.forms`). An open one has its
+    permission ``mode`` too, when it can be told (:func:`claude_sessions.modes.mode`)."""
     path = transcripts.find_session(sid)
     since, steps = newest_turn(path) if path else ("", [])
     running = any(
@@ -105,6 +106,9 @@ def activity(sid: str) -> dict[str, Any]:
     if path and needs and needs["open"] and needs["kind"] == "answer":
         form = forms.pending(sid, transcripts.tail(path))
         now["needs"] = {**needs, "form": form} if form else needs
+    pid = file.get("pid") if file else None
+    if pid and (mode := modes.mode(pid, transcripts.tail(path) if path else [])):
+        now["mode"] = mode
     if path and (held := noted.held(path)).model:
         now["held"] = {
             "model": held.model,

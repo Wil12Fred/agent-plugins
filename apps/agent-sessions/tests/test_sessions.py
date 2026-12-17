@@ -250,6 +250,32 @@ def test_a_form_is_answered_by_the_engine_that_can() -> None:
         sessions.answer("nobody00", "t1", [])
 
 
+def test_the_mode_is_changed_by_the_engine_and_never_a_workers() -> None:
+    """Rule: the mode told is the one read back; a worker's is its profile's."""
+    engine = FakeEngine(sid="abc12345-x")
+    sessions = make(engine)
+    assert sessions.mode("abc12345", "plan")["changed"] is False  # this engine cannot
+    engine.change_mode = lambda sid, mode: (False, "auto", "busy")  # type: ignore[attr-defined]
+    assert sessions.mode("abc12345", "plan") == {"changed": False, "mode": "auto", "result": "busy"}
+    with pytest.raises(NotFoundError):
+        sessions.mode("nobody00", "plan")
+
+
+def test_a_mode_that_is_not_changed_from_here_says_why() -> None:
+    """Rule: a list that is then refused is not offered. Control: what can be changed is told as
+    its engine says."""
+    engine = FakeEngine(sids=["abc12345-x", "work0001-x"])
+    sessions = make(engine, worker_of=lambda sid: "support" if sid == "work0001-x" else None)
+    free = {"mode": {"now": "plan", "offered": ["plan", "auto"]}}
+    assert sessions.mode_words(engine, "abc12345-x")(free) == free
+    assert sessions.mode_words(engine, "abc12345-x")({"steps": []}) == {"steps": []}
+    kept = sessions.mode_words(engine, "work0001-x")(free)["mode"]
+    assert (kept["now"], kept["offered"]) == ("plan", []) and "support" in kept["why"]
+    engine.change_mode = lambda sid, mode: (True, mode, "ok")  # type: ignore[attr-defined]
+    assert sessions.mode("work0001", "plan")["changed"] is False
+    assert sessions.mode("abc12345", "plan")["changed"] is True
+
+
 def test_an_engine_without_skills_has_none(tmp_path: Path) -> None:
     one, two = FakeEngine("one"), FakeEngine("two")
     one.skills = lambda cwd: [{"name": "a", "call": "/a"}]  # type: ignore[attr-defined]

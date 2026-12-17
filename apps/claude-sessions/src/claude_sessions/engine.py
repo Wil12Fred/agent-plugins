@@ -22,6 +22,7 @@ from claude_sessions import (
     listing,
     live,
     messages,
+    modes,
     remotecontrol,
     rename,
     requirements,
@@ -115,6 +116,9 @@ class ClaudeEngine:
 
     def answer_form(self, sid: str, form: str, answers: Any) -> tuple[bool, bool, str]:
         return forms.answer(sid, form, answers)
+
+    def change_mode(self, sid: str, mode: str) -> tuple[bool, str, str]:
+        return modes.change(sid, mode)
 
     def rows(
         self, *, project: Path | None, all_projects: bool, limit: int, include_closed: bool
