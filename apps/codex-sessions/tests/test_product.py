@@ -216,6 +216,26 @@ class TestCommand:
         code, text = drive.dispatch(ONE, "x")
         assert code == 1 and "not logged in" in text
 
+    def test_a_failed_turn_says_why_and_not_its_warnings(
+        self, home: Path, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        """Rule: a failed turn is told by its error. With no credits left, the start-up warnings
+        were passed on as the answer, and the session read as still at work."""
+        why, warning = "Your workspace is out of credits.", "WARNING: asks a human for approval."
+        started = {"type": "thread.started", "thread_id": ONE}
+        progress = {"type": "item.completed", "item": {"type": "agent_message", "text": "I start"}}
+        failed = {"type": "turn.failed", "error": {"message": why}}
+        events = "\n".join(map(json.dumps, [started, progress, failed]))
+        monkeypatch.setattr(drive, "_execute", lambda *a: (1, events, warning))
+        assert drive.create_session("x", tmp_path) == (1, ONE, f"[error] {why}")
+        printed = f"{warning}\nuser\nx\nERROR: {why}\nERROR: {why}"
+        monkeypatch.setattr(drive, "_execute", lambda *a: (1, "", printed))
+        assert drive.dispatch(ONE, "x") == (1, f"[error] {why}")
+        # The control: a turn that ends well is told by its answer, whatever was printed.
+        events = "\n".join(map(json.dumps, [started, progress, {"type": "turn.completed"}]))
+        monkeypatch.setattr(drive, "_execute", lambda *a: (0, events, printed))
+        assert drive.create_session("x", tmp_path) == (0, ONE, "I start")
+
     def test_no_answer_in_time_is_not_a_success(
         self, home: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:

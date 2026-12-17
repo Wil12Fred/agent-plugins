@@ -86,6 +86,13 @@ def _explain(code: int, output: str) -> str:
     return (classify_issue(output) if code else None) or output
 
 
+def _reason(stderr: str) -> str:
+    """Why a run failed: its last ``ERROR:`` line. Before it come warnings and the prompt itself,
+    which read as an answer; with no such line, all that was printed."""
+    errors = [line for line in stderr.splitlines() if line.startswith("ERROR: ")]
+    return f"[error] {errors[-1].removeprefix('ERROR: ')}" if errors else stderr.strip()
+
+
 def resume(
     session: CodexSession,
     instruction: str,
@@ -106,11 +113,15 @@ def resume(
         return 0, f'DRY-RUN: {" ".join(command[:-1])} "{prompt}" (cwd={cwd})'
     limit = config.current().timeout if timeout is None else timeout
     code, out, err = _execute(command, cwd, limit)
-    return code, _explain(code, out.strip() or err.strip() or "(no output)")
+    return code, _explain(code, out.strip() or _reason(err) or "(no output)")
 
 
 def parse_exec_json(stdout: str, stderr: str) -> tuple[str | None, str]:
-    """Pull ``(thread_id, final message)`` out of a ``codex exec --json`` event stream."""
+    """Pull ``(thread_id, final message)`` out of a ``codex exec --json`` event stream.
+
+    A turn that failed (no credits, say) tells why in ``turn.failed`` and nowhere else: stderr
+    then holds only start-up warnings, which were once passed on as the answer (2026-12-16).
+    """
     thread_id: str | None = None
     final = ""
     for line in stdout.splitlines():
@@ -123,6 +134,9 @@ def parse_exec_json(stdout: str, stderr: str) -> tuple[str | None, str]:
         item = event.get("item") if isinstance(event.get("item"), dict) else {}
         if event.get("type") == "item.completed" and item.get("type") == "agent_message":
             final = item.get("text") or final
+        if event.get("type") == "turn.failed":
+            error = event.get("error") if isinstance(event.get("error"), dict) else {}
+            final = f"[error] {error.get('message') or 'the turn failed'}"
     return thread_id, (final.strip() or stderr.strip() or stdout.strip() or "(no output)")
 
 
