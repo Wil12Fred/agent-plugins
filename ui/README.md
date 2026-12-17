@@ -5,7 +5,7 @@ workspace, and checked by `make ui-check`.
 
 | Folder | What |
 |---|---|
-| [`chat-ui`](chat-ui) | the parts of a chat any app can use: the whole screen, messages, formulas, the composer, files and voice notes, the stream of an answer. Source only, linked as `file:`; it knows no app |
+| [`chat-ui`](chat-ui) | the parts of a chat any app can use: the whole screen, messages, their pictures and recordings, formulas, the composer, files and voice notes, the stream of an answer. Source only, linked as `file:`; it knows no app |
 | [`sessions`](sessions) | the Sessions app (Expo: Android and web), client of [`apps/sessions-api`](../apps/sessions-api) |
 
 ```
@@ -34,6 +34,30 @@ app's own modules (see [`sessions/metro.config.js`](sessions/metro.config.js)). 
 `ChatTheme`. `chat-ui/src/attachments` is imported by its path: it is the part on the phone's pickers and
 microphone, and needs `expo-audio`, `expo-document-picker` and `expo-image-picker`. Where files go, and
 with what key, is the app's (`FileDoor`); `apps/chat-files` is the server's side.
+
+### Pictures and recordings of an answer
+
+```tsx
+<ChatMedia resolve={resolve}>                    // once, at the root, beside ChatTheme
+<Theirs text={text} media={[{ kind: "image", url, alt, width, height, credit }, { kind: "audio", url, alt, seconds }]} />
+```
+
+- **Nothing is fetched from an address the app did not accept.** `resolve(url)` gives `{ uri, headers }`, or
+  null to refuse; without `ChatMedia` everything is refused, and the `alt` is shown. Compare the parsed
+  origin, attach a token only to your own, and serve media without redirects: one is refused when there
+  are headers, except by a phone's sound player, which follows it and sends them again.
+- `![alt](url)` alone on its line of Markdown is drawn the same way; among words it is its `alt`.
+- `width` and `height` give the proportions, so that the chat does not jump: without them the place is 4:3.
+- A recording is asked for when it is first played; one plays at a time. A picture with
+  headers is fetched once and kept in memory only.
+- `words` on a recording is its transcript, closed until it is asked for; `alt` is its short name.
+- `stopSound()` silences whatever plays or is about to: call it when the chat is left.
+- `<Conversation startOfLong>` shows a new answer taller than the screen from its beginning.
+- An app that draws its own bubble uses `<MediaList media={media} under />` in it; `under` leaves room below words.
+- Both need `expo-audio`, `expo-image` and `react-native-safe-area-context` in the app.
+
+The Sessions app has no `ChatMedia` yet: its server has no route that serves a file, so a picture in an
+answer reads there "Image not shown:" and its `alt`.
 
 A change there is a change in every app that uses it.
 

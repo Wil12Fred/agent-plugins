@@ -6,6 +6,7 @@ import { Linking, Platform, ScrollView, StyleSheet, Text, View, type StyleProp, 
 
 import { Formula } from "./Formula";
 import { parseBlocks, parseInline, plainText, webLink, type Block, type Inline } from "./markdown";
+import { MediaItem } from "./Media";
 import { parseTex, toText, typeset, typesetCode } from "./math";
 import { MONO, useChatStyles, type ChatColors } from "./theme";
 
@@ -90,6 +91,8 @@ function BlockView({ block, draw }: { block: Block; draw: Draw }) {
           </ScrollView>
         </View>
       );
+    case "image":
+      return <MediaItem media={{ kind: "image", url: block.url, alt: block.alt }} />;
     case "rule":
       return <View style={styles.rule} />;
     case "list":

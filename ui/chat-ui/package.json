@@ -6,11 +6,14 @@
   "main": "src/index.ts",
   "types": "src/index.ts",
   "peerDependencies": {
+    "expo": "*",
     "expo-audio": "*",
     "expo-document-picker": "*",
+    "expo-image": "*",
     "expo-image-picker": "*",
     "react": "*",
     "react-native": "*",
-    "react-native-keyboard-controller": "*"
+    "react-native-keyboard-controller": "*",
+    "react-native-safe-area-context": "*"
   }
 }

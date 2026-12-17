@@ -1,0 +1,60 @@
+/* A picture or a recording that is part of an answer, and the sums its drawing needs. No React. */
+
+export type Media = {
+  kind: "image" | "audio";
+  /** As the app's server gave it; only the app's `ResolveMedia` reads it. */
+  url: string;
+  /** What it shows or says: read aloud, and shown in its place when it cannot be. */
+  alt: string;
+  /** Only the proportions count: a picture takes the width there is. */
+  width?: number;
+  height?: number;
+  seconds?: number;
+  /** What a recording says, shown when it is asked for: not in `alt`, which is read before it. */
+  words?: string;
+  credit?: string;
+};
+
+export type MediaSource = { uri: string; headers?: Record<string, string> };
+
+/** Where a url is fetched from, or null to refuse it. An answer is a model's words: without this
+ * it could make the phone call any server. */
+export type ResolveMedia = (url: string) => MediaSource | null;
+
+const TALLEST = 420;
+const WIDEST = 560;
+
+/** The place a picture takes, known before it loads. Width over height is kept between 1:3 and
+ * 3:1, so that what stands there meanwhile can be read and pressed; the picture is fitted inside. */
+export function frameOf({ width, height }: Pick<Media, "width" | "height">): { aspectRatio: number; maxWidth: number } {
+  const known = width && height && width > 0 && height > 0 && Number.isFinite(width / height);
+  const aspectRatio = Math.min(3, Math.max(1 / 3, known ? width / height : 4 / 3));
+  return { aspectRatio, maxWidth: Math.min(WIDEST, Math.round(TALLEST * aspectRatio)) };
+}
+
+/** `1:05`. Empty when the length is not known. */
+export function clock(seconds: number | undefined): string {
+  if (seconds === undefined || !Number.isFinite(seconds) || seconds < 0) return "";
+  const whole = Math.round(seconds);
+  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
+}
+
+/** One recording at a time: whoever starts stops the one before. */
+export function oneAtATime() {
+  let current: (() => void) | null = null;
+  return {
+    start(stop: () => void) {
+      if (current && current !== stop) current();
+      current = stop;
+    },
+    end(stop: () => void) {
+      if (current === stop) current = null;
+    },
+    /** Silence, whoever it is. */
+    stop() {
+      const last = current;
+      current = null;
+      last?.();
+    },
+  };
+}

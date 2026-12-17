@@ -23,6 +23,8 @@ export type Block =
   | { kind: "quote"; content: Inline[] }
   | { kind: "code"; language: string; text: string }
   | { kind: "math"; tex: string }
+  /** A picture alone on its line. Whether it is fetched is for the app to say (`ChatMedia`). */
+  | { kind: "image"; alt: string; url: string }
   | { kind: "rule" };
 
 const FENCE = /^(\s*)(`{3,}|~{3,})\s*([^\s`]*)/;
@@ -33,6 +35,15 @@ const MATH_BLOCK = /^\s*(\$\$|\\\[)/;
 const MATH = /^\$(?![\s$])((?:[^$\\\n]|\\[\s\S])*?[^\s\\])\$(?!\d)/;
 const TASK = /^\[([ xX])\]\s+/;
 const TABLE_RULE = /^\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
+
+const IMAGE = /^!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/;
+
+/** The picture a line is, when it is nothing else. */
+function imageOf(line: string): { alt: string; url: string } | null {
+  const trimmed = line.trim();
+  const found = IMAGE.exec(trimmed);
+  return found && found[0] === trimmed && ADDRESS.test(found[2]) ? { alt: found[1].trim(), url: found[2] } : null;
+}
 
 /** Split a document into blocks. */
 export function parseBlocks(markdown: string, { wrapped = false }: { wrapped?: boolean } = {}): Block[] {
@@ -76,6 +87,12 @@ export function parseBlocks(markdown: string, { wrapped = false }: { wrapped?: b
       const after = end < 0 ? "" : rest.slice(end + 2).trim();
       if (after && after !== ".") lines[i] = after;
       else i += 1;
+      continue;
+    }
+    const image = imageOf(line);
+    if (image) {
+      blocks.push({ kind: "image", ...image });
+      i += 1;
       continue;
     }
     const heading = /^(#{1,6})\s+(.*)$/.exec(line);
@@ -174,7 +191,7 @@ function startsBlock(lines: string[], i: number, wrapped: boolean): boolean {
   // line that announces it, or goes on from one item to the next.
   const list = LIST.exec(line);
   const listed = list && (!wrapped || /:$/.test(lines[i - 1].trim()) || (list[2] === "1" && i + 1 < lines.length && LIST.test(lines[i + 1])) || (list[2] === undefined && i + 1 < lines.length && LIST.test(lines[i + 1])));
-  return /^#{1,6}\s/.test(line) || Boolean(listed) || FENCE.test(line) || MATH_BLOCK.test(line) || line.trimStart().startsWith(">")
+  return /^#{1,6}\s/.test(line) || Boolean(listed) || FENCE.test(line) || MATH_BLOCK.test(line) || imageOf(line) !== null || line.trimStart().startsWith(">")
     || (line.trimStart().startsWith("|") && i + 1 < lines.length && TABLE_RULE.test(lines[i + 1].trim()));
 }
 
@@ -220,6 +237,13 @@ export function parseInline(text: string): Inline[] {
       flush();
       out.push({ kind: "link", href: bare[0], children: [{ kind: "text", text: bare[0] }] });
       i += bare[0].length;
+      continue;
+    }
+    // Among words there is no room for a picture: what it shows is said instead.
+    const image = rest.startsWith("![") ? IMAGE.exec(rest) : null;
+    if (image && ADDRESS.test(image[2])) {
+      plain += image[1].trim() || "image";
+      i += image[0].length;
       continue;
     }
     if (rest.startsWith("[")) {

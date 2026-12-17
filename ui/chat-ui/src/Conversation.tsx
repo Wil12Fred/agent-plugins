@@ -2,20 +2,22 @@
  * always at the bottom and above the keyboard. Both apps' chats are this one. */
 
 import { useCallback, useEffect, useRef, useState, type ReactElement, type ReactNode } from "react";
-import { ActivityIndicator, FlatList, StyleSheet, Text, View, type GestureResponderEvent, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
+import { ActivityIndicator, FlatList, StyleSheet, Text, View, type GestureResponderEvent, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 
 import { useChatStyles, type ChatColors } from "./theme";
 
 /** How long after opening, or after a new message, the list may still be laying itself out. */
 const SETTLE_MS = 1000;
+/** The room around the messages. */
+const EDGE = 16;
 
 /** Keeps a conversation at its last message: when it opens and when ``key`` changes (a new
  * message), for as long as it is still being laid out, and all along while ``follow`` (an answer
  * streams in).
  * A change of size at another time moves nothing: something was opened in order to be read.
  * Only while the reader is at the end: whoever scrolled up to read is not thrown back down. */
-function useStickToEnd(key: string | number, follow: boolean) {
+function useStickToEnd(key: string | number, follow: boolean, count: number, startOfLong: boolean) {
   const list = useRef<FlatList>(null);
   const settling = useRef(0);
   const atEnd = useRef(true);
@@ -24,6 +26,27 @@ function useStickToEnd(key: string | number, follow: boolean) {
   // the last one: it stopped short, with the end of the last message behind the composer.
   const toEnd = useCallback(() => {
     requestAnimationFrame(() => (list.current?.getScrollResponder() as { scrollToEnd?: (how: { animated: boolean }) => void } | null | undefined)?.scrollToEnd?.({ animated: false }));
+  }, []);
+  /** A message has just been added to others, with the reader at the end: if it turns out taller
+   * than the list, its beginning is shown. `at`: its place. */
+  const arrived = useRef<{ at: number; until: number } | null>(null);
+  const had = useRef(count);
+  const room = useRef(0);
+  useEffect(() => {
+    const more = had.current > 0 && count > had.current;
+    had.current = count;
+    if (startOfLong && more && atEnd.current) arrived.current = { at: count - 1, until: Date.now() + SETTLE_MS };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [count]);
+  const onLastLayout = useCallback((height: number) => {
+    const one = arrived.current;
+    if (!one || !room.current || height + EDGE <= room.current) return;
+    arrived.current = null;
+    if (Date.now() > one.until) return;
+    settling.current = 0;
+    atEnd.current = false;
+    // After the list has measured it too, and after a move to the end already asked for.
+    requestAnimationFrame(() => requestAnimationFrame(() => list.current?.scrollToIndex({ index: one.at, viewPosition: 0, viewOffset: EDGE, animated: false })));
   }, []);
   useEffect(() => {
     if (!atEnd.current) return;
@@ -43,10 +66,11 @@ function useStickToEnd(key: string | number, follow: boolean) {
     last.current = contentOffset.y;
   }, []);
   // The keyboard and a field of more lines take their height from the list: its end stays in view.
-  const onLayout = useCallback(() => {
+  const onLayout = useCallback((event: LayoutChangeEvent) => {
+    room.current = event.nativeEvent.layout.height;
     if (atEnd.current) toEnd();
   }, [toEnd]);
-  return { list, atEnd, toEnd, onContentSizeChange, onScroll, onLayout };
+  return { list, atEnd, toEnd, onContentSizeChange, onScroll, onLayout, onLastLayout };
 }
 
 /** Pulled this far up, in points, when the messages do not fill the screen. */
@@ -135,13 +159,16 @@ export type ConversationProps<T> = {
   at: string | number;
   /** A new one always shows the end, wherever the reader is: what they sent themselves. */
   sent?: string | number;
+  /** A new message taller than the list is shown from its beginning, and not at its end: for
+   * answers that are read from the top. Without it the end is always shown. */
+  startOfLong?: boolean;
   /** The composer, and what stands over it. */
   children?: ReactNode;
   label?: string;
 };
 
-export function Conversation<T>({ onRefresh, head, items, keyOf, render, empty, top, tail, follow = false, at, sent, children, label }: ConversationProps<T>) {
-  const { list, atEnd, toEnd, onContentSizeChange, onScroll, onLayout } = useStickToEnd(at, follow);
+export function Conversation<T>({ onRefresh, head, items, keyOf, render, empty, top, tail, follow = false, at, sent, startOfLong = false, children, label }: ConversationProps<T>) {
+  const { list, atEnd, toEnd, onContentSizeChange, onScroll, onLayout, onLastLayout } = useStickToEnd(at, follow, items.length, startOfLong);
   const styles = useChatStyles(makeStyles);
   const { looking, moved, on } = usePullAtEnd(onRefresh);
   useEffect(() => {
@@ -162,7 +189,7 @@ export function Conversation<T>({ onRefresh, head, items, keyOf, render, empty, 
           ref={list}
           data={items}
           keyExtractor={keyOf ?? ((_, index) => String(index))}
-          contentContainerStyle={{ padding: 16, gap: 10 }}
+          contentContainerStyle={{ padding: EDGE, gap: 10 }}
           // Every message laid out at once: the end is where it is.
           initialNumToRender={Math.max(10, items.length)}
           onContentSizeChange={onContentSizeChange}
@@ -177,7 +204,10 @@ export function Conversation<T>({ onRefresh, head, items, keyOf, render, empty, 
           keyboardShouldPersistTaps="handled"
           ListHeaderComponent={top}
           ListEmptyComponent={empty}
-          renderItem={({ item, index }) => render(item, index)}
+          renderItem={({ item, index }) =>
+            startOfLong ? <View onLayout={index === items.length - 1 ? (event) => onLastLayout(event.nativeEvent.layout.height) : undefined}>{render(item, index)}</View> : render(item, index)
+          }
+          onScrollToIndexFailed={() => undefined}
           ListFooterComponent={
             <>
               {tail}

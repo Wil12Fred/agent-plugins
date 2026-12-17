@@ -6,6 +6,8 @@ import { StyleSheet, Text, View, type StyleProp, type ViewProps, type ViewStyle 
 
 import { Markdown } from "./Markdown";
 import { Dots } from "./Pulse";
+import { MediaList } from "./Media";
+import { type Media } from "./media-types";
 import { useChatStyles, type ChatColors } from "./theme";
 
 export function Bubble({ mine = false, wide = false, style, children, ...rest }: { mine?: boolean; wide?: boolean; style?: StyleProp<ViewStyle>; children: ReactNode } & ViewProps) {
@@ -32,11 +34,13 @@ export function Mine({ text, label, children }: { text: string; label?: string; 
   );
 }
 
-/** An answer. One of several lines takes the whole width: lists, code and tables need it. */
-export function Theirs({ text }: { text: string }) {
+/** An answer, and under its words the pictures and recordings that are part of it. One of several
+ * lines takes the whole width: lists, code and tables need it, and so does a picture. */
+export function Theirs({ text, media = [] }: { text: string; media?: Media[] }) {
   return (
-    <Bubble wide={text.includes("\n")}>
-      <Markdown text={text} />
+    <Bubble wide={media.length > 0 || text.includes("\n") || text.trimStart().startsWith("![")}>
+      {text ? <Markdown text={text} /> : null}
+      <MediaList media={media} under={text !== ""} />
     </Bubble>
   );
 }
