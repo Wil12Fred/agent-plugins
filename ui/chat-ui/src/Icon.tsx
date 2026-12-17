@@ -1,0 +1,36 @@
+/* The flat symbols of a menu: lines of one thickness in the text's own colour, the same on every
+ * phone. An emoji is each maker's own, and coloured. They are drawn from these few strokes: no
+ * picture and no icon font is carried. */
+
+import { Image } from "expo-image";
+
+import { useChatColors } from "./theme";
+
+const STROKES = {
+  camera: '<path d="M4 8h3l1.5-2.5h7L17 8h3a1.5 1.5 0 0 1 1.5 1.5v8A1.5 1.5 0 0 1 20 19H4a1.5 1.5 0 0 1-1.5-1.5v-8A1.5 1.5 0 0 1 4 8z"/><circle cx="12" cy="13.2" r="3.3"/>',
+  photo: '<rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="15.5" cy="8.5" r="1.8"/><path d="M3.5 17.5l5-5.5 8 8.5"/>',
+  file: '<path d="M13.5 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8.5z"/><path d="M13.5 3v5.5H19"/>',
+  skill: '<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M14 8l-4 8"/>',
+  connectors: '<rect x="3" y="9" width="6" height="6" rx="1"/><rect x="3" y="15" width="6" height="6" rx="1"/><rect x="9" y="15" width="6" height="6" rx="1"/><rect x="14.5" y="3.5" width="6" height="6" rx="1"/>',
+  permission: '<path d="M3.5 6v12l8-6z"/><path d="M12.5 6v12l8-6z"/>',
+};
+
+export type IconName = keyof typeof STROKES;
+
+const made = new Map<string, string>();
+
+function drawn(name: IconName, color: string): string {
+  const key = `${name} ${color}`;
+  let uri = made.get(key);
+  if (!uri) {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="96" height="96" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${STROKES[name]}</svg>`;
+    made.set(key, (uri = `data:image/svg+xml;base64,${btoa(svg)}`));
+  }
+  return uri;
+}
+
+/** Beside its word, and silent: the word is what a screen reader says. */
+export function Icon({ name, size = 24 }: { name: IconName; size?: number }) {
+  const { text } = useChatColors();
+  return <Image source={{ uri: drawn(name, text) }} style={{ width: size, height: size }} contentFit="contain" cachePolicy="memory" accessible={false} alt="" testID={`icon-${name}`} />;
+}

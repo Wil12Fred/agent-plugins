@@ -7,7 +7,7 @@ import { ActivityIndicator, FlatList, Modal, Pressable, StyleSheet, Switch, Text
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { ALL, choicesOf, howMany, passes, QUESTIONS, toggled, type Filters, type Question, type Row } from "./filters";
-import { connectorNote, effortWord } from "./logic";
+import { connectorNote, effortWord, modeWords } from "./logic";
 import { listConnectors, listSkills, switchConnector, type Connection, type Connector, type ModelChoice, type Skill } from "./api";
 
 const said = (error: unknown, otherwise: string) => (error as { message?: string }).message || otherwise;
@@ -245,6 +245,31 @@ export function ModelPanel({ models, unchosen, chosen, note, onPick, efforts = [
             {item.id === chosen ? <Text style={styles.link}>✓</Text> : null}
           </Pressable>
         )}
+      />
+    </Panel>
+  );
+}
+
+/** What a session may do without asking. */
+export function ModePanel({ now, offered, onPick, onClose }: { now: string; offered: string[]; onPick: (mode: string) => void; onClose: () => void }) {
+  const styles = useChatStyles(makeStyles);
+  return (
+    <Panel title="Permission" note="It changes now, in this session only." onClose={onClose}>
+      <FlatList
+        data={offered}
+        keyExtractor={(one) => one}
+        renderItem={({ item }) => {
+          const { name, about } = modeWords(item);
+          return (
+            <Pressable style={[styles.row, styles.beside]} onPress={() => onPick(item)} accessibilityRole="radio" accessibilityState={{ checked: item === now }} aria-checked={item === now} accessibilityLabel={[name, about].filter(Boolean).join(". ")}>
+              <View style={styles.words}>
+                <Text style={styles.name}>{name}</Text>
+                {about ? <Text style={styles.note}>{about}</Text> : null}
+              </View>
+              {item === now ? <Text style={styles.link}>✓</Text> : null}
+            </Pressable>
+          );
+        }}
       />
     </Panel>
   );

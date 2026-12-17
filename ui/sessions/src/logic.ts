@@ -184,12 +184,17 @@ export function findNested<S extends { sid: string; opened?: S[] }>(sessions: S[
   return null;
 }
 
-/** What there is inside a chat, in a line; "": nothing. What runs comes first. */
-export function insideLine(opened: { status: string }[], rows: { kind: string; state: string }[]): string {
-  const many = (count: number, word: string) => (count ? [`${count} ${word}${count === 1 ? "" : "s"}`] : []);
-  const total = [...many(opened.length, "session"), ...many(rows.filter((r) => r.kind === "agent").length, "subagent"), ...many(rows.filter((r) => r.kind === "command").length, "command")];
-  const running = rows.filter((r) => r.state === "running").length + opened.filter((s) => s.status === "busy").length;
-  return total.length ? [...(running ? [`${running} running`] : []), ...total].join(" · ") : "";
+/** Whether a session another one opened is under way: it works, or waits for a person. */
+export function sessionActive(one: { status: string; needs?: unknown }): boolean {
+  return one.status === "busy" || Boolean(one.needs);
+}
+
+/** What runs inside a chat now, in a line; "": nothing does. What finished is not counted. */
+export function insideLine(opened: { status: string; needs?: unknown }[], rows: { kind: string; state: string }[]): string {
+  const running = rows.filter((row) => row.state === "running");
+  const some = (n: number, word: string) => (n ? [`${n} ${word}${n === 1 ? "" : "s"}`] : []);
+  const parts = [...some(opened.filter(sessionActive).length, "session"), ...some(running.filter((row) => row.kind === "agent").length, "subagent"), ...some(running.filter((row) => row.kind === "command").length, "command")];
+  return parts.length ? `Running: ${parts.join(" · ")}` : "";
 }
 
 /** What a session waits for, in words. */
@@ -234,4 +239,18 @@ export function shortModel(name: string, models: Choice[]): string {
 
 export function effortWord(effort: string): string {
   return effort === "xhigh" ? "Extra high" : effort ? effort[0].toUpperCase() + effort.slice(1) : "";
+}
+
+const MODES: Record<string, [string, string]> = {
+  manual: ["Manual", "Asks before it edits a file or runs a command"],
+  acceptEdits: ["Accept edits", "Edits files by itself; asks before other commands"],
+  plan: ["Plan", "Reads and proposes a plan; changes nothing"],
+  auto: ["Auto", "Works by itself; what looks risky is checked first"],
+};
+
+/** A permission mode in words: its name, and what the session does in it. One not known here keeps
+ * the name its program gives it. */
+export function modeWords(mode: string): { name: string; about: string } {
+  const [name, about] = MODES[mode] ?? [mode, ""];
+  return { name, about };
 }

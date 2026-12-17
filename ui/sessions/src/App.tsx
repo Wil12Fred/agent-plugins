@@ -25,12 +25,12 @@ import {
 import { KeyboardAvoidingView, KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { filesOf, switchSession, sessionModels, type SessionModels, actOn, listFolders, startSession, startState, renameSession, type Folder, forgetChat, sendState, sendToSession, listMachineSessions, listModels, machineHistory, normalizeBase, send, watchSession, type Activity, type Connection, type MachineSession, type Needs, type Inside, listInside, type Said, type SessionAction, type Step } from "./api";
-import { actionsFor, effortWord, offeredFor, shortModel, ago, answered, foldersFor, matchesSearch, modelName, newKey, orderedModels, projectName, replyOf, sessionHeading, stepLine, stepsToShow, titleOf, type Chat, type Model, labelOf, findNested, insideLine, sessionInLink, needWords, nested, withSkill, writtenOf } from "./logic";
+import { changeMode, filesOf, switchSession, sessionModels, type SessionModels, actOn, listFolders, startSession, startState, renameSession, type Folder, forgetChat, sendState, sendToSession, listMachineSessions, listModels, machineHistory, normalizeBase, send, watchSession, type Activity, type Connection, type MachineSession, type Needs, type Inside, listInside, type Said, type SessionAction, type Step } from "./api";
+import { actionsFor, modeWords, effortWord, offeredFor, shortModel, ago, answered, foldersFor, matchesSearch, modelName, newKey, orderedModels, projectName, replyOf, sessionHeading, stepLine, stepsToShow, titleOf, type Chat, type Model, labelOf, findNested, insideLine, sessionInLink, needWords, nested, withSkill, writtenOf } from "./logic";
 import { useAttachments, useSendWhenDue } from "chat-ui/src/attachments";
 import { InsidePanel } from "./Inside";
 import { ALL, howMany, labelFor, passes, QUESTIONS, rowsOf, toggled, type Filters } from "./filters";
-import { ConnectorsPanel, FiltersPanel, ModelPanel, SkillsPanel } from "./Panels";
+import { ConnectorsPanel, FiltersPanel, ModelPanel, ModePanel, SkillsPanel } from "./Panels";
 import { pop, push, replace, top } from "./nav";
 import { Pulse, setMovingLights, useMovingLights, ChatTheme, Composer, Conversation, Mine, Theirs, Working, Standing, contextGauge } from "chat-ui";
 import { usePalette, type Palette } from "./palette";
@@ -765,13 +765,7 @@ function StartSessionView({ styles, connection, onBack, onStarted }: { styles: S
           <Text style={styles.muted}>
             {engine === "claude" ? "It opens in a terminal on the server (tmux) and can work in this folder." : "Codex works in this folder and answers once; it may take minutes."}
           </Text>
-          {waited === null ? (
-            <View style={{ flexDirection: "row", gap: 20, marginTop: 4 }}>
-              <Link styles={styles} label="Connectors" onPress={() => setPanel("connectors")} />
-            </View>
-          ) : (
-            <Text style={styles.muted}>{`Starting… ${waited}s`}</Text>
-          )}
+          {waited === null ? null : <Text style={styles.muted}>{`Starting… ${waited}s`}</Text>}
         </View>
       ) : (
         <>
@@ -839,7 +833,11 @@ function StartSessionView({ styles, connection, onBack, onStarted }: { styles: S
           onRemove={files.remove}
           onRecord={files.record}
           recording={files.recording}
-          actions={[...files.actions, { label: "Skill", icon: "✨", onPress: () => setPanel("skills") }]}
+          actions={[
+            ...files.actions,
+            { label: "Skill", icon: "skill", apart: true, onPress: () => setPanel("skills") },
+            { label: "Connectors", icon: "connectors", onPress: () => setPanel("connectors") },
+          ]}
         />
       ) : null}
     </KeyboardAvoidingView>
@@ -912,7 +910,7 @@ function MachineSessionView({
   const modelShown = modelNow ? shortModel(modelNow, offer.models) : offer.models.length ? "Model" : "";
   const efforts = offeredFor(modelNow, offer.models)?.efforts || [];
   const thinks = effort || session.effort || "";
-  const [panel, setPanel] = useState<"skills" | "connectors" | "model" | "inside" | null>(null);
+  const [panel, setPanel] = useState<"skills" | "connectors" | "model" | "mode" | "running" | "inside" | null>(null);
   /** The turn there was when a reply was sent: its steps are not the reply's. */
   const turnBefore = useRef("");
   /** Counts what was sent from here: each shows the end again. */
@@ -947,6 +945,27 @@ function MachineSessionView({
   /** As it is now, else as the list said. */
   const needs = (activity?.needs !== undefined ? activity.needs : session.needs) || null;
 
+  const mode = activity?.mode || null;
+  const [changing, setChanging] = useState(false);
+  const putIn = (to: string) =>
+    one.run(async () => {
+      setPanel(null);
+      if (to === mode?.now) return;
+      setProblem("");
+      setResult("");
+      setChanging(true);
+      try {
+        const answer = await changeMode(connection, session.sid, to);
+        if (!alive.current) return;
+        setActivity((was) => (was?.mode ? { ...was, mode: { ...was.mode, now: answer.mode } } : was));
+        setResult(`Permission: ${modeWords(answer.mode).name}.`);
+      } catch (error) {
+        if (alive.current) setProblem((error as { message?: string }).message || "The permission was not changed.");
+      } finally {
+        if (alive.current) setChanging(false);
+      }
+    });
+
   // A turn that began has its question in the history, and one that ended its answer.
   const running = activity?.running ?? false;
   const wasRunning = useRef(false);
@@ -956,7 +975,7 @@ function MachineSessionView({
     wasRunning.current = running;
   }, [running, load]);
   /** As it is now, not as the list had it when it was opened. */
-  const status = activity === null || archived ? session.status : running ? "busy" : session.status === "busy" ? "idle" : session.status;
+  const status = activity === null || archived ? session.status : running ? "busy" : session.status === "busy" || (session.status === "waiting" && !needs) ? "idle" : session.status;
   const fresh = activity !== null && (running || (pending !== null && activity.since !== turnBefore.current));
   const { shown, earlier } = stepsToShow(fresh ? activity.steps : [], messages || []);
 
@@ -1102,7 +1121,9 @@ function MachineSessionView({
 
   const [inside, setInside] = useState<Inside[] | null>(null);
   const [insideProblem, setInsideProblem] = useState("");
-  const spying = panel === "inside";
+  const spying = panel === "inside" || panel === "running";
+  // A command left in the background goes on after the turn: the line must say when it ends.
+  const goesOn = (inside || []).some((row) => row.state === "running");
   // Read when a turn begins or ends, and again while one is under way or they are being looked at.
   useEffect(() => {
     let live = true;
@@ -1116,12 +1137,12 @@ function MachineSessionView({
         (error) => live && setInsideProblem((error as { message?: string }).message || "Could not read what runs inside."),
       );
     void look();
-    const timer = running || spying ? setInterval(look, spying ? 4000 : 15_000) : undefined;
+    const timer = running || spying || goesOn ? setInterval(look, spying ? 4000 : 15_000) : undefined;
     return () => {
       live = false;
       clearInterval(timer);
     };
-  }, [connection, session.sid, running, spying]);
+  }, [connection, session.sid, running, spying, goesOn]);
   // Codex lists a subagent as a session too: it is looked at as what it is.
   const opened = (session.opened || []).filter((one) => !(inside || []).some((row) => row.id === one.sid));
   const within = insideLine(opened, inside || []);
@@ -1180,7 +1201,7 @@ function MachineSessionView({
           window={activity?.held?.window ?? session.context_window}
         />
         {within ? (
-          <Pressable style={styles.within} onPress={() => setPanel("inside")} accessibilityRole="button" accessibilityLabel={`Inside this chat: ${within}`}>
+          <Pressable style={styles.within} onPress={() => setPanel("running")} accessibilityRole="button" accessibilityLabel={within}>
             <Text style={styles.withinText} numberOfLines={1}>{`↳ ${within}`}</Text>
             <Text style={styles.link}>›</Text>
           </Pressable>
@@ -1191,11 +1212,11 @@ function MachineSessionView({
           <View style={[styles.menu, { top: insets.top + 52 }]} accessibilityRole="menu">
             {/* Pulling up at the end does it too; a drag cannot be the only way. */}
             <MenuItem styles={styles} label="Refresh" onPress={() => choose(load)} />
+            <MenuItem styles={styles} label="Agents and commands" onPress={() => choose(() => setPanel("inside"))} />
             {status === "busy" ? (
               <Text style={[styles.muted, { padding: 14 }]}>At work: wait for it to finish to act on it.</Text>
             ) : (
               <>
-                {archived || !session.project ? null : <MenuItem styles={styles} label="Connectors" onPress={() => choose(() => setPanel("connectors"))} />}
                 {archived ? null : <MenuItem styles={styles} label="Rename" onPress={() => choose(() => setNaming(heading))} />}
                 {actionsFor({ ...session, status }).map((action) => (
                   <MenuItem key={action} styles={styles} label={ACTION_LABEL[action]} danger={action === "delete"} onPress={() => choose(() => run(action))} />
@@ -1256,8 +1277,10 @@ function MachineSessionView({
         }} />
       ) : panel === "connectors" ? (
         <ConnectorsPanel connection={connection} engine={session.engine} cwd={session.project || "/"} onClose={() => setPanel(null)} />
-      ) : panel === "inside" ? (
-        <InsidePanel connection={connection} sid={session.sid} rows={inside} sessions={opened} problem={insideProblem} onClose={() => setPanel(null)} onSession={(one) => {
+      ) : panel === "mode" && mode ? (
+        <ModePanel now={mode.now} offered={mode.offered} onPick={(to) => void putIn(to)} onClose={() => setPanel(null)} />
+      ) : panel === "inside" || panel === "running" ? (
+        <InsidePanel all={panel === "inside"} connection={connection} sid={session.sid} rows={inside} sessions={opened} problem={insideProblem} onClose={() => setPanel(null)} onSession={(one) => {
           setPanel(null);
           onOpen(one);
         }} />
@@ -1296,10 +1319,15 @@ function MachineSessionView({
           onRemove={files.remove}
           onRecord={files.record}
           recording={files.recording}
-          actions={[...files.actions, { label: "Skill", icon: "✨", onPress: () => setPanel("skills") }]}
+          actions={[
+            ...files.actions,
+            { label: "Skill", icon: "skill", apart: true, onPress: () => setPanel("skills") },
+            ...(session.project ? [{ label: "Connectors", icon: "connectors" as const, onPress: () => setPanel("connectors"), ...(status === "busy" ? { disabled: true, detail: "When it finishes" } : {}) }] : []),
+            ...(mode?.offered.length ? [{ label: "Permission", icon: "permission" as const, detail: modeWords(mode.now).name, onPress: () => setPanel("mode") }] : []),
+          ]}
         />
       ) : null}
-      {doing !== null || saving || switching ? <Blocking styles={styles} text={switching ? "Changing it in the session…" : saving ? "Saving the name…" : DOING_LABEL[doing as SessionAction]} /> : null}
+      {doing !== null || saving || switching || changing ? <Blocking styles={styles} text={changing ? "Changing the permission…" : switching ? "Changing it in the session…" : saving ? "Saving the name…" : DOING_LABEL[doing as SessionAction]} /> : null}
     </Conversation>
   );
 }

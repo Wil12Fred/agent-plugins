@@ -1,12 +1,13 @@
 /* What runs inside a conversation - the sessions it opened, its subagents, the commands it left in
- * the background - looked at over the chat and closed again. Nothing can be written to from here. */
+ * the background - looked at over the chat and closed again: only what runs now, from the line over
+ * the chat, or the finished ones too, from its menu. Nothing can be written to from here. */
 
 import { Theirs, useChatStyles, type ChatColors } from "chat-ui";
 import { useEffect, useRef, useState, type ComponentRef } from "react";
 import { ActivityIndicator, FlatList, Platform, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 
 import { lookInside, type Connection, type Inside, type Looked, type MachineSession } from "./api";
-import { ago, sessionHeading, stepLine } from "./logic";
+import { ago, sessionActive, sessionHeading, stepLine } from "./logic";
 import { Panel } from "./Panels";
 
 const LOOK_MS = 3000;
@@ -15,9 +16,11 @@ const KIND: Record<Inside["kind"], string> = { agent: "Subagent", command: "Comm
 
 type Entry = { key: string; title: string; under: string; mark: string; open: () => void };
 
-export function InsidePanel({ connection, sid, rows, sessions, problem, onSession, onClose }: {
+export function InsidePanel({ connection, sid, all, rows, sessions, problem, onSession, onClose }: {
   connection: Connection;
   sid: string;
+  /** The finished ones too. */
+  all: boolean;
   /** null: not read yet. */
   rows: Inside[] | null;
   sessions: MachineSession[];
@@ -29,14 +32,14 @@ export function InsidePanel({ connection, sid, rows, sessions, problem, onSessio
   const [looking, setLooking] = useState<Inside | null>(null);
   if (looking) return <Look connection={connection} sid={sid} one={looking} onBack={() => setLooking(null)} onClose={onClose} />;
   const entries: Entry[] = [
-    ...sessions.map((one) => ({
+    ...sessions.filter((one) => all || sessionActive(one)).map((one) => ({
       key: one.sid,
       title: sessionHeading(one).heading,
       under: ["Session", one.needs ? "needs you" : one.status, ago(one.updated_at)].filter(Boolean).join(" · "),
       mark: one.needs ? "✋" : one.status === "busy" ? MARK.running : MARK.done,
       open: () => onSession(one),
     })),
-    ...(rows || []).map((one) => ({
+    ...(rows || []).filter((one) => all || one.state === "running").map((one) => ({
       key: one.id,
       title: one.name,
       under: [KIND[one.kind], one.state, ago(one.at)].filter(Boolean).join(" · "),
@@ -45,12 +48,12 @@ export function InsidePanel({ connection, sid, rows, sessions, problem, onSessio
     })),
   ];
   return (
-    <Panel title="Inside this chat" onClose={onClose}>
+    <Panel title={all ? "Agents and commands" : "Running now"} onClose={onClose}>
       {problem ? <Text style={styles.problem}>{problem}</Text> : !rows ? <ActivityIndicator style={styles.wait} /> : null}
       <FlatList
         data={entries}
         keyExtractor={(one) => one.key}
-        ListEmptyComponent={rows ? <Text style={styles.note}>No sessions, subagents or commands.</Text> : undefined}
+        ListEmptyComponent={rows ? <Text style={styles.note}>{all ? "No sessions, subagents or commands." : "Nothing is running now. What finished is in the menu, under Agents and commands."}</Text> : undefined}
         renderItem={({ item }) => (
           <Pressable style={styles.row} onPress={item.open} accessibilityRole="button" accessibilityLabel={`${item.title}, ${item.under}`}>
             <Text style={styles.mark}>{item.mark}</Text>

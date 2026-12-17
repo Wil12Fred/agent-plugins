@@ -99,9 +99,9 @@ export function useAttachments(door: FileDoor) {
   }
 
   const actions: ComposerAction[] = [
-    { label: "Photo or video", icon: "🖼️", onPress: choose(() => pickMedia(Math.max(1, MOST_FILES - items.length))) },
-    ...(canPhotograph ? [{ label: "Camera", icon: "📷", onPress: choose(takePhoto) }] : []),
-    { label: "File", icon: "📄", onPress: choose(pickFiles) },
+    ...(canPhotograph ? [{ label: "Camera", icon: "camera" as const, onPress: choose(takePhoto) }] : []),
+    { label: "Photo or video", icon: "photo", onPress: choose(() => pickMedia(Math.max(1, MOST_FILES - items.length))) },
+    { label: "File", icon: "file", onPress: choose(pickFiles) },
   ];
   const recording: Recording | null = seconds === null ? null : { seconds, onStop: () => void endRecording("keep"), onSend: () => void endRecording("send"), onCancel: () => void endRecording("drop") };
 

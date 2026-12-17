@@ -221,7 +221,7 @@ test.describe.serial("a chat from start to forgotten", () => {
     await page.getByRole("button", { name: "fix the build, claude, busy" }).click();
     await options(page);
     await expect(page.getByText("At work: wait for it to finish to act on it.")).toBeVisible();
-    await expect(page.getByRole("menuitem")).toHaveText(["Refresh"]);
+    await expect(page.getByRole("menuitem")).toHaveText(["Refresh", "Agents and commands"]);
     await page.getByLabel("Close menu").click({ position: { x: 5, y: 500 } });
     await settle(page);
     await page.goBack();
@@ -538,7 +538,8 @@ test.describe.serial("a chat from start to forgotten", () => {
     await expect(page.getByRole("radio", { name: "Default: Opus (latest)" })).toBeChecked();
     await page.getByRole("radio", { name: "qwen:30b (local GPU)" }).click();
     await expect(page.getByRole("button", { name: "Model: qwen:30b" })).toBeVisible();
-    await page.getByRole("button", { name: "Connectors" }).click();
+    await page.getByRole("button", { name: "Attach", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Connectors" }).click();
     const mail = page.getByRole("switch", { name: "Mail" });
     await expect(mail).not.toBeChecked();
     await mail.click();
@@ -646,6 +647,48 @@ test.describe.serial("a chat from start to forgotten", () => {
     await page.unroute("**/v1/sessions");
   });
 
+  test("z3. what a session may do without asking is in the + menu, and it is changed there; unknown, it is not offered", async () => {
+    const told = { running: false, since: "t1", steps: [], needs: null, mode: { now: "auto", offered: ["manual", "acceptEdits", "plan", "auto"] } };
+    await page.route("**/v1/sessions/bbbb2222-y/activity", (route) => route.fulfill({ contentType: "text/event-stream", headers: { "Access-Control-Allow-Origin": "*" }, body: `event: activity\ndata: ${JSON.stringify(told)}\n\n` }));
+    await page.route("**/v1/sessions/bbbb2222-y/mode", async (route) => {
+      if (route.request().method() === "OPTIONS") return route.fallback();
+      const asked = route.request().postDataJSON().mode;
+      if (asked === "manual") return route.fulfill({ status: 409, headers: { "Access-Control-Allow-Origin": "*" }, json: { error: { code: "refused", message: "A dialog is open in it." } } });
+      told.mode.now = asked;
+      await route.fulfill({ headers: { "Access-Control-Allow-Origin": "*" }, json: { mode: asked, result: "" } });
+    });
+    await settle(page);
+    await page.getByRole("button", { name: /^write tests, codex, / }).click();
+    const add = page.getByRole("button", { name: "Attach", exact: true });
+    const entry = (now: string) => page.getByRole("menuitem", { name: `Permission, ${now}` });
+    await expect(page.getByText(/ · idle$/)).toBeVisible();
+    await add.click();
+    await expect(page.getByRole("menuitem")).toHaveText([/Photo or video/, /File/, /Skill/, /Connectors/, /Permission\s*Auto/]);
+    await entry("Auto").click();
+    await expect(page.getByRole("radio", { name: /^Auto/ })).toBeChecked();
+    await page.getByRole("radio", { name: /^Plan/ }).click();
+    await expect(page.getByText("Permission: Plan.")).toBeVisible();
+    await add.click();
+    await entry("Plan").click();
+    await page.getByRole("radio", { name: /^Manual/ }).click();
+    await expect(page.getByText("A dialog is open in it.")).toBeVisible();
+    await add.click();
+    await expect(entry("Plan")).toBeVisible();
+    await page.getByLabel("Close", { exact: true }).click({ position: { x: 5, y: 5 } });
+    await settle(page);
+    await page.goBack();
+    await page.unroute("**/v1/sessions/bbbb2222-y/activity");
+    await page.unroute("**/v1/sessions/bbbb2222-y/mode");
+    await settle(page);
+    await page.getByRole("button", { name: /^write tests, codex, / }).click();
+    await add.click();
+    await expect(page.getByRole("menuitem", { name: "Connectors" })).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: /^Permission/ })).toHaveCount(0);
+    await page.getByLabel("Close", { exact: true }).click({ position: { x: 5, y: 5 } });
+    await settle(page);
+    await page.goBack();
+  });
+
   test("za. what runs inside a chat is looked at over it and closed, and a session it opened is not in the list", async () => {
     await page.route("**/v1/sessions", async (route) => {
       const answer = await route.fetch();
@@ -660,16 +703,26 @@ test.describe.serial("a chat from start to forgotten", () => {
     await expect(page.getByRole("button", { name: /^left open, / })).toHaveCount(0);
     await settle(page);
     await mother.click();
-    const line = page.getByRole("button", { name: "Inside this chat: 1 running · 1 session · 1 subagent · 1 command" });
+    const line = page.getByRole("button", { name: "Running: 1 subagent" });
+    const finished = page.getByRole("button", { name: /^Run every test, Command · done/ });
     await line.click();
+    await expect(page.getByRole("button", { name: /^Look for the cause, Subagent · running/ })).toBeVisible();
+    await expect(finished).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /^left open, Session/ })).toHaveCount(0);
+    await page.getByRole("button", { name: "Close", exact: true }).click();
+    const everything = async () => {
+      await page.getByRole("button", { name: "Session options" }).click();
+      await page.getByRole("menuitem", { name: "Agents and commands" }).click();
+    };
+    await everything();
     await page.getByRole("button", { name: /^Look for the cause, Subagent · running/ }).click();
     await expect(page.getByText("The parser drops a line")).toBeVisible();
     await page.getByRole("button", { name: "All", exact: true }).click();
-    await page.getByRole("button", { name: /^Run every test, Command · done/ }).click();
+    await finished.click();
     await expect(page.getByText("12 passed")).toBeVisible();
     await page.getByRole("button", { name: "Close", exact: true }).click();
     await expect(page.getByText("12 passed")).toHaveCount(0);
-    await line.click();
+    await everything();
     await page.getByRole("button", { name: /^left open, Session/ }).click();
     await expect(page.getByRole("heading", { name: "left open" })).toBeVisible();
     await settle(page);

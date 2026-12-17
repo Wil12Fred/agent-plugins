@@ -4,11 +4,13 @@
 import { useEffect, useRef, useState, type ComponentRef } from "react";
 import { ActivityIndicator, Keyboard, Modal, PixelRatio, Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 
+import { Icon, type IconName } from "./Icon";
 import { useChatStyles, type ChatColors } from "./theme";
 
 /** Something that goes with the message. */
 export type Attached = { key: string; name: string; note?: string; state: "sending" | "ready" | "failed" };
-export type ComposerAction = { label: string; icon: string; onPress: () => void };
+/** `detail`: how it is now, under its name. `apart`: a line over it, where another kind begins. */
+export type ComposerAction = { label: string; icon: IconName; detail?: string; apart?: boolean; disabled?: boolean; onPress: () => void };
 /** A voice note being recorded: sent as it is, ended and kept beside the message, or thrown away. */
 export type Recording = { seconds: number; onStop: () => void; onSend: () => void; onCancel: () => void };
 
@@ -163,17 +165,22 @@ export function Composer({ value, onChange, onSend, onStop: stop, queues = false
             {actions.map((action) => (
               <Pressable
                 key={action.label}
-                style={styles.choice}
+                style={[styles.choice, action.apart && styles.apart, action.disabled && styles.off]}
+                disabled={action.disabled}
                 accessibilityRole="menuitem"
-                accessibilityLabel={action.label}
+                accessibilityLabel={action.detail ? `${action.label}, ${action.detail}` : action.label}
+                accessibilityState={{ disabled: Boolean(action.disabled) }}
                 onPress={() => {
                   // Out of the way first: what follows opens something of its own.
                   setAdding(false);
                   action.onPress();
                 }}
               >
-                <Text style={styles.icon}>{action.icon}</Text>
-                <Text style={styles.choiceText}>{action.label}</Text>
+                <Icon name={action.icon} />
+                <View style={styles.chipWords}>
+                  <Text style={styles.choiceText}>{action.label}</Text>
+                  {action.detail ? <Text style={styles.note}>{action.detail}</Text> : null}
+                </View>
               </Pressable>
             ))}
           </View>
@@ -274,7 +281,7 @@ const makeStyles = (c: ChatColors) =>
     plainText: { color: c.accent, fontSize: 16, fontWeight: "600" },
     shade: { flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(0,0,0,0.35)" },
     sheet: { backgroundColor: c.card, borderTopLeftRadius: 16, borderTopRightRadius: 16, paddingVertical: 10, paddingBottom: 28 },
-    choice: { flexDirection: "row", alignItems: "center", gap: 16, paddingHorizontal: 22, paddingVertical: 14 },
-    icon: { fontSize: 20, width: 28, textAlign: "center" },
+    choice: { flexDirection: "row", alignItems: "center", gap: 16, minHeight: 52, paddingHorizontal: 22, paddingVertical: 12 },
+    apart: { borderTopWidth: 1, borderTopColor: c.border },
     choiceText: { color: c.text, fontSize: 16 },
   });

@@ -147,10 +147,13 @@ describe("what a session opened is seen inside it", () => {
     const [a, b] = nested([one("a"), one("x", "a", asks), one("b", "", { kind: "permission" }), one("y", "b", asks)]);
     expect([a.needs, b.needs]).toMatchObject([{ kind: "inside" }, { kind: "permission" }]);
   });
-  it("says in a line what there is, and nothing when there is none", () => {
+  it("says in a line what runs now; what finished is not counted, and alone leaves no line", () => {
     expect(insideLine([], [])).toBe("");
     const rows = [{ kind: "agent", state: "running" }, { kind: "command", state: "done" }, { kind: "command", state: "done" }];
-    expect(insideLine([{ status: "idle" }], rows)).toBe("1 running · 1 session · 1 subagent · 2 commands");
+    expect(insideLine([{ status: "idle" }], rows)).toBe("Running: 1 subagent");
+    expect(insideLine([{ status: "idle" }], rows.slice(1))).toBe("");
+    // A session that waits for a person is not over.
+    expect(insideLine([{ status: "busy" }, { status: "idle", needs: { kind: "answer" } }], [{ kind: "command", state: "running" }])).toBe("Running: 2 sessions · 1 command");
   });
 });
 

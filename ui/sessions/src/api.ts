@@ -93,10 +93,12 @@ export type MachineSession = {
 };
 /** A session waits for a person. `open`: what it asks is on its screen, and a message would answer
  * that; not so when it only ended its turn asking. `text` is often empty: then it is seen there. */
-export type Needs = { kind: string; text: string; since: number | null; open: boolean };
+export type Needs = { kind: string; text: string; since: number | null; open: boolean; };
 /** One thing a session did in its newest turn: a tool it ran, or words it said. */
 export type Step = { kind: "tool" | "text"; name?: string; text: string; state: "running" | "done" | "failed" | "stopped"; at?: string };
-export type Activity = { running: boolean; since: string; steps: Step[]; held?: Held; needs?: Needs | null };
+export type Activity = { running: boolean; since: string; steps: Step[]; held?: Held; needs?: Needs | null; mode?: Mode | null };
+/** What an open session may do without asking, and what it can be put in; absent: it cannot tell. */
+export type Mode = { now: string; offered: string[] };
 /** The same as the list says, but as it is now. */
 export type Held = { model?: string; effort?: string; tokens: number | null; window: number | null };
 export type Said = { role: string; content: string; at?: string };
@@ -199,6 +201,11 @@ export function actOn(connection: Connection, sid: string, action: SessionAction
   return action === "delete"
     ? call(connection, "DELETE", `/v1/sessions/${id}${first}`, MACHINE_TIMEOUT_MS)
     : call(connection, "POST", `/v1/sessions/${id}/${action}${first}`, action === "compact" ? COMPACT_TIMEOUT_MS : MACHINE_TIMEOUT_MS);
+}
+
+/** Put an open session in another permission mode: the answer says the one it is in now. */
+export function changeMode(connection: Connection, sid: string, mode: string): Promise<{ mode: string; result: string }> {
+  return call(connection, "POST", `/v1/sessions/${encodeURIComponent(sid)}/mode`, MACHINE_TIMEOUT_MS, { mode });
 }
 
 /** Something that runs inside a session: a subagent, or a command left in the background. */
