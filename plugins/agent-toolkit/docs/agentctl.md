@@ -15,6 +15,7 @@ uvx --from plugins/agent-toolkit agentctl --help
 | `agentctl dev pdf\|pptx\|css\|mermaid` | extract a PDF's pages and images, **print HTML to PDF**, read and edit a PowerPoint deck, combine SVGs into a sprite, hue-shift a stylesheet, render Mermaid without a browser |
 | `agentctl drive deliver` | split a deck per task and publish `<ticket>/<task>/` to a Drive folder, from a JSON plan |
 | `agentctl registry validate\|render\|status\|context <file>` | a project's declared agent sessions: who exists, what each owns and must never do, who hands off to whom, and which are live per `claude agents --json`. `status` exits 7 when an `ensure`/`verify` session is missing or duplicated, 2 when liveness is unknown |
+| `agentctl commits message\|range\|pre-push\|specs\|install` | whether each commit names its spec, and whether that spec is done before it reaches a protected branch, as the repository's `[commits]` table says. Exits 7 on a problem. Guide: [`commits-and-specs.md`](commits-and-specs.md) |
 | `agentctl mcp` | serve `detect` and `strays` as MCP tools over stdio |
 
 Every command takes `--json` and answers with exactly one envelope, so a script

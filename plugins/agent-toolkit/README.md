@@ -53,6 +53,9 @@ uses `${CLAUDE_PLUGIN_ROOT}`, and a Codex plugin hook only runs once trusted in 
 
 Every `agentctl` command, and why each one works as it does: [`docs/agentctl.md`](docs/agentctl.md).
 
+How a commit says which spec it worked on, and how a branch waits for that spec:
+[`docs/commits-and-specs.md`](docs/commits-and-specs.md). Off until a repository declares it.
+
 ## The MCP server
 
 `agentctl` is a read-only MCP server. The plugin connects to it **through `mcp-hub`**, the

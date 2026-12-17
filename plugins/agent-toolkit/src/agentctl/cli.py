@@ -12,8 +12,8 @@ Every command is usable three ways, and all three are first class:
   something;
 - an agent gets an MCP tool, derived from this command tree by `agentctl mcp`.
 
-Nothing here writes. There is no `--force`, no `--apply`, and no flag that would
-need one.
+Nothing here writes into the repository it reads, except `commits install`: it adds
+a hook where there is none, and has no flag to replace one.
 """
 
 from __future__ import annotations
@@ -27,6 +27,7 @@ from typing import Annotated, Any
 import typer
 from typer import _click as click
 
+from agentctl import commits as commits_module
 from agentctl import (
     css,
     drive,
@@ -1317,6 +1318,98 @@ def drive_deliver(
 # --------------------------------------------------------------------------- #
 # `agentctl registry` — which sessions exist, what each owns, who to hand off to
 # --------------------------------------------------------------------------- #
+
+commits_app = typer.Typer(
+    name="commits",
+    help="Each commit names its spec, as `[commits]` in .agent-rules.toml says.",
+    no_args_is_help=True,
+)
+app.add_typer(commits_app, name="commits")
+
+_InRepo = Annotated[Path, typer.Option("--repo", help="The repository. Defaults to .")]
+_AsJson = Annotated[bool, typer.Option("--json", help="Emit the JSON envelope.")]
+
+
+def _verdict(notes: list[str], problems: list[str], *, as_json: bool) -> None:
+    lines = [*notes, *(f"  {problem}" for problem in problems)]
+    if lines or as_json:
+        _emit({"notes": notes, "problems": problems}, as_json=as_json, human="\n".join(lines))
+    if problems:
+        raise typer.Exit(EXIT_FINDINGS)
+
+
+@commits_app.command("message")
+def commits_message(
+    file: Annotated[Path, typer.Argument(help="The message file git gives the hook.")],
+    repo: _InRepo = Path("."),
+    as_json: _AsJson = False,
+) -> None:
+    """Check one message against what is staged: the `commit-msg` hook. Exits 7 on a problem."""
+    if not file.is_file():
+        raise NotFoundError(f"no message file {file}")
+    text = file.read_text(encoding="utf-8", errors="replace")
+    problems = commits_module.check_message(commits_module.Repo(repo), text)
+    notes = ["this commit message is refused:"] if problems else []
+    _verdict(notes, problems, as_json=as_json)
+
+
+@commits_app.command("range")
+def commits_range(
+    span: Annotated[str, typer.Argument(help="BASE..TIP, such as origin/main..HEAD.")],
+    repo: _InRepo = Path("."),
+    as_json: _AsJson = False,
+) -> None:
+    """Check a branch before it is merged: a server's merge button runs no hook. Exits 7."""
+    base, dots, tip = span.partition("..")
+    if not base or not dots or not tip or tip.startswith("."):
+        raise UsageError(f"{span!r} is not a range", detail="write BASE..TIP: origin/main..HEAD")
+    report = commits_module.check_range(commits_module.Repo(repo), base, tip)
+    _verdict([f"commits checked: {report.commits}"], list(report.problems), as_json=as_json)
+
+
+@commits_app.command("pre-push")
+def commits_pre_push(repo: _InRepo = Path("."), as_json: _AsJson = False) -> None:
+    """Check what is about to reach a protected branch, from the lines git gives on stdin."""
+    notes, problems = commits_module.check_push(commits_module.Repo(repo), sys.stdin)
+    _verdict(notes, problems, as_json=as_json)
+
+
+@commits_app.command("specs")
+def commits_specs(
+    rev: Annotated[str, typer.Option("--rev", help="The commit to read.")] = "HEAD",
+    repo: _InRepo = Path("."),
+    as_json: _AsJson = False,
+) -> None:
+    """List the specs found and their states: the proof that the patterns match something."""
+    found = commits_module.specs(commits_module.Repo(repo), rev)
+    lines = []
+    for kind, rows in found.items():
+        lines.append(f"{kind}: {len(rows)}")
+        lines += [
+            f"  {spec:<20} {state.label}{'  (done)' if state.done else ''}"
+            for spec, state in rows.items()
+        ]
+    payload = {
+        kind: {spec: {"state": s.label, "done": s.done} for spec, s in rows.items()}
+        for kind, rows in found.items()
+    }
+    _emit(payload, as_json=as_json, human="\n".join(lines))
+
+
+@commits_app.command("install")
+def commits_install(repo: _InRepo = Path("."), as_json: _AsJson = False) -> None:
+    """Write both hooks where there is none. An existing one is kept, and exits 7."""
+    result = commits_module.install(commits_module.Repo(repo))
+    lines = []
+    for hook, outcome in result.items():
+        lines.append(f"{hook}: {outcome}")
+        if outcome == "kept":
+            lines += ["  it exists and was not touched; add near its top:"]
+            lines += [f"    {line}" for line in commits_module.JOIN[hook].splitlines()]
+    _emit(dict(result), as_json=as_json, human="\n".join(lines))
+    if "kept" in result.values():
+        raise typer.Exit(EXIT_FINDINGS)
+
 
 registry_app = typer.Typer(
     name="registry",
