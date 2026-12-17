@@ -5,11 +5,12 @@ is handed. The app is the session manager; this plugin is what the **session** l
 channel and no engine: the channel's own plugin (for example [`slack-bridge`](../slack-bridge)) covers
 how to answer.
 
-One skill:
+Two skills:
 
 | Skill | Answers |
 |---|---|
 | `working-a-dispatched-item` | what an item is, the statuses a session records and when, naming a sub-agent as handler, why an item arrives twice |
+| `talking-to-other-sessions` | finding, messaging and starting other sessions, of this engine or another, and what a message from one is worth |
 
 ## Claude Code and Codex
 
@@ -26,5 +27,14 @@ same over stdio). The tools apply the rule `items set` applies.
 - Claude Code reads `.mcp.json`: `AGENT_SESSIONS_MCP_URL`, default `http://127.0.0.1:8766/items/mcp`.
 - Codex reads `.codex-mcp.json`, with the URL written out: Codex does not expand `${VAR:-default}`.
   Another hub address means editing that file, or `codex --config mcp_servers.agent-sessions.url=…`.
+
+It also connects `sessions`, at `/sessions/mcp`: `agents_list`, `sessions_list`, `session_last`,
+`session_send` and `session_start`, so that a Claude Code session and a Codex one can talk. Nothing
+is configured per session: the hub recognises the caller by the process that holds the connection,
+so it must run on the same Linux machine. Who may do what is in the
+[app's README](../../apps/agent-sessions#sessions-talking-to-sessions-mcp).
+
+- Claude Code: `AGENT_SESSIONS_TALK_MCP_URL`, default `http://127.0.0.1:8766/sessions/mcp`.
+- Codex: `tool_timeout_sec` is 330, as an answer may be waited for up to 300 seconds.
 
 Not shipped yet: a hook that tells the session its route and item at start.

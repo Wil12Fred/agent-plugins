@@ -24,7 +24,7 @@
     {
       "name": "agent-sessions",
       "source": "./plugins/agent-sessions",
-      "description": "For a session started by the session manager: what an item is and what to record about it. Names no channel and no engine.",
+      "description": "For a session started by the session manager: what an item is and what to record about it. For any session: how to find, message and start others, whatever engine runs them.",
       "author": {
         "name": "Wil12Fred"
       }

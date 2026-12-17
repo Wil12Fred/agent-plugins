@@ -3,6 +3,10 @@
     "agent-sessions": {
       "type": "http",
       "url": "${AGENT_SESSIONS_MCP_URL:-http://127.0.0.1:8766/items/mcp}"
+    },
+    "sessions": {
+      "type": "http",
+      "url": "${AGENT_SESSIONS_TALK_MCP_URL:-http://127.0.0.1:8766/sessions/mcp}"
     }
   }
 }

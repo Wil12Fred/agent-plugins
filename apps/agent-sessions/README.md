@@ -268,7 +268,7 @@ absolute path. The [`agent-sessions` plugin](../../plugins/agent-sessions) conne
 | `sessions_list` | their live sessions: busy or idle, since when, title |
 | `session_last` | one's last answer, without writing to it |
 | `session_send` | a message marked as another agent's; the answer waited for (120 s, at most 300), or with `wait_seconds = 0` typed back into the caller when it comes |
-| `session_start` | a new `<profile>-<suffix>` session of an agent through a profile that runs it, with a task; the profile's `instances` applies (`workers start` does it) |
+| `session_start` | a new `<profile>-<suffix>` session of an agent through a profile that runs it, with a task; the profile's `instances` applies (`workers start` does it). For a session opened by hand: one of any `engine`, in a `project` that engine trusts |
 
 - **Who may talk to whom** is the caller's agent's `talks_to` (agent names, or `"*"`) in its
   `agent.toml`. A session the session manager started runs its profile's agent, as its own
@@ -276,10 +276,17 @@ absolute path. The [`agent-sessions` plugin](../../plugins/agent-sessions) conne
   is never listed.
 - **Who is calling** is proven, not stated: the routes file lists capabilities under
   `identify`, and at launch each of their servers gets an `X-Agent-Session` header with the
-  session's name signed by a key kept beside the state file (`caller.key`, mode 0600). A
-  missing or forged header is no caller, which may list and read but never write or start.
+  session's name signed by a key kept beside the state file (`caller.key`, mode 0600). Without
+  one, the caller is the session whose own process holds the connection, as the kernel says
+  (`agent_sessions.peer`; Linux, same machine), and for Codex the thread it names in the call. A
+  worker recognised so keeps its `talks_to`. Neither: no caller, which may list and read agents'
+  sessions but never write or start.
+- **A session opened by hand**, in any engine, may list, read and write to every live session,
+  workers included, and start up to three at a time; one that another session started may start
+  none. Subagents and the conversations of an application's users are not shown to it.
 - **What arrives** is marked as another agent's words, not the user's, and says it approves
-  nothing; the `agent-sessions` plugin's `talking-to-other-sessions` skill covers both sides.
+  nothing; the `agent-sessions` plugin connects these tools in Claude Code and
+  Codex, and its `talking-to-other-sessions` skill covers both sides.
 
 ```toml
 # routes.toml

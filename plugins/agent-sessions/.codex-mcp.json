@@ -3,6 +3,11 @@
     "agent-sessions": {
       "type": "http",
       "url": "http://127.0.0.1:8766/items/mcp"
+    },
+    "sessions": {
+      "type": "http",
+      "url": "http://127.0.0.1:8766/sessions/mcp",
+      "tool_timeout_sec": 330
     }
   }
 }

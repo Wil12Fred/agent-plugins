@@ -53,8 +53,11 @@ servers gets the header `X-Agent-Session: <name>.<hmac-sha256(key, name)>`. The 
 the first launch that needs it, beside the state file, mode 0600, and the hub reads the same
 file. A missing, malformed or forged header is **no caller**.
 
-**No caller** is somebody at a keyboard, not a worker: it may list and read every agent's live
-sessions, and write to none. Writing is for sessions the session manager launched.
+Without a header, the caller is the session whose process holds the connection: the hub is on
+this machine, so the kernel says which process that is. A session a person opened, in any engine,
+may write to every live session and start some (limits: the app's README); a worker recognised so
+is still judged by its record. Only when neither says who it is, is there **no caller**, which may
+list and read every agent's live sessions and write to none.
 
 ## Decided
 
@@ -62,6 +65,9 @@ sessions, and write to none. Writing is for sessions the session manager launche
   considered and left out until a case needs it.
 - `session_send` waits with a limit rather than returning at once: most questions are short,
   and the limit keeps a tool call from holding a session for long.
+- A session opened by hand is not asked for a secret, and is not recognised by its parent
+  processes: a Codex started from a Claude session has that session among its ancestors, and
+  would have passed for it. The process that holds the socket is the session's own.
 - The signature covers the name only. Its job is to stop one local session posing as another,
   not to resist someone who can read the key file: that person can already type into any
   session.
@@ -88,7 +94,8 @@ sessions, and write to none. Writing is for sessions the session manager launche
 - `session_start` refuses a name that is already running (the caller's own included) and
   checks that an answer can come back before it starts anything.
 
-- Codex sessions launched by the session manager get the header like any other; a Codex
-  session opened by hand has no caller, as above.
+- A caller with no header is recognised on Linux only. An interactive Codex client that sat unused
+  for more than two minutes before its first message is matched to its thread from its second
+  answer: until then it can write and wait, and cannot start a session or be typed into.
 - A receiving session sees the message as ordinary input. It is not told who may be trusted
   beyond the sender line the tool adds.
