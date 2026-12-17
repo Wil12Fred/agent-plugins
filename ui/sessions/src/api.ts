@@ -12,6 +12,8 @@ export type ApiError = { code: string; message: string };
 const TIMEOUT_MS = 8000;
 /** The machine's sessions are read from their transcripts: the server gives up at 60 s. */
 const MACHINE_TIMEOUT_MS = 70_000;
+/** Typed into the session and read back: the server gives up at 90 s. */
+const ANSWER_TIMEOUT_MS = 100_000;
 /** No byte for this long, pings included, means the answer is lost. */
 const IDLE_MS = 180_000;
 
@@ -93,7 +95,12 @@ export type MachineSession = {
 };
 /** A session waits for a person. `open`: what it asks is on its screen, and a message would answer
  * that; not so when it only ended its turn asking. `text` is often empty: then it is seen there. */
-export type Needs = { kind: string; text: string; since: number | null; open: boolean; };
+export type Needs = { kind: string; text: string; since: number | null; open: boolean; /** The questions it asks, when they can be answered from here. */ form?: Form | null };
+export type FormQuestion = { header?: string; question: string; multi: boolean; options: { label: string; description?: string }[] };
+/** `id`: an answer to another one is refused. */
+export type Form = { id: string; questions: FormQuestion[] };
+/** One for each question, in order: the options chosen, by their place, and one's own words. */
+export type FormAnswer = { choices: number[]; text: string };
 /** One thing a session did in its newest turn: a tool it ran, or words it said. */
 export type Step = { kind: "tool" | "text"; name?: string; text: string; state: "running" | "done" | "failed" | "stopped"; at?: string };
 export type Activity = { running: boolean; since: string; steps: Step[]; held?: Held; needs?: Needs | null; mode?: Mode | null };
@@ -201,6 +208,11 @@ export function actOn(connection: Connection, sid: string, action: SessionAction
   return action === "delete"
     ? call(connection, "DELETE", `/v1/sessions/${id}${first}`, MACHINE_TIMEOUT_MS)
     : call(connection, "POST", `/v1/sessions/${id}/${action}${first}`, action === "compact" ? COMPACT_TIMEOUT_MS : MACHINE_TIMEOUT_MS);
+}
+
+/** Answer the form a session has open; refused, with why, when it is no longer that one. */
+export function answerForm(connection: Connection, sid: string, id: string, answers: FormAnswer[]): Promise<{ result: string }> {
+  return call(connection, "POST", `/v1/sessions/${encodeURIComponent(sid)}/answer`, ANSWER_TIMEOUT_MS, { id, answers });
 }
 
 /** Put an open session in another permission mode: the answer says the one it is in now. */

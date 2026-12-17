@@ -385,6 +385,15 @@ elif args[1:3] == ["sessions", "switch"] and "--confirm-prod-write" in args:
             }
         )
     )
+elif args[1:3] == ["sessions", "answer"] and "--confirm-prod-write" in args:
+    given = json.loads(sys.stdin.read())
+    if calls_path := os.environ.get("FAKE_AGENT_SESSIONS_CALLS"):
+        with open(calls_path, "a", encoding="utf-8") as file:
+            file.write(json.dumps(["stdin", given]) + "\n")
+    done, half = given["id"] == "toolu_1", given["id"] == "toolu_half"
+    told = "Answered." if done else "finish it in its terminal" if half else "it is no longer open"
+    data = {"sid": args[3], "answered": done, "half": half, "result": told}
+    print(json.dumps({"ok": True, "command": "sessions answer", "data": data}))
 elif args[1:3] == ["sessions", "rename"] and "--confirm-prod-write" in args:
     cut = args.index("--")
     sid, name = args[cut - 1], args[cut + 1]

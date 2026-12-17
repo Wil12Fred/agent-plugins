@@ -241,6 +241,28 @@ export function effortWord(effort: string): string {
   return effort === "xhigh" ? "Extra high" : effort ? effort[0].toUpperCase() + effort.slice(1) : "";
 }
 
+/** An answer to one question of a form, being made. */
+export type Draft = { choices: number[]; other: boolean; text: string };
+
+/** After pressing an option, or "Other": one at a time, unless the question takes several. What was
+ * written is kept, in case it is chosen again. */
+export function picked(question: { multi: boolean }, draft: Draft, pressed: number | "other"): Draft {
+  if (!question.multi) return { ...draft, choices: pressed === "other" ? [] : [pressed], other: pressed === "other" };
+  if (pressed === "other") return { ...draft, other: !draft.other };
+  const on = draft.choices.includes(pressed);
+  return { ...draft, choices: (on ? draft.choices.filter((one) => one !== pressed) : [...draft.choices, pressed]).sort((a, b) => a - b) };
+}
+
+/** What is sent for a form, or null while a question has no answer: "Other" without words is none. */
+export function formAnswers(form: { questions: { multi: boolean }[] }, drafts: Draft[]): { choices: number[]; text: string }[] | null {
+  const answers = form.questions.map((_, at) => {
+    const { choices, other, text } = drafts[at];
+    const own = other ? text.trim() : "";
+    return (other && !own) || (!choices.length && !own) ? null : { choices, text: own };
+  });
+  return answers.every((one) => one !== null) ? (answers as { choices: number[]; text: string }[]) : null;
+}
+
 const MODES: Record<string, [string, string]> = {
   manual: ["Manual", "Asks before it edits a file or runs a command"],
   acceptEdits: ["Accept edits", "Edits files by itself; asks before other commands"],

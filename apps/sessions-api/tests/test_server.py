@@ -724,6 +724,38 @@ class SessionsApiTest(ServerCase):
         ):
             self.assertEqual(put("dddd4444-w", bad)[0], 400, bad)
 
+    def test_a_form_is_answered_by_its_id_and_the_words_are_not_arguments(self) -> None:
+        """Rule: what a person writes goes to the program's input, since any process can read
+        arguments; and one that stayed half way is told apart, since it must not be sent again.
+        Control: a good one is done."""
+
+        def post(body: object) -> tuple[int, dict[str, Any]]:
+            status, _, text = self.call("POST", "/v1/sessions/dddd4444-w/answer", body)
+            return status, json.loads(text)
+
+        answers = [{"choices": [0], "text": ""}, {"choices": [0, 2], "text": "own words"}]
+        status, told = post({"id": "toolu_1", "answers": answers, "other": 1})
+        self.assertEqual((status, told["result"]), (200, "Answered."))
+        [given] = [c[1] for c in self.sent() if c[0] == "stdin"]
+        self.assertEqual(given, {"id": "toolu_1", "answers": answers})
+        self.assertFalse([c for c in self.sent() if c[0] != "stdin" and "own words" in str(c)])
+        for form, code in (("toolu_old", "refused"), ("toolu_half", "half_answered")):
+            status, told = post({"id": form, "answers": answers})
+            self.assertEqual((status, told["error"]["code"]), (409, code))
+        before = len(self.sent())
+        for bad in (
+            {},
+            {"id": "toolu_1", "answers": []},
+            {"id": "", "answers": answers},
+            {"id": "toolu_1", "answers": [{"choices": [], "text": " "}]},
+            {"id": "toolu_1", "answers": [{"choices": [True], "text": ""}]},
+            {"id": "toolu_1", "answers": [{"choices": [-1], "text": ""}]},
+            {"id": "toolu_1", "answers": [{"choices": [], "text": "x" * 1001}]},
+            {"id": "toolu_1", "answers": ["yes"]},
+        ):
+            self.assertEqual(post(bad)[0], 400, bad)
+        self.assertEqual(len(self.sent()), before)
+
     def test_the_skills_of_a_place(self) -> None:
         status, _, text = self.call("GET", "/v1/skills?engine=claude&cwd=/home/u/code/shop")
         self.assertEqual((status, json.loads(text)["skills"][0]["call"]), (200, "/deploy"))

@@ -647,6 +647,62 @@ test.describe.serial("a chat from start to forgotten", () => {
     await page.unroute("**/v1/sessions");
   });
 
+  test("z2. a form is answered from here: every question first, a refusal keeps what was chosen, and it goes once", async () => {
+    const form = {
+      id: "toolu_1",
+      questions: [
+        { header: "Scope", question: "Which part first?", multi: false, options: [{ label: "The API", description: "The route, without the screen" }, { label: "The app", description: "" }] },
+        { header: "Checks", question: "What must pass?", multi: true, options: [{ label: "Types", description: "" }, { label: "Tests", description: "All of them" }] },
+      ],
+    };
+    const told = { running: true, since: "t1", steps: [], needs: { kind: "answer", text: "Which part first?", since: 1, open: true, form } };
+    await page.route("**/v1/sessions/bbbb2222-y/activity", (route) => route.fulfill({ contentType: "text/event-stream", headers: { "Access-Control-Allow-Origin": "*" }, body: `event: activity\ndata: ${JSON.stringify(told)}\n\n` }));
+    const sent: unknown[] = [];
+    let half = false;
+    await page.route("**/v1/sessions/bbbb2222-y/answer", async (route) => {
+      if (route.request().method() === "OPTIONS") return route.fallback();
+      sent.push(route.request().postDataJSON());
+      if (half) return route.fulfill({ status: 409, headers: { "Access-Control-Allow-Origin": "*" }, json: { error: { code: "half_answered", message: "Finish it in its terminal, please." } } });
+      const refused = sent.length === 1;
+      await route.fulfill({ status: refused ? 409 : 200, headers: { "Access-Control-Allow-Origin": "*" }, json: refused ? { error: { code: "refused", message: "Another window has it open." } } : { result: "Answered." } });
+    });
+    await settle(page);
+    await page.getByRole("button", { name: /^write tests, codex, / }).click();
+    const go = page.getByRole("button", { name: "Send the answer" });
+    await expect(page.getByText("2 to answer")).toBeVisible();
+    await expect(page.getByText("in its terminal", { exact: false })).toHaveCount(0);
+    await page.getByRole("radio", { name: "The app" }).click();
+    await page.getByRole("radio", { name: /^The API/ }).click();
+    await expect(page.getByRole("radio", { name: "The app" })).not.toBeChecked();
+    await expect(go).toBeDisabled();
+    await page.getByRole("checkbox", { name: /^Tests/ }).click();
+    await page.getByRole("checkbox", { name: "Other" }).click();
+    await expect(go).toBeDisabled();
+    await page.getByLabel("Your own answer: What must pass?").fill("the name\ngate");
+    await go.click();
+    await expect(page.getByText("Another window has it open.")).toBeVisible();
+    await expect(page.getByRole("radio", { name: /^The API/ })).toBeChecked();
+    await go.click();
+    await expect(go).toHaveCount(0);
+    const right = { id: "toolu_1", answers: [{ choices: [0], text: "" }, { choices: [1], text: "the name gate" }] };
+    expect(sent).toEqual([right, right]);
+    // The session says the same form until it goes on: it is not asked again.
+    await page.waitForTimeout(3500);
+    await expect(go).toHaveCount(0);
+    // Another one stops half way: it is not offered again, and where to finish it stays said.
+    half = true;
+    form.id = "toolu_2";
+    form.questions.pop();
+    await page.getByRole("radio", { name: "The app" }).click();
+    await go.click();
+    await expect(page.getByText("Finish it in its terminal, please.")).toBeVisible();
+    await expect(go).toHaveCount(0);
+    await settle(page);
+    await page.goBack();
+    await page.unroute("**/v1/sessions/bbbb2222-y/activity");
+    await page.unroute("**/v1/sessions/bbbb2222-y/answer");
+  });
+
   test("z3. what a session may do without asking is in the + menu, and it is changed there; unknown, it is not offered", async () => {
     const told = { running: false, since: "t1", steps: [], needs: null, mode: { now: "auto", offered: ["manual", "acceptEdits", "plan", "auto"] } };
     await page.route("**/v1/sessions/bbbb2222-y/activity", (route) => route.fulfill({ contentType: "text/event-stream", headers: { "Access-Control-Allow-Origin": "*" }, body: `event: activity\ndata: ${JSON.stringify(told)}\n\n` }));

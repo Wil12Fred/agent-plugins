@@ -25,9 +25,10 @@ import {
 import { KeyboardAvoidingView, KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { changeMode, filesOf, switchSession, sessionModels, type SessionModels, actOn, listFolders, startSession, startState, renameSession, type Folder, forgetChat, sendState, sendToSession, listMachineSessions, listModels, machineHistory, normalizeBase, send, watchSession, type Activity, type Connection, type MachineSession, type Needs, type Inside, listInside, type Said, type SessionAction, type Step } from "./api";
+import { answerForm, changeMode, type FormAnswer, filesOf, switchSession, sessionModels, type SessionModels, actOn, listFolders, startSession, startState, renameSession, type Folder, forgetChat, sendState, sendToSession, listMachineSessions, listModels, machineHistory, normalizeBase, send, watchSession, type Activity, type Connection, type MachineSession, type Needs, type Inside, listInside, type Said, type SessionAction, type Step } from "./api";
 import { actionsFor, modeWords, effortWord, offeredFor, shortModel, ago, answered, foldersFor, matchesSearch, modelName, newKey, orderedModels, projectName, replyOf, sessionHeading, stepLine, stepsToShow, titleOf, type Chat, type Model, labelOf, findNested, insideLine, sessionInLink, needWords, nested, withSkill, writtenOf } from "./logic";
 import { useAttachments, useSendWhenDue } from "chat-ui/src/attachments";
+import { FormView } from "./Form";
 import { InsidePanel } from "./Inside";
 import { ALL, howMany, labelFor, passes, QUESTIONS, rowsOf, toggled, type Filters } from "./filters";
 import { ConnectorsPanel, FiltersPanel, ModelPanel, ModePanel, SkillsPanel } from "./Panels";
@@ -966,6 +967,33 @@ function MachineSessionView({
       }
     });
 
+  /** The form answered from here: gone at once, before the session has said so. */
+  const [formDone, setFormDone] = useState("");
+  const [formProblem, setFormProblem] = useState({ id: "", text: "", half: false });
+  const [answering, setAnswering] = useState(false);
+  const form = needs?.open && needs.form?.questions.length && needs.form.id !== formDone && !(formProblem.half && formProblem.id === needs.form.id) ? needs.form : null;
+  /** Typed into its terminal and not finished there: sending it again would type over it. */
+  const halfDone = Boolean(formProblem.half && needs?.form && needs.form.id === formProblem.id);
+  const answerIt = (id: string, answers: FormAnswer[]) =>
+    one.run(async () => {
+      setAnswering(true);
+      setFormProblem({ id: "", text: "", half: false });
+      setResult("");
+      try {
+        const answer = await answerForm(connection, session.sid, id, answers);
+        if (!alive.current) return;
+        setFormDone(id);
+        // What was recorded may differ from what was chosen: its words say so.
+        setResult(answer.result || "Answered.");
+      } catch (error) {
+        if (!alive.current) return;
+        const { code, message } = error as { code?: string; message?: string };
+        setFormProblem({ id, text: message || "It was not answered.", half: code === "half_answered" });
+      } finally {
+        if (alive.current) setAnswering(false);
+      }
+    });
+
   // A turn that began has its question in the history, and one that ended its answer.
   const running = activity?.running ?? false;
   const wasRunning = useRef(false);
@@ -1297,10 +1325,14 @@ function MachineSessionView({
           onEffort={(one) => void switchTo({ effort: one })}
         />
       ) : null}
-      {needs ? (
+      {needs && !(needs.form && needs.form.id === formDone) ? (
         <View style={styles.needs}>
-          <Need styles={styles} needs={needs} />
-          {needs.open ? <Text style={styles.muted}>Answer it on the server, in its terminal. A message from here would answer it blindly, so none is sent meanwhile.</Text> : null}
+          <Need styles={styles} needs={form ? { ...needs, text: "" } : needs} />
+          {form ? (
+            <FormView key={form.id} form={form} sending={answering} problem={formProblem.id === form.id ? formProblem.text : ""} onSend={(answers) => void answerIt(form.id, answers)} />
+          ) : halfDone ? (
+            <Text style={styles.error} accessibilityLiveRegion="polite">{formProblem.text}</Text>
+          ) : needs.open ? <Text style={styles.muted}>Answer it on the server, in its terminal. A message from here would answer it blindly, so none is sent meanwhile.</Text> : null}
         </View>
       ) : null}
       {canReply ? (

@@ -1,6 +1,6 @@
 /* What the sessions app decides by itself. */
 
-import { findNested, sessionInLink, actionsFor, connectorNote, effortWord, offeredFor, shortModel, ago, answered, matchesSearch, newKey, projectName, orderedModels, replyOf, titleOf, type Model, stepLine, stepsToShow, sessionHeading, foldersFor, writtenOf, insideLine, nested } from "../logic";
+import { findNested, sessionInLink, actionsFor, connectorNote, effortWord, offeredFor, shortModel, ago, answered, matchesSearch, newKey, projectName, orderedModels, replyOf, titleOf, type Model, stepLine, stepsToShow, sessionHeading, foldersFor, writtenOf, insideLine, nested, formAnswers, picked, type Draft } from "../logic";
 import { SseDecoder } from "chat-ui/src/stream";
 
 it("a new chat has a new key the channel accepts", () => {
@@ -167,5 +167,27 @@ describe("a notification's link", () => {
     const list = nested([{ sid: "a" }, { sid: "b", parent: "a" }, { sid: "c", parent: "b" }]);
     expect(findNested(list as never[], "c" as never)).toMatchObject({ sid: "c" });
     expect(findNested(list as never[], "z" as never)).toBeNull();
+  });
+});
+
+describe("a form a session asks with", () => {
+  const none: Draft = { choices: [], other: false, text: "" };
+  const form = { questions: [{ multi: false }, { multi: true }] };
+  it("is sent only when every question has an answer; Other without words is none", () => {
+    expect(formAnswers(form, [none, none])).toBeNull();
+    expect(formAnswers(form, [{ ...none, choices: [0] }, { ...none, other: true, text: "  " }])).toBeNull();
+    expect(formAnswers(form, [{ ...none, choices: [0] }, { choices: [1], other: true, text: " mine " }])).toEqual([{ choices: [0], text: "" }, { choices: [1], text: "mine" }]);
+  });
+  it("takes one option where one is asked, and several where several are", () => {
+    const one = picked(form.questions[0], picked(form.questions[0], none, 0), 2);
+    expect(one.choices).toEqual([2]);
+    expect(picked(form.questions[0], one, "other")).toMatchObject({ choices: [], other: true });
+    const many = picked(form.questions[1], picked(form.questions[1], none, 2), 0);
+    expect(many.choices).toEqual([0, 2]);
+    expect(picked(form.questions[1], many, 2).choices).toEqual([0]);
+  });
+  it("does not send words that were written and then left for an option", () => {
+    const back = picked(form.questions[0], { choices: [], other: true, text: "mine" }, 1);
+    expect(formAnswers({ questions: [form.questions[0]] }, [back])).toEqual([{ choices: [1], text: "" }]);
   });
 });

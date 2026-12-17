@@ -70,6 +70,13 @@ CONNECTORS_TIMEOUT = 90
 START = re.compile(r"^/v1/starts/([0-9a-f]{16})$")
 MODEL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,63}$")
 EFFORT = re.compile(r"^[a-z]{1,12}$")
+ANSWER = re.compile(r"^/v1/sessions/([^/]+)/answer$")
+ANSWER_TIMEOUT = 90
+"""Seconds an answer may take: it is typed into the session, some two for each question, and read
+back."""
+MOST_QUESTIONS = 20
+MOST_WORDS = 1000
+"""The longest answer in one's own words, as the session manager has it."""
 SWITCH = re.compile(r"^/v1/sessions/([^/]+)/model$")
 RENAME = re.compile(r"^/v1/sessions/([^/]+)/name$")
 MAX_NAME = 100
@@ -125,6 +132,30 @@ CHATS_TIMEOUT = 3
 """Seconds the channel may take to say which chats it has: the list does not wait for it."""
 CHANNEL_TIMEOUT = 600
 """Seconds the channel may stay silent; it pings every 10 s while a model works."""
+
+
+def _answers(payload: Any) -> dict[str, Any] | None:
+    """A form's answer, only what it is made of; ``None`` when it is not one."""
+    if not isinstance(payload, dict):
+        return None
+    form, given = payload.get("id"), payload.get("answers")
+    if not isinstance(form, str) or not 0 < len(form) <= 200:
+        return None
+    if not isinstance(given, list) or not 0 < len(given) <= MOST_QUESTIONS:
+        return None
+    answers = []
+    for one in given:
+        choices, text = (
+            (one.get("choices"), one.get("text", "")) if isinstance(one, dict) else (0, 0)
+        )
+        if not isinstance(choices, list) or not isinstance(text, str) or len(text) > MOST_WORDS:
+            return None
+        if not all(type(place) is int and 0 <= place < 100 for place in choices):
+            return None
+        if not choices and not text.strip():
+            return None
+        answers.append({"choices": choices, "text": text})
+    return {"id": form, "answers": answers}
 
 
 def _unfit(model: object, effort: object) -> str:
@@ -317,6 +348,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._json(200, self.sends.of(found.group(1)))
         if method == "POST" and (found := ACTION.match(path)):
             return self._act(found.group(2), found.group(1))
+        if method == "POST" and (found := ANSWER.match(path)):
+            return self._answer(found.group(1))
         if method == "PUT" and (found := SWITCH.match(path)):
             return self._switch(found.group(1))
         if method == "PUT" and (found := RENAME.match(path)):
@@ -863,6 +896,39 @@ class Handler(BaseHTTPRequestHandler):
             return self._error(409, "not_switched", str(data.get("result") or "it was not changed"))
         return self._json(200, {"open": bool(data.get("open")), "result": data.get("result") or ""})
 
+    def _answer(self, sid: str) -> None:
+        """Answer the form a session has open: ``{result}``. ``409 refused`` with why when it was
+        not taken, and ``409 half_answered`` when it was typed and did not finish: that one is
+        completed in its terminal, not sent again."""
+        if not SID.match(sid):
+            return self._error(
+                400, "invalid_request", "a session id is letters, digits and -, 4 to 64"
+            )
+        raw = self._body()
+        if raw is None:
+            return None
+        asked = _answers(json.loads(raw or b"{}"))
+        if asked is None:
+            return self._error(
+                400,
+                "invalid_request",
+                'send {"id", "answers": [{"choices": [places], "text"}]}, one for each question,'
+                f" the text at most {MOST_WORDS} characters",
+            )
+        data = self._run(
+            ["sessions", "answer", sid, "--confirm-prod-write"],
+            ANSWER_TIMEOUT,
+            given=json.dumps(asked),
+        )
+        if data is None:
+            return None
+        said = str(data.get("result") or "")
+        if data.get("half"):
+            return self._error(409, "half_answered", said or "finish it in its terminal")
+        if data.get("answered") is not True:
+            return self._error(409, "refused", said or "it was not answered")
+        return self._json(200, {"sid": sid, "result": said})
+
     def _rename(self, sid: str) -> None:
         """Name a session, in Claude Code or Codex too; ``409`` with why when it is refused."""
         if not SID.match(sid):
@@ -902,14 +968,17 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, {"action": action, "sid": sid, "result": said or ""})
         return None
 
-    def _ask(self, args: list[str], timeout: int | None = None) -> tuple[Any, int, str, str]:
+    def _ask(
+        self, args: list[str], timeout: int | None = None, given: str | None = None
+    ) -> tuple[Any, int, str, str]:
         """The session manager's `--json` answer: its data and no status, or an HTTP status, a
-        code and why there is none."""
+        code and why there is none. ``given`` goes to its input: a person's words are not left
+        among the arguments, which every process can read."""
         command = [*self.settings.sessions_command, "--json", *args]
         limit = timeout or SESSIONS_TIMEOUT
         try:
             done = subprocess.run(
-                command, capture_output=True, text=True, timeout=limit, check=False
+                command, capture_output=True, text=True, timeout=limit, check=False, input=given
             )
         except FileNotFoundError:
             return (
@@ -931,9 +1000,9 @@ class Handler(BaseHTTPRequestHandler):
             return None, 404, "unknown_session", message
         return None, 502, "sessions_failed", message
 
-    def _run(self, args: list[str], timeout: int | None = None) -> Any:
+    def _run(self, args: list[str], timeout: int | None = None, given: str | None = None) -> Any:
         """The answer's data, or None once an error was sent."""
-        data, status, code, why = self._ask(args, timeout)
+        data, status, code, why = self._ask(args, timeout, given)
         if status:
             self._error(status, code, why)
         return data
