@@ -77,6 +77,13 @@ claude-sessions new --name my-worker --cwd /path/to/project --terminal tmux \
 the screen. Then `dispatch`, a rename and a change of model refuse (`claude.prompt_open`): what is
 typed would answer the prompt, and the Enter could approve it.
 
+When what is open is a form of questions, `activity` adds `needs.form`: `{id, questions: [{header,
+question, multi, options: [{label, description}]}]}`. `forms.answer` answers it with keys in the
+terminal, and calls it answered only once the transcript says so. A permission, a dialog and a
+form with previews have none: they are answered in the terminal. The questions come from a hook of
+the [`agent-sessions` plugin](../../plugins/agent-sessions#questions-answered-from-elsewhere);
+without it, from the transcript, where Claude Code often writes them too late.
+
 `terminal = "headless"` is a worker with no process between turns, for a **keyed** profile of
 the session manager (one session per key a channel gives). The runtime's `converse` runs each
 message as one `claude -p` with `--json-schema '<the profile's schema>'` and `--output-format

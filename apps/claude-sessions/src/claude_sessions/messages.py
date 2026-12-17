@@ -57,6 +57,15 @@ ES: Mapping[str, str] = {
     "/rename también las renombraría.",
     "claude.rename_typed": "✏️ Escribí `/rename {name}` en `{short}`, que está abierta.",
     "claude.renamed": "✏️ La sesión `{short}` ahora se llama «{name}».",
+    "claude.form_gone": "Esa pregunta ya no está abierta.",
+    "claude.form_unfit": "Las respuestas no encajan con las preguntas.",
+    "claude.form_answered": "Respondido.",
+    "claude.form_otherwise": (
+        "Quedó respondido, pero no como elegiste: mira qué entendió la sesión."
+    ),
+    "claude.form_half": (
+        "Se escribieron las respuestas, pero el formulario no terminó: complétalo en su terminal."
+    ),
     "claude.switch_closed": "`{short}` no está abierta",
     "claude.switch_busy": "Está trabajando: espera a que termine para cambiarle el modelo.",
     "claude.switch_bad": "Ese modelo o esfuerzo no existe en Claude Code.",

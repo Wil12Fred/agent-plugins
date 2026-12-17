@@ -8,10 +8,27 @@ from __future__ import annotations
 
 import glob
 import json
+import os
 import re
 from pathlib import Path
 
 from claude_sessions import paths
+
+TAIL_BYTES = 2_000_000
+"""How much of a transcript's end is read to find its newest turn."""
+
+
+def tail(path: Path) -> list[str]:
+    """The whole lines at the end of a transcript."""
+    try:
+        with path.open("rb") as handle:
+            handle.seek(0, os.SEEK_END)
+            start = max(0, handle.tell() - TAIL_BYTES)
+            handle.seek(start)
+            lines = handle.read().decode("utf-8", errors="replace").splitlines()
+    except OSError:
+        return []
+    return lines[1:] if start else lines
 
 
 def encode_project(path: Path) -> str:

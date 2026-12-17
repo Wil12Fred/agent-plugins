@@ -29,7 +29,7 @@ def _whole(value: Any) -> int:
     return found
 
 
-def _state_home() -> Path:
+def state_home() -> Path:
     xdg = os.environ.get("XDG_STATE_HOME", "").strip()
     # The XDG spec says a relative value is invalid and must be ignored.
     return Path(xdg) if xdg and Path(xdg).is_absolute() else Path.home() / ".local/state"
@@ -44,7 +44,7 @@ def _setting(
 
 def product() -> Product:
     """Built per call: the defaults under the home directory follow ``$HOME``."""
-    home, state = Path.home() / ".claude", _state_home() / NAME
+    home, state = Path.home() / ".claude", state_home() / NAME
     text, path = opsconfig.text, opsconfig.path
     return Product(
         NAME,

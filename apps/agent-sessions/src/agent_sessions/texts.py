@@ -28,6 +28,7 @@ DEFAULTS: Mapping[str, str] = {
     "still_open": "`{short}` sigue abierta: no terminó de cerrarse. Inténtalo otra vez.",
     "cannot_model": "{engine} no sabe seguir una sesión con otro modelo.",
     "cannot_switch": "{engine} no sabe cambiar el modelo de una sesión abierta.",
+    "cannot_answer": "{engine} no sabe responder preguntas desde aquí.",
     "model_open": "`{short}` está abierta en una terminal: su modelo se cambia allí, con `/model`.",
     "cannot_rename": "{engine} no sabe renombrar una sesión.",
     "bad_name": "Un nombre tiene de 1 a {most} caracteres.",

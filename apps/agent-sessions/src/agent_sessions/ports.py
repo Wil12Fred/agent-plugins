@@ -91,6 +91,8 @@ class Engine(Protocol):
     # session goes on with.
     # Such a ``dispatch``, and ``start``, take ``effort=`` too, one of those ``models_in`` gives.
     # Optional: ``switch_open(sid, model, effort) -> (done, words)``: the same for an open one.
+    # Optional: ``answer_form(sid, form, answers) -> (answered, half, words)``: answer the form an
+    # open session shows, which ``activity`` gives as ``needs.form``.
     # Optional: ``models_in(cwd) -> {default, default_effort?, models: [{id, label,
     # efforts?}]}``: what a session there can run on, and what it gets when nobody chooses
     # (``""``: its program does not say).

@@ -425,6 +425,20 @@ class Sessions:
         done, words = give(full, model, effort)
         return {"open": True, "switched": done, "result": self.texts.say(words, engine)}
 
+    def answer(self, sid: str, form: str, answers: Any) -> dict[str, Any]:
+        """Answer the form an open session shows: ``{answered, half, result}``. ``half``: part went
+        in and it did not end, so somebody has to finish it in the terminal."""
+        found = self.owner(sid)
+        if not found:
+            raise NotFoundError(self._not_found(sid))
+        engine, full = found
+        give = getattr(engine, "answer_form", None)
+        if give is None:
+            words = self.texts("cannot_answer", engine=engine.label)
+            return {"answered": False, "half": False, "result": words}
+        answered, half, words = give(full, form, answers)
+        return {"answered": answered, "half": half, "result": self.texts.say(words, engine)}
+
     def models_in(self, engine: Engine, cwd: Path) -> dict[str, Any]:
         """What a session of ``engine`` in ``cwd`` can run on: ``{default, models}``, where
         ``default`` (``""``: the program does not say) is what it gets when nobody chooses."""

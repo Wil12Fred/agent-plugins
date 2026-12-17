@@ -16,6 +16,8 @@ SESSION_FILES: Path
 """One ``<pid>.json`` per running session. Not a documented interface: read defensively."""
 ARCHIVED_SESSIONS: Path
 ARCHIVE_ROOT: Path
+FORMS: Path
+"""The question each session asks now, kept by a hook."""
 AGENTS_TIMEOUT: int
 RESUME_TIMEOUT: int
 DEFAULT_WAIT: int
@@ -33,6 +35,7 @@ LAZY: dict[str, Callable[[], Any]] = {
     "SESSION_FILES": lambda: _read("CLAUDE_HOME") / "sessions",
     "ARCHIVED_SESSIONS": lambda: config.get("archived_sessions"),
     "ARCHIVE_ROOT": lambda: config.get("archive_dir"),
+    "FORMS": lambda: config.state_home() / config.NAME / "forms",
     "AGENTS_TIMEOUT": lambda: config.get("agents_timeout"),
     "RESUME_TIMEOUT": lambda: config.get("resume_timeout"),
     "DEFAULT_WAIT": lambda: config.get("answer_wait"),

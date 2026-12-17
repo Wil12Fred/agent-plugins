@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from opscore.errors import NotFoundError
 
 from agent_sessions import settings as settings_mod
 from agent_sessions.sessions import Sessions
@@ -234,6 +235,19 @@ def test_an_open_session_is_switched_and_a_closed_one_is_told_apart() -> None:
         "result": "Set",
     }
     assert given == [("abc12345-x", "big", "low")]
+
+
+def test_a_form_is_answered_by_the_engine_that_can() -> None:
+    """Rule: who asks learns whether it was answered, refused or left half way."""
+    engine = FakeEngine(sid="abc12345-x")
+    sessions, given = make(engine), []
+    assert sessions.answer("abc12345", "t1", [])["answered"] is False
+    engine.answer_form = lambda *a: (given.append(a), (False, True, "look"))[1]  # type: ignore[attr-defined]
+    told = sessions.answer("abc12345", "t1", [{"choices": [0]}])
+    assert told == {"answered": False, "half": True, "result": "look"}
+    assert given == [("abc12345-x", "t1", [{"choices": [0]}])]
+    with pytest.raises(NotFoundError):
+        sessions.answer("nobody00", "t1", [])
 
 
 def test_an_engine_without_skills_has_none(tmp_path: Path) -> None:

@@ -37,4 +37,12 @@ so it must run on the same Linux machine. Who may do what is in the
 - Claude Code: `AGENT_SESSIONS_TALK_MCP_URL`, default `http://127.0.0.1:8766/sessions/mcp`.
 - Codex: `tool_timeout_sec` is 330, as an answer may be waited for up to 300 seconds.
 
+## Questions answered from elsewhere
+
+In Claude Code, a hook (`hooks/keep_question.py`) keeps the questions of an open `AskUserQuestion`
+form in `$XDG_STATE_HOME/claude-sessions/forms/<session>.json`, readable by its owner only, until
+they are answered. Claude Code itself often writes them down only later, and without them an app can
+say that a session asks something but not what. `agent-sessions sessions answer` answers the form.
+Codex does not load this hook.
+
 Not shipped yet: a hook that tells the session its route and item at start.

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 import time
 from pathlib import Path
 from typing import Annotated, Any
@@ -328,6 +329,28 @@ def switch(
         data = _sessions().switch(sid, model, effort)
         human = data["result"] or "it is closed: give them with `send`"
         get_output().result({"sid": sid, **data}, human=human)
+
+
+@app.command("answer")
+def answer(sid: SidArgument, dry_run: DryRunOption = False, confirm: ConfirmOption = False) -> None:
+    """Answer the form a session shows. Reads ``{"id", "answers": [{"choices": [0], "text": ""}]}``
+    from stdin: a person's words must not show in the list of processes."""
+    try:
+        given = json.load(sys.stdin)
+    except ValueError:
+        given = None
+    if not isinstance(given, dict) or not isinstance(given.get("id"), str):
+        raise ValidationError('send {"id", "answers"} as JSON on stdin')
+    if permitted(
+        Consequence.WORKSTATION,
+        "answer what the session asks",
+        f"session {sid}",
+        {"sid": sid, "answered": False},
+        dry_run=dry_run,
+        confirm=confirm,
+    ):
+        data = _sessions().answer(sid, given["id"], given.get("answers"))
+        get_output().result({"sid": sid, **data}, human=data["result"])
 
 
 @app.command("unarchive")

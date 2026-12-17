@@ -17,6 +17,7 @@ from claude_sessions import (
     archive,
     choices,
     delivery,
+    forms,
     inside,
     listing,
     live,
@@ -111,6 +112,9 @@ class ClaudeEngine:
 
     def switch_open(self, sid: str, model: str, effort: str) -> tuple[bool, str]:
         return switch.switch_open(sid, model, effort)
+
+    def answer_form(self, sid: str, form: str, answers: Any) -> tuple[bool, bool, str]:
+        return forms.answer(sid, form, answers)
 
     def rows(
         self, *, project: Path | None, all_projects: bool, limit: int, include_closed: bool

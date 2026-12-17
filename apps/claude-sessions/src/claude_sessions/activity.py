@@ -6,14 +6,11 @@ starts, so it can be asked every second. Nothing is run."""
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 from typing import Any
 
-from claude_sessions import live, noted, transcripts
+from claude_sessions import forms, live, noted, transcripts
 
-TAIL_BYTES = 2_000_000
-"""How much of a transcript's end is read to find its newest turn."""
 MOST_STEPS = 30
 MOST_TEXT = 1000
 AGENT_TEXT = 20_000
@@ -23,18 +20,6 @@ MOST_DETAIL = 200
 DETAILS = ("description", "command", "file_path", "pattern", "query", "url", "skill", "prompt")
 """The inputs that say what a tool call is about, the clearest first. No other is shown: an
 input can hold a whole file."""
-
-
-def _tail(path: Path) -> list[str]:
-    try:
-        with path.open("rb") as handle:
-            handle.seek(0, os.SEEK_END)
-            start = max(0, handle.tell() - TAIL_BYTES)
-            handle.seek(start)
-            lines = handle.read().decode("utf-8", errors="replace").splitlines()
-    except OSError:
-        return []
-    return lines[1:] if start else lines
 
 
 def _clip(text: str, most: int) -> str:
@@ -58,7 +43,7 @@ def newest_turn(path: Path, *, of_agent: bool = False) -> tuple[str, list[dict[s
     since = ""
     steps: list[dict[str, str]] = []
     calls: dict[str, dict[str, str]] = {}
-    for line in _tail(path):
+    for line in transcripts.tail(path):
         if '"user"' not in line and '"assistant"' not in line:
             continue
         try:
@@ -104,7 +89,8 @@ def newest_turn(path: Path, *, of_agent: bool = False) -> tuple[str, list[dict[s
 
 def activity(sid: str) -> dict[str, Any]:
     """``{running, since, steps}`` of the newest turn; what the model holds (``held``); and what
-    the session needs of a person (``needs``, as in a listing)."""
+    the session needs of a person (``needs``, as in a listing, and with the ``form`` it shows when
+    that is what is open and can be answered: :mod:`claude_sessions.forms`)."""
     path = transcripts.find_session(sid)
     since, steps = newest_turn(path) if path else ("", [])
     running = any(
@@ -115,6 +101,10 @@ def activity(sid: str) -> dict[str, Any]:
     now: dict[str, Any] = {"running": running, "since": since, "steps": steps}
     file = next((d for d in live.session_files() if d.get("sessionId") == sid), None)
     now["needs"] = live.needs(file) if file else None
+    needs = now["needs"]
+    if path and needs and needs["open"] and needs["kind"] == "answer":
+        form = forms.pending(sid, transcripts.tail(path))
+        now["needs"] = {**needs, "form": form} if form else needs
     if path and (held := noted.held(path)).model:
         now["held"] = {
             "model": held.model,
