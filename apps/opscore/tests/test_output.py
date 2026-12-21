@@ -133,3 +133,45 @@ def test_the_labels_of_the_renderer_are_still_styled(capsys: pytest.CaptureFixtu
 
     Output().warn("x")
     assert capsys.readouterr().err.strip() == "warning x"
+
+
+# --- text is not wrapped --------------------------------------------------------
+LONG = "a line far longer than the eighty columns Rich assumes when there is no terminal at all"
+
+
+def test_text_sent_to_a_file_or_a_pipe_is_not_cut(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Rule: what a command prints is the same in a pipe as in a terminal. Rich cut lines at 80
+    columns when stdout was not a terminal, inside a JSON string too, and `jiractl adf > f`
+    wrote a file that no longer parsed: "Invalid control character"."""
+    import json
+
+    from opscore.errors import ConfigError
+    from opscore.output import Output
+
+    monkeypatch.delenv("COLUMNS", raising=False)
+    document = {"text": LONG}
+    Output().result(document, human=json.dumps(document, indent=2))
+    assert json.loads(capsys.readouterr().out) == document
+    Output().result(document)
+    assert json.loads(capsys.readouterr().out) == document
+    for emit in (
+        lambda o: o.result(LONG),
+        lambda o: o.info(LONG),
+        lambda o: o.warn(LONG),
+        lambda o: o.error(LONG),
+        lambda o: o.step(LONG),
+        lambda o: o.failure(ConfigError("m", detail=LONG)),
+    ):
+        emit(Output())
+        shown = capsys.readouterr()
+        assert LONG in shown.out + shown.err
+
+
+def test_a_table_still_fits_its_width(capsys: pytest.CaptureFixture[str]) -> None:
+    """Control: a table is laid out for a width; only text is left unwrapped."""
+    from opscore.output import Output
+
+    Output().table([{"c": LONG}])
+    assert LONG not in capsys.readouterr().out

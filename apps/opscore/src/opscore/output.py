@@ -12,6 +12,10 @@ Envelope shape::
 Diagnostics (``info``/``warn``/``step``) always go to **stderr**, so they never
 corrupt the JSON on stdout.
 
+Text is never wrapped by the renderer. Rich wraps at the terminal's width, and at 80 columns
+when there is no terminal, so a JSON string printed to a file or a pipe was cut in two and the
+output stopped being JSON. A terminal still wraps long lines for display, without changing them.
+
 Every value is text, never Rich markup: ``[required]`` in a message or ``[x]`` in an answer is
 printed, not read as a style tag and swallowed.
 """
@@ -27,6 +31,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from rich.console import Console
+from rich.json import JSON
 from rich.markup import escape
 from rich.table import Table
 
@@ -107,18 +112,18 @@ class Output:
     # --- diagnostics (stderr, never part of the machine payload) -----------
     def info(self, message: str) -> None:
         if not self.quiet and not self.json_mode:
-            self._stderr.print(escape(message))
+            self._stderr.print(escape(message), soft_wrap=True)
 
     def step(self, message: str) -> None:
         if not self.quiet and not self.json_mode:
-            self._stderr.print(f"[dim]→[/dim] {escape(message)}")
+            self._stderr.print(f"[dim]→[/dim] {escape(message)}", soft_wrap=True)
 
     def warn(self, message: str) -> None:
         if not self.quiet:
-            self._stderr.print(f"[yellow]warning[/yellow] {escape(message)}")
+            self._stderr.print(f"[yellow]warning[/yellow] {escape(message)}", soft_wrap=True)
 
     def error(self, message: str) -> None:
-        self._stderr.print(f"[red]error[/red] {escape(message)}")
+        self._stderr.print(f"[red]error[/red] {escape(message)}", soft_wrap=True)
 
     # --- results (stdout) ---------------------------------------------------
     def result(
@@ -154,11 +159,11 @@ class Output:
             self._emit(payload)
             return
         if human is not None:
-            self._stdout.print(escape(human))
+            self._stdout.print(escape(human), soft_wrap=True)
         elif isinstance(data, str):
-            self._stdout.print(escape(data))
+            self._stdout.print(escape(data), soft_wrap=True)
         else:
-            self._stdout.print_json(json.dumps(data, default=str))
+            self._stdout.print(JSON(json.dumps(data, default=str)), soft_wrap=True)
 
     def table(
         self,
@@ -203,7 +208,7 @@ class Output:
             return
         self.error(exc.message)
         if exc.detail:
-            self._stderr.print(f"[dim]{escape(exc.detail)}[/dim]")
+            self._stderr.print(f"[dim]{escape(exc.detail)}[/dim]", soft_wrap=True)
 
     def _emit(self, payload: Mapping[str, Any]) -> None:
         sys.stdout.write(json.dumps(payload, default=str, ensure_ascii=False) + "\n")
