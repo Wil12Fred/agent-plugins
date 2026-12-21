@@ -21,7 +21,7 @@ import terminals
 from opscore.said import Said, said
 
 from claude_sessions import live
-from claude_sessions.tmuxworker import footer_mode, normalise
+from claude_sessions.tmuxworker import footer_mode, normalise, screen
 
 OFFERED = ("manual", "acceptEdits", "plan", "auto")
 """What a session can be put in from here. Never the two that ask nobody."""
@@ -29,6 +29,8 @@ UNREAD = Said(
     "Its terminal cannot be read, so the mode could not be checked: change it there.",
     "claude.mode_unread",
 )
+WORKING = "esc to interrupt"
+"""What the footer adds while a turn runs."""
 SHIFT_TAB = "\x1b[Z"
 MOST_KEYS = 8
 PATIENCE, STEP = 3.0, 0.1
@@ -38,6 +40,17 @@ PATIENCE, STEP = 3.0, 0.1
 def _shown(pid: int) -> str | None:
     pane = terminals.screen(pid)
     return footer_mode(pane) if pane else None
+
+
+def _at_rest(sid: str, pid: int) -> bool:
+    """Both its state file and its footer say that no turn runs. Asked of them and not of `claude
+    agents`, which says nothing when it fails: a change went through while a turn ran (2026-12-17).
+    ``shell`` is a turn that is over and left a command in the background."""
+    file = next((d for d in live.session_files() if d.get("sessionId") == sid), None)
+    if file is None or file.get("status") not in ("idle", "shell"):
+        return False
+    shown = screen(terminals.screen(pid) or "")
+    return shown is not None and not any(WORKING in line for line in shown.footer)
 
 
 def _noted(lines: Sequence[str]) -> str | None:
@@ -81,7 +94,7 @@ def change(sid: str, wanted: str) -> tuple[bool, str, str]:
         return False, "", UNREAD
     if now == wanted:
         return True, now, _in(now)
-    if live.is_busy(sid):
+    if not _at_rest(sid, pid):
         return (
             False,
             now,
@@ -89,7 +102,7 @@ def change(sid: str, wanted: str) -> tuple[bool, str, str]:
         )
     first = now
     for _ in range(MOST_KEYS):
-        if live.prompt_open(sid) or live.is_busy(sid):
+        if not _at_rest(sid, pid):
             break
         ok, _why = terminals.press(pid, SHIFT_TAB)
         seen = _after(pid, now) if ok else None

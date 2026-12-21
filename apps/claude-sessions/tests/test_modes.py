@@ -27,11 +27,12 @@ class Pane:
 
     def __init__(self) -> None:
         self.now, self.cycle, self.keys = "manual", CYCLE, 0
-        self.status, self.readable = "idle", True
+        self.status, self.readable, self.working = "idle", True, False
 
     def screen(self, pid: int) -> str | None:
         line = "─" * 20
-        return f"{line}\n❯ a draft\n{line}\n  {WORDS[self.now]}" if self.readable else None
+        more = " · esc to interrupt" if self.working else ""
+        return f"{line}\n❯ a draft\n{line}\n  {WORDS[self.now]}{more}" if self.readable else None
 
     def press(self, pid: int, keys: str) -> tuple[bool, str]:
         assert keys == "\x1b[Z"  # nothing that could send the draft
@@ -48,7 +49,7 @@ def pane(monkeypatch: pytest.MonkeyPatch) -> Pane:
     monkeypatch.setattr(terminals, "press", made.press)
     file: Any = lambda: [{"pid": 7, "sessionId": SID, "status": made.status}]  # noqa: E731
     monkeypatch.setattr(live, "session_files", file)
-    monkeypatch.setattr(live, "is_busy", lambda sid: made.status == "busy")
+    monkeypatch.setattr(live, "agents", list)  # as when `claude agents` fails
     monkeypatch.setattr(modes, "PATIENCE", 0.05)
     monkeypatch.setattr(modes, "STEP", 0.001)
     return made
@@ -78,6 +79,26 @@ def test_nothing_is_pressed_when_it_cannot_be_checked_or_could_act(pane: Pane) -
         assert modes.change(SID, "plan")[0] is False
     assert pane.keys == 0
     assert modes.change("another", "plan")[0] is False
+
+
+def test_either_sign_of_a_turn_is_enough_and_it_is_looked_at_before_each_key(pane: Pane) -> None:
+    """Rule: a change went through while a turn ran, because the one sign that was asked said
+    nothing. Control: a command left in the background is not a turn."""
+    pane.working = True
+    assert modes.change(SID, "plan")[0] is False and pane.keys == 0
+    pane.working, pane.status = False, "shell"
+    assert modes.change(SID, "acceptEdits")[0] is True
+    press = pane.press
+
+    def starts(pid: int, keys: str) -> tuple[bool, str]:
+        pane.status = "busy"  # somebody sent a prompt meanwhile
+        return press(pid, keys)
+
+    terminals.press, kept = starts, terminals.press
+    try:
+        assert modes.change(SID, "manual")[:2] == (False, "plan")
+    finally:
+        terminals.press = kept
 
 
 def test_one_it_does_not_have_leaves_it_as_it_was(pane: Pane) -> None:
