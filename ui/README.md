@@ -20,6 +20,13 @@ phone / browser ──token──► sessions-api ──► agent-sessions (a co
   declares (`app` in its profile): none is named here.
 - **Closed sessions are asked for** ("Show 87 closed"), unless one needs somebody, has a draft or was opened
   since the app started; a search looks through them all. The archived ones are in the filters, under Status.
+- Each message says its time, and the day stands once over the first message said in it ("Today", "Yesterday",
+  "Tuesday", "Tue, Dec 9"). One whose program gives no time says none. 12 or 24 hours is by the device's
+  language and region; Android's own 24-hour switch is not read.
+- What **another agent** wrote to a session stands apart from the person's words and from the answers, under
+  "From" and its name; a long one shows its beginning and "Show all". That a session it waited for is idle is
+  one line. The reports of a session's own subagents are not in the chat: they are its work, and "Agents and
+  commands" lists them.
 - What is written and not sent waits in its session, with the files the server has, for as long as the app runs.
 - **Nothing of a conversation is kept on the device**: only the server's address and its token, in the
   keystore. What was said is read from the programs' own transcripts each time.
@@ -27,6 +34,9 @@ phone / browser ──token──► sessions-api ──► agent-sessions (a co
   empty folder of its own ([`workers/chat`](../workers/chat)).
 - An action that cannot be undone asks first, one thing is done at a time, and an open session is said
   to be closed before it is archived or deleted.
+- **Close session**, in the menu of one open in a terminal and at rest, ends its program and keeps the rest: it
+  stays on the screen, and the next message resumes it. Resumed, Claude Code does not keep the permission mode
+  it had (measured on 2026-12-19: Plan and Accept edits went on in the computer's default), which is said before.
 - New messages: they come by themselves while a session works; pulling up at the end looks for more,
   and so does *Refresh* in the menu.
 
@@ -37,6 +47,13 @@ app's own modules (see [`sessions/metro.config.js`](sessions/metro.config.js)). 
 `ChatTheme`. `chat-ui/src/attachments` is imported by its path: it is the part on the phone's pickers and
 microphone, and needs `expo-audio`, `expo-document-picker` and `expo-image-picker`. Where files go, and
 with what key, is the app's (`FileDoor`); `apps/chat-files` is the server's side.
+
+### When it was said
+
+`<Theirs time={saidAt(at, "theirs")} />` and `<Mine time={saidAt(at, "mine")} />` put the time as the bubble's last
+line; `<Conversation before={(item, index) => beginsDay(items.slice(0, index), item.at) ? <Day at={item.at} /> : null} />`
+the day over its first message. Both are optional: without them nothing is drawn. Give a message on its way
+the device's time, so that its height does not change when the server's comes.
 
 ### Pictures and recordings of an answer
 

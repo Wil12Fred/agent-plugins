@@ -85,7 +85,7 @@ keyed needs no `[[route]]`. `agent_sessions.keyed` validates them.
 **Sessions for an engine that has none.** `sessions_in = "<engine>"` keeps the conversations of an engine without
 sessions of its own (a local model) as sessions of that one, and `answer_field` says which text of the answer is kept.
 `sessions list` says each session's model and what it holds of the most it can (`2.3k / 65.5k`; `?`: its engine
-does not say); `sessions history <id>` prints what was said.
+does not say); `sessions history <id>` prints what was said: `user`, `assistant`, `agent` (another session, named in `from`) or `notice`.
 `sessions inside <id>` lists its subagents and the commands it left in the background, and
 `sessions inside <id> <one>` looks at one. A row's `parent` is the session that opened it, and
 nothing is kept to know it: Codex says it of its subagents, and one that an agent opened with the `sessions` tool says it in its

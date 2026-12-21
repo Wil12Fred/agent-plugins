@@ -84,6 +84,8 @@ export type MachineSession = {
   opened?: MachineSession[];
   /** It runs in a terminal on the server. */
   open?: boolean;
+  /** What the session manager lets be done to it; absent: an older one, which does not say. */
+  can?: string[];
   /** The application it works for, as its worker declares; empty: started on the server by hand. */
   app?: string | null;
   /** What it needs of a person; null: nothing that is known; absent: its program cannot tell. */
@@ -108,7 +110,9 @@ export type Activity = { running: boolean; since: string; steps: Step[]; held?: 
 export type Mode = { now: string; offered: string[]; /** Why it cannot be changed from here, when nothing is offered. */ why?: string };
 /** The same as the list says, but as it is now. */
 export type Held = { model?: string; effort?: string; tokens: number | null; window: number | null };
-export type Said = { role: string; content: string; at?: string };
+/** `agent`: another session's words, written to this one, by who `from` says; `notice`: something that
+ * happened to one. */
+export type Said = { role: string; content: string; at?: string; from?: string };
 
 export function listMachineSessions(connection: Connection, archived = false): Promise<{ sessions: MachineSession[] }> {
   return call(connection, "GET", archived ? "/v1/sessions?archived=1" : "/v1/sessions", MACHINE_TIMEOUT_MS);
@@ -197,7 +201,7 @@ export function sendState(connection: Connection, sid: string): Promise<SendStat
   return call(connection, "GET", `/v1/sessions/${encodeURIComponent(sid)}/messages`);
 }
 
-export type SessionAction = "archive" | "unarchive" | "compact" | "delete";
+export type SessionAction = "close" | "archive" | "unarchive" | "compact" | "delete";
 /** The server allows a compaction 300 s: the model rewrites the whole conversation. */
 const COMPACT_TIMEOUT_MS = 310_000;
 

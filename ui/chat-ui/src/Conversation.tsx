@@ -5,12 +5,15 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Compone
 import { ActivityIndicator, FlatList, Platform, StyleSheet, Text, View, type GestureResponderEvent, type LayoutChangeEvent, type NativeScrollEvent, type NativeSyntheticEvent } from "react-native";
 import { KeyboardAvoidingView } from "react-native-keyboard-controller";
 
+import { Hold } from "./hold";
 import { useChatStyles, type ChatColors } from "./theme";
 
 /** How long after opening, or after a new message, the list may still be laying itself out. */
 const SETTLE_MS = 1000;
 /** The room around the messages. */
 const EDGE = 16;
+/** The room between two of them. */
+const GAP = 10;
 
 /** Keeps a conversation at its last message: when it opens and when ``key`` changes (a new
  * message), for as long as it is still being laid out, and all along while ``follow`` (an answer
@@ -237,6 +240,8 @@ export type ConversationProps<T> = {
   items: T[];
   keyOf?: (item: T, index: number) => string;
   render: (item: T, index: number) => ReactElement | null;
+  /** Over one message, and no part of it: the day that begins there. */
+  before?: (item: T, index: number) => ReactElement | null;
   /** In place of the messages while there are none. */
   empty?: ReactElement;
   /** After the last message: the answer on its way. */
@@ -258,12 +263,17 @@ export type ConversationProps<T> = {
   label?: string;
 };
 
-export function Conversation<T>({ onRefresh, head, items, keyOf, render, empty, top, tail, follow = false, at, sent, startOfLong = false, children, label }: ConversationProps<T>) {
+export function Conversation<T>({ onRefresh, head, items, keyOf, render, before, empty, top, tail, follow = false, at, sent, startOfLong = false, children, label }: ConversationProps<T>) {
   const stick = useStickToEnd(at, follow);
-  const { list, atEnd, toEnd, onContentSizeChange, onScroll, onLayout } = stick;
+  const { list, atEnd, settling, toEnd, onContentSizeChange, onScroll, onLayout } = stick;
   const start = useHeldStart(startOfLong, stick, { count: items.length, follow, sent });
   const styles = useChatStyles(makeStyles);
   const { looking, moved, on } = usePullAtEnd(onRefresh);
+  /** Something is about to be opened by its reader: its growth is not followed. */
+  const hold = useCallback(() => {
+    atEnd.current = false;
+    settling.current = 0;
+  }, [atEnd, settling]);
   useEffect(() => {
     if (looking) toEnd();
   }, [looking, toEnd]);
@@ -278,11 +288,12 @@ export function Conversation<T>({ onRefresh, head, items, keyOf, render, empty, 
     <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding" automaticOffset>
       {head}
       <View style={{ flex: 1 }} accessibilityLabel={label}>
+        <Hold.Provider value={hold}>
         <FlatList
           ref={list}
           data={items}
           keyExtractor={keyOf ?? ((_, index) => String(index))}
-          contentContainerStyle={{ padding: EDGE, gap: 10 }}
+          contentContainerStyle={{ padding: EDGE, gap: GAP }}
           // Every message laid out at once: the end is where it is.
           initialNumToRender={Math.max(10, items.length)}
           onContentSizeChange={(_width, height) => {
@@ -308,9 +319,17 @@ export function Conversation<T>({ onRefresh, head, items, keyOf, render, empty, 
           keyboardShouldPersistTaps="handled"
           ListHeaderComponent={top}
           ListEmptyComponent={empty}
-          renderItem={({ item, index }) =>
-            startOfLong ? <View ref={index === items.length - 1 ? start.lastItem : undefined} collapsable={false}>{render(item, index)}</View> : render(item, index)
-          }
+          renderItem={({ item, index }) => {
+            const over = before?.(item, index);
+            const message = startOfLong ? <View ref={index === items.length - 1 ? start.lastItem : undefined} collapsable={false}>{render(item, index)}</View> : render(item, index);
+            // Outside what is held at the top: a long answer is read from its own first line.
+            return over ? (
+              <View style={{ gap: GAP }}>
+                {over}
+                {message}
+              </View>
+            ) : message;
+          }}
           ListFooterComponent={
             <>
               {startOfLong && tail ? (
@@ -329,6 +348,7 @@ export function Conversation<T>({ onRefresh, head, items, keyOf, render, empty, 
             </>
           }
         />
+        </Hold.Provider>
       </View>
       {children}
     </KeyboardAvoidingView>

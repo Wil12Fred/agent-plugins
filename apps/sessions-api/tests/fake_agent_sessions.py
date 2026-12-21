@@ -53,6 +53,17 @@ def kept():
     ]
 
 
+def ended(sid):
+    """Whether it was closed, and not written to since."""
+    try:
+        with open(os.environ.get("FAKE_AGENT_SESSIONS_CALLS") or "", encoding="utf-8") as calls:
+            asked = [json.loads(line) for line in calls]
+    except OSError:
+        return False
+    verbs = [one[2] for one in asked if sid in one and one[2:3] in (["close"], ["send"])]
+    return verbs[-1:] == ["close"]
+
+
 args = sys.argv[1:]
 if os.environ.get("FAKE_AGENT_SESSIONS_CALLS"):
     with open(os.environ["FAKE_AGENT_SESSIONS_CALLS"], "a") as calls:
@@ -140,6 +151,11 @@ elif args[:3] == ["--json", "sessions", "list"] and "--archived" in args:
             }
         )
     )
+elif args[:3] == ["--json", "sessions", "list"] and "--live" in args:
+    # The one of a worker that is kept stays open, whatever is asked.
+    still = ["ffff5555-v", *([] if ended("dddd4444-w") else ["dddd4444-w"])]
+    data = [{"engine": "claude", "sid": sid, "pid": 77} for sid in still]
+    print(json.dumps({"ok": True, "command": "sessions list", "data": data}))
 elif args[:3] == ["--json", "sessions", "list"]:
     # The active list is the slow one on a real machine; the browser test needs it slow too.
     time.sleep(float(os.environ.get("FAKE_AGENT_SESSIONS_LIST_DELAY") or 0))
@@ -179,8 +195,8 @@ elif args[:3] == ["--json", "sessions", "list"]:
                                 "sid": "dddd4444-w",
                                 "short": "dddd4444",
                                 "title": "left open",
-                                "status": "idle",
-                                "pid": 77,
+                                "status": "closed" if ended("dddd4444-w") else "idle",
+                                "pid": None if ended("dddd4444-w") else 77,
                                 "project": "/q",
                                 "model": "n",
                                 "updated_at": 0.5,
@@ -443,6 +459,7 @@ elif (
         ["sessions", "unarchive"],
         ["sessions", "delete"],
         ["sessions", "stop"],
+        ["sessions", "close"],
         ["sessions", "send"],
     )
     and "--confirm-prod-write" in args
@@ -455,6 +472,11 @@ elif (
             )
         )
         sys.exit(4)
+    if verb == "close":
+        kept_one = sid.startswith("ffff")
+        told = {"sid": sid, "result": "it is a worker's" if kept_one else f"close {sid} done"}
+        print(json.dumps({"ok": True, "command": "sessions close", "data": told}))
+        sys.exit(0)
     if verb == "stop":
         done = sid.startswith("aaaa")
         told = {"sid": sid, "stopped": done, "result": "stopped" if done else "it is not working"}

@@ -811,6 +811,71 @@ test.describe.serial("a chat from start to forgotten", () => {
     for (const path of ["activity", "history", "messages"]) await page.unroute(`**/v1/sessions/bbbb2222-y/${path}`);
   });
 
+  test("z7. a message joined to what the session's box already held is shown once, while it works", async () => {
+    let went = false;
+    const at = new Date().toISOString();
+    await page.route("**/v1/sessions/bbbb2222-y/activity", (route) => route.fulfill({ contentType: "text/event-stream", headers: { "Access-Control-Allow-Origin": "*" }, body: `event: activity\ndata: ${JSON.stringify({ running: true, since: went ? "t2" : "t1", steps: [], needs: null })}\n\n` }));
+    await page.route("**/v1/sessions/bbbb2222-y/history", (route) => route.fulfill({ headers: { "Access-Control-Allow-Origin": "*" }, json: { engine: "codex", sid: "bbbb2222-y", messages: [{ role: "assistant", content: "Ready.", at: "2026-01-01T00:00:00Z" }, ...(went ? [{ role: "user", content: "add those placesYes, write in the thread", at }] : [])] } }));
+    await page.route("**/v1/sessions/bbbb2222-y/messages", (route) => {
+      if (route.request().method() === "POST") went = true;
+      return route.request().method() === "OPTIONS" ? route.fallback() : route.fulfill({ status: 202, headers: { "Access-Control-Allow-Origin": "*" }, json: { state: "sending", result: "" } });
+    });
+    await settle(page);
+    await page.getByRole("button", { name: /^write tests, codex, / }).click();
+    await expect(page.getByPlaceholder("Queue a reply")).toBeVisible();
+    await page.getByLabel("Reply").fill("Yes, write in the thread");
+    await page.getByRole("button", { name: "Send" }).click();
+    await expect(page.getByText("add those placesYes, write in the thread")).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText(/write in the thread/)).toHaveCount(1);
+    await settle(page);
+    await page.goBack();
+    for (const path of ["activity", "history", "messages"]) await page.unroute(`**/v1/sessions/bbbb2222-y/${path}`);
+  });
+
+  test("z8. what another agent wrote says whose it is; a long one is opened without moving it", async () => {
+    const at = (minute: number) => new Date(Date.UTC(2026, 0, 5, 15, minute)).toISOString();
+    const long = ["Please run this:", "", "```sql", ...Array.from({ length: 40 }, (_, i) => `SELECT ${i + 1};`), "```", "", "The last line."].join("\n");
+    const said = [
+      { role: "user", content: "wait for the others", at: at(1) },
+      { role: "assistant", content: "Waiting.", at: at(2) },
+      { role: "notice", from: "builds", content: "builds is idle", at: at(3) },
+      { role: "agent", from: "support-worker", content: "The **build** is ready.", at: at(4) },
+      { role: "agent", from: "", content: "No name here.", at: at(5) },
+      { role: "agent", from: "support-worker", content: long, at: at(6) },
+    ];
+    await page.route("**/v1/sessions/bbbb2222-y/activity", (route) => route.fulfill({ contentType: "text/event-stream", headers: { "Access-Control-Allow-Origin": "*" }, body: `event: activity\ndata: ${JSON.stringify({ running: true, since: "t1", steps: [], needs: null })}\n\n` }));
+    await page.route("**/v1/sessions/bbbb2222-y/history", (route) => route.fulfill({ headers: { "Access-Control-Allow-Origin": "*" }, json: { engine: "codex", sid: "bbbb2222-y", messages: said } }));
+    await settle(page);
+    await page.getByRole("button", { name: /^write tests, codex, / }).click();
+    await expect(page.getByTestId("from")).toHaveCount(3);
+    await expect(page.getByText("From support-worker", { exact: true })).toHaveCount(2);
+    await expect(page.getByText("From another session", { exact: true })).toBeVisible();
+    await expect(page.getByTestId("notice")).toHaveText(/^builds is idle · /);
+    await expect(page.getByText("The last line.")).toHaveCount(0);
+    if (process.env.E2E_SHOTS) {
+      for (const scheme of ["light", "dark"] as const) {
+        await page.emulateMedia({ colorScheme: scheme });
+        await page.waitForTimeout(200);
+        await page.screenshot({ path: `${process.env.E2E_SHOTS}/from-${scheme}.png` });
+      }
+      await page.emulateMedia({ colorScheme: null });
+    }
+    const all = page.getByRole("button", { name: "Show all of the message from support-worker" });
+    expect((await all.boundingBox())!.height).toBeGreaterThanOrEqual(48);
+    const top = async () => Math.round((await page.getByTestId("from").last().boundingBox())!.y);
+    // Past the time in which the list still goes to its end by itself.
+    await page.waitForTimeout(1200);
+    const before = await top();
+    await all.click();
+    await expect(page.getByText("The last line.")).toHaveCount(1);
+    await page.waitForTimeout(500);
+    expect(await top()).toBe(before);
+    await expect(all).toHaveCount(0);
+    await settle(page);
+    await page.goBack();
+    for (const path of ["activity", "history"]) await page.unroute(`**/v1/sessions/bbbb2222-y/${path}`);
+  });
+
   test("z3. what a session may do without asking is in the + menu, and it is changed there; unknown, it is not offered", async () => {
     const told = { running: false, since: "t1", steps: [], needs: null, mode: { now: "auto", offered: ["manual", "acceptEdits", "plan", "auto"], why: undefined as string | undefined } };
     await page.route("**/v1/sessions/bbbb2222-y/activity", (route) => route.fulfill({ contentType: "text/event-stream", headers: { "Access-Control-Allow-Origin": "*" }, body: `event: activity\ndata: ${JSON.stringify(told)}\n\n` }));
@@ -1020,6 +1085,108 @@ test.describe.serial("a chat from start to forgotten", () => {
     }
     expect([...lit].sort()).toEqual([1, 2, 3]);
     expect(widths.size).toBe(1);
+    await settle(page);
+    await page.goBack();
+  });
+
+  test("zf. each message says when, and a day is told once, over its first message; what is sent keeps its height", async () => {
+    const on = (days: number, hour: number, minute: number) => {
+      const day = new Date();
+      day.setDate(day.getDate() - days);
+      day.setHours(hour, minute, 0, 0);
+      return day.toISOString();
+    };
+    const said = [
+      { role: "user", content: "old question", at: on(400, 9, 5) },
+      { role: "assistant", content: "late answer", at: on(1, 23, 59) },
+      { role: "user", content: "no time known" },
+      { role: "assistant", content: "**First** of today\n\n- one\n- two", at: on(0, 0, 0) },
+    ];
+    let went = "";
+    await page.route("**/v1/sessions/bbbb2222-y/activity", (route) => route.fulfill({ contentType: "text/event-stream", headers: { "Access-Control-Allow-Origin": "*" }, body: `event: activity\ndata: ${JSON.stringify({ running: false, since: "t1", steps: [], needs: null })}\n\n` }));
+    await page.route("**/v1/sessions/bbbb2222-y/history", (route) => route.fulfill({ headers: { "Access-Control-Allow-Origin": "*" }, json: { engine: "codex", sid: "bbbb2222-y", messages: [...said, ...(went ? [{ role: "user", content: "and now", at: went }] : [])] } }));
+    await page.route("**/v1/sessions/bbbb2222-y/messages", (route) => {
+      if (route.request().method() === "POST") went = new Date().toISOString();
+      return route.request().method() === "OPTIONS" ? route.fallback() : route.fulfill({ status: 202, headers: { "Access-Control-Allow-Origin": "*" }, json: { state: "sending", result: "" } });
+    });
+    await settle(page);
+    await page.getByRole("button", { name: /^write tests, codex, / }).click();
+    const days = page.getByTestId("day");
+    const times = page.getByTestId("time");
+    await expect(days).toHaveText([/^[A-Z][a-z]{2} \d{1,2}, \d{4}$/, "Yesterday", "Today"]);
+    // The one whose time is not known says none.
+    await expect(times).toHaveText(["9:05 AM", "11:59 PM", "12:00 AM"]);
+    if (process.env.E2E_SHOTS) {
+      for (const scheme of ["light", "dark"] as const) {
+        await page.emulateMedia({ colorScheme: scheme });
+        await page.waitForTimeout(200);
+        await page.screenshot({ path: `${process.env.E2E_SHOTS}/times-${scheme}.png` });
+      }
+      await page.emulateMedia({ colorScheme: null });
+    }
+    await page.getByLabel("Reply").fill("and now");
+    await page.getByRole("button", { name: "Send" }).click();
+    await expect(times).toHaveCount(4);
+    const bubble = () => page.getByText("and now", { exact: true }).evaluate((node) => Math.round(node.parentElement!.getBoundingClientRect().height));
+    const before = await bubble();
+    await page.waitForTimeout(4000);
+    await expect(page.getByText("and now", { exact: true })).toHaveCount(1);
+    expect(await bubble()).toBe(before);
+    await expect(days).toHaveCount(3);
+    await settle(page);
+    await page.goBack();
+    for (const path of ["activity", "history", "messages"]) await page.unroute(`**/v1/sessions/bbbb2222-y/${path}`);
+  });
+
+  test("zg. an open session is closed after a yes: it stays on the screen, closed, and its next message goes", async () => {
+    await page.route("**/v1/sessions/dddd4444-w/history", (route) => route.fulfill({ headers: { "Access-Control-Allow-Origin": "*" }, json: { engine: "claude", sid: "dddd4444-w", messages: [{ role: "assistant", content: "Ready when you are.", at: new Date().toISOString() }] } }));
+    await settle(page);
+    // The control: one that is not in a terminal has nothing to close.
+    await page.getByRole("button", { name: /^write tests, codex, / }).click();
+    await options(page);
+    await expect(page.getByRole("menuitem", { name: "Archive session" })).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: "Close session" })).toHaveCount(0);
+    await page.getByLabel("Close menu").click({ position: { x: 5, y: 5 } });
+    await settle(page);
+    await page.goBack();
+    await settle(page);
+    await page.getByRole("button", { name: "left open, claude, idle" }).click();
+    await expect(page.getByText("Ready when you are.")).toBeVisible();
+    const closed = () => commands().filter((c) => c[2] === "close").length;
+    const before = closed();
+    const press = async (yes: boolean) => {
+      let asked = "";
+      page.once("dialog", (dialog) => {
+        asked = dialog.message();
+        void (yes ? dialog.accept() : dialog.dismiss());
+      });
+      await options(page);
+      if (process.env.E2E_SHOTS) await page.screenshot({ path: `${process.env.E2E_SHOTS}/close-menu.png` });
+      await page.getByRole("menuitem", { name: "Close session", exact: true }).click();
+      return asked;
+    };
+    expect(await press(false)).toContain("Anything running inside it ends too.");
+    await page.waitForTimeout(300);
+    expect(closed()).toBe(before);
+    // Refused: why, and it goes on as it was.
+    await page.route("**/v1/sessions/dddd4444-w/close", (route) => route.fulfill({ status: 409, headers: { "access-control-allow-origin": "*" }, json: { error: { code: "refused", message: "it is a worker's" } } }));
+    await press(true);
+    await expect(page.getByText("it is a worker's")).toBeVisible();
+    await expect(page.getByText(/· idle$/)).toBeVisible();
+    await page.unroute("**/v1/sessions/dddd4444-w/close");
+    await press(true);
+    await expect(page.getByText("Closed. Your next message resumes it.")).toBeVisible();
+    await expect(page.getByText(/· closed$/)).toBeVisible();
+    expect(closed()).toBe(before + 1);
+    if (process.env.E2E_SHOTS) await page.screenshot({ path: `${process.env.E2E_SHOTS}/close-done.png` });
+    await options(page);
+    await expect(page.getByRole("menuitem", { name: "Archive session" })).toBeVisible();
+    await expect(page.getByRole("menuitem", { name: "Close session" })).toHaveCount(0);
+    await page.getByLabel("Close menu").click({ position: { x: 5, y: 5 } });
+    await page.getByLabel("Reply").fill("go on");
+    await page.getByRole("button", { name: "Send" }).click();
+    await expect.poll(() => commands().some((c) => c.includes("send") && c.includes("dddd4444-w") && c.at(-1) === "go on")).toBe(true);
+    await page.unroute("**/v1/sessions/dddd4444-w/history");
     await settle(page);
     await page.goBack();
   });

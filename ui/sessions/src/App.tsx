@@ -26,7 +26,7 @@ import { KeyboardAvoidingView, KeyboardProvider } from "react-native-keyboard-co
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { answerForm, changeMode, type FormAnswer, filesOf, switchSession, sessionModels, type SessionModels, actOn, listFolders, startSession, startState, renameSession, type Folder, forgetChat, sendState, sendToSession, listMachineSessions, listModels, machineHistory, normalizeBase, send, watchSession, type Activity, type Connection, type MachineSession, type Needs, type Inside, listInside, type Said, type SessionAction, type Step } from "./api";
-import { actionsFor, modeChoices, modeWords, effortWord, offeredFor, shortModel, ago, answered, arrived, standing, type Stood, foldersFor, matchesSearch, modelName, newKey, orderedModels, projectName, replyOf, sessionHeading, stepLine, stepsToShow, titleOf, type Chat, type Model, labelOf, findNested, insideLine, sessionInLink, needWords, nested, withSkill, writtenOf } from "./logic";
+import { actionsFor, closingWords, modeChoices, modeWords, effortWord, offeredFor, shortModel, ago, answered, arrived, standing, type Stood, foldersFor, matchesSearch, modelName, newKey, orderedModels, projectName, replyOf, sessionHeading, stepLine, stepsToShow, titleOf, type Chat, type Model, labelOf, findNested, insideLine, sessionInLink, needWords, nested, withSkill, writtenOf } from "./logic";
 import { attachmentsLeft, forgetAttachments, useAttachments, useSendWhenDue } from "chat-ui/src/attachments";
 import { draftOf, forgetDrafts, givenBack, keepDraft, useDraft } from "./drafts";
 import { FormView } from "./Form";
@@ -34,7 +34,7 @@ import { InsidePanel } from "./Inside";
 import { ALL, howMany, isActive, labelFor, passes, QUESTIONS, rowsOf, statusOf, toggled, type Filters, type Shown } from "./filters";
 import { ConnectorsPanel, FiltersPanel, ModelPanel, ModePanel, SkillsPanel } from "./Panels";
 import { pop, push, replace, top } from "./nav";
-import { Pulse, setMovingLights, useMovingLights, ChatTheme, Composer, Conversation, Mine, Theirs, Working, Standing, contextGauge } from "chat-ui";
+import { beginsDay, Day, saidAt, Pulse, setMovingLights, useMovingLights, ChatTheme, Composer, Conversation, From, Mine, Notice, Theirs, Working, Standing, contextGauge } from "chat-ui";
 import { usePalette, type Palette } from "./palette";
 import { readConnection, saveConnection, readMoving, saveMoving } from "./store";
 
@@ -283,6 +283,10 @@ function Root() {
                 setMachineVersion((n) => n + 1);
                 // Whoever went back while it was being done is there already.
                 if (here) leave();
+              }}
+              onClosed={() => {
+                setMachineVersion((n) => n + 1);
+                setStack((now) => now.map((v) => (v.name === "session" && v.session.sid === view.session.sid ? { ...v, session: { ...v.session, open: false, status: "closed", needs: null } } : v)));
               }}
             />
           ) : view.name === "chat" ? (
@@ -915,8 +919,8 @@ function StartSessionView({ styles, connection, onBack, onStarted }: { styles: S
   );
 }
 
-const DOING_LABEL: Record<SessionAction, string> = { compact: "Compacting… it may take minutes; you can go back", archive: "Archiving…", unarchive: "Bringing it back…", delete: "Deleting…" };
-const ACTION_LABEL: Record<SessionAction, string> = { compact: "Compact", archive: "Archive", unarchive: "Unarchive", delete: "Delete" };
+const DOING_LABEL: Record<SessionAction, string> = { compact: "Compacting… it may take minutes; you can go back", close: "Closing the session…", archive: "Archiving…", unarchive: "Bringing it back…", delete: "Deleting…" };
+const ACTION_LABEL: Record<SessionAction, string> = { compact: "Compact", close: "Close session", archive: "Archive", unarchive: "Unarchive", delete: "Delete" };
 
 /** Yes or no before a write that cannot be undone; the browser's own dialog on the web. */
 function confirmed(question: string, detail: string, yes: string): Promise<boolean> {
@@ -932,7 +936,7 @@ function confirmed(question: string, detail: string, yes: string): Promise<boole
 
 function MenuItem({ styles, label, danger = false, onPress }: { styles: Styles; label: string; danger?: boolean; onPress: () => void }) {
   return (
-    <Pressable style={styles.menuItem} onPress={onPress} accessibilityRole="menuitem" accessibilityLabel={`${label} session`}>
+    <Pressable style={styles.menuItem} onPress={onPress} accessibilityRole="menuitem" accessibilityLabel={label.endsWith(" session") ? label : `${label} session`}>
       <Text style={danger ? [styles.danger, { fontSize: 16 }] : styles.text}>{label}</Text>
     </Pressable>
   );
@@ -948,6 +952,7 @@ function MachineSessionView({
   onOpen,
   onRenamed,
   onChanged,
+  onClosed,
 }: {
   styles: Styles;
   connection: Connection;
@@ -957,6 +962,8 @@ function MachineSessionView({
   onOpen: (session: MachineSession) => void;
   onRenamed: (name: string) => void;
   onChanged: (said: string, here: boolean) => void;
+  /** Its program ended; it is still looked at, and can be written to. */
+  onClosed: () => void;
 }) {
   const [messages, setMessages] = useState<Said[] | null>(null);
   const [problem, setProblem] = useState("");
@@ -969,6 +976,9 @@ function MachineSessionView({
   const [typed, setTyped] = useDraft(session.sid);
   const [pending, setPending] = useState<string | null>(null);
   const [pendingFiles, setPendingFiles] = useState<string[]>([]);
+  /** When it was sent, by this device. Never put among the messages: their times, all of the
+   * server's clock, are compared to know what is new. */
+  const [pendingAt, setPendingAt] = useState("");
   const [waited, setWaited] = useState(0);
   const [activity, setActivity] = useState<Activity | null>(null);
   const files = useAttachments(filesOf(connection), session.sid);
@@ -1100,6 +1110,7 @@ function MachineSessionView({
     setResult("");
     setPending(text);
     setPendingFiles(files.names);
+    setPendingAt(new Date().toISOString());
     setWaited(0);
     const started = Date.now();
     stopped.current = false;
@@ -1173,12 +1184,24 @@ function MachineSessionView({
     const also = close ? " It is open in a terminal on the server, which will be closed." : "";
     if (action === "delete" && !(await confirmed("Delete this session for good?", `"${title}" and its transcript go too.${also}`, "Delete"))) return;
     if (action === "archive" && close && !(await confirmed("Archive this session?", `"${title}".${also}`, "Archive"))) return;
+    if (action === "close") {
+      if (!(await confirmed("Close this session?", closingWords(title, mode?.now || "", Boolean(needs?.open)), "Close session"))) return;
+      // It may have begun a turn while that was being read.
+      if (wasRunning.current) return setProblem("It is at work again, so it was not closed.");
+    }
     setDoing(action);
     setResult("");
     setProblem("");
     try {
       const answer = await actOn(connection, session.sid, action, close);
-      if (action === "compact") {
+      if (action === "close") {
+        // What its program offered went with it.
+        setActivity((was) => (was ? { ...was, mode: null, needs: null } : was));
+        const said = "Closed. Your next message resumes it.";
+        setResult(said);
+        AccessibilityInfo.announceForAccessibility(said);
+        onClosed();
+      } else if (action === "compact") {
         setResult(answer.result || "Compacted.");
         load();
       } else {
@@ -1190,7 +1213,7 @@ function MachineSessionView({
         onChanged(answer.result || `${ACTION_LABEL[action]}: done.`, alive.current);
       }
     } catch (error) {
-      setProblem((error as { message?: string }).message || `${ACTION_LABEL[action]} did not work.`);
+      setProblem((error as { message?: string }).message || (action === "close" ? "It was not closed." : `${ACTION_LABEL[action]} did not work.`));
     } finally {
       setDoing(null);
     }
@@ -1253,6 +1276,7 @@ function MachineSessionView({
   const opened = (session.opened || []).filter((one) => !(inside || []).some((row) => row.id === one.sid));
   const within = insideLine(opened, inside || []);
 
+  const drawn = useDrawn(styles);
   const canReply = !archived;
   const insets = useSafeAreaInsets();
   const [menu, setMenu] = useState(false);
@@ -1356,15 +1380,16 @@ function MachineSessionView({
       </>}
       items={messages || []}
       empty={loading ? <ActivityIndicator style={{ marginTop: 24 }} /> : messages ? <Text style={[styles.muted, { textAlign: "center", marginTop: 32 }]}>Nothing said yet.</Text> : undefined}
-      render={(item) => {
-          if (item.role !== "user") return <Theirs text={item.content} />;
-          return <Wrote styles={styles} content={item.content} />;
-      }}
+      render={drawn}
+      before={dayOver(messages || [])}
       tail={
           pending !== null || running ? (
             <View style={{ gap: 10 }}>
               {pending === null || arrived(messages || [], stood.current, pending) ? null : (
-                <Mine text={pending}>{pendingFiles.length ? <Text style={styles.sent}>{`📎 ${pendingFiles.join(", ")}`}</Text> : null}</Mine>
+                <>
+                  {beginsDay(messages || [], pendingAt) ? <Day at={pendingAt} /> : null}
+                  <Mine text={pending} time={saidAt(pendingAt, "mine")}>{pendingFiles.length ? <Text style={styles.sent}>{`📎 ${pendingFiles.join(", ")}`}</Text> : null}</Mine>
+                </>
               )}
               <Working
                 line={pending !== null ? `Working… ${waited}s` : "Working…"}
@@ -1498,10 +1523,26 @@ function NewChatView({
   );
 }
 
+/** The day, over the first message said in it. */
+const dayOver = (said: Said[]) => (item: Said, index: number) => (item.at && beginsDay(said.slice(0, index), item.at) ? <Day at={item.at} /> : null);
+
 /** What the person wrote, and under it the names of what went with it. */
-function Wrote({ styles, content }: { styles: Styles; content: string }) {
+function Wrote({ styles, content, at }: { styles: Styles; content: string; at?: string }) {
   const wrote = writtenOf(content);
-  return <Mine text={wrote.text}>{wrote.files.length ? <Text style={styles.sent}>{`📎 ${wrote.files.join(", ")}`}</Text> : null}</Mine>;
+  return <Mine text={wrote.text} time={saidAt(at, "mine")}>{wrote.files.length ? <Text style={styles.sent}>{`📎 ${wrote.files.join(", ")}`}</Text> : null}</Mine>;
+}
+
+/** How each thing said is drawn, by who said it. The long ones that were opened are known by what they
+ * are: their place in the list changes as it is read again. */
+function useDrawn(styles: Styles) {
+  const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
+  return (item: Said) => {
+    if (item.role === "user") return <Wrote styles={styles} content={item.content} at={item.at} />;
+    if (item.role === "notice") return <Notice text={item.content} time={saidAt(item.at, "from")} />;
+    if (item.role !== "agent") return <Theirs text={item.content} time={saidAt(item.at, "theirs")} />;
+    const key = `${item.at} ${item.from} ${item.content}`;
+    return <From name={item.from} text={item.content} time={saidAt(item.at, "from")} open={opened.has(key)} onOpen={() => setOpened((was) => new Set(was).add(key))} />;
+  };
 }
 
 function ChatView({
@@ -1528,6 +1569,7 @@ function ChatView({
   const [menu, setMenu] = useState(false);
   const [typed, setTyped] = useDraft(opened.key);
   const [pending, setPending] = useState<string | null>(null);
+  const [pendingAt, setPendingAt] = useState("");
   const [partial, setPartial] = useState("");
   const [stage, setStage] = useState("");
   const [problem, setProblem] = useState("");
@@ -1562,10 +1604,12 @@ function ChatView({
     const ids = files.ids;
     const wrote = [text, ...files.names.map((name) => `📎 ${name}`)].filter(Boolean).join("\n");
     const before = messages || [];
+    const at = new Date().toISOString();
     const giveBack = files.take();
     setTyped("");
     setProblem("");
     setPending(wrote);
+    setPendingAt(at);
     setPartial("");
     setStage("");
     const turn = send(
@@ -1580,7 +1624,7 @@ function ChatView({
     setPending(null);
     setPartial("");
     if (outcome.ok) {
-      setMessages([...before, { role: "user", content: wrote }, { role: "assistant", content: replyOf(outcome.output, outcome.text) }]);
+      setMessages([...before, { role: "user", content: wrote, at }, { role: "assistant", content: replyOf(outcome.output, outcome.text), at: new Date().toISOString() }]);
       setChat((now) => ({
         ...now,
         title: before.length ? now.title : titleOf(text || wrote),
@@ -1598,7 +1642,8 @@ function ChatView({
   useSendWhenDue(files.due, sendTyped);
 
   const said = messages || [];
-  const shown: Said[] = pending === null ? said : [...said, { role: "user", content: pending }];
+  const drawn = useDrawn(styles);
+  const shown: Said[] = pending === null ? said : [...said, { role: "user", content: pending, at: pendingAt }];
 
   async function forget() {
     if (!(await confirmed("Delete this chat?", `"${chat.title}"`, "Delete"))) return;
@@ -1654,7 +1699,8 @@ function ChatView({
       </>}
       items={shown}
       empty={messages ? <Text style={[styles.muted, { textAlign: "center", marginTop: 32 }]}>Write the first message.</Text> : <ActivityIndicator style={{ marginTop: 24 }} />}
-      render={(item) => (item.role === "user" ? <Wrote styles={styles} content={item.content} /> : <Theirs text={item.content} />)}
+      render={drawn}
+      before={dayOver(shown)}
       tail={
           pending !== null ? (
             partial ? <Theirs text={partial} /> : <Working line={stage ? `${stage}…` : "Waiting…"} />

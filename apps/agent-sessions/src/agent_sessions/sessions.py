@@ -15,7 +15,7 @@ from typing import Any
 
 from opscore.errors import BridgeError, NotFoundError, ValidationError
 
-from agent_sessions import opened_by
+from agent_sessions import heard, opened_by
 from agent_sessions.ports import Engine
 from agent_sessions.settings import Settings
 from agent_sessions.texts import Texts
@@ -222,10 +222,11 @@ class Sessions:
         return self.texts(done, short=full[:8], info=told) if ok else told
 
     def history(self, sid: str) -> list[dict[str, Any]] | None:
-        """What was said, oldest first; ``None`` when its engine cannot tell."""
+        """What was said, oldest first; ``None`` when its engine cannot tell. Another session's
+        words have the role ``agent`` and who wrote them in ``from``."""
         found = self.owner(sid)
         read = getattr(found[0], "history", None) if found else None
-        return [dict(m) for m in read(found[1])] if found and read else None
+        return [heard.told(dict(m)) for m in read(found[1])] if found and read else None
 
     def doing(self, row: dict[str, Any]) -> str:
         """The last step of a busy row in a few words; ``""`` when there is none to tell."""

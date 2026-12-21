@@ -26,7 +26,7 @@ from typing import Any
 from opscore.errors import ApiError, ConfigError, GuardError, NotFoundError
 from opscore.said import said
 
-from claude_sessions import cleanenv, config, legacy, live, paths, transcripts
+from claude_sessions import cleanenv, config, heard, legacy, live, paths, transcripts
 
 NODE_DIR = Path(__file__).resolve().parent / "node"
 INSTALL = (
@@ -97,7 +97,8 @@ def archived_sessions() -> set[str]:
 
 def history(sid: str) -> list[dict[str, str]]:
     """What was said: ``{role, content, at}``, oldest first. The person's words and the answers'
-    text; not the tools, nor the reminders Claude Code adds.
+    text; not the tools, nor the reminders Claude Code adds. What another session wrote to it has
+    the role ``agent`` and a ``from``, and a notice about one ``notice`` (:mod:`heard`).
 
     The SDK follows the conversation through its branches, and begins at the last time it was
     summarised (``/compact``): the summary is then the first message, as it is for the model."""
@@ -106,7 +107,7 @@ def history(sid: str) -> list[dict[str, str]]:
         role, message = one.get("type"), one.get("message")
         # A compaction's summary is marked meta too, but it is what the model goes on from.
         meta = one.get("is_meta") and not one.get("isCompactSummary")
-        if role not in ("user", "assistant") or not isinstance(message, dict) or meta:
+        if role not in ("user", "assistant") or not isinstance(message, dict):
             continue
         if message.get("model") == "<synthetic>":
             continue  # Claude Code's own line where nobody answered, not an answer
@@ -115,6 +116,11 @@ def history(sid: str) -> list[dict[str, str]]:
             texts = [b for b in content if isinstance(b, dict) and b.get("type") == "text"]
             content = "\n".join(str(b.get("text") or "") for b in texts)
         text = content.strip() if isinstance(content, str) else ""
+        if meta:
+            other = heard.heard(text, one.get("origin")) if role == "user" and text else None
+            if other:
+                said.append({**other, "at": str(one.get("timestamp") or "")})
+            continue
         if text and not (role == "user" and text.startswith("<")):
             said.append({"role": role, "content": text, "at": str(one.get("timestamp") or "")})
     return said

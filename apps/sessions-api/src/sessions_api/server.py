@@ -52,11 +52,12 @@ SID = re.compile(r"^[0-9A-Za-z][0-9A-Za-z-]{3,63}$")
 SESSIONS = re.compile(r"^/v1/sessions$")
 HISTORY = re.compile(r"^/v1/sessions/([^/]+)/history$")
 SESSION = re.compile(r"^/v1/sessions/([^/]+)$")
-ACTION = re.compile(r"^/v1/sessions/([^/]+)/(archive|unarchive|compact|stop)$")
+ACTION = re.compile(r"^/v1/sessions/([^/]+)/(archive|unarchive|compact|stop|close)$")
 ACTIONS = {
     "archive": ["sessions", "archive", "{sid}", "--confirm-prod-write"],
     "unarchive": ["sessions", "unarchive", "{sid}", "--confirm-prod-write"],
     "stop": ["sessions", "stop", "{sid}", "--confirm-prod-write"],
+    "close": ["sessions", "close", "{sid}", "--confirm-prod-write"],
     # The session manager's control word: Claude's own `/compact`, in the session.
     "compact": ["sessions", "send", "{sid}", "compact", "--wait", "5", "--confirm-prod-write"],
     "delete": ["sessions", "delete", "{sid}", "--confirm-prod-write"],
@@ -995,6 +996,13 @@ class Handler(BaseHTTPRequestHandler):
             said = data.get("result") if isinstance(data, dict) else None
             if action in DONE and isinstance(data, dict) and data.get(DONE[action]) is False:
                 return self._error(409, "refused", str(said or f"{action} was refused"))
+            if action == "close":
+                # Its answer is words alone, a refusal's too: whether it is open is asked again.
+                live = self._run(["sessions", "list", "--live", "--limit", str(LIST_LIMIT)])
+                if live is None:
+                    return None
+                if any(str(one.get("sid") or "").startswith(sid) for one in live):
+                    return self._error(409, "refused", str(said or "it is still open"))
             self._json(200, {"action": action, "sid": sid, "result": said or ""})
         return None
 

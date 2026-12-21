@@ -31,6 +31,7 @@ sessions-api --host :: --port 8771
 | `GET /v1/sessions/<sid>/history` | `agent-sessions --json sessions history <sid> --limit 200`: what was said, oldest first |
 | `GET /v1/sessions/<sid>/inside[/<id>]` | `agent-sessions --json sessions inside <sid> [<id>]`: the subagents it runs and the commands it left in the background; with an id, the steps of one or the end of what it printed |
 | `POST /v1/sessions/<sid>/stop` | `agent-sessions --json sessions stop <sid>`: ends what it is doing; `409` with the reason when there is nothing to stop |
+| `POST /v1/sessions/<sid>/close` | `agent-sessions --json sessions close <sid>`: ends its program; its terminal and what was said stay, and a message resumes it. `409 refused` with why when it is still open afterwards |
 | `GET /v1/sessions/<sid>/activity` | `agent-sessions --json sessions watch <sid>` as an event stream: an `activity` event (`{running, since, steps}`) at each change, pings between, 30 minutes at most; it stops when the app goes away |
 | `POST /v1/sessions/<sid>/answer` | `{"id", "answers": [{"choices", "text"}]}`: `agent-sessions --json sessions answer <sid>`, given on its input: answers the form it has open (`needs.form` of its activity). `409 refused` with why, or `409 half_answered` when it must be finished in its terminal |
 | `POST /v1/sessions/<sid>/mode` | `{"mode"}`, one of `manual`, `acceptEdits`, `plan`, `auto`: `agent-sessions --json sessions mode <sid> <mode>`; `409 not_changed` with why. A session is never put in `dontAsk` or `bypassPermissions` from here |

@@ -76,11 +76,24 @@ export function matchesSearch(
 }
 
 /** Which actions a machine session offers: what its engine and its state allow. */
-export function actionsFor(session: { engine: string; status: string }): ("compact" | "archive" | "unarchive" | "delete")[] {
+export function actionsFor(session: { engine: string; status: string; open?: boolean; can?: string[] }): ("compact" | "close" | "archive" | "unarchive" | "delete")[] {
   if (session.status === "archived") return ["unarchive", "delete"];
   const busy = session.status === "busy";
   // Only Claude compacts without its terminal; a session at work is left to finish.
-  return [...(session.engine === "claude" && !busy ? (["compact"] as const) : []), ...(busy ? [] : (["archive", "delete"] as const))];
+  // The session of a worker that is kept running may not be closed from here.
+  const closes = !busy && session.open === true && (session.can?.includes("close") ?? true);
+  return [...(session.engine === "claude" && !busy ? (["compact"] as const) : []), ...(closes ? (["close"] as const) : []), ...(busy ? [] : (["archive", "delete"] as const))];
+}
+
+/** What is said before a session is closed. Resumed, it does not keep its permission mode: measured
+ * with Claude Code, one in Plan went on in the computer's default. `mode`: "" when not known. */
+export function closingWords(title: string, mode: string, asks: boolean): string {
+  return [
+    `"${title}". Its program on the server ends. The conversation stays, and your next message resumes it.`,
+    "Anything running inside it ends too.",
+    ...(asks ? ["Its question is dropped."] : []),
+    ...(mode ? [`Its permission is ${modeWords(mode).name} now; resumed, it goes on with the server's default one.`] : []),
+  ].join(" ");
 }
 
 /** Where a history stood when something was sent: how many messages it had, and when the last one
@@ -96,21 +109,22 @@ function since<M extends { at?: string }>(history: M[], stood: Stood): M[] {
 }
 
 /** Whether a session's history holds an answer to what was sent when it stood there: something
- * new, ending with the assistant. */
+ * new, ending with the assistant, whatever other agents wrote to it since. */
 export function answered(history: { role: string; at?: string }[], stood: Stood): boolean {
-  const said = since(history, stood);
+  const said = since(history, stood).filter((m) => m.role === "user" || m.role === "assistant");
   return said[said.length - 1]?.role === "assistant";
 }
 
 const flat = (text: string) => text.replace(/\s+/g, " ").trim();
 
 /** Whether what was sent is in the history already, and need not be drawn apart. It is typed into
- * the session, which may keep it on one line: the same words are the same message. */
+ * the session, which may keep it on one line, and joins it to what its box already held: the same
+ * words at the end are the same message. */
 export function arrived(history: { role: string; content: string; at?: string }[], stood: Stood, sent: string): boolean {
   return since(history, stood).some((m) => {
     if (m.role !== "user") return false;
     const { text, files } = writtenOf(m.content);
-    return flat(text) === flat(sent) && (sent !== "" || files.length > 0);
+    return flat(text).endsWith(flat(sent)) && (sent !== "" || files.length > 0);
   });
 }
 

@@ -250,6 +250,21 @@ class SessionsApiTest(ServerCase):
         status, _, text = self.call("POST", "/v1/sessions/bbbb2222/stop")
         self.assertEqual((status, json.loads(text)["error"]["message"]), (409, "it is not working"))
 
+    def test_closing_is_done_only_when_the_session_is_open_no_more(self) -> None:
+        """Rule: the command succeeds and answers in words also when it refuses, so a refusal
+        would read as done: what is open is asked again."""
+        status, _, text = self.call("POST", "/v1/sessions/dddd4444-w/close")
+        self.assertEqual((status, json.loads(text)["result"]), (200, "close dddd4444-w done"))
+        self.assertEqual(
+            self.machine_calls()[0],
+            ["--json", "sessions", "close", "dddd4444-w", "--confirm-prod-write"],
+        )
+        self.assertEqual(self.machine_calls()[1][:4], ["--json", "sessions", "list", "--live"])
+        status, _, text = self.call("POST", "/v1/sessions/ffff5555-v/close")
+        self.assertEqual((status, json.loads(text)["error"]["message"]), (409, "it is a worker's"))
+        self.assertEqual(self.call("POST", "/v1/sessions/zzzz9999/close")[0], 404)
+        self.assertEqual(self.call("POST", "/v1/sessions/dddd4444-w/close", token=None)[0], 401)
+
     def test_what_runs_inside_a_session_is_listed_and_looked_at(self) -> None:
         """Rule: an id goes to the command only when it is one: never an option or a path."""
         status, _, text = self.call("GET", "/v1/sessions/aaaa1111/inside")

@@ -1,6 +1,6 @@
 /* What the sessions app decides by itself. */
 
-import { findNested, sessionInLink, actionsFor, connectorNote, effortWord, offeredFor, shortModel, ago, answered, arrived, standing, matchesSearch, newKey, projectName, orderedModels, replyOf, titleOf, type Model, stepLine, stepsToShow, sessionHeading, foldersFor, writtenOf, insideLine, nested, formAnswers, picked, modeChoices, modeWords, type Draft } from "../logic";
+import { findNested, sessionInLink, actionsFor, closingWords, connectorNote, effortWord, offeredFor, shortModel, ago, answered, arrived, standing, matchesSearch, newKey, projectName, orderedModels, replyOf, titleOf, type Model, stepLine, stepsToShow, sessionHeading, foldersFor, writtenOf, insideLine, nested, formAnswers, picked, modeChoices, modeWords, type Draft } from "../logic";
 import { SseDecoder } from "chat-ui/src/stream";
 
 it("a new chat has a new key the channel accepts", () => {
@@ -69,12 +69,32 @@ it("offers what the engine and the state allow: compact is Claude's, a busy sess
   expect(actionsFor({ engine: "codex", status: "archived" })).toEqual(["unarchive", "delete"]);
 });
 
+it("closing is for one open in a terminal, at rest, that may be closed", () => {
+  const offers = (more: object) => actionsFor({ engine: "codex", status: "idle", open: true, ...more }).includes("close");
+  expect(offers({})).toBe(true);
+  expect(offers({ status: "waiting" })).toBe(true);
+  expect(offers({ can: ["close"] })).toBe(true);
+  for (const not of [{ open: false }, { open: undefined }, { status: "busy" }, { status: "archived" }, { can: [] }]) expect(offers(not)).toBe(false);
+  expect(actionsFor({ engine: "claude", status: "idle", open: true })).toEqual(["compact", "close", "archive", "delete"]);
+});
+
+it("before closing, what is lost is said: the mode only when it is known, the question only when one is open", () => {
+  const all = closingWords("my work", "plan", true);
+  expect(all).toContain('"my work"');
+  expect(all).toContain("Its question is dropped.");
+  expect(all).toContain("Its permission is Plan now; resumed, it goes on with the server's default one.");
+  expect(closingWords("my work", "", false)).not.toMatch(/question|permission/);
+});
+
 it("counts a reply as answered only when something new ends with the assistant", () => {
   const before: { role: string; at?: string }[] = [{ role: "user" }, { role: "assistant" }];
   const stood = standing(before);
   expect(answered(before, stood)).toBe(false);
   expect(answered([...before, { role: "user" }], stood)).toBe(false);
   expect(answered([...before, { role: "user" }, { role: "assistant" }], stood)).toBe(true);
+  // Another agent may write after the answer, or before it.
+  expect(answered([...before, { role: "user" }, { role: "assistant" }, { role: "agent" }], stood)).toBe(true);
+  expect(answered([...before, { role: "user" }, { role: "agent" }], stood)).toBe(false);
   // A long one is read by its newest messages: as many as before, and others.
   const long = [{ role: "user", at: "1" }, { role: "assistant", at: "2" }];
   expect(answered([{ role: "user", at: "3" }, { role: "assistant", at: "4" }], standing(long))).toBe(true);
@@ -88,6 +108,10 @@ describe("a message just sent", () => {
     const files = "look Attached files, on this computer: - /home/u/files/ab/shot.jpg (image/jpeg, 9 kB)";
     expect(arrived(then(files), standing(old), "look")).toBe(true);
     expect(writtenOf(files)).toEqual({ text: "look", files: ["shot.jpg"] });
+  });
+  it("is known when it was joined to words left unsent in the session's box, which showed it twice", () => {
+    expect(arrived(then("add those two placesYes, and write in the thread"), standing(old), "Yes, and write\nin the thread")).toBe(true);
+    expect(arrived(then("add those two places"), standing(old), "Yes, and write in the thread")).toBe(false);
   });
   it("is not taken for another: the same word said before, or other words", () => {
     expect(arrived(old, standing(old), "yes")).toBe(false);
