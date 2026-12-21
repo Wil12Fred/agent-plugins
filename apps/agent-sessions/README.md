@@ -87,11 +87,9 @@ sessions of its own (a local model) as sessions of that one, and `answer_field` 
 `sessions list` says each session's model and what it holds of the most it can (`2.3k / 65.5k`; `?`: its engine
 does not say); `sessions history <id>` prints what was said.
 `sessions inside <id>` lists its subagents and the commands it left in the background, and
-`sessions inside <id> <one>` looks at one. A row's `parent` is the session that opened it: Codex says
-it of its subagents, and `sessions new` notes it when it is run from inside a session
-(`openers.jsonl`, beside the state file). One started with the engine's own command, or from one
-engine inside another, has none: nothing says whose it is. An agent that opens a session should
-use `sessions new`.
+`sessions inside <id> <one>` looks at one. A row's `parent` is the session that opened it, and
+nothing is kept to know it: Codex says it of its subagents, and one that an agent opened with the `sessions` tool says it in its
+own first message, in the transcript its engine keeps (`opener` too). One opened with a command, `sessions new` included, has none.
 `sessions models --engine <e> --cwd <folder>` lists what a session there can run on, this machine's own models included, and
 which it gets when nobody chooses. `sessions skills --engine <e> --cwd <folder>` lists what a session there can be asked for by name, and what to type for it.
 `sessions send --model <m>` lets a closed session go on with another model; an open one is refused and

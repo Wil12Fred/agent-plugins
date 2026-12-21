@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 from opscore.errors import GuardError, NotFoundError, ValidationError
 
-from agent_sessions import openers
+from agent_sessions import opened_by
 from agent_sessions import sessions_mcp as smcp
 
 ME = "11111111-me"
@@ -55,7 +55,8 @@ class Fake:
             return None, self.fails, None
         self.started.append((engine.key, prompt, cwd))
         sid = f"3333333{len(self.started)}-new"
-        self.rows.append(row(sid, parent=ME, engine=engine.key, project=str(cwd)))
+        by = opened_by.opener(prompt)
+        self.rows.append(row(sid, parent=by, opener=by, engine=engine.key, project=str(cwd)))
         return sid, "a terminal", "its answer" if engine.key == "two" else None
 
 
@@ -104,6 +105,7 @@ def test_rule_it_writes_to_another_engine_and_to_a_worker_and_says_who_it_is(
             "session_send", {"session": name, "message": "hi"}, me(sessions), world(sessions)
         )
         assert out["answer"] == "done"
+    assert opened_by.opener(sessions.sent[0].split(" ", 1)[1]) == ""  # it was there before
     assert sessions.sent[0].startswith(
         f"{OTHER} [Message from session me (opened by hand, one, id 11111111, in "
     )
@@ -150,7 +152,7 @@ def test_rule_a_later_answer_goes_to_the_caller_by_id_not_by_name(sessions: Fake
 @pytest.mark.parametrize(
     ("engine", "answer"), [("one", "last of 33333331-new"), ("two", "its answer")]
 )
-def test_rule_it_starts_a_session_of_any_engine_and_is_noted_as_its_opener(
+def test_rule_it_starts_a_session_of_any_engine_that_says_who_opened_it(
     sessions: Fake, engine: str, answer: str
 ) -> None:
     out = smcp.call(
@@ -158,7 +160,8 @@ def test_rule_it_starts_a_session_of_any_engine_and_is_noted_as_its_opener(
     )
     assert (out["id"], out["answer"]) == ("33333331-new", answer)
     assert sessions.started[0][2] == sessions.folder
-    assert openers.read(sessions.settings.state_file) == {"33333331-new": ME}
+    assert opened_by.opener(sessions.started[0][1]) == ME
+    assert list(sessions.folder.iterdir()) == []
 
 
 def test_rule_one_it_started_is_written_to_after_it_exits(sessions: Fake) -> None:

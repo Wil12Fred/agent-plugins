@@ -8,6 +8,9 @@ from typing import Any
 
 from claude_sessions import archive, live, noted, paths, transcripts
 
+OPENING = 1000
+"""How much of the first message a row says: enough to tell that an agent opened the session."""
+
 
 def shorten(text: str, limit: int = 100) -> str:
     """Collapse whitespace and truncate — a title is one line in a table or a card."""
@@ -27,6 +30,7 @@ def _row(
     updated_at: float = 0.0,
     held: noted.Held = noted.Held(),  # noqa: B008 - frozen
     needs: dict[str, Any] | None = None,
+    opening: str = "",
 ) -> dict[str, Any]:
     return {
         "engine": "claude",
@@ -40,6 +44,7 @@ def _row(
         "needs": needs,
         "started": started,
         "title": shorten(title),
+        "opening": opening[:OPENING],
         "project": project,
         "pid": pid,
         "model": held.model,
@@ -128,6 +133,7 @@ def list_sessions(
                 if (found := transcripts.find_session(sid))
                 else noted.Held(),
                 needs=asked.get(sid),
+                opening=transcripts.first_prompt(found) if found else "",
             )
         )
 
@@ -173,6 +179,7 @@ def list_sessions(
                 updated_at=path.stat().st_mtime,
                 held=noted.held(path),
                 needs=asked.get(sid),
+                opening=transcripts.first_prompt(path),
             )
         )
         added += 1
@@ -202,6 +209,7 @@ def archived_rows(limit: int = 10) -> list[dict[str, Any]]:
             name=noted.given_name(path),
             updated_at=path.stat().st_mtime,
             held=noted.held(path),
+            opening=transcripts.first_prompt(path),
         )
         for path in files[:limit]
     ]

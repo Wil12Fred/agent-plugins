@@ -7,7 +7,6 @@
 
 from __future__ import annotations
 
-import os
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -16,7 +15,7 @@ from typing import Any
 
 from opscore.errors import BridgeError, NotFoundError, ValidationError
 
-from agent_sessions import openers
+from agent_sessions import opened_by
 from agent_sessions.ports import Engine
 from agent_sessions.settings import Settings
 from agent_sessions.texts import Texts
@@ -25,6 +24,11 @@ NOBODY: Callable[[str], str | None] = lambda sid: None  # noqa: E731
 
 
 NO_APP: Callable[[dict[str, Any]], str] = lambda row: ""  # noqa: E731
+
+
+def _first(row: dict[str, Any]) -> str:
+    """The first words said in a session, as far as its engine says them."""
+    return str(row.get("opening") or "")
 
 
 def matches(row: dict[str, Any], query: str) -> bool:
@@ -147,9 +151,13 @@ class Sessions:
             if app:
                 raise
             find = NO_APP
-        opened = openers.read(self.settings.state_file)
         rows = [
-            {**r, "app": find(r), "parent": r.get("parent") or opened.get(str(r.get("sid")), "")}
+            {
+                **{k: v for k, v in r.items() if k != "opening"},
+                "app": find(r),
+                "parent": r.get("parent") or opened_by.opener(_first(r)),
+                "opener": opened_by.opener(_first(r)),
+            }
             for r in rows
         ]
         return [
@@ -521,17 +529,8 @@ class Sessions:
             suffix="" if plain else self.suffix(audience),
             **({"effort": effort} if effort else {}),
         )
-        if sid and (by := self.calling()):
-            openers.note(self.settings.state_file, sid, by)
         told = None if answer is None else self.texts.say(answer, engine)
         return sid, self.texts.say(where, engine), told
-
-    def calling(self) -> str:
-        """The session this very process runs in, as its engine's program says; ``""``: none, or
-        two do (one program started from the other), and which is the nearer is not known."""
-        names = [str(getattr(e, "session_variable", "")) for e in self.engines()]
-        said = [v for n in names if n and (v := os.environ.get(n, "").strip())]
-        return said[0] if len(said) == 1 and self.owner(said[0]) else ""
 
     def start_headless(
         self, engine: Engine, prompt: str, *, model: str = "", cwd: Path | None = None

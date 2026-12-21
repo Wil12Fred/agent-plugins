@@ -44,6 +44,7 @@ def test_a_conversation_is_listed_read_and_goes_on(kept: str, tmp_path: Path) ->
     assert (row["sid"], row["title"], row["model"]) == (kept, "el color es azul", "qwen:30b")
     # A closed session says its folder too: what can be done in one depends on it.
     assert row["project"] == str(tmp_path / "a.b")
+    assert row["opening"] == "el color es azul"  # the first message, not the newest
 
 
 def test_the_tokens_are_the_ones_the_model_counted(tmp_path: Path) -> None:

@@ -166,8 +166,6 @@ class ClaudeEngine:
     def activity(self, sid: str) -> dict[str, Any]:
         return activity.activity(sid)
 
-    session_variable = "CLAUDE_CODE_SESSION_ID"
-
     def inside(self, sid: str) -> list[dict[str, Any]]:
         return inside.inside(sid)
 

@@ -12,6 +12,8 @@ from codex_sessions.state import active_turns, thread_metadata
 from codex_sessions.transcripts import _parsed, load_sessions, shorten
 
 ENGINE_KEY = "codex"
+OPENING = 1000
+"""How much of the first message a row says: enough to tell that an agent opened the session."""
 
 
 def list_sessions(
@@ -58,6 +60,7 @@ def list_sessions(
             "context_tokens": s.context_tokens,
             "context_window": s.context_window,
             "parent": s.parent or "",
+            "opening": s.first_user[:OPENING],
             "pid": matched.get(s.sid),
             "name": metadata.get(s.sid, {}).get("name", ""),
             "updated_at": s.mtime,
@@ -86,6 +89,7 @@ def archived_rows(limit: int = 10) -> list[dict[str, Any]]:
             "context_tokens": s.context_tokens,
             "context_window": s.context_window,
             "parent": s.parent or "",
+            "opening": s.first_user[:OPENING],
             "pid": None,
             "name": metadata.get(s.sid, {}).get("name", ""),
             "updated_at": s.mtime,

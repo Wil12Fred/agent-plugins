@@ -107,6 +107,7 @@ def test_a_listing_never_shows_a_pid_that_live_pid_refuses(
         [row] = listing.list_sessions(all_projects=True, active_window=0)
         assert row["pid"] == processes.live_pid(session)
         assert row["pid"] == (77 if start == started else None)
+        assert row["opening"] and row["opening"] == session.first_user
         assert row["status"] == "idle"  # an open client nobody could place: it may be this one
     clients.clear()
     [row] = listing.list_sessions(all_projects=True, active_window=0)

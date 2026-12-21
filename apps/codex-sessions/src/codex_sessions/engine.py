@@ -118,8 +118,6 @@ class CodexEngine:
     def activity(self, sid: str) -> dict[str, Any]:
         return activity.activity(sid)
 
-    session_variable = "CODEX_THREAD_ID"
-
     def inside(self, sid: str) -> list[dict[str, Any]]:
         return activity.inside(sid)
 
