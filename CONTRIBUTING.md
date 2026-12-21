@@ -2,7 +2,7 @@
 
 Thanks for looking. This repository takes outside contributions, and holds them
 to the same bar as its own work. That bar is short, but every part of it is
-enforced, by CI or by review.
+enforced, by the pre-push hook or by review.
 
 ## Set up
 
@@ -15,10 +15,13 @@ git clone https://github.com/Wil12Fred/agent-plugins.git
 cd agent-plugins
 make sync       # install every package
 make check      # lint + typecheck + tests + plugin manifests + namegate
+make hooks      # once: every push runs the gates first
 ```
 
-`make check` is the bar, and CI runs exactly those gates. If it is green on your
-machine and red in CI, report that as a bug. Do not retry until it passes.
+`make check` is the bar. There is no CI: the `pre-push` hook (`make hooks`) runs `make check`
+and `make ui-check` on exactly the commits being pushed, in a checkout of their own, so work you
+have not committed neither helps nor hurts. If it is green in your tree and red in the hook,
+something is not committed. Do not retry until it passes.
 
 How the repository is laid out, how to add a package, and how to write a test
 here: [`AGENTS.md`](AGENTS.md).
@@ -144,7 +147,7 @@ one:
 
 A pull request merges when:
 
-1. **CI is green.** The `ci` check runs every gate above.
+1. **The gates are green.** The maintainer runs them on the branch: there is no CI.
 2. **One maintainer has approved it.** The maintainer is the code owner
    (`.github/CODEOWNERS`), and their review is required.
 

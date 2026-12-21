@@ -19,7 +19,7 @@ INTEGRATION += apps/device-watch
 PLUGINS := plugins/agent-toolkit
 ALL     := $(APPS) $(PLUGINS)
 
-.PHONY: ui-check ui-e2e ui-android ui-install help sync test lint fmt typecheck validate layers namegate scripts check integration install-claude install-agents clean
+.PHONY: hooks ui-check ui-e2e ui-android ui-install help sync test lint fmt typecheck validate layers namegate scripts check integration install-claude install-agents clean
 
 help: ## Show the available targets
 	@grep -hE '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) | awk -F':.*?## ' '{printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}'
@@ -137,8 +137,11 @@ scripts: ## Lint, type-check and test the skill scripts listed in SCRIPTS
 			|| { echo; echo "$$out"; exit 1; }; \
 		echo "$$out" | tail -1
 
-check: lint typecheck test validate layers namegate scripts ## Everything CI runs
+check: lint typecheck test validate layers namegate scripts ## Every gate; the pre-push hook runs it with ui-check
 	@echo "check: all packages clean"
+
+hooks: ## Run the gates before each push, on what is pushed (.githooks/pre-push)
+	git config core.hooksPath .githooks
 
 ui-check: ## Type-check and unit-test what is in ui/ (needs `npm ci` in ui/sessions once)
 	@test -d ui/sessions/node_modules || { echo "ui-check: run 'npm ci' in ui/sessions first" >&2; exit 1; }

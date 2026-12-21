@@ -25,7 +25,7 @@ publishes it a second time.
 ## Scope
 
 Everything in this repository: the Python packages under `apps/`, the plugins
-under `plugins/`, the tools under `tools/`, and the CI workflow. Vulnerabilities
+under `plugins/`, the tools under `tools/`, and the git hooks under `.githooks/`. Vulnerabilities
 in third-party services these tools talk to go to that vendor.
 
 ## Supported versions

@@ -303,12 +303,12 @@ short version:
 
 - **No names.** No company, product, customer, hostname, ticket key or person's
   account, anywhere. `make namegate` checks this against a denylist of SHA-256
-  digests, so CI can enforce the rule without publishing the names.
+  digests, so the gate can run in public without publishing the names.
 - **Refuse rather than guess.** Missing configuration raises an error naming
   the variable. It never falls back to a default.
 - **Tests are shown to fail.** Each new test names its rule, has a control, and
   was seen going red against a mutated implementation.
-- **One feature per pull request.** Merging needs green CI (`ci`) and approval
+- **One feature per pull request.** Merging needs `make check` green and approval
   from the code owner.
 
 Report vulnerabilities and leaked secrets privately, as described in

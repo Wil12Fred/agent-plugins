@@ -12,7 +12,7 @@ Not in code, not in a docstring, not in a test fixture, not in a default value.
 It is checkable, so check it before you commit:
 
 ```bash
-make namegate       # every tracked file and path, against hashed names; CI runs it too
+make namegate       # every tracked file and path, against hashed names; the pre-push hook runs it too
 ```
 
 The denylist holds SHA-256 digests, so the gate can run in public without
@@ -67,7 +67,8 @@ ui/         what people see, in TypeScript: the Sessions app, and the chat parts
 workers/    the sessions this repository's own products run, as profiles
 tools/      what is not a package: the name gate, the skill checker, a VS Code extension
 specs/      designs not built yet, and the few that outlive their code (see *Specs*)
-.github/    CI (`ci` job), CODEOWNERS, the pull-request template
+.githooks/  pre-push: the gates on what is pushed, here (`make hooks`); there is no CI
+.github/    CODEOWNERS, the pull-request template
 ```
 
 What each package and plugin is: [`README.md`](README.md). What each package of the session
@@ -86,7 +87,8 @@ make fmt            # ruff format + fix
 make ui-check       # the TypeScript of `ui/`; `make ui-e2e` drives the app in a browser
 ```
 
-`make check` is the bar. `mypy --strict` everywhere, no exceptions granted
+`make check` is the bar. There is no CI: `make hooks` once per clone, and every push runs
+`make check` and `make ui-check` on exactly the commits it carries. `mypy --strict` everywhere, no exceptions granted
 without a comment saying which upstream package lacks annotations and why.
 
 **Integration tests are opt-in and skip with a reason when unconfigured.** A red

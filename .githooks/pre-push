@@ -1,0 +1,49 @@
+#!/bin/sh
+# The gates, on this machine, before anything leaves it: there is no CI. `make hooks` turns this on.
+#
+# It checks exactly what is pushed, in a checkout of its own: the working tree may hold work
+# that is not committed, and a check of that would pass or fail for a push that does not have it.
+# `git push --no-verify` skips it, and is then the pusher's word that the gates are green.
+set -eu
+# Git sets these for the hook; the gates run git in repositories of their own.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX
+
+zero=0000000000000000000000000000000000000000
+root=$(git rev-parse --show-toplevel)
+main=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")
+checked=""
+dir=""
+
+cleanup() {
+    if [ -n "$dir" ]; then
+        git -C "$root" worktree remove --force "$dir" >/dev/null 2>&1 || rm -rf "$dir"
+        git -C "$root" worktree prune
+        dir=""
+    fi
+}
+trap cleanup EXIT INT TERM
+
+while read -r _local_ref sha _remote_ref _remote_sha; do
+    # A deleted branch carries no code, and a commit is checked once however many refs carry it.
+    [ "$sha" = "$zero" ] && continue
+    case " $checked " in *" $sha "*) continue ;; esac
+
+    dir=$(mktemp -d "${TMPDIR:-/tmp}/pre-push.XXXXXX")
+    git -C "$root" worktree add --quiet --detach "$dir" "$sha"
+    # ui-check needs the app's modules; a worktree of its own has none, so those of this one or of
+    # the main checkout are lent. With neither, ui-check refuses and says to run `npm ci`.
+    for from in "$root" "$main"; do
+        if [ -d "$from/ui/sessions/node_modules" ]; then
+            ln -s "$from/ui/sessions/node_modules" "$dir/ui/sessions/node_modules"
+            break
+        fi
+    done
+    echo "pre-push: make check and make ui-check on $(git -C "$root" log --oneline -1 "$sha")" >&2
+    # One sync first: several gates at once would each create the same environment.
+    if ! (cd "$dir" && make --no-print-directory sync && make --no-print-directory -j3 --output-sync=target check ui-check) >&2; then
+        echo "pre-push: the gates are red on $sha; nothing was pushed" >&2
+        exit 1
+    fi
+    cleanup
+    checked="$checked $sha"
+done
