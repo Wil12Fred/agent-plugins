@@ -43,6 +43,22 @@ commands write the book's files, so like every write here they refuse without
   spoken/<lang>.json   optional: {"exact text": "words"}, how a voice says a formula
 ```
 
+A chapter, a translation's chapter and `00-contents.md` may open with **YAML front matter**,
+for a repository that validates every Markdown page by it:
+
+```markdown
+---
+type: tutorial
+---
+# <a id="1"></a>1 Numbers
+```
+
+`---` on the first line, `key: value` lines, a closing `---`. bookkit keeps it and never
+shows it: the EPUB, its HTML copy, the spoken text and a section's text (in the bundle and
+over MCP) start after it; the bundle carries it as each chapter's `front_matter` mapping.
+`contents --write` keeps the contents' own. Only its form is checked, and a translation's is
+its own, never compared with the book's.
+
 Every heading outside a fenced block carries an anchor equal to its number, and its level is
 the number's depth (chapter, section, subsection, item):
 
@@ -74,6 +90,9 @@ Markdown; a field may hold code indented by four spaces.
 
 Structure, as the knowledge base's previous checker did:
 
+- front matter, where a file has it, is closed by `---` and is `key: value` lines
+  (`front-matter`), and the chapter heading is the first line after it, blank lines aside
+  (`first-heading`);
 - every heading anchored, its anchor equal to its number, its level equal to the number's
   depth; the chapter number equal to the file prefix; numbers unique, a parent before its
   children, siblings in increasing order; every code fence closed;
@@ -345,7 +364,7 @@ build reproducible.
 ```
 format "bookkit.bundle", version 1
 book         id, title, language, version, levels, description, author
-chapters     file, number, title, preamble
+chapters     file, number, title, preamble, front_matter (optional: the file's front matter)
 outline      locator, file, anchor, depth, title (no * or `), parent, text
 concepts     id, title, level, sections
 blocks       kind, id, locator (its section), fields
@@ -359,7 +378,7 @@ In a book that declares audiences, `book.audiences`, and an `audiences` list on 
 node, concept, block and translated node and block (*Audiences*).
 
 A node's `text` is its heading line up to the next heading, byte for byte: a chapter's file
-is its `preamble` followed by its nodes' text. Only a book that passes its check is exported,
+is its front matter (if any), its `preamble` and its nodes' text. Only a book that passes its check is exported,
 and the same book always gives the same bytes. The schema ships in the package
 (`bookkit schema`) and validates with `opscore.jsonschema`.
 
@@ -426,7 +445,7 @@ read with `safe_load` only).
 
 ## Tests
 
-322 offline tests: every rule refused on a mutation of the good fixture book
+336 offline tests: every rule refused on a mutation of the good fixture book
 (`tests/fixtures/books/good` has every block kind and a figure spec; `bad-exercise` breaks
 four rules at once), the EPUB checks each shown to fail, the bundle against its schema,
 scaffolding and the MCP round trip, the spoken rules on the owner's examples in both
@@ -435,4 +454,6 @@ translation, what is left unsaid and how a writer clears it), and the audiences 
 `tests/fixtures/books/support` (client < staff < cs < dev, and a partner that includes
 nothing): every audience rule refused on a mutation, and for three audiences every file of
 the view, the bundle, every entry of the EPUB and its HTML copy, and the spoken text of each
-language scanned for what that audience may not know.
+language scanned for what that audience may not know; and front matter on every file of the
+good book, shown in no output, kept by `contents --write`, the scaffolding and an audience's
+view, and refused when malformed.
