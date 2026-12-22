@@ -22,6 +22,7 @@ from opscore import jsonschema
 from bookkit.book import Block, Book, Chapter, Node, Text
 from bookkit.errors import BookProblems
 from bookkit.rules import check
+from bookkit.spoken import languages, speak
 
 FORMAT = "bookkit.bundle"
 VERSION = 1
@@ -80,13 +81,14 @@ def _translation(text: Text) -> dict[str, Any]:
     }
 
 
-def export(book: Book) -> dict[str, Any]:
-    """The bundle of ``book``; refuses a book that does not pass its check."""
+def export(book: Book, *, spoken: bool = False) -> dict[str, Any]:
+    """The bundle of ``book``; refuses a book that does not pass its check. ``spoken`` adds
+    each language's spoken text (an optional field: without it the bytes are as before)."""
     report = check(book)
     if not report.ok:
         raise BookProblems(book.meta.id, report.problems)
     order = {n.locator: k for k, n in enumerate(book.nodes)}
-    return {
+    found: dict[str, Any] = {
         "format": FORMAT,
         "version": VERSION,
         "book": book.meta.as_dict(),
@@ -101,6 +103,17 @@ def export(book: Book) -> dict[str, Any]:
         "translations": {
             lang: _translation(text) for lang, text in sorted(book.translations.items())
         },
+    }
+    if spoken:
+        found["spoken"] = {lang: _spoken(book, lang) for lang in languages(book)}
+    return found
+
+
+def _spoken(book: Book, lang: str) -> dict[str, Any]:
+    said = speak(book, lang)
+    return {
+        "chapters": [{"file": c.file, "text": c.text} for c in said.chapters],
+        "unsaid": len(said.unsaid),
     }
 
 

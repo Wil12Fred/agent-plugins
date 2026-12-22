@@ -150,9 +150,13 @@ def export(
     target: Annotated[
         str, typer.Option("--json", "--out", help="Where to write the bundle; - for stdout.")
     ],
+    with_spoken: Annotated[
+        bool,
+        typer.Option("--spoken", help="Add each language's spoken text (`spoken` in the bundle)."),
+    ] = False,
 ) -> None:
     """The book bundle (bundle-v1.schema.json). Refused for a book that fails its check."""
-    data = bundle.export(_book(book))
+    data = bundle.export(_book(book), spoken=with_spoken)
     text = bundle.dumps(data)
     if target == "-":
         sys.stdout.write(text)

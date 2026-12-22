@@ -12,7 +12,7 @@ import pytest
 from conftest import FIXTURES, edit
 from test_cli import run
 
-from bookkit import epub, rules, spoken
+from bookkit import bundle, epub, mcp_server, rules, spoken
 from bookkit.book import read
 
 BOOK = FIXTURES / "spoken"
@@ -232,6 +232,38 @@ def test_a_translation_keeps_its_code_but_not_the_books_spoken_words(
     problems = rules.check(read(book)).problems
     assert [p.rule for p in problems] == ["translation"]
     assert "code block 2 differs" in problems[0].message
+
+
+def test_the_bundle_carries_the_spoken_text_only_when_asked() -> None:
+    """Rule: `export --spoken` adds each language's spoken text, valid against the schema;
+    without it the bundle has no `spoken` key, so its bytes are as before."""
+    plain = bundle.export(read(BOOK))
+    assert "spoken" not in plain and bundle.validate(plain) == []
+    with_spoken = bundle.export(read(BOOK), spoken=True)
+    assert bundle.validate(with_spoken) == []
+    assert sorted(with_spoken["spoken"]) == ["en", "es"]
+    assert with_spoken["spoken"]["en"]["chapters"][0]["text"] == chapter()
+    assert with_spoken["spoken"]["es"]["unsaid"] == 3
+    broken = json.loads(json.dumps(with_spoken))
+    broken["spoken"]["en"]["unsaid"] = -1
+    assert bundle.validate(broken)
+
+
+def test_the_mcp_reads_a_chapter_aloud(copy_book: Callable[[str], Path]) -> None:
+    """Rule: book_spoken returns a chapter's spoken text and its unsaid items; without a
+    locator each chapter's count; a chapter the book lacks is an error payload."""
+    root = copy_book("spoken").parent
+    payload, is_error = mcp_server.call(
+        "book_spoken", {"book": "spoken", "locator": "01-growth.md#1.2"}, root
+    )
+    data = json.loads(payload)["data"]
+    assert not is_error and data["text"] == chapter() and len(data["unsaid"]) == 3
+    payload, _ = mcp_server.call("book_spoken", {"book": "spoken", "language": "es"}, root)
+    assert json.loads(payload)["data"]["chapters"] == [{"file": "01-growth.md", "unsaid": 3}]
+    payload, is_error = mcp_server.call(
+        "book_spoken", {"book": "spoken", "locator": "09-none.md"}, root
+    )
+    assert is_error and json.loads(payload)["ok"] is False
 
 
 def test_every_line_of_a_real_book_is_said_without_markdown() -> None:

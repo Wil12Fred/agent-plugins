@@ -20,7 +20,7 @@ from typing import Any
 
 from opscore.errors import BridgeError, NotFoundError, ValidationError
 
-from bookkit import bundle, rules, scaffold
+from bookkit import bundle, rules, scaffold, spoken
 from bookkit.book import chapter_files, read
 
 SERVER_NAME = "bookkit"
@@ -155,6 +155,21 @@ TOOLS: tuple[dict[str, Any], ...] = (
             "additionalProperties": False,
         },
     },
+    {
+        "name": "book_spoken",
+        "description": (
+            "The text a voice reads for one chapter (formulas in words, exercises with their "
+            "answers at the end), and what it could not say confidently, by locator. "
+            "`locator` names the chapter (a chapter file or any locator in it); without it, "
+            "each chapter with its count of unsaid items. `language` reads a translation."
+        ),
+        "schema": {
+            "type": "object",
+            "properties": {"book": _BOOK, "locator": _LOCATOR, "language": {"type": "string"}},
+            "required": ["book"],
+            "additionalProperties": False,
+        },
+    },
 )
 
 
@@ -212,6 +227,40 @@ def _section(root: Path, arguments: dict[str, Any]) -> Any:
     }
 
 
+def _spoken(root: Path, arguments: dict[str, Any]) -> Any:
+    book = read(scaffold.existing_book(root, _text(arguments, "book")))
+    language = _text(arguments, "language", required=False) or None
+    try:
+        said = spoken.speak(book, language)
+    except ValueError as exc:
+        raise NotFoundError(str(exc)) from None
+    locator = _text(arguments, "locator", required=False)
+    if not locator:
+        return {
+            "book": said.book,
+            "language": said.lang,
+            "chapters": [
+                {
+                    "file": c.file,
+                    "unsaid": sum(1 for u in said.unsaid if u.locator.partition("#")[0] == c.file),
+                }
+                for c in said.chapters
+            ],
+            "unsaid": len(said.unsaid),
+        }
+    file = locator.partition("#")[0]
+    chapter = next((c for c in said.chapters if c.file == file), None)
+    if chapter is None:
+        raise NotFoundError(f"no chapter {file} in {book.meta.id}")
+    return {
+        "book": said.book,
+        "language": said.lang,
+        "file": chapter.file,
+        "text": chapter.text,
+        "unsaid": [u.as_dict() for u in said.unsaid if u.locator.partition("#")[0] == file],
+    }
+
+
 def _write(arguments: dict[str, Any], change: Callable[[bool], scaffold.Change]) -> Any:
     confirm = arguments.get("confirm") is True
     done = change(not confirm)
@@ -227,6 +276,8 @@ def _call(name: str, arguments: dict[str, Any], root: Path) -> Any:
         return rules.check(read(scaffold.existing_book(root, _text(arguments, "book")))).as_dict()
     if name == "book_export":
         return bundle.export(read(scaffold.existing_book(root, _text(arguments, "book"))))
+    if name == "book_spoken":
+        return _spoken(root, arguments)
     path = scaffold.existing_book(root, _text(arguments, "book"))
     if name == "book_section_add":
         hints = arguments.get("hints") or {}

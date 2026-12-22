@@ -72,6 +72,30 @@
           "blocks": {"type": "array", "items": {"$ref": "#/definitions/block"}}
         }
       }
+    },
+    "spoken": {
+      "description": "Optional (bookkit export --spoken): each language's text for a voice, one plain-text entry per chapter, and how many items it could not say confidently.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["chapters", "unsaid"],
+        "additionalProperties": false,
+        "properties": {
+          "chapters": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": ["file", "text"],
+              "additionalProperties": false,
+              "properties": {
+                "file": {"type": "string", "pattern": "^\\d\\d-[a-z0-9-]+\\.md$"},
+                "text": {"type": "string"}
+              }
+            }
+          },
+          "unsaid": {"type": "integer", "minimum": 0}
+        }
+      }
     }
   },
   "definitions": {
