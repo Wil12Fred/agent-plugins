@@ -6,7 +6,7 @@
  * In a chat a line break is kept; a book is written in wrapped lines, which are joined
  * (`{ wrapped: true }`). Pure functions, no React. */
 
-import { isFormulaCode, parseTex, spokenTypeset, toText, typesetParts } from "./math";
+import { isFormulaCode, isMathsCode, mathsSource, parseTex, spokenTypeset, toText, typesetParts } from "./math";
 
 export type Inline =
   | { kind: "text"; text: string }
@@ -340,22 +340,38 @@ export function plainText(content: Inline[]): string {
     .join("");
 }
 
+/** A `code` span drawn as a formula: the text to typeset, or null where it stays code. In a maths
+ * course's text (`maths`) nearly every span is one (`a_n -> 0`, `p <= 1`); elsewhere only a span
+ * that is plainly a formula (`isFormulaCode`). */
+export function codeFormula(span: string, maths = false): string | null {
+  if (maths) return isMathsCode(span) ? mathsSource(span) : null;
+  return isFormulaCode(span) ? span : null;
+}
+
+function spokenCode(span: string, maths: boolean): string {
+  const formula = codeFormula(span, maths);
+  return formula === null ? span : spokenTypeset(formula);
+}
+
 /** What a screen reader says of a sentence with the courses' formulas, where one is drawn in two
  * dimensions inside it (an inline view, which the sentence's own text would skip): the words and
  * each formula in its place. Null where nothing is drawn so, and the text speaks for itself. */
-export function spokenText(content: Inline[]): string | null {
+export function spokenText(content: Inline[], maths = false): string | null {
   const drawn = (nodes: Inline[]): boolean =>
-    nodes.some((node) =>
-      node.kind === "text" || node.kind === "code"
-        ? (node.kind === "text" || isFormulaCode(node.text)) && typesetParts(node.text).some((part) => typeof part !== "string")
-        : "children" in node && drawn(node.children),
-    );
+    nodes.some((node) => {
+      if (node.kind === "text") return typesetParts(node.text).some((part) => typeof part !== "string");
+      if (node.kind === "code") {
+        const formula = codeFormula(node.text, maths);
+        return formula !== null && typesetParts(formula).some((part) => typeof part !== "string");
+      }
+      return "children" in node && drawn(node.children);
+    });
   if (!drawn(content)) return null;
   const said = (nodes: Inline[]): string =>
     nodes
       .map((node) =>
         node.kind === "text" ? spokenTypeset(node.text)
-        : node.kind === "code" ? (isFormulaCode(node.text) ? spokenTypeset(node.text) : node.text)
+        : node.kind === "code" ? spokenCode(node.text, maths)
         : node.kind === "math" ? toText(parseTex(node.tex))
         : said(node.children),
       )

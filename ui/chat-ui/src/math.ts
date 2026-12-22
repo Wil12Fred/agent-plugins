@@ -757,7 +757,12 @@ const SIGN_AFTER = /^(?:['′]*[(^]|_(?:[A-Za-z0-9](?![A-Za-z0-9])|[({]|(?:bar|h
 const SIGN_BEFORE = /(?:(?:[=<>≤≥≠≈±·×]|!=|\+-) ?| [*/] |[\d)]\/|[\w)] [-−+] |\([-−]|\^\(?[-−]?|(?<![A-Za-z0-9_])[A-Za-z]_)$/;
 
 /** Greek names as letters, where a formula is around them; "machine epsilon" stays a name. */
+/** A Greek name after the d of a derivative or a measure, `d/dmu`, `dL/dtheta`, `dr dtheta`: the
+ * letter, as `d/dμ`. Not `dpi`, which is a word of its own. */
+const D_GREEK = new RegExp(`(?<![A-Za-z0-9])d(${Object.keys(GREEK).filter((name) => name !== "pi").join("|")})(?![A-Za-z0-9])`, "g");
+
 function greek(span: string): string {
+  span = span.replace(D_GREEK, (_, name: string) => `d${GREEK[name]}`);
   // A name with a point after it or in quotes is a label: `beta.11`, `"alpha" < "beta"`.
   const labels = new Set([...span.matchAll(/(?<![A-Za-z0-9])([A-Za-z]+)(?=\.[A-Za-z0-9])|"([A-Za-z]+)"/g)].map((m) => m[1] ?? m[2]));
   return span.replace(GREEK_WORD, (whole, name: string, digits: string, at: number, all: string) => {
@@ -822,7 +827,9 @@ function products(span: string): string {
 }
 
 /** A program in a sentence, by the words of one: there `*` and `lambda` are what they say. */
-const CODE = /\b(?:SELECT|FROM|WHERE)\b| \/\/ |\blambda \w+:|\b(?:print|len|range|sizeof)\(|\b(?:const|let|var) \w+ =|\bfor \w+ in\b|==|\w\[|\]\s*\*|\w\.\w+\(|[A-Za-z]\w*_\w+\(|\w\([^()]*\);/;
+/** An index into an array, `a[i]`, `M[i][j]`, and not an expectation or a probability: `E[X]`,
+ * `E_X[l(X, theta)]`, `P[A]`, `Var[X]`, where a formula is written. */
+const CODE = /\b(?:SELECT|FROM|WHERE)\b| \/\/ |\blambda \w+:|\b(?:print|len|range|sizeof)\(|\b(?:const|let|var) \w+ =|\bfor \w+ in\b|==|(?<!(?:^|[^\w.])(?:E|P|Pr|Var|Cov|Corr|H)(?:_[A-Za-z0-9]{1,3})?)(?<=\w)\[|\]\s*\*|\w\.\w+\(|[A-Za-z]\w*_\w+\(|\w\([^()]*\);/;
 
 /** "sum a_n", "sum 1/n^p", "sum x^n / 3^n": the sign, where a term follows for it to act on. "The
  * sum of", "sum to 1" and "normalised to sum 1" are words, and so is a sum that is named: "the
@@ -952,4 +959,62 @@ export function typesetCode(span: string): string {
   if (isFormulaCode(span)) return typeset(span);
   if (!/[\^_]/.test(span) || PROGRAM.test(span)) return span;
   return scripts(span).replace(/(^|\W)sqrt(?=\()/g, "$1√");
+}
+
+// --- a maths course's code -------------------------------------------------
+
+/** What only a program writes, in a maths course's code: such a span stays code. A prime (`f'(x)`)
+ * and `!=` are a formula's; `x += 1`, `-7 % 2`, `all([])`, `np.linalg.solve`, a file are not. */
+const MATHS_PROGRAM = /["`$\\]|::|\(\)|==|\+\+|&&|\*\*|:=|(?<![=<>!/])[+\-*/|]=(?![=>])|%|\[\[|\(\[|\[\]|\b(?:return|def|self|import|print|True|False|None|np|torch|len|range|elif)\b|\blambda \w+:|\w\.\w{2,}\(|^\S+\.(?:md|json|py|csv|txt|ya?ml)$|\bfor \w+ in\b/;
+/** A program's name in snake case, `tests_pass`, `log_loss`; not `sum_j`, `x_bar`, `theta_new`. */
+const SNAKE = /(?<![\w.])([A-Za-z][A-Za-z0-9]+)_(?!(?:bar|hat|tilde)\b)[A-Za-z]{2,}/g;
+const OPERATOR_NAMES = new Set(["sum", "prod", "lim", "max", "min", "arg", "argmax", "argmin", "integral", "sup", "inf"]);
+
+/** Whether a `code` span of a maths course is a formula. There nearly every one is: `a_n -> 0`,
+ * `p <= 1`, `R = inf`, `sum n x^(n - 1)`. A program (`np.linalg.solve(A, b)`, `x += 1`), a file
+ * and a name of more letters (`arcsin`, `UNION`) stay code; a letter, a Greek name and `inf` do not. */
+export function isMathsCode(span: string): boolean {
+  const s = span.trim();
+  if (!s || MATHS_PROGRAM.test(s) || STATEMENTS.test(s)) return false;
+  for (const m of s.matchAll(SNAKE)) if (!(m[1] in GREEK) && !OPERATOR_NAMES.has(m[1])) return false;
+  if (/^[A-Za-z]+$/.test(s)) return s.length === 1 || s in GREEK || /^inf(?:inity)?$/.test(s);
+  return true;
+}
+
+/** A sum's sign before its term: "sum 1/n^p", "sum n x^(n - 1)", "sum b_n converges". "The sum
+ * of", "sum over paths" and "a partial sum" are words. */
+const MATHS_SUM = /(?<![\w-])(?<!\b(?:[Pp]artial|[Tt]he|[Aa]|[Ii]ts|[Ww]hose|[Oo]f|[Tt]his|[Tt]hat) )sum (?!(?:of|over|to|is|are|and|or|the|a|an|for|in|with)\b)(?=[\w(α-ω∞])/g;
+
+/** A maths course's code as its formulas are written to be read, ready for `typeset`: the signs a
+ * sentence would leave as words, since there they are signs. `abs(x)` is |x|, `inf` beside a sign
+ * ∞, `sum a_n` ∑ aₙ, `<=` ≤ with or without spaces, `~` ≈. */
+export function mathsSource(span: string): string {
+  // A Greek name alone is its letter: `eta`, `lambda2`.
+  const alone = /^\s*([A-Za-z]+)(\d*)\s*$/.exec(span);
+  if (alone && alone[1] in GREEK) return GREEK[alone[1]] + alone[2];
+  return span
+    .replace(/=\/=>/g, "⇏")
+    .replace(/<=>/g, "⇔")
+    .replace(/<->/g, "↔")
+    .replace(/\|->/g, "↦")
+    .replace(/\.\.\./g, "…")
+    .replace(/\+-/g, "±")
+    .replace(/(?<![\w.|])abs\(((?:[^()]|\([^()]*\))*)\)/g, "|$1|")
+    .replace(/([_^])([-−+]?)inf(?:inity)?(?![\w(])/g, (_, mark: string, sign: string) => (sign ? `${mark}(${sign === "+" ? "+" : "−"}∞)` : `${mark}∞`))
+    .replace(/(?<=(?:^|[=<>≤≥(,:±]|->|→) ?[-−+]?)inf(?:inity)?(?![\w(])/g, "∞")
+    .replace(MATHS_SUM, "∑ ")
+    .replace(/(?<![\w-])integral (?!(?:of|from|over|is|are|and|the|a|an|to)\b)(?=[\w(])/g, "∫ ")
+    .replace(/(?<![\w-])grad (?=[A-Za-zα-ω])/g, "∇")
+    .replace(/(?<!<)<=(?!>)/g, "≤")
+    .replace(/>=/g, "≥")
+    .replace(/!=(?!=)/g, "≠")
+    .replace(/(?<![<=])=>/g, "⇒")
+    .replace(/(?<!<)->/g, "→")
+    .replace(/<-(?![>-])/g, "←")
+    .replace(/ ~ /g, " ≈ ")
+    // The indices a sentence leaves (a name's, there): `T_3(x)`, `L_j(x)`, `4x_1`, `a_ij`.
+    .replace(/(?<![A-Za-z_.])(\d*)([A-Za-z])_(\d{1,2}|[a-z]{1,2})(?![A-Za-z0-9_^])/g, (whole, times: string, base: string, index: string, at: number, all: string) => {
+      const low = mapped(index, SUB);
+      return low && (times || all[at + whole.length] === "(" || /^[a-z]{2}$/.test(index)) ? times + base + low : whole;
+    });
 }

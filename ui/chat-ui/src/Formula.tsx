@@ -3,9 +3,9 @@
  * beside it meet without measuring text. A screen reader hears the formula as it was written. */
 
 import { useMemo } from "react";
-import { StyleSheet, Text, View } from "react-native";
+import { Platform, StyleSheet, Text, View } from "react-native";
 
-import { formulaChunks, isProseWord, parsePlain, parseTex, toText, type MathNode } from "./math";
+import { formulaChunks, isProseWord, parsePlain, parseTex, toText, typesetParts, type MathNode } from "./math";
 import { SERIF, useChatStyles, type ChatColors } from "./theme";
 
 export type FormulaProps = {
@@ -24,8 +24,12 @@ export function Formula({ source = "", node: given, tex = false, size = 18, cent
   const node = useMemo(() => given ?? (tex ? parseTex(source) : parsePlain(source)), [given, source, tex]);
   const label = source || toText(node);
   if (inline) {
+    // Its baseline on the sentence's. On a phone a view in a line of text stands on the baseline,
+    // so it is lowered by the part of it below its base letter's baseline (`inlineBox`); a browser
+    // centres it on the line already (measured on the web build: off by the same amount).
+    const depth = Platform.OS === "web" ? 0 : inlineBox(node, size).depth;
     return (
-      <View style={styles.row} accessible accessibilityRole="text" accessibilityLabel={label}>
+      <View style={[styles.row, depth ? { transform: [{ translateY: depth }] } : null]} accessible accessibilityRole="text" accessibilityLabel={label}>
         <Node node={node} size={size} inline />
       </View>
     );
@@ -143,6 +147,61 @@ function Node({ node, size, inline = false }: { node: MathNode; size: number; in
           </View>
         </View>
       );
+    }
+  }
+}
+
+/** How tall a formula drawn inside a sentence is, and how far below the baseline it reaches once
+ * its base letter stands on the sentence's baseline: as `Node` lays it out, every row centred.
+ * A letter of `size` in a line of 1.4 × `size` has its baseline 0.3 × `size` below the middle. */
+export function inlineBox(node: MathNode, size: number): { height: number; depth: number } {
+  const height = heightOf(node, size, true);
+  return { height, depth: Math.max(0, Math.round(height / 2 - size * 0.3)) };
+}
+
+/** The line height a sentence needs to hold its inline formulas without one reaching into the
+ * line above or below: as tall as the tallest, and never less than `lineHeight`. */
+export function lineHeightFor(nodes: MathNode[], size: number, lineHeight: number): number {
+  const tallest = nodes.reduce((most, node) => Math.max(most, inlineBox(node, size).height), 0);
+  return Math.max(lineHeight, tallest ? Math.ceil(tallest) + 2 : 0);
+}
+
+/** The line height a sentence of the courses needs for what `Typeset` draws in it. */
+export function typesetLineHeight(text: string, size: number, lineHeight: number): number {
+  return lineHeightFor(typesetParts(text).filter((part): part is MathNode => typeof part !== "string"), size, lineHeight);
+}
+
+function heightOf(node: MathNode, size: number, inline: boolean): number {
+  const line = Math.round(size * 1.4);
+  switch (node.kind) {
+    case "text":
+      if (!node.text || node.text === " ") return 0;
+      return BIG.test(node.text) ? Math.round(size * (inline ? 1.2 : 1.5) * 1.4) : line;
+    case "row":
+      return node.items.reduce((most, item) => Math.max(most, heightOf(item, size, inline)), 0);
+    case "group": {
+      const at = isTall(node.of) ? size * 1.9 : size;
+      return Math.max(Math.round(at * 1.35), heightOf(node.of, size, inline));
+    }
+    case "fraction": {
+      const inner = Math.max(11, size * 0.86);
+      return heightOf(node.over, inner, inline) + heightOf(node.under, inner, inline) + 3.2;
+    }
+    case "root":
+      return Math.max(isTall(node.of) ? size * 2.2 : line, heightOf(node.of, size, inline) + 1.2);
+    case "matrix":
+      return node.rows.reduce((sum, cells) => sum + Math.max(line, ...cells.map((cell) => heightOf(cell, size * 0.94, inline))), 0) + 4;
+    case "script": {
+      const small = Math.max(10, size * 0.68);
+      const base = heightOf(node.base, size, inline);
+      if (LIMITS.test(toText(node.base)) && !inline) {
+        const over = node.sup ? heightOf(node.sup, small, inline) : node.sub && BIG.test(toText(node.base)) ? Math.round(small * 1.4) : 0;
+        return over + base + (node.sub ? heightOf(node.sub, small, inline) : 0);
+      }
+      const half = Math.round(small * 1.1);
+      const up = Math.max(half, node.sup ? heightOf(node.sup, small, inline) : 0);
+      const down = Math.max(half, node.sub ? heightOf(node.sub, small, inline) : 0);
+      return Math.max(base, up + down);
     }
   }
 }
