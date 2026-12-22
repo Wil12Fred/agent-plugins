@@ -262,9 +262,25 @@ const RELATION = /[\w)!′'|] ?= ?[\w(|-]/;
 /** A division between things, not words with a slash ("am/is/are", "plan/intention"). */
 const DIVIDED = / \/ |[\w)!]\/\(|\)\/[\w(]|\bd\w\/d\w\b|(?<![\w])[A-Za-z0-9]\/[A-Za-z0-9](?![\w])/;
 
+/** A word of English in a line: two letters or more that no sign stands beside, and that is not a
+ * Greek letter, a sign's name, a function's name, a call or a name in capitals (`SE`, `TP`). In
+ * "If n >= 2 then stop." "If", "then" and "stop" are; in `w <- w - eta grad L(w)` nothing is. */
+function hasProse(line: string): boolean {
+  for (const m of line.matchAll(/(?<![\w'′])[A-Za-z]{2,}(?![\w('′])/g)) {
+    const word = m[0];
+    if (word in GREEK || word in SIGNS || NAMED.has(word) || /^[A-Z]+$/.test(word)) continue;
+    const before = line.slice(0, m.index).trimEnd();
+    const after = line.slice(m.index + word.length).trimStart();
+    if (!/[-=<>+*/^|~←→≤≥±·]$/.test(before) && !/^[-=<>+*/^_|~←→≤≥±·]/.test(after)) return true;
+  }
+  return false;
+}
+
 /** Whether a line is a formula, and not words that happen to hold a slash ("am/is/are"). */
 export function isFormula(line: string): boolean {
   if (/\b(while|else|return|def|int)\b|==|::|\+\+/.test(line)) return false; // a program
+  // "If n >= 2 then stop.", "Is A <= B always?": a sentence that holds a comparison.
+  if (/<=|>=|<-/.test(line) && hasProse(line)) return false;
   // Signs between letters, in a line of few words: `z = (x - mu) / sigma`, `w <- w - alpha * g`, `||u||`.
   const words = (line.match(/[a-z]{4,}/g) ?? []).filter((w) => !(w in GREEK) && !(w in SIGNS)).length;
   if (words <= 3 && !/`|\bfor \(|[+-]=/.test(line)) {
@@ -529,8 +545,35 @@ const bare = (node: MathNode): MathNode => (node.kind === "group" ? node.of : no
 /** The fractions Unicode writes in one letter, as the screenshots' `(x − ½)²` does. */
 const VULGAR: Record<string, string> = { "1/2": "½", "1/3": "⅓", "2/3": "⅔", "1/4": "¼", "3/4": "¾", "1/5": "⅕", "1/6": "⅙", "1/8": "⅛" };
 
-/** The formula on a line, with the raised and lowered letters Unicode has. */
+/** The fractions of digits in a formula, as `3/4`. */
+function digitFractions(node: MathNode): string[] {
+  switch (node.kind) {
+    case "fraction": {
+      const own = `${toText(node.over).trim()}/${toText(node.under).trim()}`;
+      return [...(/^\d+\/\d+$/.test(own) ? [own] : []), ...digitFractions(node.over), ...digitFractions(node.under)];
+    }
+    case "row":
+      return node.items.flatMap(digitFractions);
+    case "group":
+    case "root":
+      return digitFractions(node.of);
+    case "script":
+      return [node.base, node.sub, node.sup].flatMap((part) => (part ? digitFractions(part) : []));
+    case "matrix":
+      return node.rows.flat().flatMap(digitFractions);
+    default:
+      return [];
+  }
+}
+
+/** The formula on a line, with the raised and lowered letters Unicode has. One style of fraction
+ * in a formula: where one has no glyph (`5/8`), `3/4` beside it is written as it is too. */
 export function toText(node: MathNode): string {
+  return written(node, digitFractions(node).every((f) => f in VULGAR));
+}
+
+function written(node: MathNode, vulgar: boolean): string {
+  const toText = (of: MathNode) => written(of, vulgar);
   switch (node.kind) {
     case "text":
       return node.text;
@@ -543,8 +586,8 @@ export function toText(node: MathNode): string {
       return /^[\w.α-ω]$|^\d+$/.test(of) ? `√${of}` : `√(${of})`;
     }
     case "fraction": {
-      const vulgar = VULGAR[`${toText(node.over).trim()}/${toText(node.under).trim()}`];
-      return vulgar ?? `${enclosed(node.over)}/${enclosed(node.under)}`;
+      const glyph = vulgar ? VULGAR[`${toText(node.over).trim()}/${toText(node.under).trim()}`] : undefined;
+      return glyph ?? `${enclosed(node.over, vulgar)}/${enclosed(node.under, vulgar)}`;
     }
     case "matrix":
       return `${node.open}${node.rows.map((r) => r.map(toText).map((t) => t.trim()).join(", ")).join("; ")}${node.close}`;
@@ -561,8 +604,8 @@ export function toText(node: MathNode): string {
   }
 }
 
-function enclosed(node: MathNode): string {
-  const inner = toText(node).trim();
+function enclosed(node: MathNode, vulgar: boolean): string {
+  const inner = written(node, vulgar).trim();
   // One thing: a number, a letter with its scripts, a name, `f(x)`, a root of those.
   const one = /^√?(\d[\d.,]*|[A-Za-zα-ωΑ-Ω∂∞]+\d*[\u0300-\u030f′₀-ₜ⁰-₎²³¹ᵀ-ᵥʰ-ˣ]*)(\([^()]*\))?$/;
   return one.test(inner) ? inner : `(${inner})`;
@@ -573,8 +616,10 @@ function enclosed(node: MathNode): string {
 /** "Give it as a power of 2, written like 2^-10": there the notation is what is to be typed, and
  * that one span is left as it is. English "like" is not on the list: "flattens out, like e^(-t)"
  * compares with a formula, it does not ask for one. Nor are "write A^k x0 term by term", "a
- * prime such as 2^61 - 1" and "de la forma M^T M": they show a formula, as printed. */
-const AS_TYPED = /\b(?:(?:written|typed|entered|escrit[oa]|teclead[oa]) (?:like|as|como)|type|enter|teclea)\s+(`?\S{0,10}\^\S*)/gi;
+ * prime such as 2^61 - 1" and "de la forma M^T M": they show a formula, as printed.
+ * "Type it like 2^-10" and "enter the result as 2^-10" ask the same with a few words between, in
+ * one clause: no stop or comma between the verb and the span. */
+const AS_TYPED = /\b(?:(?:written|typed|entered|escrit[oa]|teclead[oa]) (?:like|as|como)|(?:type|write|enter|teclea|escr[ií]bel[oa])(?:[ \t]+[^\s.,;:!?^`]+){0,3}?[ \t]+(?:like|as|como)|type|enter|teclea)\s+(`?\S{0,10}\^\S*)/gi;
 /** "such as 2^-10" is what to type only where the sentence asks for the answer in a form. */
 const AS_EXAMPLE = /\b(?:such as|for example|por ejemplo)\s+(`?\S{0,10}\^\S*)/gi;
 const ANSWER_FORM = /\b(?:write|give|type|enter|answer) (?:it|the answer|your answer)\b|\b(?:escr[ií]bel[oa]|dal[oa])\b/i;
@@ -662,9 +707,15 @@ function signs(span: string): string {
  * sits lower", "the precedence of * and /") and Python's `str * int`. */
 const STAR_TOKEN = /\bid \* |\* id\b|(?:^|[\s(,:;])[A-Z]'? (?:->|→|=>|⇒|::=) |\bt\d+ = |\bprint [a-z0-9]{1,2}\b|\* *(?:[;)]|$)|\b(?:[Tt]he|of|[Ee]l|[Ll]a|de|del|un) \* |\b(?:str|int|float|list|tuple|bool) \* |\* (?:str|int|float|list|tuple|bool)\b/;
 
+/** A star between two words of prose, "Then * to select": each has two letters or more and a
+ * vowel, which a variable's name (`r`, `sy`, `b1`, `TP`) seldom has. There `*` is the key or the
+ * sign spoken of, not times. */
+const PROSE_STAR = /(?<=(?:^|[\s(])([A-Za-z][a-z]+)) \* (?=([A-Za-z][a-z]+)(?![\wα-ω(′']))/g;
+
 /** Times and the dot product, written in ASCII between things. */
 function products(span: string): string {
   if (STAR_TOKEN.test(span)) span = span.replace(/ \* /g, " \u0000 ");
+  span = span.replace(PROSE_STAR, (star, left: string, right: string) => ([left, right].every((w) => /[aeiou]/i.test(w)) ? " \u0000 " : star));
   return span
     // × beside a number, as in 3 × 4 and 2 × k; · between letters, as in f(x) · g(x).
     .replace(/(?<=(?<![\wα-ω.])\d+(?:\.\d+)?[⁰¹²³⁴-⁹]*) \* | \* (?=\d)/g, " × ")

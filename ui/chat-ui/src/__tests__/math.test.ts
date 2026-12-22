@@ -332,3 +332,39 @@ describe("ASCII signs, as the screenshots write them", () => {
     expect(text(parseInline("b1 = r * sy / sx, then b0 = y - b1 * x"))).toBe(true);
   });
 });
+
+describe("edge cases of a second review", () => {
+  it.each(["Then * to select", "Press * or # to go back", "Is * it the key?", "use * as a wildcard"])("keeps a star between words of prose: %s", (words) =>
+    expect(typeset(words)).toBe(words),
+  );
+
+  it.each([
+    ["r * sy and mean * sd", "r · sy and mean · sd"], // a variable's name has no vowel
+    ["f(x) * g(x)", "f(x) · g(x)"],
+    ["3 * 4", "3 × 4"],
+  ])("still writes times between variables (control): %s", (source, shown) => expect(typeset(source)).toBe(shown));
+
+  it.each([
+    ["Type it like 2^-10", "Type it like 2^-10"],
+    ["Enter the result as 2^-10, not 0.001", "Enter the result as 2^-10, not 0.001"],
+    ["Write your answer as 2^-10 and x^2 stays raised", "Write your answer as 2^-10 and x² stays raised"],
+  ])("leaves the span to type when words come between: %s", (source, shown) => expect(typeset(source)).toBe(shown));
+
+  it.each([
+    ["Type it. Then x^2 grows like 2^-10", "Type it. Then x² grows like 2⁻¹⁰"], // another clause
+    ["write A^k x0 term by term", "write Aᵏ x0 term by term"],
+  ])("raises what is shown, not asked for (control): %s", (source, shown) => expect(typeset(source)).toBe(shown));
+
+  it.each(["If n >= 2 then stop.", "Is A <= B always?", "Go back <- to the menu", "If x >= 0 the root is real"])("a sentence with a comparison is not a formula line: %s", (line) =>
+    expect(isFormula(line)).toBe(false),
+  );
+
+  it.each(["x >= 0", "w <- w - alpha * dL/dw", "a <= b", "0 <= p <= 1", "x_n >= x_(n+1)"])("a comparison is still one (control): %s", (line) => expect(isFormula(line)).toBe(true));
+
+  it.each([
+    ["\\frac34 + \\frac58", "3/4 + 5/8"],
+    ["\\frac12 x + \\frac{7}{9}", "1/2 x + 7/9"],
+    ["\\frac12 + \\frac34", "½ + ¾"], // every one has a glyph
+    ["\\frac{a}{b} + \\frac12", "a/b + ½"], // a fraction of letters has none to have
+  ])("writes the fractions of one formula alike: %s", (source, shown) => expect(tex(source)).toBe(shown));
+});
