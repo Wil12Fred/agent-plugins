@@ -44,7 +44,7 @@ def test_a_chapter_is_plain_text_a_voice_can_read() -> None:
     assert "A constant step is cheap." in text
     assert "A table with 2 columns: Cost and Name." in text
     assert "Cost: big O of n squared; Name: quadratic." in text
-    assert "The derivative with respect to x of x cubed equals 3 x squared." in text
+    assert "\nthe derivative with respect to x of x cubed equals 3 x squared.\n" in text
 
 
 def test_an_image_is_read_by_its_alt_text(copy_book: Callable[[str], Path]) -> None:
@@ -177,6 +177,22 @@ def test_a_broken_map_is_reported(copy_book: Callable[[str], Path]) -> None:
     ]
     (book / "spoken" / "en.json").write_text("[1]", "utf-8")
     assert any(u.kind == "map" for u in spoken.speak(read(book), "en").unsaid)
+
+
+def test_an_empty_spoken_block_silences_the_block_before_it(
+    copy_book: Callable[[str], Path],
+) -> None:
+    """Rule: an empty spoken block says nothing for its block, and that block is not
+    unsaid: a writer may choose to skip a listing."""
+    book = copy_book("spoken")
+    edit(
+        book / "01-growth.md",
+        "print(total([1, 2]))\n```\n",
+        "print(total([1, 2]))\n```\n\n```spoken\n```\n",
+    )
+    found = spoken.speak(read(book), "en")
+    assert "Python code" not in found.chapters[0].text
+    assert [u.kind for u in found.unsaid] == ["span", "figure"]
 
 
 def test_a_spoken_block_with_nothing_before_it_is_unsaid(

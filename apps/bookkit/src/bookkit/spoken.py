@@ -498,7 +498,7 @@ class _Reader:
                 formula = numbered.group(2) if numbered else line
                 reading = say(" ".join(formula.split()), self.lang)
                 sure = sure and reading.confident
-                text_said = _capital(reading.text)
+                text_said = reading.text  # "w" is not "W": a formula keeps its case
                 if numbered:
                     text_said = self.label("item", n=numbered.group(1), text=text_said)
                 said.append(text_said)
@@ -605,10 +605,6 @@ class _Reader:
 
     def tail(self) -> list[str]:
         return [self.label("answers"), *self.answers] if self.answers else []
-
-
-def _capital(text: str) -> str:
-    return text[:1].upper() + text[1:]
 
 
 def _spoken_block(lines: list[str]) -> str:

@@ -1214,7 +1214,7 @@ _SYMBOL_WORDS: dict[str, tuple[str, str]] = {
 _CALLED = "|".join(sorted((re.escape(f) for f in FUNCTIONS if f.isalnum()), key=len)[::-1])
 STRONG = re.compile(
     r"[\^=<>≤≥≈≠→±×·∞∑∫√∇∂]|[α-ωΑ-Ω]|[a-zA-Z0-9]_[\w{]|(?<!\w)[a-zA-Z]'|[²³⁴ⁿ]|\d\("
-    rf"|(?<![\w.])(?:[a-zA-Z]|{_CALLED})\("
+    rf"|(?<![\w.])(?:[a-zA-Z]|{_CALLED})\(|^[-−]\d"
 )
 """A word that is certainly a formula, or part of one."""
 WEAK = re.compile(
