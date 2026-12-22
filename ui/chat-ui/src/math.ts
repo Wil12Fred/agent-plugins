@@ -337,7 +337,10 @@ export function parsePlain(source: string): MathNode {
     }
     const sign = /^[-−]/.test(simple[0]) ? "−" : "";
     const name = simple[0].replace(/^[-−]/, "");
-    return text(sign + (GREEK[name] ?? (name === "inf" ? "∞" : name)));
+    // f(x)^g(x) raises g(x), not g alone: the call is one thing.
+    const call = /^[A-Za-z]$/.test(name) && !lowered ? /^\([A-Za-z]\)/.exec(s.slice(i)) : null;
+    if (call) i += call[0].length;
+    return text(sign + (GREEK[name] ?? (name === "inf" ? "∞" : name)) + (call ? call[0] : ""));
   }
 
   function atom(): MathNode {
@@ -348,8 +351,11 @@ export function parsePlain(source: string): MathNode {
       return text(program[1]);
     }
     if (/^\s/.test(rest)) {
-      i += /^\s+/.exec(rest)![0].length;
-      return text(" ");
+      const gap = /^\s+/.exec(rest)![0];
+      i += gap.length;
+      // A wide gap between two formulas on a line (`Y = X W^T + b       G = dL/dY`) stays wide:
+      // closed up, `b G` would read as a product.
+      return text(gap.length >= 3 && i > gap.length && i < s.length ? "\u2003\u2003" : " ");
     }
     const number = /^\d+(?:[.,]\d+)*/.exec(rest);
     if (number) {
@@ -365,6 +371,11 @@ export function parsePlain(source: string): MathNode {
         const left = s.slice(0, start);
         const right = s.slice(i);
         if ((/[\d*] $/.test(left) && /^ [\d(A-Za-z]/.test(right) && !/^ [A-Za-z]{2,} [A-Za-z]/.test(right)) || (/(^|\()[A-Za-z\d] $/.test(left) && /^ [A-Za-z\d](\)|$)/.test(right))) return text("×");
+      }
+      // `double integral of` is ∬, not the word "double" beside ∫.
+      if (word[0] === "double" && s.startsWith(" integral of ", i)) {
+        i += " integral of".length;
+        return text("∬");
       }
       if (word[0] === "integral") {
         // `integral from a to b of f(x) dx` is ∫ with its bounds, `integral of` ∫ alone.
@@ -392,7 +403,10 @@ export function parsePlain(source: string): MathNode {
         return text("√");
       }
       const sign = ACTS.test(s.slice(i)) ? SIGNS[word[0]] : undefined;
-      const shown = sign ?? PLAIN_WORDS[word[0]] ?? word[0].replace(/'/g, "′");
+      // `phi'(z)` is φ′(z): the primes do not hide the name.
+      const primes = /['′]*$/.exec(word[0])![0];
+      const bare = word[0].slice(0, word[0].length - primes.length);
+      const shown = sign ?? (PLAIN_WORDS[bare] ? PLAIN_WORDS[bare] + primes : undefined)?.replace(/'/g, "′") ?? word[0].replace(/'/g, "′");
       // `f(x)` is one thing: the brackets belong to the name.
       if (s[i] === "(" && !sign) {
         const group = bracketed("(", ")");
@@ -556,16 +570,23 @@ function enclosed(node: MathNode): string {
 
 // --- inside a sentence -----------------------------------------------------
 
-/** "Write it as a power of two, such as 2^-10": there the notation is what is to be typed, and
+/** "Give it as a power of 2, written like 2^-10": there the notation is what is to be typed, and
  * that one span is left as it is. English "like" is not on the list: "flattens out, like e^(-t)"
- * compares with a formula, it does not ask for one. */
-const AS_TYPED = /\b(?:such as|in the form|(?:written|typed|entered) (?:like|as)|write|type|escribe|escrito como|de la forma)\s+(`?\S{0,10}\^\S*)/gi;
+ * compares with a formula, it does not ask for one. Nor are "write A^k x0 term by term", "a
+ * prime such as 2^61 - 1" and "de la forma M^T M": they show a formula, as printed. */
+const AS_TYPED = /\b(?:(?:written|typed|entered|escrit[oa]|teclead[oa]) (?:like|as|como)|type|enter|teclea)\s+(`?\S{0,10}\^\S*)/gi;
+/** "such as 2^-10" is what to type only where the sentence asks for the answer in a form. */
+const AS_EXAMPLE = /\b(?:such as|for example|por ejemplo)\s+(`?\S{0,10}\^\S*)/gi;
+const ANSWER_FORM = /\b(?:write|give|type|enter|answer) (?:it|the answer|your answer)\b|\b(?:escr[ií]bel[oa]|dal[oa])\b/i;
 /** A program written out in a sentence, without code marks. "for (x - 1)^2" is English. */
 const STATEMENTS = /[+-]=|\b(?:for|while|if|switch) \((?=[^)]*(?:;|\b(?:int|let|const|var|auto)\b|[<>!=]=|\w [<>] \w|\+\+| in \w))|\bdo \{|\bwhile \w+ [<>]|\bdef \w+\(|\breturn\b[^.]*[([\]]|\bimport \w+|\w\([^()]*\);.*\w\([^()]*\);|\bvoid\b|\bint \w+ ?=|\w == \w/;
 const POWER = /\^(\((?:[^()]|\([^()]*\))*\)|\{[^{}]*\}|[-−]?\d+(?![\d.]*\d)|[-−]?[A-Za-zα-ω](?![A-Za-zα-ω0-9_])|\+(?![\w(]))/g;
 /** What `x^...` ends with when the next `^` would raise a power: 2^2^n is 2^(2^n). */
 const TOWER = /\^(?:\([^()]*\)|\{[^{}]*\}|[-−]?\d+|[-−]?[A-Za-zα-ω])$/;
 const INDEX = /(^|\.\.|[^A-Za-z0-9_.])([A-Za-zα-ωΑ-Ω∑∫][\u0303-\u0304\u0302]?)_(\([^()]*\)|\{[^{}]*\}|\d{1,2}|[A-Za-z])(?![\w(])/g;
+
+/** Two letters that are one name, not a product: a power of them is not raised. */
+const NAMED_PAIR = /^(?:ln|lg|tg|pi|mu|nu|xi|Pr)$/;
 
 const MARKED = /(^|[^A-Za-z0-9_.])([A-Za-zα-ω])_(bar|hat|tilde)(\d?)(?![A-Za-z0-9])/g;
 
@@ -580,8 +601,9 @@ function scripts(source: string): string {
     // Something to raise, and not a tower. Every power of `x^5/e^x` is raised.
     if (!/[\wα-ωΑ-Ω)\]}'′Σℝℕℤ∂₀-₉|‖]$/.test(before) || TOWER.test(before) || all[at + whole.length] === "^") return whole;
     const inner = /^[({]/.test(arg) ? arg.slice(1, -1) : arg;
-    // Never a word raised letter by letter: e^(-lambda) is not e⁻ˡᵃᵐᵇᵈᵃ.
-    if (/[A-Za-z]{2}/.test(inner.replace(/\s+/g, ""))) return whole;
+    // Never a word raised letter by letter: e^(-lambda) is not e⁻ˡᵃᵐᵇᵈᵃ, nor e^(sin x) eˢⁱⁿˣ.
+    // Two letters are a product (e^(kx), m^(ed)) unless they name something (ln, lg, pi).
+    if ((inner.replace(/\s+/g, "").match(/[A-Za-z]{2,}/g) ?? []).some((run) => run.length > 2 || NAMED_PAIR.test(run))) return whole;
     return mapped(inner, SUP) ?? whole;
   });
   return powers.replace(INDEX, (whole, before: string, base: string, arg: string) => {
@@ -592,17 +614,28 @@ function scripts(source: string): string {
 
 const GREEK_WORD = new RegExp(`(?<![A-Za-z0-9])(${Object.keys(GREEK).join("|")})(\\d*)(?![A-Za-z0-9])`, "g");
 /** Beside these a Greek name is a letter: `lambda = 6`, `1 - alpha`, `cos(theta)`, `e^(-eta)`. */
-const SIGN_AFTER = /^(?:['′]*[(^)]|_(?:[A-Za-z0-9](?![A-Za-z0-9])|[({]|(?:bar|hat|tilde)(?![a-z]))| ?(?:[=<>≤≥≠≈±·×]|!=|\+-)| [*/] |\/[\d(]| [-−+] )/;
+const SIGN_AFTER = /^(?:['′]*[(^]|_(?:[A-Za-z0-9](?![A-Za-z0-9])|[({]|(?:bar|hat|tilde)(?![a-z]))| ?(?:[=<>≤≥≠≈±·×]|!=|\+-)| [*/] |\/[\d(]| [-−+] )/;
 const SIGN_BEFORE = /(?:(?:[=<>≤≥≠≈±·×]|!=|\+-) ?| [*/] |[\d)]\/|[\w)] [-−+] |\([-−]|\^\(?[-−]?|(?<![A-Za-z0-9_])[A-Za-z]_)$/;
 
 /** Greek names as letters, where a formula is around them; "machine epsilon" stays a name. */
 function greek(span: string): string {
+  // A name with a point after it or in quotes is a label: `beta.11`, `"alpha" < "beta"`.
+  const labels = new Set([...span.matchAll(/(?<![A-Za-z0-9])([A-Za-z]+)(?=\.[A-Za-z0-9])|"([A-Za-z]+)"/g)].map((m) => m[1] ?? m[2]));
   return span.replace(GREEK_WORD, (whole, name: string, digits: string, at: number, all: string) => {
+    // A label, or one part of a word: "chi-square", "chi-cuadrado".
+    if (labels.has(name) || /^-[A-Za-zÀ-ÿ]/.test(all.slice(at + whole.length))) return whole;
     const before = all.slice(0, at);
-    const after = all.slice(at + whole.length);
+    let after = all.slice(at + whole.length);
+    // `tau_next` is one name: what stands after the whole of it says.
+    const tail = /^_(?!(?:bar|hat|tilde)(?![a-z]))[A-Za-z]{2,}(?![\w(])/.exec(after);
+    if (tail) after = after.slice(tail[0].length);
     const counted = /\d $/.test(before) && !/^ ?[A-Za-z]{2}/.test(after); // 2 sigma, 2 pi r
     if (/^=/.test(after) && /(?:\(|, )$/.test(before)) return whole; // a program's argument: f(alpha=0.1)
-    return SIGN_AFTER.test(after) || SIGN_BEFORE.test(before) || counted ? GREEK[name] + digits : whole;
+    // A bracket closed after it is a formula's, `Poisson(lambda)`, `(1 - alpha)`, unless a word
+    // stands before the name: "(al crear la lambda)", "(a zero-argument lambda)"; `(mod phi)` is a formula's.
+    const word = /([A-Za-zÀ-ÿ-]{2,}) $/.exec(before);
+    const closed = (/^['′]*\)/.test(after) && !(word && !(word[1] in GREEK) && !NAMED.has(word[1]))) || (/[A-Za-z]\($/.test(before) && /^, ?\w/.test(after)); // Normal(mu, sigma)
+    return SIGN_AFTER.test(after) || SIGN_BEFORE.test(before) || closed || counted ? GREEK[name] + digits : whole;
   });
 }
 
@@ -624,8 +657,14 @@ function signs(span: string): string {
     .replace(/(→ ?[-−+]?)inf(?:inity)?\b/g, "$1∞");
 }
 
+/** Where `*` is a program's token and not times: a grammar (`T -> T * F`, `id * id`), three-address
+ * code (`t1 = a * b`, `print w`), an operator alone (`x = 4 * ;`), the sign named in words ("the *
+ * sits lower", "the precedence of * and /") and Python's `str * int`. */
+const STAR_TOKEN = /\bid \* |\* id\b|(?:^|[\s(,:;])[A-Z]'? (?:->|→|=>|⇒|::=) |\bt\d+ = |\bprint [a-z0-9]{1,2}\b|\* *(?:[;)]|$)|\b(?:[Tt]he|of|[Ee]l|[Ll]a|de|del|un) \* |\b(?:str|int|float|list|tuple|bool) \* |\* (?:str|int|float|list|tuple|bool)\b/;
+
 /** Times and the dot product, written in ASCII between things. */
 function products(span: string): string {
+  if (STAR_TOKEN.test(span)) span = span.replace(/ \* /g, " \u0000 ");
   return span
     // × beside a number, as in 3 × 4 and 2 × k; · between letters, as in f(x) · g(x).
     .replace(/(?<=(?<![\wα-ω.])\d+(?:\.\d+)?[⁰¹²³⁴-⁹]*) \* | \* (?=\d)/g, " × ")
@@ -633,11 +672,12 @@ function products(span: string): string {
     .replace(/(?<=(?:^|[\s(])[A-Za-zα-ωΑ-Ω][\wα-ω]{0,3}[\u0300-\u036f₀-₉ₐ-ₜᵢ-ᵥ′']*|[)⁰¹²³⁴-⁹‖|]) \* (?=[A-Za-zα-ωΑ-Ω‖|][\wα-ω]{0,3}(?![\wα-ω])|\()/g, " · ")
     .replace(/(?<=[\d⁰¹²³⁴-⁹]) x (?=[\d(])|(?<=\)) x (?=\d)/g, " × ")
     .replace(/\(([A-Za-z0-9]) x ([A-Za-z0-9])\)/g, "($1 × $2)")
-    .replace(/(?<=(?<![\w])[A-Za-z][0-9₀-₉ᵢⱼₖₙ]?) \. (?=[A-Za-z(][0-9₀-₉]?(?![\w]))/g, " · ");
+    .replace(/(?<=(?<![\w])[A-Za-z][0-9₀-₉ᵢⱼₖₙ]?) \. (?=[A-Za-z(][0-9₀-₉]?(?![\w]))/g, " · ")
+    .replace(/\u0000/g, "*");
 }
 
 /** A program in a sentence, by the words of one: there `*` and `lambda` are what they say. */
-const CODE = /\b(?:SELECT|FROM|WHERE)\b|\blambda \w+:|\b(?:print|len|range|sizeof)\(|\b(?:const|let|var) \w+ =|\bfor \w+ in\b|==|\w\[|\]\s*\*|\w\.\w+\(|[A-Za-z]\w*_\w+\(|\w\([^()]*\);/;
+const CODE = /\b(?:SELECT|FROM|WHERE)\b| \/\/ |\blambda \w+:|\b(?:print|len|range|sizeof)\(|\b(?:const|let|var) \w+ =|\bfor \w+ in\b|==|\w\[|\]\s*\*|\w\.\w+\(|[A-Za-z]\w*_\w+\(|\w\([^()]*\);/;
 
 /** A sentence of a course with its formulas as they are printed: `x^2` is x², `a_n` is aₙ,
  * `lambda = 6` is λ = 6, `3 * 4` is 3 × 4. Only where a formula is: a name stays a name. */
@@ -659,7 +699,9 @@ export function typeset(sentence: string): string {
   // What is to be typed is left as it is, and only that.
   let out = "";
   let last = 0;
-  for (const match of sentence.matchAll(AS_TYPED)) {
+  const typed = [...sentence.matchAll(AS_TYPED), ...(ANSWER_FORM.test(sentence) ? sentence.matchAll(AS_EXAMPLE) : [])].sort((a, b) => a.index - b.index);
+  for (const match of typed) {
+    if (match.index < last) continue;
     const end = match.index + match[0].length;
     const from = end - match[1].length;
     out += one(sentence.slice(last, from)) + match[1];

@@ -96,8 +96,15 @@ describe("a word is never raised letter by letter (it read e⁻ˡᵃᵐᵇᵈᵃ
     ["e^(-lambda) lambda^0 / 0!", "e^(-λ) λ⁰ / 0!"],
     ["S(t) = e^(-lambda t)", "S(t) = e^(-λ t)"], // the space was dropped too: one word
     ["1 / (1 + e^(-eta))", "1 / (1 + e^(-η))"],
-    ["e^(ab)", "e^(ab)"], // two letters are not raised, Greek or not
+    ["e^(sin x) and 3^(lg n)", "e^(sin x) and 3^(lg n)"], // a function's name is a word too
+    ["e^(x ln 3)", "e^(x ln 3)"],
   ])("%s", (source, shown) => expect(typeset(source)).toBe(shown));
+
+  it.each([
+    ["the integral of e^(kx) is e^(kx)/k", "the integral of eᵏˣ is eᵏˣ/k"], // was e^(kx): two letters are a product
+    ["(m^e)^d = m^(ed)", "(mᵉ)ᵈ = mᵉᵈ"],
+    ["f(x, y) = e^(xy)", "f(x, y) = eˣʸ"],
+  ])("raises two letters that are a product: %s", (source, shown) => expect(typeset(source)).toBe(shown));
 
   it("still raises a letter, a number and a sum of them (control)", () => {
     expect(typeset("e^(-x) and x^(n+1) and 2^(2n)")).toBe("e⁻ˣ and xⁿ⁺¹ and 2²ⁿ");
@@ -172,7 +179,19 @@ describe("Greek names are letters where a formula is around them, and names else
     "a beta version of the app",
     "with learning rate eta",
     "Beta(a, b) is a distribution",
+    // Labels of versions, and a word before the bracket: names, not letters.
+    'beta.2 < beta.11 because 2 < 11 numerically; any beta < rc.1 because "beta" < "rc" alphabetically',
+    "un valor por defecto (evaluado al crear la lambda), functools.partial",
+    "a closure (for example a zero-argument lambda), and a small loop",
+    "the chi-square test, la prueba chi-cuadrado",
   ])("leaves the name in: %s", (words) => expect(typeset(words)).toBe(words));
+
+  it.each([
+    ["tau_next = 0.5 * t_last + 0.5 * tau_previous", "τ_next = 0.5 × t_last + 0.5 × τ_previous"], // was tau_next beside τ_previous
+    ["X ~ Normal(mu, sigma)", "X ~ Normal(μ, σ)"], // was Normal(mu, σ)
+    ["find d with 7d ≡ 1 (mod phi)", "find d with 7d ≡ 1 (mod φ)"],
+    ["two categorical variables in one table -> chi-square independence", "two categorical variables in one table → chi-square independence"], // was χ-square
+  ])("writes every name of one formula alike: %s", (source, shown) => expect(typeset(source)).toBe(shown));
 });
 
 describe("structure lines that are formulas are drawn as formulas", () => {
@@ -224,6 +243,20 @@ describe("limits and integrals written in words", () => {
   it("draws ∫ with its bounds in two dimensions", () => {
     expect(plain("integral from a to b of f(x) dx = F(b) - F(a)")).toBe("∫ₐᵇ f(x) dx = F(b) − F(a)");
     expect(plain("integral of x^n dx = x^(n+1)/(n+1) + C")).toBe("∫ xⁿ dx = xⁿ⁺¹/(n+1) + C");
+    expect(plain("E[g(X, Y)] = double integral of g(x, y) p(x, y) dA")).toBe("E[g(X, Y)] = ∬ g(x, y) p(x, y) dA"); // was "double ∫"
+  });
+
+  it("keeps two formulas on one line apart, as a book's fence prints them", () => {
+    // Closed up, `+ b G` and `C(n, n − k) C(n, 0)` read as products.
+    expect(plain("Y = X W^T + b       G = dL/dY")).toBe("Y = X Wᵀ + b\u2003\u2003G = dL/dY");
+    expect(plain("C(n, k) = C(n, n - k)      C(n, 0) = 1")).toBe("C(n, k) = C(n, n − k)\u2003\u2003C(n, 0) = 1");
+    expect(plain("   + alpha * ||w||_1")).toBe(" + α · ‖w‖₁"); // an indent is not a gap
+  });
+
+  it("raises a call whole and reads a Greek name with its prime", () => {
+    expect(plain("y = f(x)^g(x): ln(y) = g ln(f)")).toBe("y = f(x)ᵍ⁽ˣ⁾: ln(y) = g ln(f)"); // was f(x)ᵍ(x)
+    expect(plain("da/dz = diag(phi'(z_1), phi'(z_m))")).toBe("da/dz = diag(φ′(z₁), φ′(zₘ))"); // was phi′
+    expect(plain("e^x(1 + x)")).toBe("eˣ(1 + x)"); // control: a bracket of more is a factor
   });
 });
 
@@ -239,6 +272,13 @@ describe("a sentence is typeset unless that very span is to be typed or is a pro
     ["span R^3; Q^T Q = I, which for (1, 1, 1) gives", "span R³; Qᵀ Q = I, which for (1, 1, 1) gives"],
     // The guard's purpose: the notation to type stays, and only it.
     ["A number written like 2^-10 is small, and x^2 is not", "A number written like 2^-10 is small, and x² is not"],
+    ["Write it as a power of two, such as 2^-10.", "Write it as a power of two, such as 2^-10."],
+    // Showing a formula is not asking for it: these were left half raised.
+    ["use a large prime such as 2^61 - 1 and a random base", "use a large prime such as 2⁶¹ - 1 and a random base"],
+    ["languages such as {a^i b^j c^k : i = j or j = k}", "languages such as {aⁱ bʲ cᵏ : i = j or j = k}"],
+    ["Write ||x||^2 = x^T I x and use grad(x^T A x)", "Write ‖x‖² = xᵀ I x and use grad(xᵀ A x)"],
+    ["cualquier producto de la forma M^T M", "cualquier producto de la forma Mᵀ M"],
+    ["Como e^y > 0 para todo y, ln responde a", "Como eʸ > 0 para todo y, ln responde a"],
   ])("%s", (source, shown) => expect(typeset(source)).toBe(shown));
 
   it("still leaves a written-out program whole (control)", () => {
@@ -272,6 +312,20 @@ describe("ASCII signs, as the screenshots write them", () => {
   it.each(["call p->next and node->next", "a || b || c is true", "x is a variable", "z* is the critical value", "parsers evaluate * first", "SELECT * FROM t WHERE a = 2", "model = Ridge(alpha=0.1)", "done = [0.0] * len(stages)"])("leaves what is not a formula: %s", (words) =>
     expect(typeset(words)).toBe(words),
   );
+
+  it.each([
+    // A grammar's token, three-address code and an operator alone (compilers).
+    "E => T => T * F => F * F => id * F => id * id: five steps.",
+    "id + (id * id)",
+    "t1 = a * b, t2 = c * d, t3 = t1 + t2",
+    "Left: q = 5 * r; w = q - q; print w, three instructions.",
+    "x = 4 * ;",
+    // The sign spoken of, and Python's operators.
+    "The * sits lower, inside the left subtree, which is why it binds tighter.",
+    "// has the precedence of * and /, higher than +",
+    "input() returns a str, and str * int repeats the string",
+    "a - (a // b) * b, so the remainder",
+  ])("keeps a program's star: %s", (words) => expect(typeset(words).replace(/⇒/g, "=>")).toBe(words));
 
   it("keeps a spaced star out of emphasis, so that it can be a times sign", () => {
     const text = (nodes: Inline[]) => nodes.every((n) => n.kind === "text");
