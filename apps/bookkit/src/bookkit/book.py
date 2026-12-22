@@ -42,6 +42,10 @@ from typing import Any
 import yaml  # type: ignore[import-untyped]
 
 KINDS = ("definition", "theorem", "example", "exercise", "mistake")
+SPOKEN = "spoken"
+"""A fenced block of this kind gives the block or paragraph before it the words a voice
+reads (``bookkit spoken``). It is not code: the EPUB does not show it, and a translation
+writes its own."""
 CONTENTS = "00-contents.md"
 META_FILE = "book.toml"
 CONCEPT_MAP = "concept-map.json"

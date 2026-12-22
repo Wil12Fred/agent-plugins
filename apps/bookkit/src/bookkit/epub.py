@@ -32,7 +32,7 @@ from xml.etree import ElementTree
 
 import yaml  # type: ignore[import-untyped]
 
-from bookkit.book import BOOK_ID, KINDS, Book, Meta, chapter_files
+from bookkit.book import BOOK_ID, KINDS, SPOKEN, Book, Meta, chapter_files
 from bookkit.markdown import inline, render_blocks, xhtml_name
 
 LABELS: dict[str, dict[str, str]] = {
@@ -180,6 +180,11 @@ def indented_code(lines: list[str]) -> list[str]:
     return out
 
 
+def _unspoken(kind: str, body: list[str]) -> str | None:
+    """A spoken block inside a typed block's text is for the voice only."""
+    return "" if kind == SPOKEN else None
+
+
 class _Blocks:
     """Renders the typed blocks of one chapter and keeps its solutions for the end."""
 
@@ -190,6 +195,8 @@ class _Blocks:
         self.solutions: list[str] = []
 
     def __call__(self, kind: str, body: list[str]) -> str | None:
+        if kind == SPOKEN:
+            return ""  # for the voice only
         if kind not in KINDS:
             return None
         try:
@@ -202,7 +209,9 @@ class _Blocks:
         return render(data, f"b-{data.get('id', '')}")
 
     def _md(self, value: Any) -> str:
-        return render_blocks(indented_code(str(value).splitlines())) if value else ""
+        if not value:
+            return ""
+        return render_blocks(indented_code(str(value).splitlines()), typed=_unspoken)
 
     def _box(self, kind: str, ident: str, label: str, body: str) -> str:
         return (
@@ -520,7 +529,8 @@ def _text_outside_code(el: ElementTree.Element) -> str:
 
 
 def source_counts(book: Path) -> tuple[set[str], int, int]:
-    """Anchors, fenced code blocks (typed blocks are not code) and tables in the chapters."""
+    """Anchors, fenced code blocks (typed and spoken blocks are not code) and tables in the
+    chapters."""
     anchors: set[str] = set()
     fences = tables = 0
     sep = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$")
@@ -535,7 +545,7 @@ def source_counts(book: Path) -> tuple[set[str], int, int]:
             opened = re.match(r"^\s*(`{3,})\s*([\w+-]*)", line)
             if opened:
                 ticks = opened.group(1)
-                fences += opened.group(2) not in KINDS
+                fences += opened.group(2) not in (*KINDS, SPOKEN)
                 continue
             anchors.update("s" + a for a in re.findall(r'<a id="([^"]+)"></a>', line))
             if line.strip().startswith("|") and k + 1 < len(lines) and sep.match(lines[k + 1]):

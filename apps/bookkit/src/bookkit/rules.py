@@ -34,6 +34,7 @@ from bookkit.book import (
     INLINE_CODE,
     KINDS,
     LINK,
+    SPOKEN,
     Block,
     Book,
     Problem,
@@ -428,7 +429,7 @@ class _Layout:
     targets: list[str]
     """URLs and link targets, outside code."""
     code: list[str]
-    """Each fenced block that is not a typed block, its fences included."""
+    """Each fenced block that is not a typed or a spoken block, its fences included."""
     tables: list[int]
     """The number of rows of each table, in order."""
 
@@ -455,7 +456,7 @@ def _layout(text: str) -> _Layout:
         if opened:
             ticks = opened.group(1)
             info = opened.group(2).strip().split()
-            typed = bool(info) and info[0] in KINDS
+            typed = bool(info) and info[0] in (*KINDS, SPOKEN)
             block = [line]
             continue
         if is_row:

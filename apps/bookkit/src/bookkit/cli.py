@@ -19,7 +19,7 @@ from opscore.errors import NotFoundError, ValidationError
 from opscore.guard import Consequence, WriteIntent, check_write
 from opscore.output import Output, get_output, set_output
 
-from bookkit import bundle, config, contents, epub, rules, scaffold
+from bookkit import bundle, config, contents, epub, rules, scaffold, spoken
 from bookkit.book import Book, chapter_files, read
 
 app = typer.Typer(
@@ -167,6 +167,75 @@ def export(
         },
         human=f"wrote {target}: {len(data['outline'])} sections, {len(data['blocks'])} blocks",
     )
+
+
+def _speak(found: Book, lang: str | None) -> spoken.Spoken:
+    try:
+        return spoken.speak(found, lang)
+    except ValueError as exc:
+        raise NotFoundError(str(exc)) from None
+
+
+@app.command("spoken")
+def spoken_command(
+    book: BookArg,
+    out: Annotated[Path, typer.Option("--out", help="Where the NN-slug.txt files are written.")],
+    lang: Annotated[
+        str | None,
+        typer.Option("--lang", help="The book's language (default) or a translation's."),
+    ] = None,
+) -> None:
+    """The text a voice reads, one plain-text file per chapter: formulas in words, exercises
+    with their answers at the chapter's end. What it cannot say confidently is counted; list
+    it with `spoken-check`."""
+    found = _speak(_book(book), lang)
+    written = spoken.write(found, out)
+    unsaid = len(found.unsaid)
+    get_output().result(
+        {
+            "book": found.book,
+            "lang": found.lang,
+            "written": [str(p) for p in written],
+            "unsaid": unsaid,
+        },
+        human=(
+            f"wrote {len(written)} chapters of {found.book} ({found.lang}) to {out}"
+            + (f"; {unsaid} item(s) not said confidently: bookkit spoken-check" if unsaid else "")
+        ),
+    )
+
+
+@app.command("spoken-check")
+def spoken_check(
+    books: Annotated[list[Path], typer.Argument(help="One or more book directories.")],
+    lang: Annotated[
+        str | None,
+        typer.Option(
+            "--lang", help="Only this language; default the book's and every translation's."
+        ),
+    ] = None,
+) -> None:
+    """Every code span, formula, block, answer or figure the spoken text cannot say
+    confidently, by locator: give each its words in spoken/<lang>.json, or a `spoken` block
+    after the block. Exits non-zero when there is one. Not part of `check`."""
+    results: list[spoken.Spoken] = []
+    for path in books:
+        found = _book(path)
+        for language in [lang] if lang else spoken.languages(found):
+            results.append(_speak(found, language))
+    lines = []
+    for result in results:
+        lines += [f"UNSAID {u.render()}" for u in result.unsaid]
+        distinct = result.as_dict()["distinct"]
+        lines.append(
+            f"{result.book} ({result.lang}): {len(result.chapters)} chapters, "
+            f"{len(result.unsaid)} unsaid ({distinct} distinct)"
+        )
+    failed = sorted({f"{r.book} ({r.lang})" for r in results if r.unsaid})
+    _report({"books": [r.as_dict() for r in results]}, "\n".join(lines), failed)
+    if failed:
+        total = sum(len(r.unsaid) for r in results)
+        raise ValidationError(f"{total} item(s) not said confidently in {', '.join(failed)}")
 
 
 @app.command()

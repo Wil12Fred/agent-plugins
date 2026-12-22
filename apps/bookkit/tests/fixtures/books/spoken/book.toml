@@ -1,0 +1,9 @@
+id = "growth"
+title = "Growth"
+language = "en"
+version = "1.0.0"
+levels = ["beginner", "advanced"]
+description = "How cost grows, a fixture for bookkit spoken."
+
+[translations]
+es = "translations/es"

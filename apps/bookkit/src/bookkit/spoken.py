@@ -1,0 +1,678 @@
+"""A book's spoken text: what a voice reads to make the audiobook.
+
+Each chapter becomes plain text, ready for text to speech: headings as sentences, no
+Markdown marks or anchors, lists and tables read in sentences, links as their text, figures
+by their caption or alt text, exercises with their options in place and their answers and
+solutions at the chapter's end. A code span or a formula is said in words:
+
+1. by the book's **spoken map**, ``spoken/<lang>.json``: ``{"exact text": "words"}``, the
+   text of a code span without its backticks or a formula in prose as written;
+2. else by the rules of :mod:`bookkit.speech`.
+
+A fenced block (code, a table, a figure, a paragraph, a typed block) is given its words by a
+``spoken`` block right after it; a fenced block of formulas is read line by line by the same
+rules. :func:`speak` also collects everything it could not say with confidence, by locator:
+what ``bookkit spoken-check`` lists, for a writer to fill the map.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlparse
+
+import yaml  # type: ignore[import-untyped]
+
+from bookkit.book import ANCHORED, CODE_SPAN, KINDS, SPOKEN, Book, chapter_files
+from bookkit.epub import indented_code
+from bookkit.markdown import LIST_ITEM, TABLE_SEP, split_row
+from bookkit.speech import LANGS, Said, say, say_prose
+
+FORMULA_FENCES = frozenset({"", "math", "text"})
+"""Fenced blocks read line by line as formulas; any other language is code."""
+
+FENCE = re.compile(r"^(\s*)(`{3,})\s*([\w+-]*)")
+RULE = re.compile(r"-{3,}|\*{3,}|_{3,}")
+HEADING = re.compile(r"^#{1,6}\s")
+
+LABELS: dict[str, dict[str, str]] = {
+    "en": {
+        "chapter": "Chapter {n}: {title}.",
+        "section": "Section {n}: {title}.",
+        "exercise": "Exercise {n}.",
+        "option": "Option {id}: {text}",
+        "hint": "Hint: {text}",
+        "figure": "Figure: {text}",
+        "answers": "Answers and solutions.",
+        "answer": "Answer: {text}.",
+        "answer-option": "option {ids}",
+        "answer-options": "options {ids}",
+        "or": "or",
+        "and": "and",
+        "definition": "Definition: {term}.",
+        "theorem": "Theorem.",
+        "theorem-named": "Theorem: {name}.",
+        "proof": "Proof.",
+        "example": "Example.",
+        "solution": "Solution.",
+        "mistake": "Common mistake.",
+        "wrong": "Wrong: {text}",
+        "right": "Right: {text}",
+        "why": "Why: {text}",
+        "blank": "blank",
+        "table": "A table with {n} columns: {columns}.",
+        "code": "The book shows {lines} lines of {lang} code here.",
+        "code-1": "The book shows a line of {lang} code here.",
+        "block": "The book shows a block of {lines} lines here.",
+        "block-1": "The book shows a line here.",
+        "link": "a link to {host}",
+        "item": "Item {n}: {text}",
+    },
+    "es": {
+        "chapter": "Capítulo {n}: {title}.",
+        "section": "Sección {n}: {title}.",
+        "exercise": "Ejercicio {n}.",
+        "option": "Opción {id}: {text}",
+        "hint": "Pista: {text}",
+        "figure": "Figura: {text}",
+        "answers": "Respuestas y soluciones.",
+        "answer": "Respuesta: {text}.",
+        "answer-option": "opción {ids}",
+        "answer-options": "opciones {ids}",
+        "or": "o",
+        "and": "y",
+        "definition": "Definición: {term}.",
+        "theorem": "Teorema.",
+        "theorem-named": "Teorema: {name}.",
+        "proof": "Demostración.",
+        "example": "Ejemplo.",
+        "solution": "Solución.",
+        "mistake": "Error frecuente.",
+        "wrong": "Incorrecto: {text}",
+        "right": "Correcto: {text}",
+        "why": "Por qué: {text}",
+        "blank": "espacio en blanco",
+        "table": "Una tabla de {n} columnas: {columns}.",
+        "code": "Aquí el libro muestra {lines} líneas de código {lang}.",
+        "code-1": "Aquí el libro muestra una línea de código {lang}.",
+        "block": "Aquí el libro muestra un bloque de {lines} líneas.",
+        "block-1": "Aquí el libro muestra una línea.",
+        "link": "un enlace a {host}",
+        "item": "Punto {n}: {text}",
+    },
+}
+
+
+@dataclass(frozen=True)
+class Unsaid:
+    """Something the spoken text could not say with confidence: where, and what it read."""
+
+    where: str
+    """``<file>:<line>``, the file as the book names it (a translation's with its folder)."""
+    locator: str
+    """The section it is in, ``<file>#<number>``."""
+    kind: str
+    """``span`` (a code span), ``formula`` (in prose), ``block`` (a fenced block),
+    ``answer``, ``figure``, ``typed`` (a typed block that is not YAML), ``spoken`` (a spoken
+    block with nothing before it), ``map`` (the spoken map itself)."""
+    text: str
+    reading: str
+    reason: str
+
+    def as_dict(self) -> dict[str, str]:
+        return {
+            "where": self.where,
+            "locator": self.locator,
+            "kind": self.kind,
+            "text": self.text,
+            "reading": self.reading,
+            "reason": self.reason,
+        }
+
+    def render(self) -> str:
+        text = " ".join(self.text.split())
+        text = text if len(text) <= 80 else text[:77] + "..."
+        return f"{self.where} ({self.locator}) {self.kind}: {text}"
+
+
+@dataclass
+class SpokenChapter:
+    file: str
+    number: int
+    text: str
+
+    @property
+    def name(self) -> str:
+        """The text file it is written to: the chapter's name with ``.txt``."""
+        return self.file[:-3] + ".txt"
+
+
+@dataclass
+class Spoken:
+    book: str
+    lang: str
+    chapters: list[SpokenChapter] = field(default_factory=list)
+    unsaid: list[Unsaid] = field(default_factory=list)
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "book": self.book,
+            "lang": self.lang,
+            "unsaid": [u.as_dict() for u in self.unsaid],
+            "count": len(self.unsaid),
+            "distinct": len({(u.kind, u.text) for u in self.unsaid}),
+        }
+
+
+# --- the map -----------------------------------------------------------------------------
+
+
+def map_path(book: Path, lang: str) -> Path:
+    return book / SPOKEN / f"{lang}.json"
+
+
+def read_map(book: Path, lang: str) -> tuple[dict[str, str], list[Unsaid]]:
+    """``spoken/<lang>.json``, and what is wrong with it. A book without one has an empty
+    map."""
+    target = map_path(book, lang)
+    shown = f"{SPOKEN}/{lang}.json"
+    if not target.is_file():
+        return {}, []
+
+    def bad(reason: str, text: str = "") -> Unsaid:
+        return Unsaid(shown, shown, "map", text, "", reason)
+
+    try:
+        data = json.loads(target.read_text(encoding="utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        return {}, [bad(f"invalid JSON: {exc}")]
+    if not isinstance(data, dict):
+        return {}, [bad('must be an object: {"exact text": "its words"}')]
+    found: dict[str, str] = {}
+    problems: list[Unsaid] = []
+    for key, value in data.items():
+        if not key.strip() or not isinstance(value, str) or not value.strip():
+            problems.append(bad("a key and its words must both be non-empty text", key))
+            continue
+        found[key] = " ".join(value.split())
+    return found, problems
+
+
+# --- the walk ----------------------------------------------------------------------------
+
+
+@dataclass
+class _Unit:
+    kind: str
+    """``heading``, ``para``, ``list``, ``table``, ``code``, ``typed``, ``spoken``."""
+    line: int
+    lines: list[str]
+    info: str = ""
+
+
+def _units(lines: list[str], first: int) -> Iterator[_Unit]:
+    """The block-level parts of some Markdown, ``first`` the number of its first line. A
+    quote is read as what it quotes; a rule is a pause and says nothing."""
+    i, n = 0, len(lines)
+    while i < n:
+        line = lines[i]
+        stripped = line.strip()
+        if not stripped or RULE.fullmatch(stripped) or stripped.startswith("<!--"):
+            i += 1
+            continue
+        fence = FENCE.match(line)
+        if fence:
+            ticks, info = fence.group(2), fence.group(3)
+            j = i + 1
+            while j < n and not re.match(rf"^\s*{ticks}`*\s*$", lines[j]):
+                j += 1
+            body = lines[i + 1 : j]
+            kind = "spoken" if info == SPOKEN else "typed" if info in KINDS else "code"
+            yield _Unit(kind, first + i, body, info)
+            i = j + 1
+            continue
+        if HEADING.match(stripped):
+            yield _Unit("heading", first + i, [stripped])
+            i += 1
+            continue
+        if stripped.startswith(">"):
+            j = i
+            quoted: list[str] = []
+            while j < n and lines[j].strip().startswith(">"):
+                quoted.append(re.sub(r"^\s*>\s?", "", lines[j]))
+                j += 1
+            yield from _units(quoted, first + i)
+            i = j
+            continue
+        if stripped.startswith("|") and i + 1 < n and TABLE_SEP.match(lines[i + 1]):
+            j = i + 2
+            while j < n and lines[j].strip().startswith("|"):
+                j += 1
+            yield _Unit("table", first + i, lines[i:j])
+            i = j
+            continue
+        if LIST_ITEM.match(line):
+            j = i
+            while j < n and lines[j].strip() and not FENCE.match(lines[j]):
+                if j > i and HEADING.match(lines[j].strip()):
+                    break
+                j += 1
+            yield _Unit("list", first + i, lines[i:j])
+            i = j
+            continue
+        j = i
+        while j < n:
+            s = lines[j].strip()
+            if (
+                not s
+                or HEADING.match(s)
+                or FENCE.match(lines[j])
+                or s.startswith(">")
+                or (j > i and _interrupts(lines[j]))
+                or RULE.fullmatch(s)
+                or (s.startswith("|") and j + 1 < n and TABLE_SEP.match(lines[j + 1]))
+            ):
+                break
+            j += 1
+        yield _Unit("para", first + i, lines[i:j])
+        i = j
+
+
+def _interrupts(line: str) -> bool:
+    """Whether a list item starts here inside a paragraph: a bullet, or a numbered item
+    from 1 (CommonMark), so a line that starts "5000. " goes on the paragraph."""
+    m = LIST_ITEM.match(line)
+    return m is not None and m.group(2) in ("-", "*", "+", "1.")
+
+
+class _Reader:
+    """Reads one chapter: its text, its answers at the end, what it could not say."""
+
+    def __init__(
+        self, lang: str, words: dict[str, str], shown: str, file: str, chapter: int
+    ) -> None:
+        self.lang = lang
+        self.labels = LABELS.get(lang, LABELS["en"])
+        self.words = words
+        self.shown = shown
+        self.file = file
+        self.chapter = chapter
+        self.locator = file
+        self.exercises = 0
+        self.answers: list[str] = []
+        self.unsaid: list[Unsaid] = []
+        self.paragraph: tuple[int, list[str]] | None = None
+        """The first line and the lines of the paragraph being read."""
+
+    def label(self, key: str, **values: str) -> str:
+        return self.labels[key].format(**values)
+
+    def _line_of(self, text: str, line: int) -> int:
+        """The line ``text`` is on, when it is in the paragraph being read: a span in its
+        fourth line is reported there, not at the paragraph's first."""
+        if self.paragraph is None or line != self.paragraph[0]:
+            return line
+        first, lines = self.paragraph
+        for k, written in enumerate(lines):
+            if text in written:
+                return first + k
+        return line
+
+    def miss(self, line: int, kind: str, text: str, said: Said | str, reason: str = "") -> None:
+        reading = said.text if isinstance(said, Said) else said
+        line = self._line_of(text, line)
+        why = said.reason if isinstance(said, Said) else reason
+        self.unsaid.append(Unsaid(f"{self.shown}:{line}", self.locator, kind, text, reading, why))
+
+    # inline ------------------------------------------------------------------------------
+
+    def formula(self, text: str, line: int, kind: str = "span") -> str:
+        """One code span or literal answer: the map's words, else the rules'."""
+        if text in self.words:
+            return self.words[text]
+        said = say(text, self.lang)
+        if not said.confident:
+            self.miss(line, kind, text, said)
+        return said.text
+
+    def inline(self, text: str, line: int) -> str:
+        """A run of Markdown prose as plain words."""
+        kept: list[str] = []
+
+        def keep(value: str) -> str:
+            kept.append(value)
+            return f"\ue000{len(kept) - 1}\ue001"
+
+        def span(m: re.Match[str]) -> str:
+            body = m.group(2)
+            if len(body) > 1 and body.startswith(" ") and body.endswith(" ") and body.strip():
+                body = body[1:-1]
+            return keep(self.formula(body, line))
+
+        text = CODE_SPAN.sub(span, text)
+        text = re.sub(r"\\([!-/:-@\[-`{-~])", lambda m: keep(m.group(1)), text)
+        text = re.sub(r'<a id="[^"]*"></a>', "", text)
+
+        def image(m: re.Match[str]) -> str:
+            alt = m.group(1).strip()
+            if not alt:
+                self.miss(line, "figure", m.group(0), "", "an image without alt text")
+                return ""
+            return keep(self.label("figure", text=self.inline(alt, line)) + ".")
+
+        text = re.sub(r"!\[([^\]]*)\]\([^)]*\)", image, text)
+        text = re.sub(r"\[([^\]]+)\]\([^)\s]+\)", r"\1", text)
+
+        def url(m: re.Match[str]) -> str:
+            host = urlparse(m.group(1)).netloc or m.group(1)
+            return keep(self.label("link", host=host.removeprefix("www.")))
+
+        text = re.sub(r"<((?:https?|mailto):[^\s<>]+)>", url, text)
+        text = re.sub(r"\b(https?://[^\s<>()\[\]`\"']+[^\s<>()\[\]`\"'.,;:!?])", url, text)
+        text = re.sub(r"</?[A-Za-z][^>]*>", "", text)
+        text = re.sub(r"(\*{1,3}|~~)(?=\S)(.+?)(?<=\S)\1", r"\2", text)
+        text = re.sub(r"(\*{1,3}|~~)(?=\S)(.+?)(?<=\S)\1", r"\2", text)
+        text = re.sub(r"_{3,}", self.label("blank"), text)
+
+        def lookup(formula: str) -> str | None:
+            return self.words.get(formula)
+
+        text, found = say_prose(text, self.lang, lookup)
+        for formula, said in found:
+            if not said.confident:
+                self.miss(line, "formula", formula, said)
+        while "\ue000" in text:
+            text = re.sub("\ue000(\\d+)\ue001", lambda m: kept[int(m.group(1))], text)
+        return " ".join(text.split())
+
+    def sentence(self, text: str, line: int) -> str:
+        said = self.inline(text, line)
+        return said if not said or said[-1] in ".!?:;" else said + "."
+
+    # blocks ------------------------------------------------------------------------------
+
+    def markdown(self, lines: list[str], first: int) -> list[str]:
+        """Markdown as paragraphs of spoken text. A ``spoken`` block gives the unit right
+        before it its words: that unit is still read (for its locator, its exercise number
+        and its answer), but what it could not say is not unsaid."""
+        units = list(_units(lines, first))
+        out: list[str] = []
+        for k, unit in enumerate(units):
+            if unit.kind == "spoken":
+                if k == 0 or units[k - 1].kind == "spoken":
+                    said = _spoken_block(unit.lines)
+                    self.miss(
+                        unit.line,
+                        "spoken",
+                        "\n".join(unit.lines),
+                        said,
+                        "a spoken block follows nothing it could speak for",
+                    )
+                    out.append(said)
+                continue
+            if k + 1 < len(units) and units[k + 1].kind == "spoken":
+                saved, self.unsaid = self.unsaid, []
+                self._unit(unit)
+                self.unsaid = saved
+                out.append(_spoken_block(units[k + 1].lines))
+            else:
+                out.append(self._unit(unit))
+        return [p for p in out if p]
+
+    def _unit(self, unit: _Unit) -> str:
+        if unit.kind == "heading":
+            return self.heading(unit)
+        if unit.kind == "para":
+            self.paragraph = (unit.line, unit.lines)
+            said = self.sentence(" ".join(s.strip() for s in unit.lines), unit.line)
+            self.paragraph = None
+            return said
+        if unit.kind == "list":
+            return self.items(unit)
+        if unit.kind == "table":
+            return self.table(unit)
+        if unit.kind == "typed":
+            return self.typed(unit)
+        return self.code(unit)
+
+    def heading(self, unit: _Unit) -> str:
+        matched = ANCHORED.match(unit.lines[0])
+        if not matched:
+            return self.sentence(re.sub(r"^#+\s*", "", unit.lines[0]), unit.line)
+        hashes, anchor, _, title = matched.groups()
+        self.locator = f"{self.file}#{anchor}"
+        said = self.inline(title, unit.line).rstrip(".")
+        if len(hashes) == 1:
+            return self.label("chapter", n=anchor, title=said)
+        if len(hashes) == 2:
+            return self.label("section", n=anchor, title=said)
+        return f"{said}."
+
+    def items(self, unit: _Unit) -> str:
+        entries: list[tuple[str, str, int]] = []
+        for k, line in enumerate(unit.lines):
+            m = LIST_ITEM.match(line)
+            if m:
+                entries.append((m.group(2), m.group(3), unit.line + k))
+            elif entries:
+                marker, text, first = entries[-1]
+                entries[-1] = (marker, f"{text} {line.strip()}", first)
+        out = []
+        for marker, text, first in entries:
+            said = self.sentence(text, first)
+            if marker.endswith("."):
+                said = self.label("item", n=marker[:-1], text=said)
+            out.append(said)
+        return "\n".join(out)
+
+    def table(self, unit: _Unit) -> str:
+        header = [self.inline(c, unit.line) for c in split_row(unit.lines[0])]
+        joined = _series(header, self.label("and"))
+        out = [self.label("table", n=str(len(header)), columns=joined)]
+        for row in unit.lines[2:]:
+            cells = [self.inline(c, unit.line) for c in split_row(row)]
+            parts = [
+                f"{h}: {c}" if h else c
+                for h, c in zip(header + [""] * len(cells), cells, strict=False)
+                if c
+            ]
+            if parts:
+                out.append("; ".join(parts) + ".")
+        return "\n".join(out)
+
+    def code(self, unit: _Unit) -> str:
+        body = [line for line in unit.lines if line.strip()]
+        text = "\n".join(unit.lines)
+        if unit.info in FORMULA_FENCES and body:
+            said: list[str] = []
+            sure = True
+            for line in body:
+                if line.strip() in self.words:
+                    said.append(self.words[line.strip()])
+                    continue
+                numbered = re.match(r"(\d+)\.\s+(.*)", line.strip())
+                formula = numbered.group(2) if numbered else line
+                reading = say(" ".join(formula.split()), self.lang)
+                sure = sure and reading.confident
+                text_said = _capital(reading.text)
+                if numbered:
+                    text_said = self.label("item", n=numbered.group(1), text=text_said)
+                said.append(text_said)
+            if sure:
+                return "\n".join(s if s[-1:] in ".!?" else s + "." for s in said if s)
+            fallback = self.label("block-1" if len(body) == 1 else "block", lines=str(len(body)))
+            self.miss(unit.line, "block", text, fallback, "a block the rules cannot read")
+            return fallback
+        if unit.info in FORMULA_FENCES:
+            return ""
+        lang = unit.info.upper() if len(unit.info) == 1 else unit.info.capitalize()
+        key = "code-1" if len(body) == 1 else "code"
+        fallback = self.label(key, lines=str(len(body)), lang=lang)
+        self.miss(unit.line, "block", text, fallback, f"{unit.info} code")
+        return fallback
+
+    def field(self, value: Any, line: int) -> str:
+        """A typed block's text field: Markdown, maybe with code indented by four spaces."""
+        if not isinstance(value, str) or not value.strip():
+            return ""
+        return " ".join(self.markdown(indented_code(value.splitlines()), line))
+
+    def typed(self, unit: _Unit) -> str:
+        try:
+            data = yaml.safe_load("\n".join(unit.lines))
+        except yaml.YAMLError:
+            data = None
+        if not isinstance(data, dict):
+            self.miss(unit.line, "typed", "\n".join(unit.lines), "", "not a YAML mapping")
+            return ""
+        line = unit.line
+        f = self.field
+        if unit.info == "definition":
+            term = self.inline(str(data.get("term", "")), line)
+            return f"{self.label('definition', term=term)} {f(data.get('text'), line)}"
+        if unit.info == "theorem":
+            name = data.get("name")
+            head = (
+                self.label("theorem-named", name=self.inline(name, line))
+                if isinstance(name, str) and name.strip()
+                else self.label("theorem")
+            )
+            said = f"{head} {f(data.get('statement'), line)}"
+            if data.get("proof"):
+                said += f" {self.label('proof')} {f(data['proof'], line)}"
+            return said
+        if unit.info == "example":
+            return (
+                f"{self.label('example')} {f(data.get('problem'), line)} "
+                f"{self.label('solution')} {f(data.get('solution'), line)}"
+            )
+        if unit.info == "mistake":
+            return " ".join(
+                [self.label("mistake")]
+                + [self.label(k, text=f(data.get(k), line)) for k in ("wrong", "right", "why")]
+            )
+        return self.exercise(data, line)
+
+    def exercise(self, data: dict[str, Any], line: int) -> str:
+        self.exercises += 1
+        number = f"{self.chapter}.{self.exercises}"
+        out = [self.label("exercise", n=number), self.field(data.get("prompt"), line)]
+        options = data.get("options")
+        for option in options if isinstance(options, list) else []:
+            if isinstance(option, dict):
+                text = self.field(option.get("text"), line)
+                out.append(self.label("option", id=_option(option.get("id")), text=text))
+        figure = data.get("figure")
+        if isinstance(figure, dict):
+            shown = figure.get("caption") or figure.get("alt")
+            if isinstance(shown, str) and shown.strip():
+                out.append(self.label("figure", text=self.sentence(shown, line)))
+            else:
+                kind = str(figure.get("kind", "")).replace("-", " ").replace("_", " ")
+                out.append(self.label("figure", text=f"{kind}."))
+                self.miss(
+                    line,
+                    "figure",
+                    json.dumps(figure, ensure_ascii=False),
+                    kind,
+                    "a figure without a caption or alt text",
+                )
+        if isinstance(data.get("hint"), str):
+            out.append(self.label("hint", text=self.field(data["hint"], line)))
+        answer = data.get("answer")
+        accepted = answer if isinstance(answer, list) else [answer]
+        if data.get("type") in ("choice", "multi-choice"):
+            ids = [_option(a) for a in accepted]
+            key = "answer-option" if len(ids) == 1 else "answer-options"
+            shown = self.label(key, ids=_series(ids, self.label("and")))
+        else:
+            spoken = [self.formula(str(a), line, "answer") for a in accepted if a is not None]
+            shown = f" {self.label('or')} ".join(spoken)
+        self.answers.append(
+            " ".join(
+                [
+                    self.label("exercise", n=number),
+                    self.label("answer", text=shown.rstrip(".")),
+                    self.field(data.get("solution"), line),
+                ]
+            ).strip()
+        )
+        return " ".join(p for p in out if p)
+
+    def tail(self) -> list[str]:
+        return [self.label("answers"), *self.answers] if self.answers else []
+
+
+def _capital(text: str) -> str:
+    return text[:1].upper() + text[1:]
+
+
+def _spoken_block(lines: list[str]) -> str:
+    """A spoken block's words: its paragraphs, each on one line."""
+    paragraphs = re.split(r"\n\s*\n", "\n".join(lines))
+    return "\n".join(" ".join(p.split()) for p in paragraphs if p.strip())
+
+
+def _option(ident: Any) -> str:
+    """An option's id as a voice reads it: a single letter in capitals, so ``a`` is not
+    read as the article."""
+    text = str(ident)
+    return text.upper() if len(text) == 1 else text
+
+
+def _series(items: list[str], conjunction: str) -> str:
+    if len(items) <= 1:
+        return "".join(items)
+    return f"{', '.join(items[:-1])} {conjunction} {items[-1]}"
+
+
+# --- the book ----------------------------------------------------------------------------
+
+
+def languages(book: Book) -> list[str]:
+    return [book.meta.language, *sorted(book.translations)]
+
+
+def speak(book: Book, lang: str | None = None) -> Spoken:
+    """The spoken text of ``book`` in ``lang`` (the book's own language by default, else a
+    translation's), chapter by chapter, and everything it could not say confidently."""
+    lang = lang or book.meta.language
+    if lang == book.meta.language:
+        folder, prefix = book.path, ""
+    elif lang in book.translations:
+        folder = book.path / book.translation_folders[lang]
+        prefix = book.translation_prefix(lang)
+    else:
+        raise ValueError(
+            f"{book.meta.id} is written in {book.meta.language} and has no {lang} translation"
+        )
+    words, problems = read_map(book.path, lang)
+    found = Spoken(book.meta.id, lang, unsaid=list(problems))
+    if lang not in LANGS:
+        found.unsaid.append(
+            Unsaid(prefix or ".", "", "map", lang, "", f"the rules speak only {', '.join(LANGS)}")
+        )
+    for path in chapter_files(folder):
+        number = int(path.name[:2])
+        reader = _Reader(lang, words, prefix + path.name, path.name, number)
+        lines = path.read_text(encoding="utf-8").splitlines()
+        paragraphs = reader.markdown(lines, 1) + reader.tail()
+        text = "\n\n".join(p.strip() for p in paragraphs if p.strip()) + "\n"
+        found.chapters.append(SpokenChapter(path.name, number, text))
+        found.unsaid += reader.unsaid
+    return found
+
+
+def write(spoken: Spoken, out: Path) -> list[Path]:
+    """One ``NN-slug.txt`` per chapter under ``out``."""
+    out.mkdir(parents=True, exist_ok=True)
+    written = []
+    for chapter in spoken.chapters:
+        target = out / chapter.name
+        target.write_text(chapter.text, encoding="utf-8")
+        written.append(target)
+    return written
