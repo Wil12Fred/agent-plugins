@@ -21,7 +21,7 @@ describe("a maths course's code spans", () => {
     ["e_{n+1} ~ r e_n", "eₙ₊₁ ≈ r eₙ"],
     ["rho = lim abs(a_{n+1} / a_n)", "ρ = lim |aₙ₊₁ / aₙ|"],
     ["eta", "η"],
-    ["inf", "∞"],
+    ["(-inf, 0]", "(-∞, 0]"],
     ["f + lambda g", "f + λ g"],
     ["T_3(x) = 1 + x + x^2/2 + x^3/6", "T₃(x) = 1 + x + x²/2 + x³/6"],
     ["4x_1 + x_2 = 5", "4x₁ + x₂ = 5"],
@@ -32,10 +32,14 @@ describe("a maths course's code spans", () => {
     expect(shown(span)).toBe(printed);
   });
 
-  it.each(["np.linalg.solve(A, b)", "x += 1", "-7 % 2 = 1", "all([])", "concept-map.json", "tests_pass and reviewed", "arcsin", "UNION", "[[1, 2], [2, 1]]", "print(x)"])(
+  it.each(["np.linalg.solve(A, b)", "x += 1", "-7 % 2 = 1", "all([])", "concept-map.json", "tests_pass and reviewed", "arcsin", "UNION", "[[1, 2], [2, 1]]", "print(x)", "inf"])(
     "%s stays code",
     (span) => expect(isMathsCode(span)).toBe(false),
   );
+
+  it("leaves a float's inf alone where no relation is beside it", () => {
+    expect(shown("inf - inf")).toBe("inf - inf");
+  });
 
   it("is drawn as maths only in a maths course; elsewhere only a plain formula is", () => {
     expect(codeFormula("p <= 1", true)).toBe("p ≤ 1");

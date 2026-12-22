@@ -972,12 +972,13 @@ const OPERATOR_NAMES = new Set(["sum", "prod", "lim", "max", "min", "arg", "argm
 
 /** Whether a `code` span of a maths course is a formula. There nearly every one is: `a_n -> 0`,
  * `p <= 1`, `R = inf`, `sum n x^(n - 1)`. A program (`np.linalg.solve(A, b)`, `x += 1`), a file
- * and a name of more letters (`arcsin`, `UNION`) stay code; a letter, a Greek name and `inf` do not. */
+ * and a name of more letters (`arcsin`, `UNION`, `inf`) stay code; a letter and a Greek name do not. */
 export function isMathsCode(span: string): boolean {
   const s = span.trim();
   if (!s || MATHS_PROGRAM.test(s) || STATEMENTS.test(s)) return false;
   for (const m of s.matchAll(SNAKE)) if (!(m[1] in GREEK) && !OPERATOR_NAMES.has(m[1])) return false;
-  if (/^[A-Za-z]+$/.test(s)) return s.length === 1 || s in GREEK || /^inf(?:inity)?$/.test(s);
+  // `inf` alone is as often a program's value (a float's) as infinity: it stays code.
+  if (/^[A-Za-z]+$/.test(s)) return s.length === 1 || s in GREEK;
   return true;
 }
 
@@ -986,8 +987,9 @@ export function isMathsCode(span: string): boolean {
 const MATHS_SUM = /(?<![\w-])(?<!\b(?:[Pp]artial|[Tt]he|[Aa]|[Ii]ts|[Ww]hose|[Oo]f|[Tt]his|[Tt]hat) )sum (?!(?:of|over|to|is|are|and|or|the|a|an|for|in|with)\b)(?=[\w(α-ω∞])/g;
 
 /** A maths course's code as its formulas are written to be read, ready for `typeset`: the signs a
- * sentence would leave as words, since there they are signs. `abs(x)` is |x|, `inf` beside a sign
- * ∞, `sum a_n` ∑ aₙ, `<=` ≤ with or without spaces, `~` ≈. */
+ * sentence would leave as words, since there they are signs. `abs(x)` is |x|, `inf` after a
+ * relation, an arrow or a bracket (`R = inf`, `x -> inf`, `(-inf, 0]`) ∞, `sum a_n` ∑ aₙ, `<=` ≤
+ * with or without spaces, `~` ≈. */
 export function mathsSource(span: string): string {
   // A Greek name alone is its letter: `eta`, `lambda2`.
   const alone = /^\s*([A-Za-z]+)(\d*)\s*$/.exec(span);
@@ -1001,7 +1003,7 @@ export function mathsSource(span: string): string {
     .replace(/\+-/g, "±")
     .replace(/(?<![\w.|])abs\(((?:[^()]|\([^()]*\))*)\)/g, "|$1|")
     .replace(/([_^])([-−+]?)inf(?:inity)?(?![\w(])/g, (_, mark: string, sign: string) => (sign ? `${mark}(${sign === "+" ? "+" : "−"}∞)` : `${mark}∞`))
-    .replace(/(?<=(?:^|[=<>≤≥(,:±]|->|→) ?[-−+]?)inf(?:inity)?(?![\w(])/g, "∞")
+    .replace(/(?<=(?:[=<>≤≥(,±]|->|→) ?[-−+]?)inf(?:inity)?(?![\w(])/g, "∞")
     .replace(MATHS_SUM, "∑ ")
     .replace(/(?<![\w-])integral (?!(?:of|from|over|is|are|and|the|a|an|to)\b)(?=[\w(])/g, "∫ ")
     .replace(/(?<![\w-])grad (?=[A-Za-zα-ω])/g, "∇")
