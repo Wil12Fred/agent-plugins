@@ -1,10 +1,10 @@
 # bookkit
 
-A teaching book written in Markdown, read by people as an EPUB and by programs as data.
-`bookkit` is the one documented format for such a book and the toolkit for it: it checks a
-book, builds its EPUB, exports it as a versioned JSON bundle, scaffolds it with correct
-numbering, and serves it to an agent over MCP. A book is then the single source of its
-theory, exercises and solutions.
+A teaching book written in Markdown, read by people as an EPUB, by programs as data and by a
+voice as plain text. `bookkit` is the one documented format for such a book and the toolkit
+for it: it checks a book, builds its EPUB, exports it as a versioned JSON bundle, writes the
+text an audiobook is read from, scaffolds it with correct numbering, and serves it to an
+agent over MCP. A book is then the single source of its theory, exercises and solutions.
 
 ```bash
 bookkit check books/<book> [more books]      # every problem, exit non-zero if any
@@ -12,6 +12,8 @@ bookkit contents books/<book> --write         # regenerate 00-contents.md
 bookkit epub books/<book> --out dist          # dist/<id>.epub and dist/html/<id>/
 bookkit export books/<book> --json out.json   # the bundle (--json - prints it)
 bookkit schema                                # bundle-v1.schema.json, as shipped
+bookkit spoken books/<book> --out dir [--lang es]  # dir/NN-slug.txt, the text a voice reads
+bookkit spoken-check books/<book> [--lang es] # what the spoken text cannot say, by locator
 bookkit new-book books/<id> --title T --language en --chapter "First chapter" --level beginner
 bookkit add-section books/<book> --title T [--parent 03-x.md#3.2] [--hint es=...]
 bookkit add-exercise books/<book> --section 03-x.md#3.2 --from exercise.yaml
@@ -34,6 +36,7 @@ commands write the book's files, so like every write here they refuse without
   concept-map.json     {id: {title, level, sections}} (or {id: [locators]})
   hints/<lang>.json    {locator: hint}, one per section and subsection
   translations/<lang>/ optional full translation, one file per chapter, same anchors
+  spoken/<lang>.json   optional: {"exact text": "words"}, how a voice says a formula
 ```
 
 Every heading outside a fenced block carries an anchor equal to its number, and its level is
@@ -119,6 +122,75 @@ figure's captions and labels). `bookkit export` carries each translation's chapt
 text of each of its sections (byte for byte, as for the book) and its typed blocks under
 `translations.<lang>`.
 
+## Spoken text
+
+`bookkit spoken` writes, for the book's language or a translation's (`--lang`), one
+plain-text file per chapter, `NN-slug.txt`: the text an audiobook is read from, so making one
+is handing a voice these files. Nothing in it is Markdown: headings are sentences (*Chapter
+5: Derivative rules.*, *Section 5.1: …*, deeper ones by their title), emphasis, anchors and
+rules are gone, a link is its text and a bare URL *a link to example.org*, list items and
+table rows are sentences (a row as *Column: value; Column: value.*), an image is *Figure:*
+and its alt text. A typed block is read by kind (*Definition: term.*, *Theorem.*, *Proof.*,
+*Example.*, *Common mistake. Wrong: … Right: … Why: …*); an exercise is read in place with
+its number, prompt (a fill-blank's `___` is *blank*), options (*Option A: …*), figure (its
+`caption`, else `alt`) and hint, and its answer and solution are read under *Answers and
+solutions* at the chapter's end, as in the EPUB.
+
+**A formula is said in words, never in symbols.** A code span, a formula in prose
+(`Φ = 2n - c`, `O(1)`, `x^p` written without backticks) and an exercise's accepted answer
+are said:
+
+1. by the book's **spoken map**, `spoken/<lang>.json`, one per language (the book's own and
+   each translation's): `{"exact text": "words"}`, the key a code span's text without its
+   backticks, or a formula in prose as written. A key is matched whole, never inside a
+   longer span;
+2. else by the rules (`bookkit/speech.py`), deterministic, in English and Spanish:
+
+| written | English | Spanish |
+|---|---|---|
+| `O(n)`, `Θ(log n)`, `Ω(n)`, `o(n)` | big O of n, theta of log n, big omega of n, little o of n | O grande de n, theta de log de n, omega grande de n, o pequeña de n |
+| `x^2`, `n^3`, `2^k`, `X^T` | x squared, n cubed, 2 to the power k, X transpose | x al cuadrado, n al cubo, 2 elevado a k, X traspuesta |
+| `a/b`, `1/2`, `(x + h)^2` | a over b, one half, the quantity x plus h, squared | a entre b, un medio, la cantidad x más h, al cuadrado |
+| `<=`, `≥`, `!=`, `≈`, `->` | is less than or equal to, is greater than or equal to, is not equal to, is approximately, tends to | es menor o igual que, es mayor o igual que, es distinto de, es aproximadamente, tiende a |
+| `x_i`, `y_hat`, `f'(x)`, `n!` | x sub i, y hat, f prime of x, n factorial | x subíndice i, y sombrero, f prima de x, n factorial |
+| `sqrt(x)`, `ln x`, `log2 n`, `\|x\|`, `\|T\|` | the square root of x, the natural log of x, log base 2 of n, the absolute value of x, the size of T | la raíz cuadrada de x, … |
+| `sum_{i=1}^{n} a_i`, `lim_{x->0} f(x)`, `dL/dv` | the sum from i equals 1 to n of a sub i, the limit as x tends to 0 of f of x, the derivative of L with respect to v | la suma desde i igual a 1 hasta n de …, el límite cuando x tiende a 0 de …, la derivada de L respecto de v |
+| `[0, 1)`, `(a, b)`, `α`, `±`, `∞` | the interval from 0, included, to 1, excluded; the pair a, b; alpha; plus or minus; infinity | el intervalo de 0, incluido, a 1, excluido; el par a, b; alfa; más o menos; infinito |
+| `node.next`, `find_min()`, `__hash__`, `count += 1` | node dot next, find min, dunder hash, count is increased by 1 | node punto next, … |
+
+A span of plain words (`hash table`) is read as it is. A span the rules cannot read with
+confidence (a file name, a string, a slice, postfix notation, an unknown symbol, any formula
+in a language other than English and Spanish) is still read as best they can, without its
+symbols, and is **unsaid**.
+
+**A fenced block** of formulas (no language, `math` or `text`) is read line by line by the
+same rules. Any other block, code, a table, a paragraph or a typed block, is given its words
+by a `spoken` block right after it (blank lines between are fine):
+
+````markdown
+```python
+def total(xs):
+    return sum(xs)
+```
+
+```spoken
+A function total that returns the sum of the list it is given.
+```
+````
+
+The spoken block replaces the reading of that one block; an empty one silences it. Without
+one, a code block is read as *The book shows 3 lines of Python code here.* and is unsaid. A
+spoken block inside a typed block's text field speaks for the block before it there; one
+right after a typed block replaces its reading in place (its answer is still read at the
+chapter's end). A spoken block is for the voice only: the EPUB does not show it, it is not
+counted as code, and a translation writes its own in its language.
+
+`bookkit spoken-check` lists every unsaid item of each language, one per line with its
+place and its section's locator (`--json` for the envelope, `--lang` for one language), and
+exits non-zero while there is one: a writer clears it with a map entry, a `spoken` block, or
+a figure's caption. It is **not part of `check`**: every existing book still passes its
+check.
+
 ## EPUB
 
 `bookkit epub` replaces the knowledge base's `build_epub.py` and `check_epub.py`. A book
@@ -142,6 +214,7 @@ concepts     id, title, level, sections
 blocks       kind, id, locator (its section), fields
 hints        {lang: {locator: hint}}
 translations {lang: {chapters, outline: [locator, title, text], blocks}}
+spoken       optional, `export --spoken`: {lang: {chapters: [file, text], unsaid}}
 ```
 
 A node's `text` is its heading line up to the next heading, byte for byte: a chapter's file
@@ -151,8 +224,9 @@ and the same book always gives the same bytes. The schema ships in the package
 
 ## MCP
 
-`bookkit mcp` serves seven tools over stdio: `book_outline`, `book_section_get`,
-`book_section_add`, `book_exercise_add`, `book_concept_add`, `book_check`, `book_export`.
+`bookkit mcp` serves eight tools over stdio: `book_outline`, `book_section_get`,
+`book_section_add`, `book_exercise_add`, `book_concept_add`, `book_check`, `book_export`,
+`book_spoken` (a chapter's spoken text and its unsaid items, or each chapter's count).
 Every tool names a book by its directory under the root; an id that is not a plain name is
 refused, and a write that would resolve outside the root (through a link) is refused too.
 The three writes rehearse unless `confirm` is true, refuse a book that does not pass its
@@ -180,6 +254,14 @@ A `mistake` block holds exactly one wrong/right pair, in the format and in bundl
 that wants two examples of each mistake needs an optional list of extra pairs
 (`more: [{wrong, right}]`).
 
+The spoken text reads formulas by rules, and rules guess where notation is ambiguous: `[a, b]`
+is read as an interval (a list of two is not), a letter among `a b c i j k m n x` before a
+bracket holding a sum multiplies it (`n(n + 1)`) while any other is a function (`f(x + 1)`),
+and a formula in prose is found by its symbols, so a formula written only with letters and
+spaces (`n log n`) is left for the voice to read as written. A writer who hears a wrong
+reading gives that text its words in the map. `spoken-check` joins `check` once the books
+have filled their maps.
+
 ## Dependencies
 
 `opscore`, `typer`, `mcp` and PyYAML (for typed blocks; already in the workspace lock, and
@@ -187,7 +269,9 @@ read with `safe_load` only).
 
 ## Tests
 
-115 offline tests: every rule refused on a mutation of the good fixture book
+185 offline tests: every rule refused on a mutation of the good fixture book
 (`tests/fixtures/books/good` has every block kind and a figure spec; `bad-exercise` breaks
 four rules at once), the EPUB checks each shown to fail, the bundle against its schema,
-scaffolding and the MCP round trip.
+scaffolding and the MCP round trip, the spoken rules on the owner's examples in both
+languages, and the spoken text of `tests/fixtures/books/spoken` (a map, spoken blocks, a
+translation, what is left unsaid and how a writer clears it).
