@@ -28,7 +28,7 @@ from opscore.errors import BridgeError, NotFoundError, ValidationError
 
 from bookkit import audience, bundle, rules, scaffold, spoken
 from bookkit.book import Book, chapter_files, read
-from bookkit.errors import Restricted
+from bookkit.errors import BookProblems, Restricted
 
 SERVER_NAME = "bookkit"
 
@@ -118,7 +118,8 @@ TOOLS: tuple[dict[str, Any], ...] = (
             "short-answer, fill-blank), level (one of book.toml levels), concept (in the "
             "concept map), prompt, options ([{id, text}], for choice kinds), answer (an "
             "option id, a list of them, or accepted text), hint, solution, figure (a spec "
-            "with a `kind`, optional), id (optional: generated). Checked before writing."
+            "with a `kind`, optional), audience (an audience id or a list, optional: else "
+            "the section's), id (optional: generated). Checked before writing."
         ),
         "schema": {
             "type": "object",
@@ -232,8 +233,8 @@ def _audience(book: Book, arguments: dict[str, Any], fixed: str | None) -> str |
     """The audience a call answers as: the server's, or the one the call names, which under
     a server's audience must be that one or one it includes. ``None``: the whole book."""
     asked = _text(arguments, "audience", required=False) or None
-    if not book.meta.audiences:
-        return None  # a public book: every reader sees all of it
+    if book.meta.public:
+        return asked or fixed  # every reader sees all of it, once it passes its check
     seen = audience.Visibility(book)
     if fixed is not None:
         seen.require(fixed)
@@ -274,7 +275,7 @@ def _section(root: Path, arguments: dict[str, Any], fixed: str | None) -> Any:
     whole = _book(root, arguments)
     reader = _audience(whole, arguments, fixed)
     locator = _text(arguments, "locator")
-    if reader is not None and whole.text.node(locator) is not None:
+    if reader is not None and not whole.meta.public and whole.text.node(locator) is not None:
         audience.refuse(whole, reader, locator)
     with audience.view(whole, reader) as book:
         return _section_of(book, locator, _text(arguments, "language", required=False))
@@ -311,8 +312,15 @@ def _spoken(root: Path, arguments: dict[str, Any], fixed: str | None) -> Any:
 
 
 def _audiences(root: Path, arguments: dict[str, Any], fixed: str | None) -> Any:
-    book = _book(root, arguments)
-    reader = _audience(book, arguments, fixed)
+    whole = _book(root, arguments)
+    reader = _audience(whole, arguments, fixed)
+    if reader is not None:  # an audience is answered only from a book that passes its check
+        report = rules.check(whole)
+        if not report.ok:
+            raise BookProblems(whole.meta.id, report.problems)
+    if whole.meta.public:
+        reader = None
+    book = whole
     seen = audience.Visibility(book)
     topic = _text(arguments, "topic", required=False)
     if not topic:
@@ -445,7 +453,16 @@ def call(
     """Run one tool: ``(JSON payload, is_error)``. Our own failures are an error payload.
     ``audience``: the server's, which every call answers as."""
     try:
-        data = _call(name, arguments, root, audience)
+        try:
+            data = _call(name, arguments, root, audience)
+        except BookProblems as exc:
+            if audience is None:
+                raise
+            # its problems quote the whole book: not for an audience's server
+            raise ValidationError(
+                f"{arguments.get('book')} does not pass its check: it is served to no "
+                "audience until it does"
+            ) from exc
     except BridgeError as exc:
         return json.dumps({"ok": False, **exc.as_dict()}, ensure_ascii=False), True
     return json.dumps({"ok": True, "data": data}, ensure_ascii=False, indent=2), False

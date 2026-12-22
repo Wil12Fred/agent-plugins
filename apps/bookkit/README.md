@@ -183,13 +183,17 @@ audience), a subsection's its section, a block's its section. An audience **sees
 when it sees the parent and knows one of the ids the mark names: `<!-- audience: staff -->`
 opens a section to staff and to every audience that includes staff. A mark never widens:
 `check` refuses a part more open than its parent (`audience-wider`), an unknown id
-(`audience-unknown`), a mark anywhere but under its heading or not on one line
-(`audience-mark`: it would mark nothing and leave the section open), an exercise or mistake
+(`audience-unknown`), a mark anywhere but under its heading or not on one line, also inside
+a paragraph, a comment over several lines or a typed block's text (`audience-mark`: it
+would mark nothing and leave the section open; one in a code span is prose), an exercise or
+mistake
 shown to an audience never taught its concept (`audience-concept`: the concept's sections,
 together, are what teaches it), a link from text an audience sees into a section it does
-not (`audience-link`, in prose, typed blocks and translations: it would lead there), and a
+not (`audience-link`, in prose, any text of a typed block, hints and translations: it would
+lead there), and a
 translation whose heading mark differs from the book's (`audience-translation`). A book
-that declares no audiences is public: everything in it is for everyone, as before.
+that declares no audiences is public: everything in it is for everyone, as before. One whose
+`audiences` do not parse is not public: it fails its check, and no audience is shown it.
 
 **A view.** `--audience <id>` (on `export`, `epub`, `spoken`, and every read tool of the
 MCP) works on the book as that audience may read it: the book is written to a temporary
@@ -199,7 +203,9 @@ concept map, hints and spoken map (whose keys are text) cut to what is left, the
 regenerated, and `book.toml` naming only titles and descriptions of audiences it knows; that
 book must pass its check, so nothing it holds links out. Only a book that passes its check
 is restricted. The EPUB of a view is `<id>-<audience>.epub`, titled *Title (Audience
-title)*. An id the book does not declare is refused (exit 4); a public book is given whole.
+title)*. An id the book does not declare is refused (exit 4); a public book is given whole,
+once it passes its check (a `book.toml` that does not parse would make any book look
+public).
 
 **The bundle** of a book that declares audiences records, on every outline node, typed
 block, concept (whoever sees one of its sections) and translated node and block, its
@@ -353,7 +359,8 @@ and the same book always gives the same bytes. The schema ships in the package
 `audience` and answer only with what it may see; `bookkit mcp --audience client` serves
 one audience: every call answers as it (or as an audience it includes, when the call names
 one; a wider one is refused), the writes and `book_check` (whose problems quote the whole
-book) are refused, as is a book that does not declare it unless the book is public. For
+book) are refused, as is a book that does not declare it unless the book is public, and a
+book that fails its check, without its problems. For
 `book_audiences` with an audience, a match it may not know shows only who may know it.
 Every tool names a book by its directory under the root; an id that is not a plain name is
 refused, and a write that would resolve outside the root (through a link) is refused too.
@@ -401,7 +408,7 @@ read with `safe_load` only).
 
 ## Tests
 
-310 offline tests: every rule refused on a mutation of the good fixture book
+319 offline tests: every rule refused on a mutation of the good fixture book
 (`tests/fixtures/books/good` has every block kind and a figure spec; `bad-exercise` breaks
 four rules at once), the EPUB checks each shown to fail, the bundle against its schema,
 scaffolding and the MCP round trip, the spoken rules on the owner's examples in both

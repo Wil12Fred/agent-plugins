@@ -126,7 +126,7 @@ def epub_command(
     found_books = [(path, _book(path)) for path in books]
     if for_audience:
         for _, found in found_books:  # refused before anything is written
-            if found.meta.audiences:
+            if not found.meta.public:
                 audience.Visibility(found).require(for_audience)
     named: dict[str, list[str]] = {}
     for path, found in found_books:
@@ -170,7 +170,7 @@ def epub_command(
 
 def _epub_id(book: Book, for_audience: str | None) -> str:
     """The name of a book's EPUB: its id, and the audience's for a view of one."""
-    if for_audience and book.meta.audiences:
+    if for_audience and not book.meta.public:
         return f"{book.meta.id}-{for_audience}"
     return book.meta.id
 

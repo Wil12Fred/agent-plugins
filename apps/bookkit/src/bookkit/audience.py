@@ -38,6 +38,7 @@ from pathlib import Path
 from typing import Any
 
 from bookkit.book import (
+    AUDIENCE_START,
     AUDIENCES,
     CHAPTER_FILE,
     CONCEPT_MAP,
@@ -61,7 +62,7 @@ from bookkit.errors import BookProblems, Restricted, UnknownAudience
 FIELD = "audience"
 """A typed block's field naming its audiences."""
 
-EVERYONE: frozenset[str] = frozenset()
+NOBODY: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -101,7 +102,7 @@ class Visibility:
             self.knows[audience.id] = frozenset(known)
         self.nodes: dict[str, frozenset[str]] = {}
         for node in book.nodes:
-            parent = self.everyone if node.depth == 1 else self.nodes.get(node.parent, EVERYONE)
+            parent = self.everyone if node.depth == 1 else self.nodes.get(node.parent, NOBODY)
             self.nodes[node.locator] = self._narrow(parent, node.mark)
         self._blocks: dict[tuple[str, str, str], frozenset[str]] = {}
         for block in book.blocks:
@@ -124,16 +125,16 @@ class Visibility:
 
     def node(self, locator: str) -> frozenset[str]:
         """Who sees a section; nobody for a locator the book does not have."""
-        return self.nodes.get(locator, EVERYONE)
+        return self.nodes.get(locator, NOBODY)
 
     def block(self, block: Block) -> frozenset[str]:
         """Who sees a typed block of the book or of a translation (by the book's block of
         the same section, kind and id; nobody when the book has no such block)."""
-        return self._blocks.get((block.locator, block.kind, block.id), EVERYONE)
+        return self._blocks.get((block.locator, block.kind, block.id), NOBODY)
 
     def concept(self, concept: str) -> frozenset[str]:
         """Who is taught a concept: whoever sees one of the sections it maps to."""
-        found: frozenset[str] = EVERYONE
+        found: frozenset[str] = NOBODY
         for item in self.book.concepts:
             if item.id == concept:
                 for locator in item.sections:
@@ -184,20 +185,24 @@ def _target(text: Text, file: str, target: str) -> Node | None:
     return next((n for n in text.nodes if n.file == name and n.depth == 1), None)
 
 
-def _block_links(block: Block) -> list[str]:
-    from bookkit.rules import TEXT_FIELDS
+def _strings(value: Any) -> Iterator[str]:
+    """Every text in a block's fields, however deep (option texts, a figure's captions)."""
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for item in value.values():
+            yield from _strings(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _strings(item)
 
-    found: list[str] = []
-    for name in TEXT_FIELDS[block.kind]:
-        value = block.data.get(name)
-        if isinstance(value, str):
-            found += LINK.findall(INLINE_CODE.sub("", value))
-    options = block.data.get("options")
-    if isinstance(options, list):
-        for option in options:
-            if isinstance(option, dict) and isinstance(option.get("text"), str):
-                found += LINK.findall(INLINE_CODE.sub("", option["text"]))
-    return found
+
+def _block_links(block: Block) -> list[str]:
+    return [
+        t
+        for value in _strings({k: v for k, v in block.data.items() if k != "id"})
+        for t in LINK.findall(INLINE_CODE.sub("", value))
+    ]
 
 
 def problems(book: Book) -> list[Problem]:
@@ -267,6 +272,15 @@ def problems(book: Book) -> list[Problem]:
             mark = block_mark(block)
             if prefix:
                 continue  # its fields are the book's: the translation rules compare them
+            if any(AUDIENCE_START.search(INLINE_CODE.sub("", v)) for v in _strings(block.data)):
+                found.append(
+                    Problem(
+                        where,
+                        "audience-mark",
+                        f"{what}: a mark in a block's text marks nothing; give the block an "
+                        "audience field",
+                    )
+                )
             if not mark.valid:
                 found.append(
                     Problem(
@@ -308,18 +322,27 @@ def problems(book: Book) -> list[Problem]:
         ]
         for block in text.blocks:
             links += [(block.file, block.line, t, block) for t in _block_links(block)]
+        if not prefix:  # a hint is its section's, in every language
+            for lang, hints in sorted(book.hints.items()):
+                for locator, hint in hints.items():
+                    section = book.text.node(locator)
+                    links += [
+                        (f"hints/{lang}.json", 0, t, section)
+                        for t in LINK.findall(INLINE_CODE.sub("", hint))
+                    ]
         for file, number, target_text, owner in links:
             if owner is None:
                 continue
             reader = seen.block(owner) if isinstance(owner, Block) else seen.node(owner.locator)
-            target = _target(book.text, file, target_text)
+            base = owner.file if file.startswith("hints/") else file
+            target = _target(book.text, base, target_text)
             if target is None:
                 continue
             extra = seen.listed(reader - seen.node(target.locator))
             if extra:
                 found.append(
                     Problem(
-                        f"{prefix}{file}:{number}",
+                        f"{prefix}{file}:{number}" if number else f"{file} {owner.locator}",
                         "audience-link",
                         f"link {target_text} leads {', '.join(extra)} into {target.locator}, "
                         "which they may not read",
@@ -396,11 +419,11 @@ def restrict(book: Book, audience: str, into: Path) -> Book:
     from bookkit import contents
     from bookkit.rules import check
 
-    seen = Visibility(book)
-    seen.require(audience)
     report = check(book)
     if not report.ok:
         raise BookProblems(book.meta.id, report.problems)
+    seen = Visibility(book)
+    seen.require(audience)
     into.mkdir(parents=True)
     (into / META_FILE).write_text(_meta(book, seen.knows[audience]), encoding="utf-8")
     folders = [("", book.text, book.path, into, book.meta.language)]
@@ -500,8 +523,17 @@ def _spoken_map(source: Path, target: Path, chapters: Path) -> None:
 @contextmanager
 def view(book: Book, audience: str | None) -> Iterator[Book]:
     """The book as ``audience`` may read it, for as long as the ``with`` lasts; the book
-    itself without an audience, or when it declares none (it is public)."""
-    if not audience or not book.meta.audiences:
+    itself without an audience. A book is shown to an audience only when it passes its
+    check (a broken ``book.toml`` must not make a book public); a public one, whole."""
+    if not audience:
+        yield book
+        return
+    if book.meta.public:
+        from bookkit.rules import check
+
+        report = check(book)
+        if not report.ok:
+            raise BookProblems(book.meta.id, report.problems)
         yield book
         return
     with tempfile.TemporaryDirectory(prefix="bookkit-") as folder:
@@ -590,9 +622,9 @@ def who_may_know(book: Book, topic: str) -> list[dict[str, Any]]:
 
 def may_know(book: Book, audience: str, locator: str) -> bool:
     """Whether ``audience`` may read the section ``locator`` (any reader, in a public book)."""
-    seen = Visibility(book)
-    if not seen.declared:
+    if book.meta.public:
         return True
+    seen = Visibility(book)
     seen.require(audience)
     return audience in seen.node(locator)
 

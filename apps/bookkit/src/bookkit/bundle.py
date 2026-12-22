@@ -111,9 +111,11 @@ def export(book: Book, *, spoken: bool = False, audience: str | None = None) -> 
     each language's spoken text (an optional field: without it the bytes are as before).
     ``audience`` exports only what that audience may see (:func:`bookkit.audience.view`);
     a book that declares audiences records, on each section and block, who may see it."""
-    if audience and book.meta.audiences and not book.audience:
+    if audience and not book.audience:
         with view(book, audience) as shown:
-            return export(shown, spoken=spoken)
+            if shown is not book:
+                return export(shown, spoken=spoken)
+            # a public book, checked: every reader sees all of it
     report = check(book)
     if not report.ok:
         raise BookProblems(book.meta.id, report.problems)

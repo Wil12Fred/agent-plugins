@@ -146,6 +146,41 @@ MUTATIONS: list[tuple[str, str, str, str, str]] = [
         '<!-- audience: dev -->\n# <a id="1"></a>1 Basics',
         "before the chapter heading",
     ),
+    (
+        "audience-mark",
+        B1,
+        "<!-- audience: cs -->",
+        "<!--\naudience: cs\n-->",
+        "a mark over three lines",
+    ),
+    (
+        "audience-mark",
+        B1,
+        "<!-- audience: cs -->",
+        "Restricted. <!-- audience: cs -->",
+        "a mark inside a paragraph",
+    ),
+    (
+        "audience-mark",
+        B1,
+        "text: What a member of",
+        "text: |\n  <!-- audience: cs -->\n  What a member of",
+        "a mark in a block's text",
+    ),
+    (
+        "audience-link",
+        "hints/es.json",
+        '"Con el correo que registró el centro."',
+        '"Ver [roles](01-basics.md#1.2)."',
+        "a hint of a public section into a staff one",
+    ),
+    (
+        "audience-link",
+        B1,
+        '{id: b, text: "A phone number"}',
+        '{id: b, text: "See [1.2.1](#1.2.1)"}',
+        "an option's text",
+    ),
     ("audience-wider", B1, "<!-- audience: cs -->", "<!-- audience: client -->", "subsection"),
     ("audience-wider", B1, "<!-- audience: cs -->", "<!-- audience: partner -->", "sideways"),
     (
@@ -254,6 +289,48 @@ def test_a_problem_names_the_audiences_and_the_place(copy_book: Callable[[str], 
     assert problem.message == (
         f"link #1.2 leads client, partner into {B1}#1.2, which they may not read"
     )
+
+
+def test_a_mark_shown_as_code_is_prose(copy_book: Callable[[str], Path]) -> None:
+    """Control: a book may show the syntax in a code span without marking anything."""
+    book = copy_book("support")
+    edit(book / B1, "When that fails, ask the", "Marks read `<!-- audience: staff -->`. Ask the")
+    edit(book / ES1, "Si falla, pide", "Marcas: `<!-- audience: staff -->`. Pide")
+    assert rules_of(book) == []
+
+
+def test_a_broken_audience_table_never_makes_a_book_public(
+    copy_book: Callable[[str], Path], tmp_path: Path
+) -> None:
+    """Rule: a book whose ``[[audiences]]`` do not parse is not public: no view of it is
+    made, and a server for one audience refuses it without quoting its problems."""
+    book = copy_book("support")
+    text = (book / "book.toml").read_text()
+    head = text.split("[[audiences]]")[0]
+    (book / "book.toml").write_text('audiences = "everyone"\n' + head)
+    found = read(book)
+    assert not found.meta.public and found.meta.audiences == ()
+    from bookkit.errors import BookProblems
+
+    with pytest.raises(BookProblems):
+        bundle.export(found, audience="client")
+    payload, is_error = mcp(book.parent, "book_outline", "client", book="support")
+    assert is_error and "412" not in json.dumps(payload) and "problems" not in payload
+    assert payload["error"] in ("UnknownAudience", "ValidationError")
+
+
+def test_a_public_book_that_fails_its_check_is_not_served_to_an_audience(
+    copy_book: Callable[[str], Path],
+) -> None:
+    """Rule: a book.toml that does not parse makes the book look public; asked for an
+    audience, it is refused until its check passes."""
+    book = copy_book("support")
+    (book / "book.toml").write_text((book / "book.toml").read_text() + "\n[[audiences\n")
+    assert read(book).meta.public
+    payload, is_error = mcp(
+        book.parent, "book_section_get", "client", book="support", locator=f"{B2}#2.1"
+    )
+    assert is_error and "412" not in json.dumps(payload)
 
 
 def test_a_link_from_narrower_to_wider_text_is_allowed() -> None:
@@ -610,3 +687,37 @@ def test_a_server_for_one_audience_never_answers_wider(copy_book: Callable[[str]
     assert not is_error and len(found["data"]["outline"]) == 8
     found, is_error = mcp(root, "book_section_get", "client", book="support", locator=f"{B1}#1.3")
     assert is_error and "partner" in found["detail"]
+
+
+def test_an_exercise_added_by_mcp_keeps_its_audience(copy_book: Callable[[str], Path]) -> None:
+    """Rule: book_exercise_add takes an `audience` field and checks it by the book's rules:
+    narrower than its section is written, wider is refused."""
+    root = copy_book("support").parent
+    exercise = {
+        "type": "short-answer",
+        "level": "advanced",
+        "concept": "roles",
+        "prompt": "Where are roles given?",
+        "answer": "the admin",
+        "hint": "A tool.",
+        "solution": "In the admin.",
+    }
+    added, is_error = mcp(
+        root,
+        "book_exercise_add",
+        book="support",
+        section=f"{B1}#1.2",
+        exercise={**exercise, "audience": "cs"},
+        confirm=True,
+    )
+    assert not is_error, added
+    found, _ = mcp(root, "book_section_get", book="support", locator=f"{B1}#1.2", audience="staff")
+    assert len(found["data"]["blocks"]) == 1
+    refused, is_error = mcp(
+        root,
+        "book_exercise_add",
+        book="support",
+        section=f"{B1}#1.2",
+        exercise={**exercise, "audience": "client"},
+    )
+    assert is_error and "audience-wider" in json.dumps(refused)

@@ -65,9 +65,10 @@ AUDIENCE_ID = re.compile(r"^[a-z][a-z0-9-]*$")
 AUDIENCE_MARK = re.compile(r"^\s*<!--\s*audience\s*:\s*(.*?)\s*-->\s*$", re.IGNORECASE)
 """A section's audience: the first line under its heading, ``<!-- audience: staff, cs -->``.
 An HTML comment, so no Markdown viewer shows it; the EPUB and the spoken text skip it."""
-AUDIENCE_START = re.compile(r"^\s*<!--\s*audience\b", re.IGNORECASE)
-"""What any attempt at a mark starts with: one that does not parse, or stands anywhere but
-under its heading, is a problem, never silently ignored (it would leave the section open)."""
+AUDIENCE_START = re.compile(r"<!--\s*audience\b", re.IGNORECASE)
+"""Any attempt at a mark, anywhere in a line and over as many lines as its comment takes: one
+that does not parse, or stands anywhere but under its heading, is a problem, never silently
+ignored (it would leave the section open)."""
 CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)")
 
 
@@ -122,6 +123,14 @@ class Meta:
     the book; ``None`` when the table is absent (the folders under ``translations/`` count)."""
     audiences: tuple[Audience, ...] = ()
     """``book.toml`` ``[[audiences]]``; none for a book every reader may read whole."""
+    audience_table: bool = False
+    """Whether ``book.toml`` has ``audiences`` at all, valid or not: a book with a broken
+    table is not public, it is refused until it is fixed."""
+
+    @property
+    def public(self) -> bool:
+        """Whether every reader may read the whole book: it declares no audiences."""
+        return not self.audiences and not self.audience_table
 
     def as_dict(self) -> dict[str, Any]:
         found: dict[str, Any] = {
@@ -447,7 +456,7 @@ def _read_chapter(
             found.links.append((name, number, target))
         if not HEADING.match(line):
             if line.strip():
-                if AUDIENCE_START.match(line):
+                if names_audience(raw_lines, number - 1):
                     _audience_mark(line, number, current if awaiting_mark else None, problem)
                 awaiting_mark = False
             (own if current else preamble).append(raw)
@@ -509,6 +518,20 @@ def _read_chapter(
     if ticks:
         problem(fence_line, "fence", "a code fence is never closed")
     found.chapters.append(Chapter(name, int(chapter), chapter_title, "".join(preamble)))
+
+
+def names_audience(lines: list[str], index: int) -> bool:
+    """Whether a comment opened on ``lines[index]`` names an audience, read up to its end."""
+    line = INLINE_CODE.sub("", lines[index])  # a mark shown as code is not one
+    start = line.find("<!--")
+    if start < 0:
+        return False
+    text = line[start:]
+    k = index
+    while "-->" not in text and k + 1 < len(lines) and k - index < 20:
+        k += 1
+        text += "\n" + lines[k]
+    return bool(AUDIENCE_START.search(text))
 
 
 def _audience_mark(line: str, number: int, node: Node | None, problem: Any) -> None:
@@ -633,6 +656,7 @@ def read_meta(book: Path, problems: list[Problem]) -> Meta:
         declared=True,
         translations=translations,
         audiences=audiences,
+        audience_table=AUDIENCES in data,
     )
 
 
