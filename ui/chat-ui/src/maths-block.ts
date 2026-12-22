@@ -4,7 +4,7 @@
  * widest column wraps so that none is cut off; a matrix drawn in brackets keeps its letters lined
  * up. A program stays code. Pure functions, no React. */
 
-import { isFormula, isFormulaCode, mathsSource, spokenTypeset, typeset } from "./math";
+import { hasMathsMark, isFormula, mathsSource, spokenTypeset, typeset } from "./math";
 
 export type MathsCell = { text: string; column: number; span: number };
 export type MathsBlock =
@@ -16,8 +16,10 @@ export type MathsBlock =
   /** A matrix in brackets: monospaced, every part where it was. */
   | { kind: "aligned"; lines: string[] };
 
-/** A line of a program: such lines make the block code. */
-const PROGRAM_LINE = /\bnp\.|\bdef |\bimport |\bprint\(|\breturn\b|==|\+=|-=|\|=|;\s*$|^\s*(?:for|while|if|else|elif)\b.*:\s*$/;
+/** A line of a program: one makes the block code. A shell's prompt (`$ ls`), SQL, a line that is
+ * one call of a program's function (`print(b)`, `mean(x)`; not `det(A)`), Python's words, a
+ * statement ended by `;` (not a sentence of words that is). */
+const PROGRAM_LINE = /\bnp\.|\bdef |\bimport |\bprint\(|\breturn\b|==|\+=|-=|\|=|[=()].*;\s*$|^\s*(?:for|while|if|else|elif)\b.*:\s*$|^\s*\$ |\b(?:SELECT|FROM)\b|^\s*(?!(?:sin|cos|tan|log|ln|exp|det|dim|rank|gcd|lcm|max|min|lim|sqrt|abs)\()[A-Za-z_]\w+(?:\.\w+)*\([^()]*\)\s*$/;
 /** A row of a matrix drawn in brackets: `[ 1  2 ]`, `    [ x_2 ]`. */
 const MATRIX_ROW = /\[[^\]\n]*\S {2,}\S[^\]\n]*\]|^\s*\[ [^\]]*\]/;
 
@@ -49,16 +51,18 @@ function alignedLine(line: string): string {
   return out;
 }
 
-/** The block as maths, or null where it stays code: a program, or (outside a maths course) any
- * line that is not a formula. `maths`: the text is a maths course's. */
+/** The block as maths, or null where it stays code: any line of a program, or (outside a maths
+ * course) any line that is not plainly a formula. `maths`: the text is a maths course's. */
 export function mathsBlock(text: string, maths: boolean): MathsBlock | null {
   const lines = text.split("\n").map((line) => line.replace(/\s+$/, ""));
   while (lines.length && !lines[0].trim()) lines.shift();
   while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
   const body = lines.filter((line) => line.trim());
   if (!body.length) return null;
-  if (body.filter((line) => PROGRAM_LINE.test(line)).length * 2 >= body.length) return null;
-  if (!maths && !body.every((line) => partsOf(line).every((part) => isFormula(part) || isFormulaCode(part)))) return null;
+  if (body.some((line) => PROGRAM_LINE.test(line))) return null;
+  // Outside a maths course a line must hold a sign only a formula writes: `x = 1`, `count = 0`
+  // and `0.1 + 0.2 = 0.30000000000000004` are a program's as much as a formula's.
+  if (!maths && !body.every((line) => hasMathsMark(line) && partsOf(line).every((part) => isFormula(part)))) return null;
   if (body.some((line) => MATRIX_ROW.test(line))) return { kind: "aligned", lines: lines.map(alignedLine) };
 
   // Columns: where a part starts in two lines or more.

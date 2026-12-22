@@ -942,6 +942,12 @@ const NOT_MATHS = /\s\^\s|&|(?<![_^])\{|[a-z][A-Z]|^[A-Za-z]{2,}\w* = |->\w{3,}|
 /** What only a formula writes: a script, an arrow to a limit, `abs(x)`, a comparison. */
 const MATHS_MARK = /(?<![\w.])[A-Za-zα-ω]_[\w({]|\)_[\w({]|[\w)]\^[\w(+-]|->|\babs\(|[<>]=|\b(?:sqrt|lim|sum_)/;
 
+/** Whether a line holds a sign only a formula writes (`MATHS_MARK`): a script, an arrow, `abs(x)`,
+ * `<=`, `sqrt`. `x = 1` and `0.1 + 0.2 = 0.3` hold none: a program's as much as a formula's. */
+export function hasMathsMark(line: string): boolean {
+  return MATHS_MARK.test(line);
+}
+
 /** Whether a `code` span is a formula, to be drawn as one and not as code: `a_n = (2n + 1) / (n + 3)
  * -> 2`, `abs(r) < 1`. A program stays code. */
 export function isFormulaCode(span: string): boolean {
@@ -966,6 +972,10 @@ export function typesetCode(span: string): string {
 /** What only a program writes, in a maths course's code: such a span stays code. A prime (`f'(x)`)
  * and `!=` are a formula's; `x += 1`, `-7 % 2`, `all([])`, `np.linalg.solve`, a file are not. */
 const MATHS_PROGRAM = /["`$\\]|::|\(\)|==|\+\+|&&|\*\*|:=|(?<![=<>!/])[+\-*/|]=(?![=>])|%|\[\[|\(\[|\[\]|\b(?:return|def|self|import|print|True|False|None|np|torch|len|range|elif)\b|\blambda \w+:|\w\.\w{2,}\(|^\S+\.(?:md|json|py|csv|txt|ya?ml)$|\bfor \w+ in\b/;
+/** A span of a program in a maths course: a string in single quotes (`float('inf')`; not a prime,
+ * `f'(x)`), a dot between words (`list.append`), a shell's command (`git commit`, `cd /tmp`). */
+const SPAN_PROGRAM = /(?<![A-Za-z0-9)\]'′])'[^'\s]*'|[A-Za-z]{2,}\.[A-Za-z]{2,}|^(?:git|cd|ls|mkdir|rm|cp|mv|cat|echo|pip|npm|npx|python3?|make|sudo|grep|curl|uv)\b/;
+
 /** A program's name in snake case, `tests_pass`, `log_loss`; not `sum_j`, `x_bar`, `theta_new`. */
 const SNAKE = /(?<![\w.])([A-Za-z][A-Za-z0-9]+)_(?!(?:bar|hat|tilde)\b)[A-Za-z]{2,}/g;
 const OPERATOR_NAMES = new Set(["sum", "prod", "lim", "max", "min", "arg", "argmax", "argmin", "integral", "sup", "inf"]);
@@ -977,6 +987,10 @@ export function isMathsCode(span: string): boolean {
   const s = span.trim();
   if (!s || MATHS_PROGRAM.test(s) || STATEMENTS.test(s)) return false;
   for (const m of s.matchAll(SNAKE)) if (!(m[1] in GREEK) && !OPERATOR_NAMES.has(m[1])) return false;
+  if (SPAN_PROGRAM.test(s)) return false;
+  // A call of a program's function on a program's names: `sorted(xs)`; not `sigma(z)`, `det(A)`.
+  const call = /^([a-z][a-z_]{2,})\(([^()]*)\)$/.exec(s);
+  if (call && !NAMED.has(call[1]) && !(call[1] in GREEK) && /(?<![\w.])[A-Za-z_]{2,}(?![\w(])/.test(call[2]) && !/^(?:inf|infinity)$/.test(call[2].trim())) return false;
   // `inf` alone is as often a program's value (a float's) as infinity: it stays code.
   if (/^[A-Za-z]+$/.test(s)) return s.length === 1 || s in GREEK;
   return true;

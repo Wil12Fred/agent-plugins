@@ -32,7 +32,7 @@ describe("a maths course's code spans", () => {
     expect(shown(span)).toBe(printed);
   });
 
-  it.each(["np.linalg.solve(A, b)", "x += 1", "-7 % 2 = 1", "all([])", "concept-map.json", "tests_pass and reviewed", "arcsin", "UNION", "[[1, 2], [2, 1]]", "print(x)", "inf"])(
+  it.each(["np.linalg.solve(A, b)", "x += 1", "-7 % 2 = 1", "all([])", "concept-map.json", "tests_pass and reviewed", "arcsin", "UNION", "[[1, 2], [2, 1]]", "print(x)", "inf", "git commit", "cd /tmp", "list.append", "sorted(xs)", "float('inf')"])(
     "%s stays code",
     (span) => expect(isMathsCode(span)).toBe(false),
   );
@@ -91,6 +91,28 @@ describe("a maths course's code blocks", () => {
     expect(mathsBlock("for i in range(n):\n    total += x[i]", true)).toBeNull();
     expect(mathsBlock("Run the tests  then deploy", false)).toBeNull();
     expect(mathsBlock("x_(n+1) = x_n - f(x_n) / f'(x_n)", false)?.kind).toBe("lines");
+  });
+});
+
+describe("what stays code (the review of chat-ui/math-3)", () => {
+  it.each(["x = 1\ny = 2", "count = 0\ncount = count + 1", "n = 10\nk = n / 2", "0.1 + 0.2 = 0.30000000000000004"])(
+    "outside a maths course, an assignment or a sum with no sign of a formula: %j",
+    (text) => expect(mathsBlock(text, false)).toBeNull(),
+  );
+
+  it.each(["a = 5\nb = a * 2\nprint(b)", "i = 0\nwhile i < n:\n    i = i + 1", "SELECT * FROM t", "$ ls -la\ntotal 8", "x <- c(1, 2, 3)\nmean(x)"])(
+    "in a maths course, one line of a program makes the block code: %j",
+    (text) => expect(mathsBlock(text, true)).toBeNull(),
+  );
+
+  it("a maths line that starts with a function is still maths", () => {
+    expect(mathsBlock("sin(x)     = x - x^3/3! + ...       all x\ncos(x)     = 1 - x^2/2! + ...       all x", true)?.kind).toBe("table");
+    expect(mathsBlock("det(A)", true)?.kind).toBe("lines");
+  });
+
+  it("a prime is a formula's, not a quote", () => {
+    expect(isMathsCode("f'(x) = 2x")).toBe(true);
+    expect(isMathsCode("sigma(z)")).toBe(true);
   });
 });
 
