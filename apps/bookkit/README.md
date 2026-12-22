@@ -125,47 +125,67 @@ text of each of its sections (byte for byte, as for the book) and its typed bloc
 ## Spoken text
 
 `bookkit spoken` writes, for the book's language or a translation's (`--lang`), one
-plain-text file per chapter, `NN-slug.txt`: the text an audiobook is read from, so making one
-is handing a voice these files. Nothing in it is Markdown: headings are sentences (*Chapter
-5: Derivative rules.*, *Section 5.1: …*, deeper ones by their title), emphasis, anchors and
-rules are gone, a link is its text and a bare URL *a link to example.org*, list items and
-table rows are sentences (a row as *Column: value; Column: value.*), an image is *Figure:*
-and its alt text. A typed block is read by kind (*Definition: term.*, *Theorem.*, *Proof.*,
-*Example.*, *Common mistake. Wrong: … Right: … Why: …*); an exercise is read in place with
+plain-text file per chapter, `NN-slug.txt` (a chapter file the book no longer has is removed
+from `--out`): the text an audiobook is read from, so making one is handing a voice these
+files. Nothing in it is Markdown: headings are sentences (*Chapter
+5: Derivative rules.*, *Section 5 point 1: …*, so 3.10 is never a decimal, deeper ones by
+their title), emphasis (nested too: `*cheap**er***` is *cheaper*), anchors, comments and
+rules are gone, an entity is its character (`&amp;` is *&*), a link is its text and a bare
+URL *a link to example.org*, list items and table rows are sentences (a row as *Column:
+value; Column: value.*, a `#` column as *Number*), an image is *Figure:* and its alt text.
+Struck text is the wrong form, and an arrow after it the right one: `~~more cheaper~~ →
+cheaper` is *not: more cheaper, instead: cheaper*. A typed block is read by kind
+(*Definition: term.*, *Theorem.*, *Proof.*, *Example.*, *Common mistake. Wrong: … Right: …
+Why: …*); an exercise is read in place with
 its number, prompt (a fill-blank's `___` is *blank*), options (*Option A: …*), figure (its
 `caption`, else `alt`) and hint, and its answer and solution are read under *Answers and
 solutions* at the chapter's end, as in the EPUB.
 
 **A formula is said in words, never in symbols.** A code span, a formula in prose
-(`Φ = 2n - c`, `O(1)`, `x^p` written without backticks) and an exercise's accepted answer
+(`Φ = 2n - c`, `O(1)`, `x^p`, `n³`, `w ∈ L`, `y = mx + b` written without backticks: a word
+an operator such as `=`, `+` or `*` joins is part of it) and an exercise's accepted answer
 are said:
 
 1. by the book's **spoken map**, `spoken/<lang>.json`, one per language (the book's own and
    each translation's): `{"exact text": "words"}`, the key a code span's text without its
-   backticks, or a formula in prose as written. A key is matched whole, never inside a
-   longer span;
+   backticks, or text in prose as written, found wherever it stands as whole words. A code
+   span's key is matched whole, never inside a longer span;
 2. else by the rules (`bookkit/speech.py`), deterministic, in English and Spanish:
 
 | written | English | Spanish |
 |---|---|---|
-| `O(n)`, `Θ(log n)`, `Ω(n)`, `o(n)` | big O of n, theta of log n, big omega of n, little o of n | O grande de n, theta de log de n, omega grande de n, o pequeña de n |
+| `O(n)`, `Θ(log n)`, `Ω(n)`, `o(n)` | big O of n, theta of log n, big omega of n, little o of n | O grande de n, theta de logaritmo de n, omega grande de n, o pequeña de n |
 | `x^2`, `n^3`, `2^k`, `X^T` | x squared, n cubed, 2 to the power k, X transpose | x al cuadrado, n al cubo, 2 elevado a k, X traspuesta |
 | `a/b`, `1/2`, `(x + h)^2` | a over b, one half, the quantity x plus h, squared | a entre b, un medio, la cantidad x más h, al cuadrado |
-| `<=`, `≥`, `!=`, `≈`, `->` | is less than or equal to, is greater than or equal to, is not equal to, is approximately, tends to | es menor o igual que, es mayor o igual que, es distinto de, es aproximadamente, tiende a |
-| `x_i`, `y_hat`, `f'(x)`, `n!` | x sub i, y hat, f prime of x, n factorial | x subíndice i, y sombrero, f prima de x, n factorial |
+| `<=`, `≥`, `!=`, `≈` | is less than or equal to, is greater than or equal to, is not equal to, is approximately | es menor o igual que, es mayor o igual que, es distinto de, es aproximadamente |
+| `x -> 0`, `n → ∞`, `E -> E + T`, `p->next` | x tends to 0, n tends to infinity (a variable to a value, or under a limit), E goes to E plus T, p arrow next | x tiende a 0, n tiende a infinito, E va a E más T, p flecha next |
+| `x_i`, `x₁`, `y_hat`, `f'(x)`, `n!` | x sub i, x sub 1, y hat, f prime of x, n factorial | x subíndice i, x subíndice 1, y sombrero, f prima de x, n factorial |
+| `n²`, `πr²`, `f^{-1}(x)`, `E[X]` | n squared, pi r squared, f inverse of x, the expected value of X | n al cuadrado, pi r al cuadrado, f inversa de x, el valor esperado de X |
+| `a - (b - c)`, `sqrt(a + b) + c`, `n^(k+1)` | a minus the quantity b minus c; the square root of the quantity a plus b, end of quantity, plus c; n to the power the quantity k plus 1 | a menos la cantidad b menos c; … |
+| `A ⊆ B`, `A ∪ B`, `∀x ∈ S: P(x)`, `⌊n/2⌋` | A is a subset of B, A union B, for all x in S, P of x, the floor of the quantity n over 2 | A es subconjunto de B, A unión B, para todo x en S, P de x, … |
+| `static int x`, `1 << k`, `a ^ b`, `pthread_mutex_t` | static int x, 1 shifted left by k, a xor b, pthread mutex t | static int x, 1 desplazado a la izquierda en k, a xor b, pthread mutex t |
 | `sqrt(x)`, `ln x`, `log2 n`, `\|x\|`, `\|T\|` | the square root of x, the natural log of x, log base 2 of n, the absolute value of x, the size of T | la raíz cuadrada de x, … |
 | `sum_{i=1}^{n} a_i`, `lim_{x->0} f(x)`, `dL/dv` | the sum from i equals 1 to n of a sub i, the limit as x tends to 0 of f of x, the derivative of L with respect to v | la suma desde i igual a 1 hasta n de …, el límite cuando x tiende a 0 de …, la derivada de L respecto de v |
 | `[0, 1)`, `(a, b)`, `α`, `±`, `∞` | the interval from 0, included, to 1, excluded; the pair a, b; alpha; plus or minus; infinity | el intervalo de 0, incluido, a 1, excluido; el par a, b; alfa; más o menos; infinito |
 | `node.next`, `find_min()`, `__hash__`, `count += 1` | node dot next, find min, dunder hash, count is increased by 1 | node punto next, … |
+| `1,000`, `1.5` | 1000, 1.5 | 1000, 1 punto 5 |
 
-A span of plain words (`hash table`) is read as it is. A span the rules cannot read with
-confidence (a file name, a string, a slice, postfix notation, an unknown symbol, any formula
-in a language other than English and Spanish) is still read as best they can, without its
-symbols, and is **unsaid**.
+A span of plain words (`hash table`) is read as it is, and one of words around formulas
+(`K_n has (n-1)!/2`) as prose. A span the rules cannot read with confidence (a file name, a
+string, a slice, postfix notation, an unknown symbol, any formula in a language other than
+English and Spanish) is still read as best they can, without its symbols, and is
+**unsaid**; so is a symbol left in prose once its formulas are read (a lone `|`, a stray
+`*`, a box drawing). The labels (*Chapter*, *Exercise*, *Answer*) are English and Spanish
+too: a translation in another language is read with English labels, and its spoken-check
+says so.
 
-**A fenced block** of formulas (no language, `math` or `text`) is read line by line by the
-same rules. Any other block, code, a table, a paragraph or a typed block, is given its words
-by a `spoken` block right after it (blank lines between are fine):
+**A fenced block** of formulas (no language or `math`) is read line by line by the same
+rules, a bare fence's line column by column (`T(1) = 1   the base case`); a `text` block
+line by line as plain text with its formulas in words. A block is sure only when every line
+is: a diagram, or a line with a symbol left, makes the whole block *The book shows a block
+of N lines here.*, and unsaid. Code a typed block indents is *The book shows N lines of
+code here.* Any other block, code, a table, a paragraph or a typed block, is given its
+words by a `spoken` block right after it (blank lines between are fine):
 
 ````markdown
 ```python
@@ -181,12 +201,14 @@ A function total that returns the sum of the list it is given.
 The spoken block replaces the reading of that one block; an empty one silences it. Without
 one, a code block is read as *The book shows 3 lines of Python code here.* and is unsaid. A
 spoken block inside a typed block's text field speaks for the block before it there; one
-right after a typed block replaces its reading in place (its answer is still read at the
-chapter's end). A spoken block is for the voice only: the EPUB does not show it, it is not
+right after a typed block replaces its reading in place. An exercise's answer and solution
+are still read at the chapter's end, where no spoken block speaks for them: what they
+cannot say is still unsaid, for the map. A spoken block is for the voice only: the EPUB does not show it, it is not
 counted as code, and a translation writes its own in its language.
 
 `bookkit spoken-check` lists every unsaid item of each language, one per line with its
-place and its section's locator (`--json` for the envelope, `--lang` for one language), and
+place and its section's locator (`bookkit --json spoken-check` for the envelope, `--lang`
+for one language), and
 exits non-zero while there is one: a writer clears it with a map entry, a `spoken` block, or
 a figure's caption. It is **not part of `check`**: every existing book still passes its
 check.
