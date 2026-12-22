@@ -44,6 +44,7 @@ from bookkit.book import (
     Text,
     code_spans,
     fenced_lines,
+    front_matter,
     unclosed_code_span,
 )
 
@@ -153,7 +154,11 @@ def _links(
     if not prefix:
         contents = book.path / CONTENTS
         if contents.is_file():
-            for number, line in enumerate(contents.read_text(encoding="utf-8").splitlines(), 1):
+            index = contents.read_text(encoding="utf-8")
+            skip = front_matter(index).lines
+            for number, line in enumerate(index.splitlines(), 1):
+                if number <= skip:
+                    continue
                 links += [(CONTENTS, number, t) for t in LINK.findall(INLINE_CODE.sub("", line))]
         for block in text.blocks:
             for name in TEXT_FIELDS[block.kind]:

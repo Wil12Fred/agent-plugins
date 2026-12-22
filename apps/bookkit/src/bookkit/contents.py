@@ -1,14 +1,15 @@
 """``00-contents.md``: chapters, sections and subsections, generated from the headings.
 
 A ``Studied`` column a reader fills in by hand is carried over by locator, so regenerating the
-index after adding a section keeps what was marked.
+index after adding a section keeps what was marked, and so is its front matter (a block a
+repository may require at the top of every Markdown page).
 """
 
 from __future__ import annotations
 
 import re
 
-from bookkit.book import CONTENTS, Book
+from bookkit.book import CONTENTS, Book, front_matter
 
 INDENT = "&nbsp;&nbsp;&nbsp;&nbsp;"
 ROW_LOCATOR = re.compile(r"\]\((\d\d-[a-z0-9-]+\.md#[\d.]+)\)")
@@ -33,6 +34,14 @@ def studied(book: Book) -> dict[str, str]:
     return found
 
 
+def kept_front_matter(book: Book) -> str:
+    """The front matter the current index opens with, as written, to keep on regenerating."""
+    target = book.path / CONTENTS
+    if not target.is_file():
+        return ""
+    return front_matter(target.read_text(encoding="utf-8")).text
+
+
 def render(book: Book) -> str:
     marks = studied(book)
     out = [
@@ -53,7 +62,7 @@ def render(book: Book) -> str:
             out.append(f"| **{link}** |{cell}")
         else:
             out.append(f"| {INDENT * (node.depth - 2)}{link} |{cell}")
-    return "\n".join(out) + "\n"
+    return kept_front_matter(book) + "\n".join(out) + "\n"
 
 
 def write(book: Book) -> bool:

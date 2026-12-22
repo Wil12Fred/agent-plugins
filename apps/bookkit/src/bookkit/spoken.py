@@ -29,7 +29,15 @@ from urllib.parse import urlparse
 
 import yaml  # type: ignore[import-untyped]
 
-from bookkit.book import ANCHORED, CODE_SPAN, KINDS, SPOKEN, Book, chapter_files
+from bookkit.book import (
+    ANCHORED,
+    CODE_SPAN,
+    KINDS,
+    SPOKEN,
+    Book,
+    chapter_files,
+    front_matter,
+)
 from bookkit.epub import indented_code
 from bookkit.markdown import LIST_ITEM, TABLE_SEP, split_row
 from bookkit.speech import LANGS, Said, say, say_prose
@@ -801,8 +809,10 @@ def speak(book: Book, lang: str | None = None) -> Spoken:
     for path in chapter_files(folder):
         number = int(path.name[:2])
         reader = _Reader(lang, words, prefix + path.name, path.name, number)
-        lines = path.read_text(encoding="utf-8").splitlines()
-        paragraphs = reader.markdown(lines, 1) + reader.tail()
+        whole = path.read_text(encoding="utf-8")
+        front = front_matter(whole)  # never read aloud
+        lines = whole[len(front.text) :].splitlines()
+        paragraphs = reader.markdown(lines, front.lines + 1) + reader.tail()
         text = "\n\n".join(p.strip() for p in paragraphs if p.strip()) + "\n"
         found.chapters.append(SpokenChapter(path.name, number, text))
         found.unsaid += reader.unsaid

@@ -148,7 +148,7 @@ def new_book(
 
 def _file_text(book: Book, file: str) -> tuple[str, list[str]]:
     chapter = next(c for c in book.chapters if c.file == file)
-    return chapter.preamble, [n.text for n in book.nodes if n.file == file]
+    return chapter.front_matter + chapter.preamble, [n.text for n in book.nodes if n.file == file]
 
 
 def _join(before: str, insert: str, after: str) -> str:

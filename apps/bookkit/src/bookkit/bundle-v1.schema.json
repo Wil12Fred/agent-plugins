@@ -2,7 +2,7 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "bundle-v1.schema.json",
   "title": "bookkit book bundle, version 1",
-  "description": "One book as data: metadata, chapters, outline with each section's own text, concepts, typed blocks, hints and translations. A chapter's file is its preamble followed by the text of each of its outline nodes, byte for byte.",
+  "description": "One book as data: metadata, chapters, outline with each section's own text, concepts, typed blocks, hints and translations. A chapter's file is its front matter (if any), its preamble and the text of each of its outline nodes, byte for byte.",
   "type": "object",
   "required": ["format", "version", "book", "chapters", "outline", "concepts", "blocks", "hints", "translations"],
   "additionalProperties": false,
@@ -144,7 +144,8 @@
         "file": {"type": "string", "pattern": "^\\d\\d-[a-z0-9-]+\\.md$"},
         "number": {"type": "integer", "minimum": 1},
         "title": {"type": "string"},
-        "preamble": {"type": "string"}
+        "preamble": {"type": "string"},
+        "front_matter": {"type": "object", "description": "The chapter file's YAML front matter, as metadata; absent when the file has none. Never part of any text."}
       }
     },
     "node": {

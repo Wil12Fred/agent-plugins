@@ -21,6 +21,11 @@ depth is the heading level::
     ### <a id="3.6.1"></a>3.6.1 Subsection
     #### <a id="3.6.1.2"></a>3.6.1.2 Item
 
+A chapter file, a translation's chapter file and ``00-contents.md`` may open with YAML
+**front matter** (``---`` on the first line, ``key: value`` lines, a closing ``---``), which
+a repository may require of every Markdown page. bookkit keeps it, checks only that it is
+well formed, and never shows it: it is not part of the chapter's preamble nor of any node.
+
 A **locator** is ``<file>#<number>``. A fenced block whose info string is ``definition``,
 ``theorem``, ``example``, ``exercise`` or ``mistake`` is a **typed block**: a YAML mapping
 that belongs to the heading above it.
@@ -70,6 +75,52 @@ AUDIENCE_START = re.compile(r"<!--\s*audience\b", re.IGNORECASE)
 that does not parse, or stands anywhere but under its heading, is a problem, never silently
 ignored (it would leave the section open)."""
 CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)")
+FRONT_MATTER = "---"
+"""The line that opens a file's front matter (its first line) and closes it."""
+
+
+@dataclass(frozen=True)
+class FrontMatter:
+    """A Markdown file's YAML front matter: ``---`` on its first line, ``key: value`` lines,
+    a closing ``---``. Never shown: not in the EPUB, the spoken text or a section's text."""
+
+    text: str = ""
+    """The block as written, both ``---`` lines included; empty when the file has none (or
+    one never closed, which is then the file's own text)."""
+    lines: int = 0
+    """How many lines of the file it takes."""
+    data: dict[str, Any] | None = None
+    """Its mapping, when it is one."""
+    error: str = ""
+    """Why it is not well formed; empty when it is (or there is none)."""
+
+
+def front_matter(text: str) -> FrontMatter:
+    """The front matter ``text`` opens with, if any. Only its form is checked: it closes,
+    and what it holds is a YAML mapping (or nothing)."""
+    lines = text.splitlines(keepends=True)
+    if not lines or lines[0].lstrip("\ufeff").rstrip() != FRONT_MATTER:
+        return FrontMatter()
+    end = next((k for k in range(1, len(lines)) if lines[k].rstrip() == FRONT_MATTER), None)
+    if end is None:
+        return FrontMatter(
+            error=f"front matter opened on line 1 is never closed with {FRONT_MATTER}"
+        )
+    block = "".join(lines[: end + 1])
+    body = "".join(lines[1:end])
+    try:
+        data = yaml.safe_load(body) if body.strip() else {}
+    except yaml.YAMLError as exc:
+        reason = f"front matter is not valid YAML: {_yaml_reason(exc)}"
+        return FrontMatter(block, end + 1, None, reason)
+    if not isinstance(data, dict):
+        return FrontMatter(block, end + 1, None, "front matter is not key: value lines")
+    return FrontMatter(block, end + 1, data)
+
+
+def without_front_matter(text: str) -> str:
+    """``text`` without the front matter it opens with: what is shown and read aloud."""
+    return text[len(front_matter(text).text) :]
 
 
 @dataclass(frozen=True)
@@ -200,7 +251,12 @@ class Chapter:
     number: int
     title: str
     preamble: str
-    """Text before the chapter heading. The file is this plus every node's text."""
+    """Text before the chapter heading, after the front matter. The file is the front matter,
+    this and every node's text."""
+    front_matter: str = ""
+    """The file's front matter as written (:class:`FrontMatter`); empty without one."""
+    front_data: dict[str, Any] | None = None
+    """Its mapping, when well formed."""
 
 
 @dataclass
@@ -393,7 +449,11 @@ def _read_chapter(
         problem(0, "file-name", "file name is not NN-slug.md")
         return
     chapter = str(int(matched.group(1)))
-    raw_lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+    whole = path.read_text(encoding="utf-8")
+    front = front_matter(whole)
+    if front.error:
+        problem(1, "front-matter", front.error)
+    raw_lines = whole.splitlines(keepends=True)
     preamble: list[str] = []
     current: Node | None = None
     own: list[str] = []
@@ -413,6 +473,8 @@ def _read_chapter(
             current.text = "".join(own)
 
     for number, raw in enumerate(raw_lines, 1):
+        if number <= front.lines:
+            continue
         line = raw.rstrip("\r\n")
         if ticks:
             (own if current else preamble).append(raw)
@@ -517,7 +579,16 @@ def _read_chapter(
         problem(0, "first-heading", "no chapter heading")
     if ticks:
         problem(fence_line, "fence", "a code fence is never closed")
-    found.chapters.append(Chapter(name, int(chapter), chapter_title, "".join(preamble)))
+    if front.text and "".join(preamble).strip():
+        after = next(k for k in range(front.lines, len(raw_lines)) if raw_lines[k].strip())
+        problem(
+            after + 1,
+            "first-heading",
+            "the chapter heading must be the first line after the front matter",
+        )
+    found.chapters.append(
+        Chapter(name, int(chapter), chapter_title, "".join(preamble), front.text, front.data)
+    )
 
 
 def names_audience(lines: list[str], index: int) -> bool:
@@ -814,11 +885,17 @@ def read_hints(book: Path, problems: list[Problem]) -> dict[str, dict[str, str]]
     return found
 
 
-def read_contents(book: Path) -> list[str] | None:
+def read_contents(book: Path, problems: list[Problem] | None = None) -> list[str] | None:
+    """The locators ``00-contents.md`` links to, in order, after its front matter (a
+    malformed one is a problem)."""
     target = book / CONTENTS
     if not target.is_file():
         return None
-    return re.findall(r"\]\((\d\d-[a-z0-9-]+\.md#[\d.]+)\)", target.read_text(encoding="utf-8"))
+    text = target.read_text(encoding="utf-8")
+    front = front_matter(text)
+    if front.error and problems is not None:
+        problems.append(Problem(f"{CONTENTS}:1", "front-matter", front.error))
+    return re.findall(r"\]\((\d\d-[a-z0-9-]+\.md#[\d.]+)\)", text[len(front.text) :])
 
 
 def read(book: Path) -> Book:
@@ -864,6 +941,6 @@ def read(book: Path) -> Book:
         hints=read_hints(book, problems),
         translations=translations,
         problems=problems,
-        contents_listed=read_contents(book),
+        contents_listed=read_contents(book, problems),
         translation_folders=folders,
     )

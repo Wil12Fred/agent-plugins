@@ -2,9 +2,10 @@
 
 What an application imports instead of reading the Markdown itself: the outline (locator
 ``<file>#<anchor>``, depth, title without ``*`` and backticks), each node's own text (its
-heading line up to the next heading, byte for byte, so a chapter's file is its preamble
-followed by its nodes' text), the concept map, every typed block with the locator of its
-section, the hints and the translations.
+heading line up to the next heading, byte for byte, so a chapter's file is its front
+matter, if any, its preamble and its nodes' text; the front matter is carried as each
+chapter's ``front_matter`` mapping, never as text), the concept map, every typed block with
+the locator of its section, the hints and the translations.
 
 Only a book that passes ``bookkit check`` is exported, and the same book always gives the
 same bytes: nothing in a bundle depends on the time or the machine.
@@ -45,12 +46,16 @@ def validate(bundle: Any) -> list[str]:
 
 
 def _chapter(chapter: Chapter) -> dict[str, Any]:
-    return {
+    found: dict[str, Any] = {
         "file": chapter.file,
         "number": chapter.number,
         "title": chapter.title,
         "preamble": chapter.preamble,
     }
+    if chapter.front_matter:
+        # metadata, never text: a value YAML reads as a date or the like is given as a string
+        found["front_matter"] = json.loads(json.dumps(chapter.front_data or {}, default=str))
+    return found
 
 
 def _node(node: Node) -> dict[str, Any]:

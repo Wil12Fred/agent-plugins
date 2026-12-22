@@ -32,7 +32,15 @@ from xml.etree import ElementTree
 
 import yaml  # type: ignore[import-untyped]
 
-from bookkit.book import BOOK_ID, KINDS, SPOKEN, Book, Meta, chapter_files
+from bookkit.book import (
+    BOOK_ID,
+    KINDS,
+    SPOKEN,
+    Book,
+    Meta,
+    chapter_files,
+    without_front_matter,
+)
 from bookkit.markdown import inline, render_blocks, xhtml_name
 
 LABELS: dict[str, dict[str, str]] = {
@@ -323,7 +331,8 @@ def build(book: Book, out: Path) -> Built:
     for path in chapters:
         headings: list[tuple[int, str, str]] = []
         blocks = _Blocks(int(path.name[:2]), labels)
-        body = render_blocks(path.read_text(encoding="utf-8").splitlines(), headings, blocks)
+        shown = without_front_matter(path.read_text(encoding="utf-8"))
+        body = render_blocks(shown.splitlines(), headings, blocks)
         body += blocks.tail()
         name = xhtml_name(path.name)
         h1 = next((h for h in headings if h[0] == 1), None)
@@ -536,7 +545,7 @@ def source_counts(book: Path) -> tuple[set[str], int, int]:
     sep = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$")
     for path in chapter_files(book):
         ticks = ""
-        lines = path.read_text(encoding="utf-8").splitlines()
+        lines = without_front_matter(path.read_text(encoding="utf-8")).splitlines()
         for k, line in enumerate(lines):
             if ticks:
                 if re.match(rf"^\s*{ticks}`*\s*$", line):
