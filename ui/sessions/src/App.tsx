@@ -34,7 +34,7 @@ import { InsidePanel } from "./Inside";
 import { ALL, howMany, isActive, labelFor, passes, QUESTIONS, rowsOf, statusOf, toggled, type Filters, type Shown } from "./filters";
 import { ConnectorsPanel, FiltersPanel, ModelPanel, ModePanel, SkillsPanel } from "./Panels";
 import { pop, push, replace, top } from "./nav";
-import { beginsDay, Day, saidAt, Pulse, setMovingLights, useMovingLights, ChatTheme, Composer, Conversation, From, Mine, Notice, Theirs, Working, Standing, contextGauge } from "chat-ui";
+import { beginsDay, Day, Icon, type IconName, saidAt, Pulse, setMovingLights, useMovingLights, ChatTheme, Composer, Conversation, From, Mine, Notice, Theirs, Working, Standing, contextGauge } from "chat-ui";
 import { usePalette, type Palette } from "./palette";
 import { readConnection, saveConnection, readMoving, saveMoving } from "./store";
 
@@ -315,16 +315,37 @@ function Root() {
 
 type Styles = ReturnType<typeof makeStyles>;
 
-function Header({ styles, title, left, right }: { styles: Styles; title: string; left?: React.ReactNode; right?: React.ReactNode }) {
+/** How tall the bar over every screen is: what opens under it starts there. */
+const HEADER_HEIGHT = 56;
+/** The square each button of the bar takes: a thumb's width, the icon in its middle. */
+const HEADER_BUTTON = 48;
+
+/** The title stays in the middle: both sides are as wide as the wider one, `buttons` buttons. */
+function Header({ styles, title, left, right, buttons = 1 }: { styles: Styles; title: string; left?: React.ReactNode; right?: React.ReactNode; buttons?: number }) {
+  const side = { width: HEADER_BUTTON * buttons };
   return (
     <View style={styles.header}>
-      <View style={styles.headerSide}>{left}</View>
-      <Text style={styles.headerTitle} numberOfLines={1} accessibilityRole="header">
+      <View style={[styles.headerSide, side]}>{left}</View>
+      <Text style={styles.headerTitle} numberOfLines={1} ellipsizeMode="tail" accessibilityRole="header">
         {title}
       </Text>
-      <View style={[styles.headerSide, { alignItems: "flex-end" }]}>{right}</View>
+      <View style={[styles.headerSide, side, { justifyContent: "flex-end" }]}>{right}</View>
     </View>
   );
+}
+
+/** A button of the bar: a drawn symbol, named for a screen reader by what it does. */
+function HeaderButton({ styles, icon, label, onPress, disabled = false, testID }: { styles: Styles; icon: IconName; label: string; onPress: () => void; disabled?: boolean; testID?: string }) {
+  return (
+    <Pressable style={[styles.headerButton, disabled && { opacity: 0.4 }]} onPress={onPress} disabled={disabled} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled }} testID={testID}>
+      <Icon name={icon} color={styles.link.color} />
+    </Pressable>
+  );
+}
+
+/** Back one screen: the arrow alone, as on every phone; the gesture and the browser's Back do it too. */
+function BackButton({ styles, label = "Back", onPress }: { styles: Styles; label?: string; onPress: () => void }) {
+  return <HeaderButton styles={styles} icon="back" label={label} onPress={onPress} testID="header-back" />;
 }
 
 function Link({ styles, label, onPress, disabled = false }: { styles: Styles; label: string; onPress: () => void; disabled?: boolean }) {
@@ -371,8 +392,9 @@ function ServerView({
 
   return (
     <View style={{ flex: 1 }}>
-      <Header styles={styles} title="Server" left={onCancel ? <Link styles={styles} label="Back" onPress={onCancel} /> : null} />
+      <Header styles={styles} title={onCancel ? "Settings" : "Connect"} left={onCancel ? <BackButton styles={styles} onPress={onCancel} /> : null} />
       <View style={styles.form}>
+        <Text style={styles.section}>Connection</Text>
         <Text style={styles.label}>Address</Text>
         <TextInput style={styles.field} value={base} onChangeText={setBase} autoCapitalize="none" autoCorrect={false} placeholder="http://192.168.1.10:8771" placeholderTextColor={styles.muted.color} accessibilityLabel="Address" />
         <Text style={styles.label}>Token</Text>
@@ -441,7 +463,7 @@ function ChatsView({
   const archived = shownOnes === "archived";
   const [search, setSearch] = useState("");
   const [filters, setFilters] = useState<Filters>(ALL);
-  const [panel, setPanel] = useState<"filters" | "new" | null>(null);
+  const [panel, setPanel] = useState<"filters" | "new" | "more" | null>(null);
   const [sessions, setSessions] = useState<MachineSession[] | null>(null);
   const [problem, setProblem] = useState("");
   const [loading, setLoading] = useState(false);
@@ -506,17 +528,34 @@ function ChatsView({
 
   return (
     <View style={{ flex: 1 }}>
-      <Header styles={styles} title={archived ? "Archived" : "Chats"} left={<Link styles={styles} label="Server" onPress={onServer} />} right={<Link styles={styles} label="New" onPress={() => setPanel("new")} />} />
+      <Header styles={styles} title={archived ? "Archived" : "Chats"} buttons={2} right={<>
+        <HeaderButton styles={styles} icon="plus" label="New" onPress={() => setPanel("new")} testID="header-new" />
+        <HeaderButton styles={styles} icon="more" label="More options" onPress={() => setPanel("more")} testID="header-more" />
+      </>} />
       <Modal visible={panel === "new"} transparent animationType="none" onRequestClose={() => setPanel(null)}>
         <Pressable style={{ flex: 1 }} onPress={() => setPanel(null)} accessibilityLabel="Close menu">
-          <View style={[styles.menu, { top: insets.top + 52 }]} accessibilityRole="menu">
+          <View style={[styles.menu, { top: insets.top + HEADER_HEIGHT }]} accessibilityRole="menu">
             <Pressable style={styles.menuItem} onPress={() => open(onNewChat)} accessibilityRole="menuitem" accessibilityLabel="New chat">
-              <Text style={styles.text}>Chat</Text>
-              <Text style={styles.muted}>Only talks: it does not open the server's files</Text>
+              <Text style={styles.text}>New chat</Text>
+              <Text style={styles.muted}>Just talks. It can't open the server's files.</Text>
             </Pressable>
             <Pressable style={styles.menuItem} onPress={() => open(onNewSession)} accessibilityRole="menuitem" accessibilityLabel="New session on the server">
-              <Text style={styles.text}>Session on the server</Text>
-              <Text style={styles.muted}>Works in a project's folder</Text>
+              <Text style={styles.text}>New session</Text>
+              <Text style={styles.muted}>Works in a project's folder on the server.</Text>
+            </Pressable>
+          </View>
+        </Pressable>
+      </Modal>
+      {/* Pulling the list down reads it again too; a drag cannot be the only way. */}
+      <Modal visible={panel === "more"} transparent animationType="none" onRequestClose={() => setPanel(null)}>
+        <Pressable style={{ flex: 1 }} onPress={() => setPanel(null)} accessibilityLabel="Close menu">
+          <View style={[styles.menu, { top: insets.top + HEADER_HEIGHT }]} accessibilityRole="menu">
+            <Pressable style={styles.menuItem} onPress={() => open(() => void load())} accessibilityRole="menuitem" accessibilityLabel="Refresh list">
+              <Text style={styles.text}>Refresh</Text>
+            </Pressable>
+            <Pressable style={styles.menuItem} onPress={() => open(onServer)} accessibilityRole="menuitem" accessibilityLabel="Settings">
+              <Text style={styles.text}>Settings</Text>
+              <Text style={styles.muted}>The server it connects to, and how it looks.</Text>
             </Pressable>
           </View>
         </Pressable>
@@ -608,7 +647,7 @@ function ChatsView({
               ) : null}
             </View>
           ) : problem ? undefined : (
-            <Text style={[styles.muted, { textAlign: "center", marginTop: 32 }]}>{archived ? "Nothing archived." : "No chats yet. Tap New to start one."}</Text>
+            <Text style={[styles.muted, { textAlign: "center", marginTop: 32 }]}>{archived ? "Nothing archived." : "No chats yet. Tap + to start one."}</Text>
           )
         }
         renderItem={({ item }) => {
@@ -807,7 +846,7 @@ function StartSessionView({ styles, connection, onBack, onStarted }: { styles: S
   const offered = foldersFor(folders || [], engine, search);
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
-      <Header styles={styles} title="New session" left={<Link styles={styles} label="Back" onPress={onBack} />} />
+      <Header styles={styles} title="New session" left={<BackButton styles={styles} onPress={onBack} />} />
       <View style={styles.tabs} accessibilityRole="tablist">
         {(["claude", "codex"] as const).map((one) => (
           <Pressable
@@ -1313,14 +1352,8 @@ function MachineSessionView({
       onRefresh={load}
       head={<>
       <Header styles={styles} title={heading}
-        left={<Link styles={styles} label="Chats" onPress={onBack} />}
-        right={
-          <View style={{ flexDirection: "row", alignItems: "center", gap: 14 }}>
-            <Pressable onPress={() => setMenu(true)} disabled={one.busy} accessibilityState={{ disabled: one.busy }} hitSlop={12} accessibilityRole="button" accessibilityLabel="Session options">
-              <Text style={[styles.link, styles.dots, one.busy && { opacity: 0.4 }]}>⋮</Text>
-            </Pressable>
-          </View>
-        }
+        left={<BackButton styles={styles} label="Back to chats" onPress={onBack} />}
+        right={<HeaderButton styles={styles} icon="more" label="Session options" onPress={() => setMenu(true)} disabled={one.busy} testID="header-more" />}
       />
       <View style={{ paddingHorizontal: 16, paddingVertical: 8 }}>
         <Standing
@@ -1339,7 +1372,7 @@ function MachineSessionView({
       </View>
       <Modal visible={menu} transparent animationType="none" onRequestClose={() => setMenu(false)}>
         <Pressable style={{ flex: 1 }} onPress={() => setMenu(false)} accessibilityLabel="Close menu">
-          <View style={[styles.menu, { top: insets.top + 52 }]} accessibilityRole="menu">
+          <View style={[styles.menu, { top: insets.top + HEADER_HEIGHT }]} accessibilityRole="menu">
             {/* Pulling up at the end does it too; a drag cannot be the only way. */}
             <MenuItem styles={styles} label="Refresh" onPress={() => choose(load)} />
             <MenuItem styles={styles} label="Agents and commands" onPress={() => choose(() => setPanel("inside"))} />
@@ -1486,7 +1519,7 @@ function NewChatView({
 }) {
   return (
     <View style={{ flex: 1 }}>
-      <Header styles={styles} title="Choose a model" left={<Link styles={styles} label="Back" onPress={onBack} />} />
+      <Header styles={styles} title="Choose a model" left={<BackButton styles={styles} onPress={onBack} />} />
       {error ? (
         <View style={{ margin: 16, gap: 8 }}>
           <Text style={styles.error}>{error}</Text>
@@ -1662,16 +1695,12 @@ function ChatView({
       follow={pending !== null}
       sent={pending === null ? undefined : shown.length}
       head={<>
-        <Header styles={styles} title={chat.title} left={<Link styles={styles} label="Chats" onPress={onBack} />}
-          right={
-            <Pressable onPress={() => setMenu(true)} disabled={pending !== null} accessibilityState={{ disabled: pending !== null }} hitSlop={12} accessibilityRole="button" accessibilityLabel="Chat options">
-              <Text style={[styles.link, styles.dots, pending !== null && { opacity: 0.4 }]}>⋮</Text>
-            </Pressable>
-          }
+        <Header styles={styles} title={chat.title} left={<BackButton styles={styles} label="Back to chats" onPress={onBack} />}
+          right={<HeaderButton styles={styles} icon="more" label="Chat options" onPress={() => setMenu(true)} disabled={pending !== null} testID="header-more" />}
         />
         <Modal visible={menu} transparent animationType="none" onRequestClose={() => setMenu(false)}>
           <Pressable style={{ flex: 1 }} onPress={() => setMenu(false)} accessibilityLabel="Close menu">
-            <View style={[styles.menu, { top: insets.top + 52 }]} accessibilityRole="menu">
+            <View style={[styles.menu, { top: insets.top + HEADER_HEIGHT }]} accessibilityRole="menu">
               {/* Pulling up at the end does it too; a drag cannot be the only way. */}
               <Pressable style={styles.menuItem} accessibilityRole="menuitem" accessibilityLabel="Refresh chat" onPress={() => {
                 setMenu(false);
@@ -1732,8 +1761,10 @@ function ChatView({
 function makeStyles(c: Palette) {
   return StyleSheet.create({
     screen: { flex: 1, backgroundColor: c.bg },
-    header: { flexDirection: "row", alignItems: "center", paddingHorizontal: 16, paddingVertical: 12, borderBottomWidth: 1, borderColor: c.border, gap: 8 },
-    headerSide: { minWidth: 90 },
+    header: { flexDirection: "row", alignItems: "center", height: HEADER_HEIGHT, paddingHorizontal: 4, borderBottomWidth: 1, borderColor: c.border, gap: 4 },
+    headerSide: { flexDirection: "row", alignItems: "center" },
+    headerButton: { width: HEADER_BUTTON, height: HEADER_BUTTON, alignItems: "center", justifyContent: "center" },
+    section: { color: c.text, fontSize: 15, fontWeight: "700" },
     headerTitle: { flex: 1, textAlign: "center", fontSize: 17, fontWeight: "700", color: c.text },
     link: { color: c.accent, fontSize: 16, fontWeight: "600" },
     form: { padding: 16, gap: 8 },
@@ -1741,10 +1772,9 @@ function makeStyles(c: Palette) {
     field: { backgroundColor: c.card, color: c.text, borderColor: c.border, borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, fontSize: 16 },
     button: { backgroundColor: c.accent, borderRadius: 10, paddingHorizontal: 18, paddingVertical: 12, alignItems: "center", alignSelf: "flex-end" },
     buttonText: { color: c.onAccent, fontSize: 16, fontWeight: "700" },
-    dots: { fontSize: 24, lineHeight: 26, width: 14, textAlign: "center" },
     menu: { position: "absolute", right: 12, minWidth: 180, maxWidth: 260, backgroundColor: c.card, borderColor: c.border, borderWidth: 1, borderRadius: 12, paddingVertical: 6, elevation: 8, boxShadow: "0 4px 16px rgba(0,0,0,0.25)" },
     menuItem: { paddingHorizontal: 18, paddingVertical: 13 },
-    blocking: { position: "absolute", top: 56, left: 0, right: 0, bottom: 0, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(0,0,0,0.35)" },
+    blocking: { position: "absolute", top: HEADER_HEIGHT, left: 0, right: 0, bottom: 0, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(0,0,0,0.35)" },
     blockingCard: { flexDirection: "row", alignItems: "center", gap: 12, maxWidth: "85%", backgroundColor: c.card, borderRadius: 12, padding: 18 },
     naming: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 16, paddingTop: 10 },
     notice: { color: c.text, backgroundColor: c.card, borderColor: c.accent, borderWidth: 1, borderRadius: 10, padding: 10, fontSize: 14 },

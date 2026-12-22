@@ -13,6 +13,9 @@ const STROKES = {
   skill: '<rect x="3" y="3" width="18" height="18" rx="3"/><path d="M14 8l-4 8"/>',
   connectors: '<rect x="3" y="9" width="6" height="6" rx="1"/><rect x="3" y="15" width="6" height="6" rx="1"/><rect x="9" y="15" width="6" height="6" rx="1"/><rect x="14.5" y="3.5" width="6" height="6" rx="1"/>',
   permission: '<path d="M3.5 6v12l8-6z"/><path d="M12.5 6v12l8-6z"/>',
+  back: '<path d="M15 5l-7 7 7 7"/>',
+  plus: '<path d="M12 5v14M5 12h14"/>',
+  more: '<circle cx="12" cy="5" r="0.9"/><circle cx="12" cy="12" r="0.9"/><circle cx="12" cy="19" r="0.9"/>',
 };
 
 export type IconName = keyof typeof STROKES;
@@ -29,8 +32,9 @@ function drawn(name: IconName, color: string): string {
   return uri;
 }
 
-/** Beside its word, and silent: the word is what a screen reader says. */
-export function Icon({ name, size = 24 }: { name: IconName; size?: number }) {
+/** Beside its word, and silent: the word is what a screen reader says. It is in the text's colour
+ * unless another is given, such as the accent of a button. */
+export function Icon({ name, size = 24, color }: { name: IconName; size?: number; color?: string }) {
   const { text } = useChatColors();
-  return <Image source={{ uri: drawn(name, text) }} style={{ width: size, height: size }} contentFit="contain" cachePolicy="memory" accessible={false} alt="" testID={`icon-${name}`} />;
+  return <Image source={{ uri: drawn(name, color ?? text) }} style={{ width: size, height: size }} contentFit="contain" cachePolicy="memory" accessible={false} alt="" testID={`icon-${name}`} />;
 }

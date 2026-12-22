@@ -106,7 +106,7 @@ reason of each). The parts are `Pulse` and `Dots` in `chat-ui`.
 | The word "busy" stays, whole at any letter size | WCAG 1.4.1 and 1.4.4; the light at its dimmest has less contrast than 1.4.11 asks, which the word makes up for |
 | "Working" with three dots one after another, and no light in that bubble | The owner's wish and a known chat pattern; two signs of one fact in one bubble were discarded |
 | One beat for all, 1.8 s | WCAG 2.3.1 (under three flashes a second); several lights read as one rhythm. The exact time is taste |
-| "Moving lights" on the Server screen stops them all, and so does the system's setting for less motion | WCAG 2.2.2: they move for over five seconds beside other content, and are not essential, since the word says it |
+| "Moving lights" on the Settings screen (⋮ on the list) stops them all, and so does the system's setting for less motion | WCAG 2.2.2: they move for over five seconds beside other content, and are not essential, since the word says it |
 | A screen reader hears "Working" and "Finished", and no tick | The intent of WCAG 4.1.3: not to interrupt without need |
 
 Not checked: what TalkBack says, and iOS. This is no claim of conformance.

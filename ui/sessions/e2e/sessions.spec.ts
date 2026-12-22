@@ -47,6 +47,10 @@ test.describe.serial("a chat from start to forgotten", () => {
   });
 
   test("a. the first launch asks for the server; a wrong token is refused, the right one connects", async () => {
+    await page.goto(readState().web);
+    // Nowhere to go back to yet: the screen is called by what it asks for.
+    await expect(page.getByRole("heading", { name: "Connect" })).toBeVisible();
+    await expect(page.getByTestId("header-back")).toHaveCount(0);
     await connect(page, "wrong-token");
     await expect(page.getByText("The token is wrong.")).toBeVisible();
     await page.getByLabel("Token").fill(readState().token);
@@ -111,7 +115,7 @@ test.describe.serial("a chat from start to forgotten", () => {
 
   test("f. the list shows the chat with its model; a second chat on another model is its own key", async () => {
     await settle(page);
-    await page.getByRole("button", { name: "Chats" }).click();
+    await page.getByRole("button", { name: "Back to chats" }).click();
     await expect(page.getByRole("button", { name: "slow hello, claude, idle" })).toBeVisible();
     await newChat(page, "Fast");
     await say(page, "hi fast");
@@ -119,7 +123,7 @@ test.describe.serial("a chat from start to forgotten", () => {
     const keys = new Set((await calls()).filter((c) => c.method === "POST").map((c) => c.path.split("/")[5]));
     expect(keys.size).toBe(2);
     await settle(page);
-    await page.getByRole("button", { name: "Chats" }).click();
+    await page.getByRole("button", { name: "Back to chats" }).click();
   });
 
   test("g. nothing of a chat is kept here: a reload reads it all from the server, newest first", async () => {
@@ -137,7 +141,7 @@ test.describe.serial("a chat from start to forgotten", () => {
     await say(page, "still there");
     await expect(page.getByText("echo: still there (after 3 exchanges, on gateway-chat:local)")).toBeVisible();
     await settle(page);
-    await page.getByRole("button", { name: "Chats" }).click();
+    await page.getByRole("button", { name: "Back to chats" }).click();
   });
 
   test("h. Delete forgets the chat here and in the channel", async () => {
@@ -165,7 +169,7 @@ test.describe.serial("a chat from start to forgotten", () => {
     await expect(page.getByLabel("Message")).toHaveCount(0);
     await expect(page.getByLabel("Reply")).toBeVisible();
     await settle(page);
-    await page.getByRole("button", { name: "Chats" }).click();
+    await page.getByRole("button", { name: "Back to chats" }).click();
     await expect(page.getByRole("button", { name: /^slow hello, / })).toHaveCount(1);
   });
 
@@ -212,9 +216,20 @@ test.describe.serial("a chat from start to forgotten", () => {
     await expect(page.getByText("4 chats")).toBeVisible();
     await expect(page.getByRole("button", { name: "Filters" })).toBeVisible();
     await expect(page.getByText("Choose a model")).toHaveCount(0);
-    // The header's own Back link does the same as the browser's.
+    // The list's menu reads it again: pulling it down cannot be the only way. Only the list's own
+    // read counts, and it is asked for before Settings, since coming back from there reads it too.
+    const listed = () => commands().filter((c) => c.includes("list") && !c.includes("--live") && !c.includes("--archived")).length;
     await settle(page);
-    await page.getByRole("button", { name: "Server" }).click();
+    const before = listed();
+    await page.getByRole("button", { name: "More options" }).click();
+    await page.getByRole("menuitem", { name: "Refresh list" }).click();
+    await expect.poll(listed).toBeGreaterThan(before);
+    // The server is in the same menu, under Settings; the header's own Back arrow does the same as the browser's.
+    await settle(page);
+    await page.getByRole("button", { name: "More options" }).click();
+    await page.getByRole("menuitem", { name: "Settings" }).click();
+    await expect(page.getByRole("heading", { name: "Settings" })).toBeVisible();
+    await expect(page.getByLabel("Address")).toBeVisible();
     await settle(page);
     await page.getByRole("button", { name: "Back" }).click();
     await expect(page.getByRole("button", { name: "Filters" })).toBeVisible();
@@ -598,7 +613,7 @@ test.describe.serial("a chat from start to forgotten", () => {
 
   test("y. while one thing is done nothing else can be, and a double tap counts once", async () => {
     await settle(page);
-    await page.getByRole("button", { name: "Chats" }).click();
+    await page.getByRole("button", { name: "Back to chats" }).click();
     // Two taps on a row open one screen: one Back returns to the list.
     await settle(page);
     await page.getByRole("button", { name: "left open, claude, idle" }).dblclick();
@@ -1055,9 +1070,10 @@ test.describe.serial("a chat from start to forgotten", () => {
     await page.emulateMedia({ reducedMotion: null });
     await page.waitForTimeout(300);
     expect(await values()).toBeGreaterThan(1);
-    // Off for good from the Server screen, and fully lit wherever the beat was.
+    // Off for good from the Settings screen, and fully lit wherever the beat was.
     await settle(page);
-    await page.getByRole("button", { name: "Server" }).click();
+    await page.getByRole("button", { name: "More options" }).click();
+    await page.getByRole("menuitem", { name: "Settings" }).click();
     await page.getByRole("switch", { name: "Moving lights" }).click();
     await settle(page);
     await page.goBack();
