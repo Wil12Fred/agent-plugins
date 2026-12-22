@@ -60,6 +60,14 @@ BOOK_ID = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 BLOCK_ID = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]*$")
 LANGUAGE = re.compile(r"^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$")
 TRANSLATIONS = "translations"
+AUDIENCES = "audiences"
+AUDIENCE_ID = re.compile(r"^[a-z][a-z0-9-]*$")
+AUDIENCE_MARK = re.compile(r"^\s*<!--\s*audience\s*:\s*(.*?)\s*-->\s*$", re.IGNORECASE)
+"""A section's audience: the first line under its heading, ``<!-- audience: staff, cs -->``.
+An HTML comment, so no Markdown viewer shows it; the EPUB and the spoken text skip it."""
+AUDIENCE_START = re.compile(r"^\s*<!--\s*audience\b", re.IGNORECASE)
+"""What any attempt at a mark starts with: one that does not parse, or stands anywhere but
+under its heading, is a problem, never silently ignored (it would leave the section open)."""
 CODE_SPAN = re.compile(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)")
 
 
@@ -79,6 +87,26 @@ class Problem:
 
 
 @dataclass(frozen=True)
+class Audience:
+    """Who may read part of a book: ``book.toml`` ``[[audiences]]``, in order."""
+
+    id: str
+    title: str
+    description: str = ""
+    includes: tuple[str, ...] = ()
+    """Audiences declared before this one whose knowledge it has too (``staff`` includes
+    ``client``: staff may know everything a client may)."""
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "title": self.title,
+            "description": self.description,
+            "includes": list(self.includes),
+        }
+
+
+@dataclass(frozen=True)
 class Meta:
     id: str
     title: str
@@ -92,9 +120,11 @@ class Meta:
     translations: tuple[tuple[str, str], ...] | None = None
     """``book.toml`` ``[translations]``: ``(language, folder)`` pairs, the folder relative to
     the book; ``None`` when the table is absent (the folders under ``translations/`` count)."""
+    audiences: tuple[Audience, ...] = ()
+    """``book.toml`` ``[[audiences]]``; none for a book every reader may read whole."""
 
     def as_dict(self) -> dict[str, Any]:
-        return {
+        found: dict[str, Any] = {
             "id": self.id,
             "title": self.title,
             "language": self.language,
@@ -103,6 +133,9 @@ class Meta:
             "description": self.description,
             "author": self.author,
         }
+        if self.audiences:
+            found["audiences"] = [a.as_dict() for a in self.audiences]
+        return found
 
 
 @dataclass
@@ -120,6 +153,9 @@ class Node:
     line: int
     text: str = ""
     """The Markdown from this heading's line up to the next heading, byte for byte."""
+    mark: tuple[str, ...] | None = None
+    """The audiences its ``<!-- audience: ... -->`` line names; ``None`` without one (it
+    inherits its parent's)."""
 
     @property
     def parent(self) -> str:
@@ -205,6 +241,9 @@ class Book:
     """Locators ``00-contents.md`` links to, in order; ``None`` when it does not exist."""
     translation_folders: dict[str, str] = field(default_factory=dict)
     """Each translation's folder, relative to the book (``translations/<lang>`` by default)."""
+    audience: str = ""
+    """The audience this book was restricted to (:func:`bookkit.audience.restrict`); empty
+    for the whole book."""
 
     def translation_prefix(self, lang: str) -> str:
         """How problems name a file of the ``lang`` translation: its folder and a slash."""
@@ -357,6 +396,8 @@ def _read_chapter(
     fence_kind = ""
     fence_body: list[str] = []
     span_open = span_line = span_column = 0
+    awaiting_mark = False
+    """Whether no line but blank ones has followed the current heading yet."""
 
     def close_node() -> None:
         if current is not None:
@@ -382,6 +423,7 @@ def _read_chapter(
                     f"a code span opened at column {span_column} is not closed in its paragraph",
                 )
                 span_open = 0
+            awaiting_mark = False
             ticks = opened.group(1)
             info = opened.group(2).strip().split()
             fence_kind = info[0] if info and info[0] in KINDS else ""
@@ -404,6 +446,10 @@ def _read_chapter(
         for target in LINK.findall(INLINE_CODE.sub("", line)):
             found.links.append((name, number, target))
         if not HEADING.match(line):
+            if line.strip():
+                if AUDIENCE_START.match(line):
+                    _audience_mark(line, number, current if awaiting_mark else None, problem)
+                awaiting_mark = False
             (own if current else preamble).append(raw)
             continue
         heading = ANCHORED.match(line)
@@ -447,6 +493,7 @@ def _read_chapter(
         close_node()
         current = Node(f"{name}#{anchor}", name, anchor, depth, clean_title(title), title, number)
         own = [raw]
+        awaiting_mark = True
         found.nodes.append(current)
         if depth == 1 and not chapter_title:
             chapter_title = clean_title(title)
@@ -462,6 +509,29 @@ def _read_chapter(
     if ticks:
         problem(fence_line, "fence", "a code fence is never closed")
     found.chapters.append(Chapter(name, int(chapter), chapter_title, "".join(preamble)))
+
+
+def _audience_mark(line: str, number: int, node: Node | None, problem: Any) -> None:
+    """Read a section's audience mark into ``node``; ``None`` when it is not the first line
+    under a heading, which is a problem: a mark anywhere else marks nothing."""
+    if node is None:
+        problem(
+            number,
+            "audience-mark",
+            "an audience mark must be the first line under its heading",
+        )
+        return
+    matched = AUDIENCE_MARK.match(line)
+    ids = tuple(re.split(r"[,\s]+", matched.group(1).strip())) if matched else ()
+    if not matched or not ids or not all(ids):
+        problem(
+            number,
+            "audience-mark",
+            "an audience mark is one line: <!-- audience: id[, id...] -->",
+        )
+        node.mark = ()  # broken: open to nobody until it is fixed
+        return
+    node.mark = ids
 
 
 def _typed_block(
@@ -513,7 +583,17 @@ def read_meta(book: Path, problems: list[Problem]) -> Meta:
     except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
         problems.append(Problem(META_FILE, "book-toml", f"not valid TOML: {exc}"))
         return fallback
-    known = {"id", "title", "language", "version", "levels", "description", "author", TRANSLATIONS}
+    known = {
+        "id",
+        "title",
+        "language",
+        "version",
+        "levels",
+        "description",
+        "author",
+        TRANSLATIONS,
+        AUDIENCES,
+    }
     for key in sorted(set(data) - known):
         problems.append(Problem(META_FILE, "book-toml", f"unknown key {key!r}"))
     values: dict[str, str] = {}
@@ -541,6 +621,7 @@ def read_meta(book: Path, problems: list[Problem]) -> Meta:
     if len(set(levels)) != len(levels):
         problems.append(Problem(META_FILE, "book-toml", "levels repeats a level"))
     translations = _declared_translations(data, values["language"], problems)
+    audiences = _declared_audiences(data, problems)
     return Meta(
         values["id"] or fallback.id,
         values["title"] or fallback.title,
@@ -551,7 +632,55 @@ def read_meta(book: Path, problems: list[Problem]) -> Meta:
         values["author"],
         declared=True,
         translations=translations,
+        audiences=audiences,
     )
+
+
+def _declared_audiences(data: dict[str, Any], problems: list[Problem]) -> tuple[Audience, ...]:
+    """``[[audiences]]``: each with an ``id``, a ``title``, an optional ``description`` and
+    ``includes``, a list of audiences declared before it (so there is never a cycle)."""
+    table = data.get(AUDIENCES, [])
+
+    def bad(message: str) -> None:
+        problems.append(Problem(META_FILE, "book-toml", f"audiences: {message}"))
+
+    if not isinstance(table, list) or not all(isinstance(a, dict) for a in table):
+        bad('must be [[audiences]] tables: id = "client", title = "..."')
+        return ()
+    found: list[Audience] = []
+    for entry in table:
+        for key in sorted(set(entry) - {"id", "title", "description", "includes"}):
+            bad(f"unknown key {key!r}")
+        ident, title = entry.get("id"), entry.get("title")
+        description, includes = entry.get("description", ""), entry.get("includes", [])
+        if not isinstance(ident, str) or not AUDIENCE_ID.match(ident):
+            bad(f"id {ident!r} is not lowercase letters, digits and -, starting with a letter")
+            continue
+        if any(a.id == ident for a in found):
+            bad(f"{ident} is declared twice")
+            continue
+        if not isinstance(title, str) or not title.strip():
+            bad(f"{ident}: title is required text")
+            title = ident
+        if not isinstance(description, str):
+            bad(f"{ident}: description must be text")
+            description = ""
+        if not isinstance(includes, list) or not all(isinstance(i, str) for i in includes):
+            bad(f"{ident}: includes must be a list of audience ids")
+            includes = []
+        earlier = {a.id for a in found}
+        for other in includes:
+            if other not in earlier:
+                bad(f"{ident}: includes {other!r}, which is not an audience declared before it")
+        found.append(
+            Audience(
+                ident,
+                title.strip(),
+                description.strip(),
+                tuple(i for i in dict.fromkeys(includes) if i in earlier),
+            )
+        )
+    return tuple(found)
 
 
 def _declared_translations(

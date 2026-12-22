@@ -22,6 +22,8 @@ import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
+from bookkit.book import AUDIENCE_MARK
+
 ANCHOR = re.compile(r'<a id="([^"]+)"></a>')
 HEADING = re.compile(r"^(#{1,6})\s+(.*)$")
 LIST_ITEM = re.compile(r"^(\s*)([-*+]|\d+\.)\s+(.*)$")
@@ -217,8 +219,8 @@ def render_blocks(
     while i < n:
         line = lines[i]
         stripped = line.strip()
-        if not stripped:
-            i += 1
+        if not stripped or AUDIENCE_MARK.match(line):
+            i += 1  # a section's audience mark is for the tools, never shown
             continue
         fence = FENCE.match(line)
         if fence:

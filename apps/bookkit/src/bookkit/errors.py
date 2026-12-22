@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 
-from opscore.errors import GuardError, ValidationError
+from opscore.errors import GuardError, NotFoundError, ValidationError
 
 from bookkit.book import Problem
 
@@ -26,3 +26,12 @@ class BookProblems(ValidationError):
 
 class OutsideRoot(GuardError):
     """A write would land outside the books root it was confined to."""
+
+
+class UnknownAudience(NotFoundError):
+    """An audience the book does not declare."""
+
+
+class Restricted(GuardError):
+    """What was asked for is not for the audience asking: it names who may know it, never
+    what it says."""

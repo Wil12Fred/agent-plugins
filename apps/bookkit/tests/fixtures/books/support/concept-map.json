@@ -1,0 +1,7 @@
+{
+  "sign-in": {"title": "Signing in", "level": "basic", "sections": ["01-basics.md#1.1"]},
+  "roles": {"title": "Roles", "sections": ["01-basics.md#1.2"]},
+  "restrictions": {"title": "Restrictions", "sections": ["01-basics.md#1.2.1"]},
+  "settlements": {"title": "Settlements", "sections": ["01-basics.md#1.3"]},
+  "tables": {"title": "Tables", "sections": ["02-internals.md#2.1"]}
+}

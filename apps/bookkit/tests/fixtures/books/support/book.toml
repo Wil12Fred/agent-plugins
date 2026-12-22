@@ -1,0 +1,37 @@
+id = "support"
+title = "Support"
+language = "en"
+version = "1.0.0"
+levels = ["basic", "advanced"]
+description = "A support course split by who may know what, a fixture for bookkit audiences."
+
+[translations]
+es = "translations/es"
+
+[[audiences]]
+id = "client"
+title = "Client of a center"
+description = "Uses a center's services through the app."
+
+[[audiences]]
+id = "staff"
+title = "Owner or staff of a center"
+description = "Runs a center with the admin and check-in tools."
+includes = ["client"]
+
+[[audiences]]
+id = "cs"
+title = "Customer success"
+description = "Supports every center, with the internal admin and the ticket system."
+includes = ["staff"]
+
+[[audiences]]
+id = "dev"
+title = "Developer"
+description = "Builds the platform: tables, services, infrastructure."
+includes = ["cs"]
+
+[[audiences]]
+id = "partner"
+title = "Billing partner"
+description = "Settles payments; knows nothing else of the book."

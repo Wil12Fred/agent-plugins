@@ -1,0 +1,622 @@
+"""Audiences: who may know each part of a book, the rules that keep it from leaking, and the
+view of a book one audience may read.
+
+A book declares its audiences in ``book.toml``, in order::
+
+    [[audiences]]
+    id = "client"
+    title = "Client of a center"
+    description = "Uses a center's services."
+
+    [[audiences]]
+    id = "staff"
+    title = "Owner or staff of a center"
+    includes = ["client"]
+
+``includes`` names audiences declared before it whose knowledge it has too, so an audience
+**knows** itself and, transitively, everything it includes. A section names its audiences on
+the first line under its heading, ``<!-- audience: staff -->``, and a typed block in its
+``audience`` field (``audience: staff`` or ``audience: [staff, cs]``). Whatever names no
+audience inherits its parent's (a chapter's parent is the whole book: every audience). A
+mark opens a part to every audience that knows one of the ids it names, and never wider
+than its parent: an audience **sees** a part when it sees the parent and knows one of the
+mark's ids.
+
+A book that declares no audiences is public: every reader sees all of it, as before.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import tempfile
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from bookkit.book import (
+    AUDIENCES,
+    CHAPTER_FILE,
+    CONCEPT_MAP,
+    CONTENTS,
+    FENCE_OPEN,
+    INLINE_CODE,
+    LINK,
+    META_FILE,
+    SPOKEN,
+    Audience,
+    Block,
+    Book,
+    Node,
+    Problem,
+    Text,
+    chapter_files,
+    read,
+)
+from bookkit.errors import BookProblems, Restricted, UnknownAudience
+
+FIELD = "audience"
+"""A typed block's field naming its audiences."""
+
+EVERYONE: frozenset[str] = frozenset()
+
+
+@dataclass(frozen=True)
+class Mark:
+    """What a section or block names: its audience ids, ``None`` when it names none."""
+
+    ids: tuple[str, ...] | None
+    valid: bool = True
+
+
+def block_mark(block: Block) -> Mark:
+    """A typed block's ``audience`` field: text or a non-empty list of text."""
+    if FIELD not in block.data:
+        return Mark(None)
+    value = block.data[FIELD]
+    if isinstance(value, str) and value.strip():
+        return Mark((value.strip(),))
+    if isinstance(value, list) and value and all(isinstance(v, str) and v.strip() for v in value):
+        return Mark(tuple(v.strip() for v in value))
+    return Mark((), valid=False)
+
+
+class Visibility:
+    """Which audiences see each section and each typed block of a book (and its
+    translations, by the book's own locators and block ids)."""
+
+    def __init__(self, book: Book) -> None:
+        self.book = book
+        self.audiences: tuple[Audience, ...] = book.meta.audiences
+        self.ids = tuple(a.id for a in self.audiences)
+        self.everyone = frozenset(self.ids)
+        self.knows: dict[str, frozenset[str]] = {}
+        for audience in self.audiences:  # an audience includes only earlier ones
+            known = {audience.id}
+            for other in audience.includes:
+                known |= self.knows.get(other, frozenset())
+            self.knows[audience.id] = frozenset(known)
+        self.nodes: dict[str, frozenset[str]] = {}
+        for node in book.nodes:
+            parent = self.everyone if node.depth == 1 else self.nodes.get(node.parent, EVERYONE)
+            self.nodes[node.locator] = self._narrow(parent, node.mark)
+        self._blocks: dict[tuple[str, str, str], frozenset[str]] = {}
+        for block in book.blocks:
+            key = (block.locator, block.kind, block.id)
+            seen = self._narrow(self.node(block.locator), block_mark(block).ids)
+            # two blocks sharing an id (a problem of its own): the narrower wins
+            self._blocks[key] = self._blocks.get(key, seen) & seen
+
+    @property
+    def declared(self) -> bool:
+        return bool(self.ids)
+
+    def seen_by(self, ids: Sequence[str]) -> frozenset[str]:
+        """The audiences that know one of ``ids``."""
+        named = set(ids)
+        return frozenset(a for a in self.ids if self.knows[a] & named)
+
+    def _narrow(self, parent: frozenset[str], ids: tuple[str, ...] | None) -> frozenset[str]:
+        return parent if ids is None else parent & self.seen_by(ids)
+
+    def node(self, locator: str) -> frozenset[str]:
+        """Who sees a section; nobody for a locator the book does not have."""
+        return self.nodes.get(locator, EVERYONE)
+
+    def block(self, block: Block) -> frozenset[str]:
+        """Who sees a typed block of the book or of a translation (by the book's block of
+        the same section, kind and id; nobody when the book has no such block)."""
+        return self._blocks.get((block.locator, block.kind, block.id), EVERYONE)
+
+    def concept(self, concept: str) -> frozenset[str]:
+        """Who is taught a concept: whoever sees one of the sections it maps to."""
+        found: frozenset[str] = EVERYONE
+        for item in self.book.concepts:
+            if item.id == concept:
+                for locator in item.sections:
+                    found |= self.node(locator)
+        return found
+
+    def listed(self, seen: frozenset[str]) -> list[str]:
+        """``seen`` in the book's order of audiences."""
+        return [a for a in self.ids if a in seen]
+
+    def require(self, audience: str) -> Audience:
+        found = next((a for a in self.audiences if a.id == audience), None)
+        if found is None:
+            known = ", ".join(self.ids) or "none"
+            raise UnknownAudience(
+                f"{self.book.meta.id} has no audience {audience!r} (it declares: {known})"
+            )
+        return found
+
+
+# --- the rules ---------------------------------------------------------------------------
+
+
+def _owner(text: Text, file: str, line: int) -> Node | None:
+    """The section whose text holds ``line`` of ``file``: the last heading at or before it,
+    else (the chapter's preamble) the chapter."""
+    found: Node | None = None
+    for node in text.nodes:
+        if node.file != file:
+            continue
+        if node.line <= line:
+            found = node
+        elif found is None and node.depth == 1:
+            return node
+    return found
+
+
+def _target(text: Text, file: str, target: str) -> Node | None:
+    """The section an internal link points to, if it is one of the book's."""
+    if re.match(r"^[a-z]+:", target):
+        return None
+    file_part, _, frag = target.partition("#")
+    if file_part and not CHAPTER_FILE.match(file_part):
+        return None
+    name = file_part or file
+    if frag:
+        return text.node(f"{name}#{frag}")
+    return next((n for n in text.nodes if n.file == name and n.depth == 1), None)
+
+
+def _block_links(block: Block) -> list[str]:
+    from bookkit.rules import TEXT_FIELDS
+
+    found: list[str] = []
+    for name in TEXT_FIELDS[block.kind]:
+        value = block.data.get(name)
+        if isinstance(value, str):
+            found += LINK.findall(INLINE_CODE.sub("", value))
+    options = block.data.get("options")
+    if isinstance(options, list):
+        for option in options:
+            if isinstance(option, dict) and isinstance(option.get("text"), str):
+                found += LINK.findall(INLINE_CODE.sub("", option["text"]))
+    return found
+
+
+def problems(book: Book) -> list[Problem]:
+    """Every way the book's audiences are wrong or would leak:
+
+    * ``audience-unknown``: a mark names an id ``book.toml`` does not declare (or the book
+      declares none);
+    * ``audience-wider``: a section or block is open to an audience its parent is not;
+    * ``audience-concept``: an exercise or mistake is shown to an audience that is never
+      taught its concept;
+    * ``audience-link``: a link from text an audience sees into a section it does not;
+    * ``audience-translation``: a translated heading's mark differs from the book's.
+    """
+    seen = Visibility(book)
+    found: list[Problem] = []
+    known = set(seen.ids)
+
+    def unknown(where: str, what: str, ids: Sequence[str]) -> None:
+        missing = [i for i in ids if i not in known]
+        if missing:
+            declared = ", ".join(seen.ids) if seen.ids else f"none in {META_FILE}"
+            found.append(
+                Problem(
+                    where,
+                    "audience-unknown",
+                    f"{what}: unknown audience {', '.join(missing)} (declared: {declared})",
+                )
+            )
+
+    def wider(where: str, what: str, mine: frozenset[str], parent: frozenset[str], of: str) -> None:
+        extra = seen.listed(mine - parent)
+        if extra:
+            found.append(
+                Problem(
+                    where,
+                    "audience-wider",
+                    f"{what} is open to {', '.join(extra)}, which {of} is not",
+                )
+            )
+
+    texts: list[tuple[str, Text]] = [("", book.text)]
+    texts += [(book.translation_prefix(lang), t) for lang, t in sorted(book.translations.items())]
+    for prefix, text in texts:
+        for node in text.nodes:
+            where = f"{prefix}{node.file}:{node.line}"
+            if prefix:
+                original = book.text.node(node.locator)
+                if original is not None and original.mark != node.mark:
+                    found.append(
+                        Problem(
+                            where,
+                            "audience-translation",
+                            f"{node.locator}: audience mark {_shown(node.mark)} differs from "
+                            f"the book's {_shown(original.mark)}",
+                        )
+                    )
+                continue
+            if node.mark is None:
+                continue
+            unknown(where, node.locator, node.mark)
+            parent = seen.everyone if node.depth == 1 else seen.node(node.parent)
+            mine = seen.seen_by(node.mark)
+            wider(where, node.locator, mine, parent, f"its parent {node.parent}")
+        for block in text.blocks:
+            where = f"{prefix}{block.where}"
+            what = f"{block.kind} {block.id or '(no id)'}"
+            mark = block_mark(block)
+            if prefix:
+                continue  # its fields are the book's: the translation rules compare them
+            if not mark.valid:
+                found.append(
+                    Problem(
+                        where,
+                        "audience-unknown",
+                        f"{what}: audience must be an audience id or a list of them",
+                    )
+                )
+            elif mark.ids is not None:
+                unknown(where, what, mark.ids)
+                wider(
+                    where,
+                    what,
+                    seen.seen_by(mark.ids),
+                    seen.node(block.locator),
+                    f"its section {block.locator}",
+                )
+            concept = block.data.get("concept")
+            if (
+                block.kind in ("exercise", "mistake")
+                and isinstance(concept, str)
+                and seen.declared
+                and concept in book.concept_ids
+            ):
+                extra = seen.listed(seen.block(block) - seen.concept(concept))
+                if extra:
+                    found.append(
+                        Problem(
+                            where,
+                            "audience-concept",
+                            f"{what} is shown to {', '.join(extra)}, who are never taught "
+                            f"its concept {concept}",
+                        )
+                    )
+        if not seen.declared:
+            continue
+        links: list[tuple[str, int, str, Node | Block | None]] = [
+            (f, n, t, _owner(text, f, n)) for f, n, t in text.links
+        ]
+        for block in text.blocks:
+            links += [(block.file, block.line, t, block) for t in _block_links(block)]
+        for file, number, target_text, owner in links:
+            if owner is None:
+                continue
+            reader = seen.block(owner) if isinstance(owner, Block) else seen.node(owner.locator)
+            target = _target(book.text, file, target_text)
+            if target is None:
+                continue
+            extra = seen.listed(reader - seen.node(target.locator))
+            if extra:
+                found.append(
+                    Problem(
+                        f"{prefix}{file}:{number}",
+                        "audience-link",
+                        f"link {target_text} leads {', '.join(extra)} into {target.locator}, "
+                        "which they may not read",
+                    )
+                )
+    return found
+
+
+def _shown(mark: tuple[str, ...] | None) -> str:
+    return "(none)" if mark is None else ", ".join(mark) or "(empty)"
+
+
+# --- the view of one audience ------------------------------------------------------------
+
+
+def _fence_end(lines: list[str], start: int) -> int:
+    """The index of the line closing the fence opened at ``lines[start]`` (the last line
+    when it is never closed)."""
+    opened = FENCE_OPEN.match(lines[start])
+    ticks = opened.group(1) if opened else "```"
+    for index in range(start + 1, len(lines)):
+        if re.match(rf"^\s*{ticks}`*\s*$", lines[index].rstrip("\r\n")):
+            return index
+    return len(lines) - 1
+
+
+def _is_spoken(line: str) -> bool:
+    opened = FENCE_OPEN.match(line)
+    info = opened.group(2).strip().split() if opened else []
+    return bool(info) and info[0] == SPOKEN
+
+
+def _chapter(path: Path, text: Text, seen: Visibility, audience: str) -> str | None:
+    """The chapter file as ``audience`` may read it: without the sections and typed blocks it
+    may not see, nor the ``spoken`` block that speaks for a block it may not see. ``None``
+    when it may not see the chapter."""
+    name = path.name
+    nodes = {n.line: n for n in text.nodes if n.file == name}
+    chapter = next((n for n in text.nodes if n.file == name and n.depth == 1), None)
+    if chapter is None or audience not in seen.node(chapter.locator):
+        return None
+    lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+    hidden: set[int] = set()
+    for block in text.blocks:
+        if block.file == name and audience not in seen.block(block):
+            start = block.line - 1
+            end = _fence_end(lines, start)
+            hidden.update(range(start, end + 1))
+            after = end + 1
+            while after < len(lines) and not lines[after].strip():
+                after += 1
+            if after < len(lines) and _is_spoken(lines[after]):
+                hidden.update(range(after, _fence_end(lines, after) + 1))
+    out: list[str] = []
+    visible = True
+    for index, line in enumerate(lines):
+        node = nodes.get(index + 1)
+        if node is not None:
+            visible = audience in seen.node(node.locator)
+        if visible and index not in hidden:
+            out.append(line)
+    return "".join(out)
+
+
+def _text_of(folder: Path) -> str:
+    return "".join(p.read_text(encoding="utf-8") for p in chapter_files(folder))
+
+
+def restrict(book: Book, audience: str, into: Path) -> Book:
+    """Write under ``into`` (a folder that does not exist yet) the book as ``audience`` may
+    read it, and read it back: its chapters, translations, concept map, hints and spoken maps
+    hold only what it sees, and its contents are regenerated. Only a book that passes its
+    check is restricted: the rules against leaks are part of it."""
+    from bookkit import contents
+    from bookkit.rules import check
+
+    seen = Visibility(book)
+    seen.require(audience)
+    report = check(book)
+    if not report.ok:
+        raise BookProblems(book.meta.id, report.problems)
+    into.mkdir(parents=True)
+    (into / META_FILE).write_text(_meta(book, seen.knows[audience]), encoding="utf-8")
+    folders = [("", book.text, book.path, into, book.meta.language)]
+    for lang, text in sorted(book.translations.items()):
+        where = book.translation_folders[lang]
+        folders.append((where, text, book.path / where, into / where, lang))
+    for _, text, source, target, _ in folders:
+        target.mkdir(parents=True, exist_ok=True)
+        for path in chapter_files(source):
+            kept = _chapter(path, text, seen, audience)
+            if kept is not None:
+                (target / path.name).write_text(kept, encoding="utf-8")
+    if not chapter_files(into):
+        shutil.rmtree(into)
+        raise Restricted(f"nothing in {book.meta.id} is for the audience {audience}")
+    visible = {loc for loc, who in seen.nodes.items() if audience in who}
+    if (book.path / CONCEPT_MAP).is_file():
+        concepts: dict[str, Any] = {}
+        for concept in book.concepts:
+            sections = [s for s in concept.sections if s in visible]
+            if sections:
+                entry: dict[str, Any] = {}
+                if concept.title:
+                    entry["title"] = concept.title
+                if concept.level:
+                    entry["level"] = concept.level
+                concepts[concept.id] = {**entry, "sections": sections}
+        _dump(into / CONCEPT_MAP, concepts)
+    for lang, hints in book.hints.items():
+        _dump(into / "hints" / f"{lang}.json", {k: v for k, v in hints.items() if k in visible})
+    for _, _, _, target, lang in folders:
+        _spoken_map(book.path / SPOKEN / f"{lang}.json", into / SPOKEN / f"{lang}.json", target)
+    if (book.path / CONTENTS).is_file():
+        shutil.copyfile(book.path / CONTENTS, into / CONTENTS)  # its Studied marks
+    contents.write(read(into))
+    found = read(into)
+    found.audience = audience
+    again = check(found)
+    if not again.ok:  # a restriction must never break a book that passed: a bug, not a book
+        raise BookProblems(f"{book.meta.id} ({audience})", again.problems)
+    return found
+
+
+def _toml(value: Any) -> str:
+    """A TOML value: text (a JSON string is a TOML basic string) or a list of text."""
+    if isinstance(value, list | tuple):
+        return "[" + ", ".join(_toml(v) for v in value) + "]"
+    return json.dumps(value, ensure_ascii=False)
+
+
+def _meta(book: Book, knows: frozenset[str]) -> str:
+    """``book.toml`` of a view: the book's, but for an audience it does not know only the id
+    (a visible mark may still name it), never its title or description."""
+    meta = book.meta
+    lines = [
+        f"{key} = {_toml(getattr(meta, key))}"
+        for key in ("id", "title", "language", "version", "levels", "description", "author")
+        if getattr(meta, key)
+    ]
+    if meta.translations is not None:
+        lines += ["", "[translations]"]
+        lines += [f"{lang} = {_toml(folder)}" for lang, folder in meta.translations]
+    for item in meta.audiences:
+        lines += ["", f"[[{AUDIENCES}]]", f"id = {_toml(item.id)}"]
+        if item.id in knows:
+            lines.append(f"title = {_toml(item.title)}")
+            if item.description:
+                lines.append(f"description = {_toml(item.description)}")
+            if item.includes:
+                lines.append(f"includes = {_toml(item.includes)}")
+        else:
+            lines.append(f"title = {_toml(item.id)}")
+    return "\n".join(lines) + "\n"
+
+
+def _dump(target: Path, data: dict[str, Any]) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+
+
+def _spoken_map(source: Path, target: Path, chapters: Path) -> None:
+    """A language's spoken map, with only the entries its restricted text holds: a key is the
+    text it gives words to, so one from a section the audience does not see would show it."""
+    if not source.is_file():
+        return
+    try:
+        data = json.loads(source.read_text(encoding="utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        data = None
+    if not isinstance(data, dict):
+        _dump(target, {})  # unreadable: the restricted view reads it as empty
+        return
+    text = _text_of(chapters)
+    _dump(target, {k: v for k, v in data.items() if isinstance(k, str) and k in text})
+
+
+@contextmanager
+def view(book: Book, audience: str | None) -> Iterator[Book]:
+    """The book as ``audience`` may read it, for as long as the ``with`` lasts; the book
+    itself without an audience, or when it declares none (it is public)."""
+    if not audience or not book.meta.audiences:
+        yield book
+        return
+    with tempfile.TemporaryDirectory(prefix="bookkit-") as folder:
+        yield restrict(book, audience, Path(folder) / "book")
+
+
+# --- questions ---------------------------------------------------------------------------
+
+
+def _words(text: str) -> list[str]:
+    return re.findall(r"\w+", text.casefold())
+
+
+def who_may_know(book: Book, topic: str) -> list[dict[str, Any]]:
+    """For a question's topic, the parts of the book that answer it and the audiences that
+    may know each: ``topic`` is a locator, a block id or a concept id, else words every one
+    of which a section's title, a definition's term, a theorem's name or a concept's title
+    holds (in the book's language or a translation's). ``audiences`` is ``None`` in a book
+    that declares none: everyone may know it."""
+    seen = Visibility(book)
+
+    def shown(who: frozenset[str]) -> list[str] | None:
+        return seen.listed(who) if seen.declared else None
+
+    def section(node: Node) -> dict[str, Any]:
+        return {
+            "kind": "section",
+            "ref": node.locator,
+            "title": node.title,
+            "audiences": shown(seen.node(node.locator)),
+        }
+
+    def block(item: Block) -> dict[str, Any]:
+        title = item.data.get("term") or item.data.get("name") or item.id
+        return {
+            "kind": item.kind,
+            "ref": item.id,
+            "title": str(title),
+            "locator": item.locator,
+            "audiences": shown(seen.block(item)),
+        }
+
+    def concept(ident: str) -> dict[str, Any]:
+        found = next(c for c in book.concepts if c.id == ident)
+        return {
+            "kind": "concept",
+            "ref": ident,
+            "title": found.title or ident,
+            "audiences": shown(seen.concept(ident)),
+        }
+
+    exact = book.text.node(topic)
+    if exact is not None:
+        return [section(exact)]
+    if topic in {b.id for b in book.blocks}:
+        return [block(b) for b in book.blocks if b.id == topic][:1]
+    if topic in book.concept_ids:
+        return [concept(topic)]
+    wanted = _words(topic)
+    if not wanted:
+        return []
+
+    def holds(*texts: Any) -> bool:
+        words = set(_words(" ".join(t for t in texts if isinstance(t, str))))
+        return all(w in words for w in wanted)
+
+    found: dict[tuple[str, str], dict[str, Any]] = {}
+    texts = [book.text, *(t for _, t in sorted(book.translations.items()))]
+    for text in texts:
+        for node in text.nodes:
+            original = book.text.node(node.locator)
+            if original is not None and holds(node.title):
+                found.setdefault(("section", original.locator), section(original))
+        for item in text.blocks:
+            if item.kind in ("definition", "theorem") and holds(
+                item.data.get("term"), item.data.get("name")
+            ):
+                own = next((b for b in book.blocks if (b.kind, b.id) == (item.kind, item.id)), None)
+                if own is not None:
+                    found.setdefault((own.kind, own.id), block(own))
+    for idea in book.concepts:
+        if holds(idea.title, idea.id.replace("-", " ")):
+            found.setdefault(("concept", idea.id), concept(idea.id))
+    return list(found.values())
+
+
+def may_know(book: Book, audience: str, locator: str) -> bool:
+    """Whether ``audience`` may read the section ``locator`` (any reader, in a public book)."""
+    seen = Visibility(book)
+    if not seen.declared:
+        return True
+    seen.require(audience)
+    return audience in seen.node(locator)
+
+
+def refuse(book: Book, audience: str, locator: str) -> None:
+    """Raise :class:`Restricted` when ``audience`` may not read ``locator``, naming the
+    audiences that may (never its text)."""
+    if may_know(book, audience, locator):
+        return
+    who = Visibility(book).listed(Visibility(book).node(locator))
+    raise Restricted(
+        f"{locator} is not for the audience {audience}",
+        detail=f"it needs one of: {', '.join(who) or 'nobody'}",
+    )
+
+
+__all__ = [
+    "AUDIENCES",
+    "FIELD",
+    "Visibility",
+    "may_know",
+    "problems",
+    "refuse",
+    "restrict",
+    "view",
+    "who_may_know",
+]

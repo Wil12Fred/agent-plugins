@@ -1,0 +1,4 @@
+{
+  "SELECT count(*) FROM establishments": "a query that counts the establishments",
+  "organizations": "organizations"
+}

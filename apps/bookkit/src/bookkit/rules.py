@@ -14,7 +14,10 @@
   for byte and its tables with as many rows. Its typed blocks are the book's (same id, kind
   and section), though it may still lack some, with the same fields; ``type``, ``level``,
   ``concept``, ``answer`` and the option ids unchanged, the ``figure`` too but for its
-  captions and labels, and every code span of each text field kept.
+  captions and labels, and every code span of each text field kept;
+* audiences (:mod:`bookkit.audience`): every mark names a declared audience, nothing is
+  more open than its parent, an exercise is shown only to audiences taught its concept, and
+  no link leads an audience into a section it may not read.
 """
 
 from __future__ import annotations
@@ -49,16 +52,16 @@ BLANK = "___"
 """What a fill-blank prompt marks its gap with."""
 
 FIELDS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
-    "definition": (frozenset({"id", "term", "text"}), frozenset()),
-    "theorem": (frozenset({"id", "statement"}), frozenset({"name", "proof"})),
-    "example": (frozenset({"id", "problem", "solution"}), frozenset()),
+    "definition": (frozenset({"id", "term", "text"}), frozenset({"audience"})),
+    "theorem": (frozenset({"id", "statement"}), frozenset({"name", "proof", "audience"})),
+    "example": (frozenset({"id", "problem", "solution"}), frozenset({"audience"})),
     "exercise": (
         frozenset({"id", "type", "level", "concept", "prompt", "answer", "hint", "solution"}),
-        frozenset({"options", "figure"}),
+        frozenset({"options", "figure", "audience"}),
     ),
-    "mistake": (frozenset({"id", "concept", "wrong", "right", "why"}), frozenset()),
+    "mistake": (frozenset({"id", "concept", "wrong", "right", "why"}), frozenset({"audience"})),
 }
-"""Required and optional fields of each kind."""
+"""Required and optional fields of each kind (``audience``: :mod:`bookkit.audience`)."""
 
 TEXT_FIELDS: dict[str, tuple[str, ...]] = {
     "definition": ("term", "text"),
@@ -69,7 +72,7 @@ TEXT_FIELDS: dict[str, tuple[str, ...]] = {
 }
 """The fields that are Markdown, shown to a reader."""
 
-FIXED_FIELDS = ("type", "level", "concept", "answer")
+FIXED_FIELDS = ("type", "level", "concept", "answer", "audience")
 """The fields of a typed block a translation copies unchanged (with its id, its option ids
 and its figure's data)."""
 
@@ -113,6 +116,8 @@ class Report:
 
 
 def check(book: Book) -> Report:
+    from bookkit.audience import problems as audience_problems
+
     problems = list(book.problems)
     links = _links(book.text, book.text.locators, book, problems, "")
     for lang, text in book.translations.items():
@@ -122,6 +127,7 @@ def check(book: Book) -> Report:
     _concepts(book, problems)
     _blocks(book, problems)
     _translations(book, problems)
+    problems += audience_problems(book)
     depths = Counter(n.depth for n in book.nodes)
     stats = {
         "chapters": depths[1],
