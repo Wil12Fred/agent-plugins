@@ -451,7 +451,7 @@ describe("a formula written as code is drawn as a formula; a program stays code"
     expect(shown(typesetParts("integral_1^inf e^(-x^2) dx"))).toBe("[∫₁^∞] [e^(−x²)] dx");
   });
 
-  it.each(["lo = mid + 1", "1 ^ 4 ^ 5 = 0", "compute_86", "O_NONBLOCK", "s >= lastEnd", "x >= a AND x <= b", "--prec-sqrt", ">=1.4.2, <1.5.0", "Conv2d(c_in, c_out, k)", "P -> F ^ P", "s = (s - 1) & m", "x_i = data['x']", "i <= n", "lo <= hi", "n >= 0", "0 <= x <= 15", "t1 = t1 -> t2"])(
+  it.each(["lo = mid + 1", "1 ^ 4 ^ 5 = 0", "compute_86", "O_NONBLOCK", "s >= lastEnd", "x >= a AND x <= b", "--prec-sqrt", ">=1.4.2, <1.5.0", "Conv2d(c_in, c_out, k)", "P -> F ^ P", "s = (s - 1) & m", "x_i = data['x']", "i <= n", "lo <= hi", "n >= 0", "0 <= x <= 15", "t1 = t1 -> t2", "a_b", "x_i"])(
     "and code is not: %s",
     (span) => expect(isFormulaCode(span)).toBe(false),
   );

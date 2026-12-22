@@ -939,6 +939,8 @@ const MATHS_MARK = /(?<![\w.])[A-Za-zα-ω]_[\w({]|\)_[\w({]|[\w)]\^[\w(+-]|->|\
  * -> 2`, `abs(r) < 1`. A program stays code. */
 export function isFormulaCode(span: string): boolean {
   if (PROGRAM.test(span) || STATEMENTS.test(span) || CODE.test(span) || NOT_MATHS.test(span)) return false;
+  // A name alone, `a_b`, `x_i`, is a program's as much as a formula's: it stays code.
+  if (/^[A-Za-z]\w*$/.test(span)) return false;
   // `i <= n`, `lo <= hi`, `t1 = t1 -> t2`: names compared or mapped, and nothing of a formula's.
   const operands = span.split(/\s*(?:<=|>=|->|=|<|>)\s*/);
   if (operands.length > 1 && operands.every((one) => /^(?:[A-Za-z]\w*|\d+(?:\.\d+)?)$/.test(one.trim()))) return false;
