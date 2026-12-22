@@ -20,7 +20,22 @@
         "version": {"type": "string"},
         "levels": {"type": "array", "items": {"type": "string", "minLength": 1}, "uniqueItems": true},
         "description": {"type": "string"},
-        "author": {"type": "string"}
+        "author": {"type": "string"},
+        "audiences": {
+          "description": "book.toml [[audiences]], in order (in a view restricted to one audience, only those it knows).",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "title", "description", "includes"],
+            "additionalProperties": false,
+            "properties": {
+              "id": {"$ref": "#/definitions/audience"},
+              "title": {"type": "string", "minLength": 1},
+              "description": {"type": "string"},
+              "includes": {"type": "array", "items": {"$ref": "#/definitions/audience"}, "uniqueItems": true}
+            }
+          }
+        }
       }
     },
     "chapters": {"type": "array", "items": {"$ref": "#/definitions/chapter"}},
@@ -35,7 +50,8 @@
           "id": {"type": "string", "minLength": 1},
           "title": {"type": ["string", "null"]},
           "level": {"type": ["string", "null"]},
-          "sections": {"type": "array", "minItems": 1, "items": {"$ref": "#/definitions/locator"}}
+          "sections": {"type": "array", "minItems": 1, "items": {"$ref": "#/definitions/locator"}},
+          "audiences": {"$ref": "#/definitions/audiences"}
         }
       }
     },
@@ -65,13 +81,18 @@
               "properties": {
                 "locator": {"$ref": "#/definitions/locator"},
                 "title": {"type": "string", "minLength": 1},
-                "text": {"type": "string"}
+                "text": {"type": "string"},
+                "audiences": {"$ref": "#/definitions/audiences"}
               }
             }
           },
           "blocks": {"type": "array", "items": {"$ref": "#/definitions/block"}}
         }
       }
+    },
+    "audience": {
+      "description": "Optional (bookkit export --audience): the audience this bundle was restricted to; it holds only what that audience may see.",
+      "$ref": "#/definitions/audience"
     },
     "spoken": {
       "description": "Optional (bookkit export --spoken): each language's text for a voice, one plain-text entry per chapter, and how many items it could not say confidently.",
@@ -101,6 +122,20 @@
   "definitions": {
     "locator": {"type": "string", "pattern": "^\\d\\d-[a-z0-9-]+\\.md#\\d+(\\.\\d+){0,3}$"},
     "text": {"type": "string", "minLength": 1},
+    "audience": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$"},
+    "audiences": {
+      "description": "In a book that declares audiences: who may see this, in the book's order (in a view restricted to one audience, only those it knows).",
+      "type": "array",
+      "items": {"$ref": "#/definitions/audience"},
+      "uniqueItems": true
+    },
+    "marked": {
+      "description": "A typed block's own audience field: an audience id or a list of them.",
+      "anyOf": [
+        {"$ref": "#/definitions/audience"},
+        {"type": "array", "minItems": 1, "items": {"$ref": "#/definitions/audience"}}
+      ]
+    },
     "chapter": {
       "type": "object",
       "required": ["file", "number", "title", "preamble"],
@@ -123,7 +158,8 @@
         "depth": {"type": "integer", "minimum": 1, "maximum": 4},
         "title": {"type": "string", "minLength": 1},
         "parent": {"anyOf": [{"type": "null"}, {"$ref": "#/definitions/locator"}]},
-        "text": {"type": "string", "minLength": 1}
+        "text": {"type": "string", "minLength": 1},
+        "audiences": {"$ref": "#/definitions/audiences"}
       }
     },
     "block": {
@@ -134,7 +170,8 @@
         "kind": {"enum": ["definition", "theorem", "example", "exercise", "mistake"]},
         "id": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_.-]*$"},
         "locator": {"$ref": "#/definitions/locator"},
-        "fields": {"type": "object"}
+        "fields": {"type": "object"},
+        "audiences": {"$ref": "#/definitions/audiences"}
       },
       "oneOf": [
         {"properties": {"kind": {"const": "definition"}, "fields": {"$ref": "#/definitions/definition"}}},
@@ -148,7 +185,11 @@
       "type": "object",
       "required": ["term", "text"],
       "additionalProperties": false,
-      "properties": {"term": {"$ref": "#/definitions/text"}, "text": {"$ref": "#/definitions/text"}}
+      "properties": {
+        "term": {"$ref": "#/definitions/text"},
+        "text": {"$ref": "#/definitions/text"},
+        "audience": {"$ref": "#/definitions/marked"}
+      }
     },
     "theorem": {
       "type": "object",
@@ -157,14 +198,19 @@
       "properties": {
         "name": {"$ref": "#/definitions/text"},
         "statement": {"$ref": "#/definitions/text"},
-        "proof": {"$ref": "#/definitions/text"}
+        "proof": {"$ref": "#/definitions/text"},
+        "audience": {"$ref": "#/definitions/marked"}
       }
     },
     "example": {
       "type": "object",
       "required": ["problem", "solution"],
       "additionalProperties": false,
-      "properties": {"problem": {"$ref": "#/definitions/text"}, "solution": {"$ref": "#/definitions/text"}}
+      "properties": {
+        "problem": {"$ref": "#/definitions/text"},
+        "solution": {"$ref": "#/definitions/text"},
+        "audience": {"$ref": "#/definitions/marked"}
+      }
     },
     "mistake": {
       "type": "object",
@@ -174,7 +220,8 @@
         "concept": {"$ref": "#/definitions/text"},
         "wrong": {"$ref": "#/definitions/text"},
         "right": {"$ref": "#/definitions/text"},
-        "why": {"$ref": "#/definitions/text"}
+        "why": {"$ref": "#/definitions/text"},
+        "audience": {"$ref": "#/definitions/marked"}
       }
     },
     "exercise": {
@@ -183,6 +230,7 @@
       "additionalProperties": false,
       "properties": {
         "type": {"enum": ["choice", "multi-choice", "short-answer", "fill-blank"]},
+        "audience": {"$ref": "#/definitions/marked"},
         "level": {"$ref": "#/definitions/text"},
         "concept": {"$ref": "#/definitions/text"},
         "prompt": {"$ref": "#/definitions/text"},

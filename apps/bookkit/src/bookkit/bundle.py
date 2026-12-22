@@ -19,6 +19,7 @@ from typing import Any
 
 from opscore import jsonschema
 
+from bookkit.audience import Visibility, view
 from bookkit.book import Block, Book, Chapter, Node, Text
 from bookkit.errors import BookProblems
 from bookkit.rules import check
@@ -73,37 +74,72 @@ def _block(block: Block) -> dict[str, Any]:
     }
 
 
-def _translation(text: Text) -> dict[str, Any]:
+class _Who:
+    """Each part's ``audiences`` in a book that declares them: who may see it, in the book's
+    order. A view restricted to one audience names only the audiences it knows (itself and
+    those it includes): what the others may see is none of its business."""
+
+    def __init__(self, book: Book) -> None:
+        self.seen = Visibility(book)
+        self.knows = self.seen.knows.get(book.audience) if book.audience else None
+
+    def __call__(self, item: dict[str, Any], seen: frozenset[str]) -> dict[str, Any]:
+        if self.seen.declared:
+            item["audiences"] = self.seen.listed(seen if self.knows is None else seen & self.knows)
+        return item
+
+    def node(self, item: dict[str, Any], node: Node) -> dict[str, Any]:
+        return self(item, self.seen.node(node.locator))
+
+    def block(self, item: dict[str, Any], block: Block) -> dict[str, Any]:
+        return self(item, self.seen.block(block))
+
+
+def _translation(text: Text, who: _Who) -> dict[str, Any]:
     return {
         "chapters": [_chapter(c) for c in text.chapters],
-        "outline": [{"locator": n.locator, "title": n.title, "text": n.text} for n in text.nodes],
-        "blocks": [_block(b) for b in text.blocks],
+        "outline": [
+            who.node({"locator": n.locator, "title": n.title, "text": n.text}, n)
+            for n in text.nodes
+        ],
+        "blocks": [who.block(_block(b), b) for b in text.blocks],
     }
 
 
-def export(book: Book, *, spoken: bool = False) -> dict[str, Any]:
+def export(book: Book, *, spoken: bool = False, audience: str | None = None) -> dict[str, Any]:
     """The bundle of ``book``; refuses a book that does not pass its check. ``spoken`` adds
-    each language's spoken text (an optional field: without it the bytes are as before)."""
+    each language's spoken text (an optional field: without it the bytes are as before).
+    ``audience`` exports only what that audience may see (:func:`bookkit.audience.view`);
+    a book that declares audiences records, on each section and block, who may see it."""
+    if audience and book.meta.audiences and not book.audience:
+        with view(book, audience) as shown:
+            return export(shown, spoken=spoken)
     report = check(book)
     if not report.ok:
         raise BookProblems(book.meta.id, report.problems)
     order = {n.locator: k for k, n in enumerate(book.nodes)}
+    who = _Who(book)
+    meta = book.meta.as_dict()
+    if who.knows is not None:
+        meta["audiences"] = [a for a in meta["audiences"] if a["id"] in who.knows]
     found: dict[str, Any] = {
         "format": FORMAT,
         "version": VERSION,
-        "book": book.meta.as_dict(),
+        "book": meta,
         "chapters": [_chapter(c) for c in book.chapters],
-        "outline": [_node(n) for n in book.nodes],
-        "concepts": [c.as_dict() for c in book.concepts],
-        "blocks": [_block(b) for b in book.blocks],
+        "outline": [who.node(_node(n), n) for n in book.nodes],
+        "concepts": [who(c.as_dict(), who.seen.concept(c.id)) for c in book.concepts],
+        "blocks": [who.block(_block(b), b) for b in book.blocks],
         "hints": {
             lang: {k: hints[k] for k in sorted(hints, key=lambda k: order.get(k, len(order)))}
             for lang, hints in sorted(book.hints.items())
         },
         "translations": {
-            lang: _translation(text) for lang, text in sorted(book.translations.items())
+            lang: _translation(text, who) for lang, text in sorted(book.translations.items())
         },
     }
+    if book.audience:
+        found["audience"] = book.audience
     if spoken:
         found["spoken"] = {lang: _spoken(book, lang) for lang in languages(book)}
     return found
