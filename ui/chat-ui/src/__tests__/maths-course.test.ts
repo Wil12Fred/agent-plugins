@@ -32,13 +32,15 @@ describe("a maths course's code spans", () => {
     expect(shown(span)).toBe(printed);
   });
 
-  it.each(["np.linalg.solve(A, b)", "x += 1", "-7 % 2 = 1", "all([])", "concept-map.json", "tests_pass and reviewed", "arcsin", "UNION", "[[1, 2], [2, 1]]", "print(x)", "inf", "git commit", "cd /tmp", "list.append", "sorted(xs)", "float('inf')"])(
+  it.each(["np.linalg.solve(A, b)", "x += 1", "-7 % 2 = 1", "all([])", "concept-map.json", "tests_pass and reviewed", "arcsin", "UNION", "[[1, 2], [2, 1]]", "print(x)", "git commit", "cd /tmp", "list.append", "sorted(xs)", "float('inf')"])(
     "%s stays code",
     (span) => expect(isMathsCode(span)).toBe(false),
   );
 
-  it("leaves a float's inf alone where no relation is beside it", () => {
-    expect(shown("inf - inf")).toBe("inf - inf");
+  it("writes inf as ∞ beside any sign, and alone", () => {
+    expect(shown("inf / inf")).toBe("∞ / ∞");
+    expect(shown("+inf")).toBe("+∞");
+    expect(shown("inf")).toBe("∞");
   });
 
   it("is drawn as maths only in a maths course; elsewhere only a plain formula is", () => {
