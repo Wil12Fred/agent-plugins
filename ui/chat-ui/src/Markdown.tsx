@@ -5,7 +5,7 @@ import { memo, useMemo } from "react";
 import { Linking, Platform, ScrollView, StyleSheet, Text, View, type StyleProp, type TextStyle } from "react-native";
 
 import { Formula } from "./Formula";
-import { parseBlocks, parseInline, plainText, webLink, type Block, type Inline } from "./markdown";
+import { parseBlocks, parseInline, plainText, spokenText, webLink, type Block, type Inline } from "./markdown";
 import { MediaItem } from "./Media";
 import { isFormulaCode, parseTex, toText, typesetCode, typesetParts } from "./math";
 import { MONO, useChatStyles, type ChatColors } from "./theme";
@@ -49,8 +49,10 @@ export const Markdown = memo(function Markdown({ text, wrapped = false, plainMat
 export function InlineMarkdown({ text, plainMath = false, style }: { text: string; plainMath?: boolean; style?: StyleProp<TextStyle> }) {
   const styles = useChatStyles(makeStyles);
   const content = useMemo(() => parseInline(text), [text]);
+  // A formula drawn inside the line is a view, which the line's own text would not say.
+  const spoken = useMemo(() => (plainMath ? spokenText(content) : null), [content, plainMath]);
   return (
-    <Text style={[styles.body, style]}>
+    <Text style={[styles.body, style]} accessibilityLabel={spoken ?? undefined}>
       <Spans content={content} draw={{ styles, plainMath, onLink: openWeb, size: StyleSheet.flatten([styles.body, style])?.fontSize }} />
     </Text>
   );
@@ -59,7 +61,7 @@ export function InlineMarkdown({ text, plainMath = false, style }: { text: strin
 function BlockView({ block, draw }: { block: Block; draw: Draw }) {
   const { styles } = draw;
   const inline = (content: Inline[], style?: object) => (
-    <Text style={[styles.body, draw.textStyle, style]} selectable>
+    <Text style={[styles.body, draw.textStyle, style]} selectable accessibilityLabel={(draw.plainMath && spokenText(content)) || undefined}>
       <Spans content={content} draw={draw} />
     </Text>
   );

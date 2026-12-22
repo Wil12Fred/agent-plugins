@@ -1,5 +1,5 @@
-import { formulaChunks, isFormula, isFormulaCode, isProseWord, parsePlain, parseTex, toText, typeset, typesetCode, typesetParts, type MathNode } from "../math";
-import { parseBlocks, parseInline, plainText, type Inline } from "../markdown";
+import { formulaChunks, isFormula, isFormulaCode, isProseWord, parsePlain, parseTex, spokenTypeset, toText, typeset, typesetCode, typesetParts, type MathNode } from "../math";
+import { parseBlocks, parseInline, plainText, spokenText, type Inline } from "../markdown";
 
 const plain = (s: string) => toText(parsePlain(s));
 const tex = (s: string) => toText(parseTex(s));
@@ -406,6 +406,31 @@ describe("the word sum before a term is the sign", () => {
 
   it.each(["the sum of the terms", "normalised to sum 1", "a sum to remember"])("and a word elsewhere (control): %s", (words) => expect(typeset(words)).toBe(words));
 
+  it.each([
+    ["The partial sum S_N tends to S.", "The partial sum S_N tends to S."],
+    ["The sum S_N is finite", "The sum S_N is finite"],
+    ["and its sum S_n grows", "and its sum Sₙ grows"],
+    ["the partial sum s_n settles", "the partial sum sₙ settles"],
+  ])("and a sum that is named, a noun: %s", (source, written) => {
+    expect(typeset(source)).toBe(written);
+    expect(typesetParts(source).filter((part) => typeof part === "string").join("")).not.toContain("∑");
+  });
+
+  it("still the sign before a term (control)", () => {
+    expect(typeset("sum a_n converges")).toBe("∑ aₙ converges");
+    expect(shown(typesetParts("sum a_n converges"))).toBe("∑ aₙ converges");
+  });
+
+  it("writes abs(x) as |x| in a formula, and leaves it in words about a program", () => {
+    expect(typeset("Call abs(x) in Python.")).toBe("Call abs(x) in Python.");
+    expect(typeset("exactly when abs(r) < 1")).toBe("exactly when |r| < 1");
+    expect(typeset("d = abs(a - b)")).toBe("d = |a - b|");
+  });
+
+  it("leaves a script on a section's number", () => {
+    expect(typesetParts("See Section 2_1 and § 3_2.")).toEqual(["See Section 2_1 and § 3_2."]);
+  });
+
   it("in a structure line too", () => {
     expect(plain("a_n not -> 0: diverges; sum 1/n^p converges iff p > 1")).toBe("aₙ not → 0: diverges; ∑ 1/nᵖ converges iff p > 1");
   });
@@ -416,7 +441,6 @@ describe("a formula written as code is drawn as a formula; a program stays code"
     ["a_n = (2n + 1) / (n + 3) -> 2", "aₙ = (2n + 1) / (n + 3) → 2"],
     ["abs(r) < 1", "|r| < 1"],
     ["r^n -> 0", "rⁿ → 0"],
-    ["0 <= x <= 15", "0 ≤ x ≤ 15"],
     ["x_{n+1} = g(x_n)", "xₙ₊₁ = g(xₙ)"],
   ])("%s", (span, written) => {
     expect(isFormulaCode(span)).toBe(true);
@@ -427,10 +451,22 @@ describe("a formula written as code is drawn as a formula; a program stays code"
     expect(shown(typesetParts("integral_1^inf e^(-x^2) dx"))).toBe("[∫₁^∞] [e^(−x²)] dx");
   });
 
-  it.each(["lo = mid + 1", "1 ^ 4 ^ 5 = 0", "compute_86", "O_NONBLOCK", "s >= lastEnd", "x >= a AND x <= b", "--prec-sqrt", ">=1.4.2, <1.5.0", "Conv2d(c_in, c_out, k)", "P -> F ^ P", "s = (s - 1) & m", "x_i = data['x']"])(
+  it.each(["lo = mid + 1", "1 ^ 4 ^ 5 = 0", "compute_86", "O_NONBLOCK", "s >= lastEnd", "x >= a AND x <= b", "--prec-sqrt", ">=1.4.2, <1.5.0", "Conv2d(c_in, c_out, k)", "P -> F ^ P", "s = (s - 1) & m", "x_i = data['x']", "i <= n", "lo <= hi", "n >= 0", "0 <= x <= 15", "t1 = t1 -> t2"])(
     "and code is not: %s",
     (span) => expect(isFormulaCode(span)).toBe(false),
   );
+});
+
+describe("a screen reader hears a sentence whole, with its drawn formulas in their place", () => {
+  it("says the formula drawn inside the sentence, in order", () => {
+    const content = parseInline("Its partial sums S_N = a_1 + ... + a_N approach a **limit**.");
+    expect(spokenText(content)).toBe("Its partial sums S_N = a₁ + ... + a_N approach a limit.");
+    expect(spokenTypeset("e^(-x^2) = 1 - x^2")).toBe("e^(−x²) = 1 - x²");
+  });
+
+  it("leaves a sentence with nothing drawn to its own text (control)", () => {
+    expect(spokenText(parseInline("x^2 grows"))).toBeNull();
+  });
 });
 
 describe("inside a formula, words are words and a number one number", () => {

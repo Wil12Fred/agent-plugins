@@ -825,8 +825,12 @@ function products(span: string): string {
 const CODE = /\b(?:SELECT|FROM|WHERE)\b| \/\/ |\blambda \w+:|\b(?:print|len|range|sizeof)\(|\b(?:const|let|var) \w+ =|\bfor \w+ in\b|==|\w\[|\]\s*\*|\w\.\w+\(|[A-Za-z]\w*_\w+\(|\w\([^()]*\);/;
 
 /** "sum a_n", "sum 1/n^p", "sum x^n / 3^n": the sign, where a term follows for it to act on. "The
- * sum of", "sum to 1" and "normalised to sum 1" are words. */
-const SUM_OF = /(?<![\w-])sum (?=[A-Za-zα-ω](?:_|\^|\/)|\d+\/|[A-Za-zα-ω]\/|\(-?1\)\^)/g;
+ * sum of", "sum to 1" and "normalised to sum 1" are words, and so is a sum that is named: "the
+ * partial sum S_N", "its sum s_n" (a noun after an article, and a capital with its index). */
+const SUM_OF = /(?<![\w-])(?<!\b(?:[Pp]artial|[Tt]he|[Aa]|[Ii]ts|[Ww]hose|[Oo]f|[Tt]his|[Tt]hat) )sum (?=(?![A-Z]_)[A-Za-zα-ω](?:_|\^|\/)|\d+\/|[A-Za-zα-ω]\/|\(-?1\)\^)/g;
+/** `abs(x)` as |x| only where a formula is around it: before a comparison or after a sign. "Call
+ * abs(x) in Python" speaks of a function. */
+const ABS = /(?<=(?:^|[=<>≤≥≠+−*/(,] ?))abs\(([^()]*)\)|(?<![\w.])abs\(([^()]*)\)(?= ?(?:[<>=≤≥≠+−*/]|<=|>=))/g;
 
 /** The pieces of a sentence, each with whether it is to be typeset. */
 function typesetPieces(sentence: string): { text: string; shown: boolean }[] {
@@ -834,7 +838,7 @@ function typesetPieces(sentence: string): { text: string; shown: boolean }[] {
   // A sentence that holds a program keeps its `*` and its names: only its powers are raised.
   const code = CODE.test(sentence);
   const one = (span: string) => {
-    const raised = scripts(code ? span : signs(greek(span)).replace(SUM_OF, "∑ ").replace(/(?<![\w.])abs\(([^()]*)\)/g, "|$1|"))
+    const raised = scripts(code ? span : signs(greek(span)).replace(SUM_OF, "∑ ").replace(ABS, (_, a?: string, b?: string) => `|${a ?? b}|`))
       .replace(/(^|[^\w.:])sqrt(?=\()/g, "$1√")
       .replace(/(^|[^\w.:])sqrt (?=\d)/g, "$1√")
       .replace(/ <= /g, " ≤ ")
@@ -873,7 +877,7 @@ export function typeset(sentence: string): string {
 const LOWERED = `[${Object.values(SUB).join("")}]`;
 const RAISED = `[${Object.values(SUP).join("")}]`;
 const LEFT_SCRIPT = new RegExp(
-  `(?<![\\w.′'\\\\])(?:[A-Za-zα-ωΑ-Ω]|\\d+|[∑∏∫∬]|lim|max|min|sup|inf)(?:${LOWERED}|${RAISED})*` +
+  `(?<![\\w.′'\\\\])(?:[A-Za-zα-ωΑ-Ω]|(?<!(?:Section|Chapter|§) ?)\\d+|[∑∏∫∬]|lim|max|min|sup|inf)(?:${LOWERED}|${RAISED})*` +
     `(?:[_^](?:\\((?:[^()]|\\([^()]*\\))*\\)|\\{[^{}]*\\}|∞|[-−]?\\d+(?:\\.\\d+)?(?![\\w.(])|[-−]?[A-Za-zα-ω]{1,2}(?![\\w(])))+`,
   "g",
 );
@@ -886,6 +890,14 @@ function unscripted(token: string): string {
   return token
     .replace(new RegExp(`${LOWERED}+`, "g"), (run) => `_(${[...run].map((c) => UNSUB[c]).join("")})`)
     .replace(new RegExp(`${RAISED}+`, "g"), (run) => `^(${[...run].map((c) => UNSUP[c]).join("")})`);
+}
+
+/** What a screen reader says of a sentence: as `typesetParts` draws it, a drawn formula in its words
+ * on a line (`S_N`, `∑ₙ₌₀^∞`), in its place. */
+export function spokenTypeset(sentence: string): string {
+  return typesetParts(sentence)
+    .map((part) => (typeof part === "string" ? part : toText(part)))
+    .join("");
 }
 
 /** A sentence as `typeset` writes it, with the formulas Unicode cannot write on a line (`S_N`,
@@ -927,6 +939,9 @@ const MATHS_MARK = /(?<![\w.])[A-Za-zα-ω]_[\w({]|\)_[\w({]|[\w)]\^[\w(+-]|->|\
  * -> 2`, `abs(r) < 1`. A program stays code. */
 export function isFormulaCode(span: string): boolean {
   if (PROGRAM.test(span) || STATEMENTS.test(span) || CODE.test(span) || NOT_MATHS.test(span)) return false;
+  // `i <= n`, `lo <= hi`, `t1 = t1 -> t2`: names compared or mapped, and nothing of a formula's.
+  const operands = span.split(/\s*(?:<=|>=|->|=|<|>)\s*/);
+  if (operands.length > 1 && operands.every((one) => /^(?:[A-Za-z]\w*|\d+(?:\.\d+)?)$/.test(one.trim()))) return false;
   return MATHS_MARK.test(span) && isFormula(span);
 }
 

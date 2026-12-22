@@ -6,7 +6,7 @@
  * In a chat a line break is kept; a book is written in wrapped lines, which are joined
  * (`{ wrapped: true }`). Pure functions, no React. */
 
-import { parseTex, toText } from "./math";
+import { isFormulaCode, parseTex, spokenTypeset, toText, typesetParts } from "./math";
 
 export type Inline =
   | { kind: "text"; text: string }
@@ -338,6 +338,29 @@ export function plainText(content: Inline[]): string {
   return content
     .map((node) => ("text" in node ? node.text : node.kind === "math" ? toText(parseTex(node.tex)) : plainText(node.children)))
     .join("");
+}
+
+/** What a screen reader says of a sentence with the courses' formulas, where one is drawn in two
+ * dimensions inside it (an inline view, which the sentence's own text would skip): the words and
+ * each formula in its place. Null where nothing is drawn so, and the text speaks for itself. */
+export function spokenText(content: Inline[]): string | null {
+  const drawn = (nodes: Inline[]): boolean =>
+    nodes.some((node) =>
+      node.kind === "text" || node.kind === "code"
+        ? (node.kind === "text" || isFormulaCode(node.text)) && typesetParts(node.text).some((part) => typeof part !== "string")
+        : "children" in node && drawn(node.children),
+    );
+  if (!drawn(content)) return null;
+  const said = (nodes: Inline[]): string =>
+    nodes
+      .map((node) =>
+        node.kind === "text" ? spokenTypeset(node.text)
+        : node.kind === "code" ? (isFormulaCode(node.text) ? spokenTypeset(node.text) : node.text)
+        : node.kind === "math" ? toText(parseTex(node.tex))
+        : said(node.children),
+      )
+      .join("");
+  return said(content);
 }
 
 /** The address a link may open: the web or mail. A path on the server leads nowhere from here. */
