@@ -6,17 +6,19 @@ by their caption or alt text, exercises with their options in place and their an
 solutions at the chapter's end. A code span or a formula is said in words:
 
 1. by the book's **spoken map**, ``spoken/<lang>.json``: ``{"exact text": "words"}``, the
-   text of a code span without its backticks or a formula in prose as written;
+   text of a code span without its backticks, or text in prose as written, wherever it is;
 2. else by the rules of :mod:`bookkit.speech`.
 
 A fenced block (code, a table, a figure, a paragraph, a typed block) is given its words by a
 ``spoken`` block right after it; a fenced block of formulas is read line by line by the same
-rules. :func:`speak` also collects everything it could not say with confidence, by locator:
-what ``bookkit spoken-check`` lists, for a writer to fill the map.
+rules, a ``text`` block as plain text with its formulas in words. :func:`speak` also
+collects everything it could not say with confidence, by locator: what ``bookkit
+spoken-check`` lists, for a writer to fill the map.
 """
 
 from __future__ import annotations
 
+import html
 import json
 import re
 from collections.abc import Iterator
@@ -33,9 +35,20 @@ from bookkit.markdown import LIST_ITEM, TABLE_SEP, split_row
 from bookkit.speech import LANGS, Said, say, say_prose
 
 FORMULA_FENCES = frozenset({"", "math", "text"})
-"""Fenced blocks read line by line as formulas; any other language is code."""
+"""Fenced blocks read line by line: ``math`` and a bare fence as formulas, ``text`` as plain
+text with its formulas in words; any other language is code."""
 
-FENCE = re.compile(r"^(\s*)(`{3,})\s*([\w+-]*)")
+FENCE = re.compile(r"^(\s*)(`{3,}|~{3,})\s*([\w+-]*)")
+INDENTED = "code"
+"""The info a typed block's indented code is fenced with: code, never formulas."""
+NUMBER_HEADERS = frozenset({"#", "no.", "no", "nº", "n.º", "núm.", "num."})
+"""A table's number column, read as "Number"."""
+EMPHASIS = (
+    re.compile(r"(\*\*)(?=[^\s*])([^*]*?[^\s*])\*\*"),
+    re.compile(r"(\*)(?=[^\s*])([^*]*?[^\s*])\*"),
+    re.compile(r"(__?)(?=[^\s_])([^_]*?[^\s_])\1"),
+)
+"""Strong, then emphasis, then either with underscores: each pass strips the innermost."""
 RULE = re.compile(r"-{3,}|\*{3,}|_{3,}")
 HEADING = re.compile(r"^#{1,6}\s")
 
@@ -67,10 +80,16 @@ LABELS: dict[str, dict[str, str]] = {
         "table": "A table with {n} columns: {columns}.",
         "code": "The book shows {lines} lines of {lang} code here.",
         "code-1": "The book shows a line of {lang} code here.",
+        "listing": "The book shows {lines} lines of code here.",
+        "listing-1": "The book shows a line of code here.",
         "block": "The book shows a block of {lines} lines here.",
         "block-1": "The book shows a line here.",
         "link": "a link to {host}",
         "item": "Item {n}: {text}",
+        "number": "Number",
+        "point": "point",
+        "struck": "not: {text}",
+        "instead": "instead:",
     },
     "es": {
         "chapter": "Capítulo {n}: {title}.",
@@ -99,10 +118,16 @@ LABELS: dict[str, dict[str, str]] = {
         "table": "Una tabla de {n} columnas: {columns}.",
         "code": "Aquí el libro muestra {lines} líneas de código {lang}.",
         "code-1": "Aquí el libro muestra una línea de código {lang}.",
+        "listing": "Aquí el libro muestra {lines} líneas de código.",
+        "listing-1": "Aquí el libro muestra una línea de código.",
         "block": "Aquí el libro muestra un bloque de {lines} líneas.",
         "block-1": "Aquí el libro muestra una línea.",
         "link": "un enlace a {host}",
         "item": "Punto {n}: {text}",
+        "number": "Número",
+        "point": "punto",
+        "struck": "no: {text}",
+        "instead": "en su lugar:",
     },
 }
 
@@ -221,14 +246,20 @@ def _units(lines: list[str], first: int) -> Iterator[_Unit]:
     while i < n:
         line = lines[i]
         stripped = line.strip()
-        if not stripped or RULE.fullmatch(stripped) or stripped.startswith("<!--"):
+        if stripped.startswith("<!--"):
+            while i < n and "-->" not in lines[i]:
+                i += 1  # a comment, over as many lines as it takes
+            i += 1
+            continue
+        if not stripped or RULE.fullmatch(stripped):
             i += 1
             continue
         fence = FENCE.match(line)
         if fence:
             ticks, info = fence.group(2), fence.group(3)
             j = i + 1
-            while j < n and not re.match(rf"^\s*{ticks}`*\s*$", lines[j]):
+            close = re.compile(rf"^\s*{re.escape(ticks)}{re.escape(ticks[0])}*\s*$")
+            while j < n and not close.match(lines[j]):
                 j += 1
             body = lines[i + 1 : j]
             kind = "spoken" if info == SPOKEN else "typed" if info in KINDS else "code"
@@ -296,7 +327,7 @@ class _Reader:
         self, lang: str, words: dict[str, str], shown: str, file: str, chapter: int
     ) -> None:
         self.lang = lang
-        self.labels = LABELS.get(lang, LABELS["en"])
+        self.labels = LABELS.get(lang, LABELS["en"])  # another language is unsaid in speak
         self.words = words
         self.shown = shown
         self.file = file
@@ -307,6 +338,11 @@ class _Reader:
         self.unsaid: list[Unsaid] = []
         self.paragraph: tuple[int, list[str]] | None = None
         """The first line and the lines of the paragraph being read."""
+        self.silenced = 0
+        """How many spoken blocks speak for what is being read: its unsaid items are not."""
+        self.floor = 0
+        """The silence an exercise's answer is read under: the answer is read at the
+        chapter's end, where no spoken block speaks for it."""
 
     def label(self, key: str, **values: str) -> str:
         return self.labels[key].format(**values)
@@ -323,6 +359,8 @@ class _Reader:
         return line
 
     def miss(self, line: int, kind: str, text: str, said: Said | str, reason: str = "") -> None:
+        if self.silenced > self.floor:
+            return
         reading = said.text if isinstance(said, Said) else said
         line = self._line_of(text, line)
         why = said.reason if isinstance(said, Said) else reason
@@ -374,14 +412,16 @@ class _Reader:
         text = re.sub(r"<((?:https?|mailto):[^\s<>]+)>", url, text)
         text = re.sub(r"\b(https?://[^\s<>()\[\]`\"']+[^\s<>()\[\]`\"'.,;:!?])", url, text)
         text = re.sub(r"</?[A-Za-z][^>]*>", "", text)
-        text = re.sub(r"(\*{1,3}|~~)(?=\S)(.+?)(?<=\S)\1", r"\2", text)
-        text = re.sub(r"(\*{1,3}|~~)(?=\S)(.+?)(?<=\S)\1", r"\2", text)
+        text = html.unescape(text)  # &lt;b&gt; is the text <b>
+
+        def struck(m: re.Match[str]) -> str:
+            said = self.label("struck", text=m.group(1))
+            return f"{said}, {self.label('instead')} " if m.group(2) else said
+
+        text = re.sub(r"~~(?=\S)(.+?)(?<=\S)~~(\s*(?:→|->)\s*)?", struck, text)
         text = re.sub(r"_{3,}", self.label("blank"), text)
-
-        def lookup(formula: str) -> str | None:
-            return self.words.get(formula)
-
-        text, found = say_prose(text, self.lang, lookup)
+        text = _emphasis(text)
+        text, found = say_prose(text, self.lang, self.words)
         for formula, said in found:
             if not said.confident:
                 self.miss(line, "formula", formula, said)
@@ -415,9 +455,9 @@ class _Reader:
                     out.append(said)
                 continue
             if k + 1 < len(units) and units[k + 1].kind == "spoken":
-                saved, self.unsaid = self.unsaid, []
+                self.silenced += 1
                 self._unit(unit)
-                self.unsaid = saved
+                self.silenced -= 1
                 out.append(_spoken_block(units[k + 1].lines))
             else:
                 out.append(self._unit(unit))
@@ -439,6 +479,10 @@ class _Reader:
             return self.typed(unit)
         return self.code(unit)
 
+    def number(self, dotted: str) -> str:
+        """``3.10`` as "3 point 10", never a decimal a voice reads "three point one zero"."""
+        return f" {self.label('point')} ".join(dotted.split("."))
+
     def heading(self, unit: _Unit) -> str:
         matched = ANCHORED.match(unit.lines[0])
         if not matched:
@@ -447,9 +491,9 @@ class _Reader:
         self.locator = f"{self.file}#{anchor}"
         said = self.inline(title, unit.line).rstrip(".")
         if len(hashes) == 1:
-            return self.label("chapter", n=anchor, title=said)
+            return self.label("chapter", n=self.number(anchor), title=said)
         if len(hashes) == 2:
-            return self.label("section", n=anchor, title=said)
+            return self.label("section", n=self.number(anchor), title=said)
         return f"{said}."
 
     def items(self, unit: _Unit) -> str:
@@ -470,11 +514,14 @@ class _Reader:
         return "\n".join(out)
 
     def table(self, unit: _Unit) -> str:
-        header = [self.inline(c, unit.line) for c in split_row(unit.lines[0])]
+        header = [
+            self.label("number") if c.strip().lower() in NUMBER_HEADERS else self.inline(c, line)
+            for line, c in ((unit.line, c) for c in split_row(unit.lines[0]))
+        ]
         joined = _series(header, self.label("and"))
         out = [self.label("table", n=str(len(header)), columns=joined)]
-        for row in unit.lines[2:]:
-            cells = [self.inline(c, unit.line) for c in split_row(row)]
+        for k, row in enumerate(unit.lines[2:], start=2):
+            cells = [self.inline(c, unit.line + k) for c in split_row(row)]
             parts = [
                 f"{h}: {c}" if h else c
                 for h, c in zip(header + [""] * len(cells), cells, strict=False)
@@ -491,17 +538,9 @@ class _Reader:
             said: list[str] = []
             sure = True
             for line in body:
-                if line.strip() in self.words:
-                    said.append(self.words[line.strip()])
-                    continue
-                numbered = re.match(r"(\d+)\.\s+(.*)", line.strip())
-                formula = numbered.group(2) if numbered else line
-                reading = say(" ".join(formula.split()), self.lang)
+                reading = self.line(line.strip(), unit.info)
                 sure = sure and reading.confident
-                text_said = reading.text  # "w" is not "W": a formula keeps its case
-                if numbered:
-                    text_said = self.label("item", n=numbered.group(1), text=text_said)
-                said.append(text_said)
+                said.append(reading.text)
             if sure:
                 return "\n".join(s if s[-1:] in ".!?" else s + "." for s in said if s)
             fallback = self.label("block-1" if len(body) == 1 else "block", lines=str(len(body)))
@@ -511,15 +550,48 @@ class _Reader:
             return ""
         lang = unit.info.upper() if len(unit.info) == 1 else unit.info.capitalize()
         key = "code-1" if len(body) == 1 else "code"
+        if unit.info == INDENTED:  # code a typed block indents: no language named
+            key = "listing-1" if len(body) == 1 else "listing"
         fallback = self.label(key, lines=str(len(body)), lang=lang)
         self.miss(unit.line, "block", text, fallback, f"{unit.info} code")
         return fallback
+
+    def line(self, line: str, info: str) -> Said:
+        """One line of a fenced block of formulas or text. A ``text`` line is prose with its
+        formulas in words; a formula line is read column by column (``T(1) = 1   the base``)
+        and a ``math`` line whole. Sure only when every formula in it is, and no symbol is
+        left."""
+        if line in self.words:
+            return Said(self.words[line], True)
+        numbered = re.match(r"(\d+)\.\s+(.*)", line)
+        written = numbered.group(2) if numbered else line
+        if info == "text":
+            words, found = say_prose(written, self.lang, self.words)
+            sure = all(s.confident for _, s in found)
+            reading = Said(" ".join(words.split()), sure)
+        else:
+            columns = [written] if info == "math" else _columns(written)
+            readings = [
+                (Said(self.words[c], True) if c in self.words else say(c, self.lang), c)
+                for c in (" ".join(c.split()) for c in columns)
+                if c
+            ]
+            said = ""
+            for k, (r, _) in enumerate(readings):
+                joined = k and readings[k - 1][1].endswith(":")  # a label: its formula
+                said += (" " if joined else "; " if k else "") + r.text
+            # "w" is not "W": a formula keeps its case
+            reading = Said(said, all(r.confident for r, _ in readings))
+        if numbered:
+            said = self.label("item", n=numbered.group(1), text=reading.text)
+            return Said(said, reading.confident)
+        return reading
 
     def field(self, value: Any, line: int) -> str:
         """A typed block's text field: Markdown, maybe with code indented by four spaces."""
         if not isinstance(value, str) or not value.strip():
             return ""
-        return " ".join(self.markdown(indented_code(value.splitlines()), line))
+        return " ".join(self.markdown(indented_code(value.splitlines(), INDENTED), line))
 
     def typed(self, unit: _Unit) -> str:
         try:
@@ -559,7 +631,7 @@ class _Reader:
 
     def exercise(self, data: dict[str, Any], line: int) -> str:
         self.exercises += 1
-        number = f"{self.chapter}.{self.exercises}"
+        number = self.number(f"{self.chapter}.{self.exercises}")
         out = [self.label("exercise", n=number), self.field(data.get("prompt"), line)]
         options = data.get("options")
         for option in options if isinstance(options, list) else []:
@@ -583,6 +655,12 @@ class _Reader:
                 )
         if isinstance(data.get("hint"), str):
             out.append(self.label("hint", text=self.field(data["hint"], line)))
+        saved, self.floor = self.floor, self.silenced  # the answer is read at the end
+        self.answers.append(self.answer(data, number, line))
+        self.floor = saved
+        return " ".join(p for p in out if p)
+
+    def answer(self, data: dict[str, Any], number: str, line: int) -> str:
         answer = data.get("answer")
         accepted = answer if isinstance(answer, list) else [answer]
         if data.get("type") in ("choice", "multi-choice"):
@@ -592,19 +670,79 @@ class _Reader:
         else:
             spoken = [self.formula(str(a), line, "answer") for a in accepted if a is not None]
             shown = f" {self.label('or')} ".join(spoken)
-        self.answers.append(
-            " ".join(
-                [
-                    self.label("exercise", n=number),
-                    self.label("answer", text=shown.rstrip(".")),
-                    self.field(data.get("solution"), line),
-                ]
-            ).strip()
-        )
-        return " ".join(p for p in out if p)
+        return " ".join(
+            [
+                self.label("exercise", n=number),
+                self.label("answer", text=shown.rstrip(".")),
+                self.field(data.get("solution"), line),
+            ]
+        ).strip()
 
     def tail(self) -> list[str]:
         return [self.label("answers"), *self.answers] if self.answers else []
+
+
+def _emphasis(text: str) -> str:
+    """``text`` without its emphasis marks, innermost first: ``*cheap**er** (than)*`` is
+    "cheaper (than)", ``***Have** you?*`` "Have you?". A star inside a word marks emphasis
+    unless a digit is next to it or it holds one character between two (``x**2 and y**2``
+    and ``a*b*c`` are math); an underscore marks it only at a word's edge."""
+
+    def strip(m: re.Match[str]) -> str:
+        mark, inner, whole = m.group(1), m.group(2), m.string
+        before = whole[m.start() - 1] if m.start() else " "
+        after = whole[m.end()] if m.end() < len(whole) else " "
+        if mark[0] == "_":
+            return m.group(0) if before.isalnum() or after.isalnum() else inner
+        if before.isdigit() or after.isdigit():
+            return m.group(0)
+        if (before.isalnum() and inner[0].isdigit()) or (after.isalnum() and inner[-1].isdigit()):
+            return m.group(0)
+        if before.isalnum() and after.isalnum() and len(inner) == 1:
+            return m.group(0)
+        if mark == "*" and _inside_run(whole, m.start(), m.end()):
+            return m.group(0)  # one star of x**2: never a mark of its own
+        return inner
+
+    while True:
+        stripped = text
+        for pattern in EMPHASIS:
+            stripped = pattern.sub(strip, stripped)
+        if stripped == text:
+            return text
+        text = stripped
+
+
+def _columns(line: str) -> list[str]:
+    """A line of a formula block split where two or more spaces part its columns
+    (``T(1) = 1    the base case``), but not where an operator goes on across the gap
+    (``sigmoid(z)  = 1 / (1 + e^(-z))``)."""
+    columns: list[str] = []
+    for piece in re.split(r"\s{2,}|\t", line.strip()):
+        if columns and (
+            re.search(r"[-=<>+*/,(:^]$", columns[-1])
+            and not columns[-1].endswith(":")
+            or re.match(r"[-=<>+*/,)^]|=>|->", piece)
+        ):
+            columns[-1] += f" {piece}"
+        else:
+            columns.append(piece)
+    return columns
+
+
+def _inside_run(text: str, start: int, end: int) -> bool:
+    """Whether a star at ``start`` or ``end`` belongs to a run of stars a letter or a digit
+    touches from outside (``x**2``), not to one that opens or closes emphasis
+    (``***enough* goes**``)."""
+    k = start
+    while k > 0 and text[k - 1] == "*":
+        k -= 1
+    if k < start and k > 0 and text[k - 1].isalnum():
+        return True
+    k = end
+    while k < len(text) and text[k] == "*":
+        k += 1
+    return k > end and k < len(text) and text[k].isalnum()
 
 
 def _spoken_block(lines: list[str]) -> str:
@@ -650,7 +788,15 @@ def speak(book: Book, lang: str | None = None) -> Spoken:
     found = Spoken(book.meta.id, lang, unsaid=list(problems))
     if lang not in LANGS:
         found.unsaid.append(
-            Unsaid(prefix or ".", "", "map", lang, "", f"the rules speak only {', '.join(LANGS)}")
+            Unsaid(
+                prefix or ".",
+                "",
+                "map",
+                lang,
+                "",
+                f"the rules and the labels (Chapter, Exercise, Answer) speak only "
+                f"{', '.join(LANGS)}: every label is read in English",
+            )
         )
     for path in chapter_files(folder):
         number = int(path.name[:2])
@@ -664,8 +810,13 @@ def speak(book: Book, lang: str | None = None) -> Spoken:
 
 
 def write(spoken: Spoken, out: Path) -> list[Path]:
-    """One ``NN-slug.txt`` per chapter under ``out``."""
+    """One ``NN-slug.txt`` per chapter under ``out``; a chapter file the book no longer has
+    (renamed, removed) is removed."""
     out.mkdir(parents=True, exist_ok=True)
+    names = {chapter.name for chapter in spoken.chapters}
+    for old in out.glob("[0-9][0-9]-*.txt"):
+        if old.name not in names:
+            old.unlink()
     written = []
     for chapter in spoken.chapters:
         target = out / chapter.name

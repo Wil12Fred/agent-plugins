@@ -8,13 +8,14 @@ does not know, a file name, a string) it still reads as best it can, and says so
 writer can give that text its words in the book's spoken map.
 
 :func:`say_prose` finds the formulas in a run of prose (``Φ = 2n - c``, ``α ≤ 1``, ``x^p``,
-``O(1)``) and reads each, leaving the words around them as they are.
+``O(1)``, ``n³``, ``y = mx + b``) and reads each, leaving the words around them as they are;
+a symbol it leaves behind is reported as not said.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 
 LANGS = ("en", "es")
@@ -92,6 +93,8 @@ SUPERSCRIPTS = str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻ⁿⁱ", "0123456
 SUBSCRIPTS = str.maketrans("₀₁₂₃₄₅₆₇₈₉ᵢⱼₙₖ", "0123456789ijnk")
 
 FILE_NAME = re.compile(r"\.(md|py|json|toml|txt|html|xhtml|epub|yaml|yml|c|h|js|ts|css)$")
+FIELDS = re.compile(r"[^\W\d]\w*(?:\.[^\W\d]\w*){2,}")
+"""``a.b.c``: fields of fields, not a file name ``x.c``."""
 
 # Each word table: (English, Spanish).
 _W: dict[str, tuple[str, str]] = {
@@ -104,7 +107,9 @@ _W: dict[str, tuple[str, str]] = {
     ">=": ("is greater than or equal to", "es mayor o igual que"),
     "!=": ("is not equal to", "es distinto de"),
     "≈": ("is approximately", "es aproximadamente"),
-    "->": ("tends to", "tiende a"),
+    "->": ("goes to", "va a"),
+    "->lim": ("tends to", "tiende a"),
+    "->ptr": ("arrow", "flecha"),
     "=>": ("implies", "implica"),
     "<=>": ("if and only if", "si y solo si"),
     "∈": ("is in", "pertenece a"),
@@ -113,8 +118,20 @@ _W: dict[str, tuple[str, str]] = {
     "+=": ("is increased by", "se incrementa en"),
     "-=": ("is decreased by", "se reduce en"),
     "*=": ("is multiplied by", "se multiplica por"),
-    "<<": ("is much less than", "es mucho menor que"),
-    ">>": ("is much greater than", "es mucho mayor que"),
+    "≪": ("is much less than", "es mucho menor que"),
+    "≫": ("is much greater than", "es mucho mayor que"),
+    "<<": ("shifted left by", "desplazado a la izquierda en"),
+    ">>": ("shifted right by", "desplazado a la derecha en"),
+    "⊆": ("is a subset of", "es subconjunto de"),
+    "⊂": ("is a proper subset of", "es subconjunto propio de"),
+    "⊇": ("is a superset of", "es superconjunto de"),
+    "⊃": ("is a proper superset of", "es superconjunto propio de"),
+    "∧": ("and", "y"),
+    "∨": ("or", "o"),
+    "∀": ("for all", "para todo"),
+    "∃": ("there exists", "existe"),
+    "¬": ("not", "no"),
+    "∈q": ("in", "en"),
     "|->": ("maps to", "se asigna a"),
     "=/=>": ("does not imply", "no implica"),
     "->+": ("tends from the right to", "tiende por la derecha a"),
@@ -124,6 +141,10 @@ _W: dict[str, tuple[str, str]] = {
     "+": ("plus", "más"),
     "-": ("minus", "menos"),
     "±": ("plus or minus", "más o menos"),
+    "∪": ("union", "unión"),
+    "∩": ("intersection", "intersección"),
+    "xor": ("xor", "xor"),
+    "∖": ("minus", "menos"),
     "*": ("times", "por"),
     "/": ("over", "entre"),
     "÷": ("divided by", "dividido entre"),
@@ -135,7 +156,6 @@ _W: dict[str, tuple[str, str]] = {
     "maps": ("{f} maps {a} to {b}", "{f} va de {a} a {b}"),
     "such-that": ("the set of {a} such that {b}", "el conjunto de {a} tales que {b}"),
     "dunder": ("dunder {name}", "dunder {name}"),
-    "underscore": ("underscore {name}", "guion bajo {name}"),
     "star": ("star", "estrella"),
     # pieces
     "squared": ("squared", "al cuadrado"),
@@ -147,7 +167,12 @@ _W: dict[str, tuple[str, str]] = {
     "prime2": ("double prime", "segunda"),
     "prime3": ("triple prime", "tercera"),
     "factorial": ("factorial", "factorial"),
+    "inverse": ("inverse", "inversa"),
     "quantity": ("the quantity", "la cantidad"),
+    "end": ("end of quantity", "fin de la cantidad"),
+    "end-pow": ("end of exponent", "fin del exponente"),
+    "end-sub": ("end of subscript", "fin del subíndice"),
+    "point": ("point", "punto"),
     "of": ("of", "de"),
     "at": ("at", "en"),
     "dot": ("dot", "punto"),
@@ -204,6 +229,8 @@ LONE: dict[str, tuple[str, str]] = {
     "->": ("leads to", "lleva a"),
     "=>": ("implies", "implica"),
     "/": ("divided by", "dividido entre"),
+    "<<": ("shift left", "desplazamiento a la izquierda"),
+    ">>": ("shift right", "desplazamiento a la derecha"),
     "≈": ("approximately", "aproximadamente"),
 }
 """An operator written alone (`` `->` ``, a lone ``→`` in prose): what it says."""
@@ -233,6 +260,7 @@ FUNCTIONS: dict[str, tuple[str, str]] = {
     "exp": ("e to the power", "e elevado a"),
     "ln": ("the natural log of", "el logaritmo natural de"),
     "log": ("the log of", "el logaritmo de"),
+    "log*": ("the iterated log of", "el logaritmo iterado de"),
     "log2": ("log base 2 of", "el logaritmo en base 2 de"),
     "lg": ("log base 2 of", "el logaritmo en base 2 de"),
     "log10": ("log base 10 of", "el logaritmo en base 10 de"),
@@ -246,6 +274,8 @@ FUNCTIONS: dict[str, tuple[str, str]] = {
     "max": ("the maximum of", "el máximo de"),
     "min": ("the minimum of", "el mínimo de"),
     "floor": ("the floor of", "el piso de"),
+    "⌊": ("the floor of", "el piso de"),
+    "⌈": ("the ceiling of", "el techo de"),
     "ceil": ("the ceiling of", "el techo de"),
     "len": ("the length of", "la longitud de"),
     "det": ("the determinant of", "el determinante de"),
@@ -255,8 +285,9 @@ FUNCTIONS: dict[str, tuple[str, str]] = {
 """Functions with a reading of their own, applied with parentheses or before an operand."""
 
 PREFIX = {
-    "log": ("log", "log de"),
-    "ln": ("ln", "logaritmo natural de"),
+    "log": ("log", "logaritmo de"),
+    "log*": ("log star of", "logaritmo iterado de"),
+    "ln": ("the natural log of", "logaritmo natural de"),
     "log2": ("log base 2 of", "logaritmo en base 2 de"),
     "lg": ("log base 2 of", "logaritmo en base 2 de"),
     "log10": ("log base 10 of", "logaritmo en base 10 de"),
@@ -295,19 +326,29 @@ NAMES: dict[str, tuple[str, str]] = {
     "inf": ("infinity", "infinito"),
     "infinity": ("infinity", "infinito"),
     "∞": ("infinity", "infinito"),
-    "O": ("big O", "O grande"),
     "Θ": ("theta", "theta"),
     "Ω": ("big omega", "omega grande"),
     "sqrt": ("square root", "raíz cuadrada"),
     "∅": ("the empty set", "el conjunto vacío"),
+    "log*": ("log star", "logaritmo iterado"),
 }
 """Names with a reading of their own when they stand alone."""
 
 RELATIONS = frozenset(
     {"=", "==", "<", ">", "<=", ">=", "!=", "≈", "->", "=>", "<=>", "∈", "∉", ":=", "+=", "-="}
-    | {"*=", "/=", "<<", ">>", "|->", "=/=>", "->+", "->-"}
+    | {"*=", "/=", "<<", ">>", "|->", "=/=>", "->+", "->-", "≪", "≫", "⊆", "⊂", "⊇", "⊃"}
+    | {"∧", "∨", "->lim", "->ptr"}
 )
 ADDITIVE = frozenset({"+", "-", "±"})
+BINARY = ADDITIVE | {"∪", "∩", "xor", "∖"}
+"""Operators read between two terms at the level of a sum."""
+EXPECTATION: dict[str, tuple[str, str]] = {
+    "E": ("the expected value of", "el valor esperado de"),
+    "Var": ("the variance of", "la varianza de"),
+    "Cov": ("the covariance of", "la covarianza de"),
+    "Pr": ("the probability of", "la probabilidad de"),
+}
+"""``E[X]``: an operator on a random variable, not an index."""
 MULTIPLICATIVE = frozenset({"*", "/", "÷", "//", "%", "mod", "&", "."})
 WORD_SUBSCRIPTS = frozenset(
     {"hat", "bar", "tilde", "star", "new", "old", "min", "max", "prev", "next", "opt"}
@@ -337,8 +378,6 @@ _ALIASES = {
     "~": "≈",
     "+-": "±",
     "↦": "|->",
-    "≪": "<<",
-    "≫": ">>",
 }
 
 _OPERATORS = sorted(
@@ -383,6 +422,24 @@ _OPERATORS = sorted(
         "∫",
         "∇",
         "∅",
+        "⊆",
+        "⊂",
+        "⊇",
+        "⊃",
+        "∪",
+        "∩",
+        "∖",
+        "∀",
+        "∃",
+        "¬",
+        "⌊",
+        "⌋",
+        "⌈",
+        "⌉",
+        "≪",
+        "≫",
+        "∧",
+        "∨",
     ],
     key=len,
     reverse=True,
@@ -411,11 +468,36 @@ class Tok:
 
 
 NUMBER = re.compile(r"\d+(?:_\d{3})*(?:\.\d+)?(?:[eE][-+]?\d+)?")
+THOUSANDS = re.compile(r"[1-9]\d{0,2}(?:,\d{3})+(?![\d,])")
+"""``1,000``: one number, outside brackets (``[1,100]`` is an interval)."""
 HYPHENATED = re.compile(r"[A-Za-z]{2,}(?:-[A-Za-z]{2,})+")
 DOTTED = re.compile(r"[^\W\d][\w]*(?:\.[^\W\d][\w]*)+")
-NAME = re.compile(r"∂?[^\W\d_][^\W_]*")
-SUP_RUN = re.compile("[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻ⁿⁱ]+")
-SUB_RUN = re.compile("[₀₁₂₃₄₅₆₇₈₉ᵢⱼₙₖ]+")
+_GREEK_CHARS = "".join(GREEK)
+_SUP_CHARS = "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻ⁿⁱ"
+_SUB_CHARS = "₀₁₂₃₄₅₆₇₈₉ᵢⱼₙₖ"
+_LATIN = rf"[^\W\d_{_GREEK_CHARS}{_SUP_CHARS}{_SUB_CHARS}]"
+NAME = re.compile(
+    rf"[∂d][{_GREEK_CHARS}](?![{_GREEK_CHARS}])"  # dθ, ∂φ: a differential
+    rf"|∂?[{_GREEK_CHARS}]"  # one Greek letter: αβ is alpha beta, πr is pi r
+    rf"|∂?{_LATIN}(?:{_LATIN}|\d)*"  # n² is n then ², not a name "n²"
+)
+SUP_RUN = re.compile(f"[{_SUP_CHARS}]+")
+SUB_RUN = re.compile(f"[{_SUB_CHARS}]+")
+IDENTIFIER = re.compile(r"_*[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+(?![\w{])")
+"""``pthread_mutex_t``, ``find_min``: a name in code, read as its words, not a subscript."""
+UNDERSCORED = re.compile(r"_+[A-Za-z0-9]\w*")
+
+
+def _identifier(text: str) -> bool:
+    """Whether ``a_b`` is a name in code, not a subscript: more than one underscore with a
+    word in it, or a word on both sides (``find_min``; ``x_max``, ``log_10`` and ``a_i`` are
+    subscripts)."""
+    parts = text.strip("_").split("_")
+    if parts[0] in BIG or parts[0] in PREFIX or parts[0] in FUNCTIONS:
+        return False
+    if len(parts) > 2:
+        return any(len(p) > 1 for p in parts)
+    return len(parts[0]) > 1 and len(parts[1]) > 1
 
 
 def tokens(text: str) -> list[Tok]:
@@ -428,15 +510,33 @@ def tokens(text: str) -> list[Tok]:
             spaced = True
             i += 1
             continue
-        if c == "_" and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] in ")]}'")):
-            under = re.compile(r"_+[A-Za-z0-9]\w*").match(text, i)
+        prev = text[i - 1] if i else ""
+        if c == "_" and not (prev.isalnum() or prev in ")]}'∑∏∫"):
+            under = UNDERSCORED.match(text, i)
             if under:
                 found.append(Tok("name", under.group(0), spaced))
                 spaced = False
                 i = under.end()
                 continue
+        if c == "^" and spaced and text[i + 1 : i + 2].isspace():
+            found.append(Tok("op", "xor", spaced))  # a ^ b in code: an exclusive or
+            spaced = False
+            i += 1
+            continue
+        if text.startswith("log*", i) and not prev.isalnum():
+            found.append(Tok("name", "log*", spaced))
+            spaced = False
+            i += 4
+            continue
+        ident = None if prev.isalnum() else IDENTIFIER.match(text, i)
+        if ident and _identifier(ident.group(0)):
+            found.append(Tok("name", ident.group(0), spaced))
+            spaced = False
+            i = ident.end()
+            continue
         m = (
-            SUP_RUN.match(text, i)
+            (None if prev and prev in "[(,{" else THOUSANDS.match(text, i))
+            or SUP_RUN.match(text, i)
             or SUB_RUN.match(text, i)
             or NUMBER.match(text, i)
             or HYPHENATED.match(text, i)
@@ -447,8 +547,8 @@ def tokens(text: str) -> list[Tok]:
             kind, value = "sup", m.group(0).translate(SUPERSCRIPTS)
         elif m and m.re is SUB_RUN:
             kind, value = "sub", m.group(0).translate(SUBSCRIPTS)
-        elif m and m.re is NUMBER:
-            kind, value = "num", m.group(0)
+        elif m and m.re in (NUMBER, THOUSANDS):
+            kind, value = "num", m.group(0).replace(",", "")
         elif m:
             kind, value = "name", m.group(0)
         else:
@@ -504,6 +604,8 @@ class _Parser:
         self.i = 0
         self.abs_depth = 0
         self.partial = partial
+        self.bounds = 0
+        """Inside a big operator's bounds: ``x -> 0`` under a limit tends to 0."""
 
     @property
     def tok(self) -> Tok:
@@ -558,17 +660,45 @@ class _Parser:
             kids.append(Node("none"))
         kids.append(self.add())
         while self.tok.kind == "op" and self.tok.text in RELATIONS:
-            ops.append(self.take().text)
+            ops.append(self._relation(self.take()))
             if self.partial and self.tok.kind == "end":
                 kids.append(Node("none"))
                 break
             kids.append(self.add())
         return kids[0] if not ops else Node("rel", kids=kids, ops=ops)
 
+    def _relation(self, tok: Tok) -> str:
+        """An arrow by what it joins: ``x -> 0`` and ``lim_{x->a}`` tend; ``p->next`` is a
+        pointer's arrow; ``E -> E + T`` and ``A -> B`` go to."""
+        if tok.text != "->":
+            return tok.text
+        nxt = self.tok
+        after = self.toks[self.i + 1] if nxt.kind != "end" else nxt
+        before = self.toks[self.i - 2] if self.i >= 2 else tok
+        if self.bounds or (
+            before.kind != "num"  # 4096 -> 1024 is a change, not a limit
+            and (
+                nxt.kind == "num"
+                or (nxt.kind == "op" and nxt.text == "∞")
+                or (nxt.kind == "name" and nxt.text in ("inf", "infinity", "∞"))
+                or (nxt.kind == "op" and nxt.text in ADDITIVE and after.kind == "num")
+            )
+        ):
+            return "->lim"
+        if (
+            not tok.spaced
+            and not nxt.spaced
+            and nxt.kind == before.kind == "name"
+            and len(nxt.text) > 1
+            and nxt.text[0].islower()
+        ):
+            return "->ptr"
+        return "->"
+
     def add(self) -> Node:
         kids = [self.mul()]
         ops: list[str] = []
-        while self.tok.kind == "op" and self.tok.text in ADDITIVE:
+        while self.tok.kind == "op" and self.tok.text in BINARY:
             ops.append(self.take().text)
             kids.append(self.mul())
         return kids[0] if not ops else Node("add", kids=kids, ops=ops)
@@ -608,12 +738,17 @@ class _Parser:
         return Node("deriv", "partial" if partial else "", [Node("none"), var])
 
     def unary(self) -> Node:
-        if self.tok.kind == "op" and self.tok.text in ADDITIVE:
+        if self.tok.kind == "op" and self.tok.text in ADDITIVE | {"¬"}:
             op = self.take().text
             return Node("neg", op, [self.unary()])
+        if self.is_op("∀", "∃"):
+            return self.quantifier()
         t = self.tok
         name = t.text if t.kind in ("name", "op") else ""
-        if name in BIG and not (self.toks[self.i + 1].text == "(" and name in ("max", "min")):
+        nxt = self.toks[self.i + 1] if t.kind != "end" else t
+        if name == "int" and not (nxt.kind == "op" and nxt.text in ("_", "^") and not nxt.spaced):
+            name = ""  # int x in C is a type; int_0^1 is an integral
+        if name in BIG and not (nxt.text == "(" and name in ("max", "min")):
             nxt = self.toks[self.i + 1]
             if nxt.kind != "end" and not (nxt.kind == "op" and nxt.text in RELATIONS | {",", ")"}):
                 return self.big()
@@ -628,15 +763,37 @@ class _Parser:
             return self._postfix_power(fn)  # log(n), or log alone
         return self.power()
 
+    def quantifier(self) -> Node:
+        """``∀x ∈ S: P(x)``, ``∃y ∀x [...]``: the bound names, what they range over, and
+        what is said of them."""
+        op = self.take().text
+        names = [self.atom()]
+        while self.is_op(",") and self.toks[self.i + 1].kind == "name":
+            self.take()
+            names.append(self.atom())
+        bound = (
+            names[0] if len(names) == 1 else Node("seq", kids=names, ops=[","] * (len(names) - 1))
+        )
+        if self.tok.kind == "op" and self.tok.text in RELATIONS:
+            relation = self.take().text
+            bound = Node("rel", kids=[bound, self.add()], ops=[relation])
+        if self.is_op(":", ",", "."):
+            self.take()
+        if self.tok.kind == "end" or self.is_op(")", "]", "}", ",", ";"):
+            return Node("quant", op, [bound, Node("none")])
+        return Node("quant", op, [bound, self.rel()])
+
     def big(self) -> Node:
         name = self.take().text
         sub = sup = Node("none")
+        self.bounds += 1
         if self.is_op("_"):
             self.take()
             sub = self.sub_atom()
         if self.is_op("^"):
             self.take()
             sup = self.sub_atom()
+        self.bounds -= 1
         if self.tok.kind == "end" or (self.tok.kind == "op" and self.tok.text in RELATIONS):
             if sub.kind == "none":
                 raise _Unsaid(f"{name} with nothing after it")
@@ -679,6 +836,11 @@ class _Parser:
             base = Node("pow", kids=[base, exponent])
             if self.is_op("^"):
                 raise _Unsaid("a power of a power")
+            if _inverse(base) and self.is_op("(") and not self.tok.spaced:  # f^{-1}(x)
+                self.take()
+                args = [] if self.is_op(")") else _items(self.seq())
+                self.expect(")")
+                base = Node("call", kids=[base, *args])
         return base
 
     def postfix(self, node: Node) -> Node:
@@ -748,6 +910,8 @@ class _Parser:
             items = _items(inner)
             if t.text == "(" and close == ")" and len(items) == 1:
                 return Node("group", kids=items)
+            if t.text == "[" and close == "]" and len(items) == 1 and items[0].kind == "rel":
+                return Node("group", kids=items)  # [(x ∨ y) ∧ ¬z]: brackets that group
             return Node("list", t.text + close, items)
         if t.text == "{":
             if self.is_op("}"):
@@ -765,6 +929,10 @@ class _Parser:
             return Node("abs" if t.text == "|" else "norm", kids=[inner])
         if t.text in ("∞", "∅"):
             return Node("name", t.text)
+        if t.text in ("⌊", "⌈"):
+            inner = self.add()
+            self.expect("⌋" if t.text == "⌊" else "⌉")
+            return Node("call", kids=[Node("name", t.text), inner])
         if t.text == "...":
             return Node("etc")
         if t.text in ("√", "∇"):
@@ -793,6 +961,21 @@ def _product(node: Node, toks: list[Tok], i: int) -> bool:
         elif depth == 1 and tok.kind == "op" and tok.text in ADDITIVE:
             return True
     return False
+
+
+def _inverse(node: Node) -> bool:
+    """``f^{-1}``, ``A^-1``: a function's or a matrix's inverse."""
+    if node.kind != "pow":
+        return False
+    base, exponent = node.kids
+    return (
+        base.kind == "name"
+        and (base.text in ("f", "g", "h") or (len(base.text) == 1 and base.text.isupper()))
+        and exponent.kind == "neg"
+        and exponent.text == "-"
+        and exponent.kids[0].kind == "num"
+        and exponent.kids[0].text == "1"
+    )
 
 
 def _num_or_name(text: str) -> Node:
@@ -852,10 +1035,17 @@ class _Speaker:
             return f"{self.w('quantity')} {self(node.kids[0])},"
         return self(node)
 
-    def tail(self, node: Node) -> str:
-        """A part read last in its construct: a compound one closes with a comma."""
+    def tail(self, node: Node, end: str = "end", *, box: bool = True) -> str:
+        """A part read last in its construct (a root's, an exponent's, a subscript's): a
+        compound one is "the quantity ..." and, when more follows, closes with "end of
+        quantity", so ``sqrt(a + b)`` and ``sqrt(a) + b`` read apart. ``box`` False boxes
+        only a bracketed part, and closes the rest with a pause."""
         said = self(node.kids[0]) if node.kind == "group" else self(node)
-        return f"{said}," if node.compound else said
+        if not node.compound:
+            return said
+        if not box and node.kind != "group":
+            return f"{said},"
+        return f"{self.w('quantity')} {said}, {_END}{end}{_END},"
 
     def _none(self, node: Node) -> str:
         return ""
@@ -865,7 +1055,14 @@ class _Speaker:
         m = re.fullmatch(r"([\d.]+)[eE]([-+]?)(\d+)", text)
         if m:
             sign = f"{self.w('-')} " if m.group(2) == "-" else ""
-            return f"{m.group(1)} {self.w('times10')} {sign}{int(m.group(3))}"
+            return f"{self._decimal(m.group(1))} {self.w('times10')} {sign}{int(m.group(3))}"
+        return self._decimal(text)
+
+    def _decimal(self, text: str) -> str:
+        """``1.5``: in Spanish "1 punto 5", which a voice never reads as one thousand five
+        hundred."""
+        if self.lang == "es" and re.fullmatch(r"\d+\.\d+", text):
+            return text.replace(".", f" {self.w('point')} ")
         return text
 
     def _name(self, node: Node) -> str:
@@ -898,24 +1095,37 @@ class _Speaker:
         return out
 
     def _rel(self, node: Node) -> str:
-        out = [self(node.kids[0])] if node.kids[0].kind != "none" else []
+        logic = any(op in ("∧", "∨") for op in node.ops)  # (x ∨ y) ∧ z: the quantity x or y
+        read = self.factor if logic else self
+        out = [read(node.kids[0])] if node.kids[0].kind != "none" else []
         for op, kid in zip(node.ops, node.kids[1:], strict=True):
             if not out and op in BARE:
                 out.append(_pick(BARE[op], self.lang))
             else:
                 out.append(self.w(op))
             if kid.kind != "none":
-                out.append(self(kid))
+                out.append(read(kid))
         return " ".join(out)
 
     def _add(self, node: Node) -> str:
-        out = [self(node.kids[0])]
+        out = [self.factor(node.kids[0])]
         for op, kid in zip(node.ops, node.kids[1:], strict=True):
-            out += [self.w(op), self(kid)]
+            out += [self.w(op), self.factor(kid)]  # a - (b - c): minus the quantity b - c
         return " ".join(out)
 
     def _neg(self, node: Node) -> str:
-        return f"{self.w(node.text)} {self(node.kids[0])}"
+        return f"{self.w(node.text)} {self.factor(node.kids[0])}"
+
+    def _quant(self, node: Node) -> str:
+        """``∀x ∈ S: P(x)``: for all x in S, P of x."""
+        bound, body = node.kids
+        if bound.kind == "rel" and bound.ops == ["∈"]:
+            said = f"{self(bound.kids[0])} {self.w('∈q')} {self(bound.kids[1])}"
+        else:
+            said = self(bound)
+        if body.kind == "none":
+            return f"{self.w(node.text)} {said}"
+        return f"{self.w(node.text)} {said}, {self(body)}"
 
     def _mul(self, node: Node) -> str:
         kids, ops = node.kids, node.ops
@@ -926,7 +1136,7 @@ class _Speaker:
         out = [self.factor(kids[0]) if len(kids) > 1 else self(kids[0])]
         for k, (op, kid) in enumerate(zip(ops, kids[1:], strict=True)):
             last = k == len(ops) - 1
-            said = self.factor(kid) if _is_group(kid) or not last else self.tail(kid)
+            said = self.factor(kid) if _is_group(kid) or not last else self.tail(kid, box=False)
             if op == "/" and kid.kind == "group" and kid.kids[0].kind == "mul":
                 out += [self.w(op), f"{self.w('quantity')} {self(kid.kids[0])},"]
             elif op:
@@ -942,13 +1152,17 @@ class _Speaker:
     def _pow(self, node: Node) -> str:
         base, exponent = node.kids
         said = self.factor(base)
+        if base.kind == "group" and base.kids[0].kind == "app":  # (log n)^2, not log n^2
+            said = f"{self.w('quantity')} {said},"
+        if _inverse(node):
+            return f"{said} {self.w('inverse')}"
         if exponent.kind == "num" and exponent.text == "2":
             return f"{said} {self.w('squared')}"
         if exponent.kind == "num" and exponent.text == "3":
             return f"{said} {self.w('cubed')}"
         if exponent.kind == "name" and exponent.text == "T":
             return f"{said} {self.w('transpose')}"
-        return f"{said} {self.w('power')} {self.tail(exponent)}"
+        return f"{said} {self.w('power')} {self.tail(exponent, 'end-pow')}"
 
     def _sub(self, node: Node) -> str:
         base, sub = node.kids
@@ -962,7 +1176,7 @@ class _Speaker:
             if self.lang == "es" and sub.text in WORD_SUBSCRIPTS_ES:
                 return f"{said} {WORD_SUBSCRIPTS_ES[sub.text]}"
             return f"{said} {speak_name(sub.text, self.lang)}"
-        return f"{said} {self.w('sub')} {self.tail(sub)}"
+        return f"{said} {self.w('sub')} {self.tail(sub, 'end-sub')}"
 
     def _prime(self, node: Node) -> str:
         count = int(node.text)
@@ -975,9 +1189,7 @@ class _Speaker:
 
     def _call(self, node: Node) -> str:
         fn, args = node.kids[0], node.kids[1:]
-        said = ", ".join(self(a) for a in args)
-        if args and args[-1].compound:
-            said += ","
+        said = ", ".join([*(self(a) for a in args[:-1]), *(self.tail(a) for a in args[-1:])])
         if fn.kind == "name" and fn.text in FUNCTIONS:
             return f"{_pick(FUNCTIONS[fn.text], self.lang)} {said}".strip()
         if fn.kind == "sub" and fn.kids[0].kind == "name" and fn.kids[0].text == "log":
@@ -994,6 +1206,8 @@ class _Speaker:
 
     def _index(self, node: Node) -> str:
         base, args = node.kids[0], node.kids[1:]
+        if base.kind == "name" and base.text in EXPECTATION and len(args) == 1:
+            return f"{_pick(EXPECTATION[base.text], self.lang)} {self.tail(args[0])}"
         return f"{self(base)} {self.w('at')} {', '.join(self(a) for a in args)}"
 
     def _list(self, node: Node) -> str:
@@ -1011,7 +1225,7 @@ class _Speaker:
             rows = [", ".join(self(c) for c in i.kids) for i in items]
             joined = "; ".join(rows[:-1]) + f"; {self.w('and')} {rows[-1]}"
             return f"{self.w('matrix')} {joined if len(rows) > 1 else rows[0]}"
-        if brackets == "[]" and len(items) == 2:
+        if brackets == "[]" and len(items) == 2 and not _descending(items):
             return self.w("interval").format(a=said[0], b=said[1])
         if brackets == "[]":
             return f"{self.w('list')} {', '.join(said)}"
@@ -1037,7 +1251,7 @@ class _Speaker:
         sub, sup, body = node.kids
         head = _pick(BIG[node.text], self.lang)
         es = self.lang == "es"
-        of = f" {self.w('of')} {self.tail(body)}" if body.kind != "none" else ""
+        of = f" {self.w('of')} {self.tail(body, box=False)}" if body.kind != "none" else ""
         if node.text == "lim":
             if sub.kind == "none":
                 return f"{head}{of}"
@@ -1069,6 +1283,26 @@ class _Speaker:
         return self.w(f"{prefix}-alone").format(x=x)
 
 
+_END = "\ue010"
+"""Marks "end of quantity" in a reading; dropped where the formula ends."""
+
+
+def _descending(items: list[Node]) -> bool:
+    """``[3, 1]`` is a list, not an interval."""
+    if not all(i.kind == "num" for i in items):
+        return False
+    try:
+        return float(items[0].text.replace("_", "")) >= float(items[1].text.replace("_", ""))
+    except ValueError:
+        return False
+
+
+def _ends(text: str, lang: str) -> str:
+    """The "end of quantity" marks in words, but none where the formula ends."""
+    text = re.sub(rf"[\s,]*(?:{_END}[^{_END}]*{_END}[\s,]*)+$", "", text)
+    return re.sub(rf"{_END}([^{_END}]*){_END}", lambda m: word(m.group(1), lang), text)
+
+
 ARTICLED = ("the ", "el ", "la ", "e to ", "e elevado")
 """A reading that starts like this is joined to the factor before it by "times"."""
 
@@ -1090,7 +1324,7 @@ def speak_name(text: str, lang: str) -> str:
     if dunder:
         return word("dunder", lang).format(name=speak_name(dunder.group(1), lang))
     if text.startswith("_") and text.strip("_"):
-        return word("underscore", lang).format(name=speak_name(text.lstrip("_"), lang))
+        return speak_name(text.lstrip("_"), lang)  # _private, __builtin_ctz: by their words
     if text in GREEK:
         name = GREEK[text]
         return GREEK_ES.get(name, name) if lang == "es" else name
@@ -1100,7 +1334,9 @@ def speak_name(text: str, lang: str) -> str:
         return f" {word('dot', lang)} ".join(speak_name(p, lang) for p in text.split("."))
     if text.startswith("∂") and len(text) > 1:
         return f"{word('partial', lang)} {speak_name(text[1:], lang)}"
-    if re.fullmatch(r"d[a-zA-Z]", text) or (text[:1] == "d" and text[1:] in GREEK):
+    if re.fullmatch(r"d[a-zA-Z]", text) or (
+        text[:1] == "d" and (text[1:] in GREEK or text[1:] in GREEK_NAMES)
+    ):
         return f"d {speak_name(text[1:], lang)}"
     m = re.fullmatch(r"([A-Za-z])(\d+)", text)
     if m:
@@ -1131,7 +1367,11 @@ def _plain(text: str) -> bool:
     words = re.findall(r"[^\W\d_]+", text)
     if len(words) == 1 and (len(words[0]) == 1 or text in NAMES or text in FUNCTIONS):
         return False
-    return not any(w in NAMES or w in BIG for w in words)
+    return not any(w in NAMES or w in BIG or w in LOGS for w in words)
+
+
+LOGS = frozenset({"log", "ln", "lg", "log2", "log10"})
+"""``n log n`` is read by the rules, as ``O(n log n)`` is: the same words in both."""
 
 
 def say(formula: str, lang: str, *, partial: bool = False) -> Said:
@@ -1144,6 +1384,7 @@ def say(formula: str, lang: str, *, partial: bool = False) -> Said:
         return Said("", True)
     if lang not in LANGS:
         return Said(text, False, f"no rules for the language {lang!r}")
+    text = re.sub(r"\)-(?=[A-Za-z]{2,}\b)", ") ", text)  # O(n)-time: O(n) time
     if _plain(text):
         return Said(re.sub(r"(?<=[a-z])(?=[A-Z][a-z])", " ", text), True)
     lone = _ALIASES.get(text, text)
@@ -1152,15 +1393,38 @@ def say(formula: str, lang: str, *, partial: bool = False) -> Said:
             return Said(word(lone, lang), True)
         return Said(_pick(LONE.get(lone, BARE.get(lone, _W[lone])), lang), True)
     text = ONE_SIDED.sub(lambda m: f"->{m.group(2)} {m.group(1)}", text)
-    if FILE_NAME.search(text) or "://" in text:
+    if (FILE_NAME.search(text) and not FIELDS.fullmatch(text)) or "://" in text:
         return Said(_fallback(text, lang), False, "a file name or a URL")
+    if not partial and _wordy(text) and formulas(text) != [(0, len(text))]:
+        return _as_prose(text, lang)  # K_n has (n-1)!/2: words around formulas
     try:
         tree = _Parser(tokens(text), partial).parse()
-        return Said(_contract(_tidy(_Speaker(lang)(tree)), lang), True)
+        return Said(_contract(_tidy(_ends(_Speaker(lang)(tree), lang)), lang), True)
     except _Unsaid as exc:
         return Said(_fallback(text, lang), False, str(exc))
     except (IndexError, KeyError, ValueError, AttributeError) as exc:
         return Said(_fallback(text, lang), False, f"no rule: {exc}")
+
+
+PROSE_WORD = re.compile(r"[a-záéíóúüñ]{3,}[.,;:!?]?")
+KNOWN = frozenset(FUNCTIONS) | frozenset(PREFIX) | frozenset(BIG) | frozenset(NAMES)
+
+
+def _wordy(text: str) -> bool:
+    """Whether a span holds a word of prose (``K_n has (n-1)!/2``), not only math."""
+    return any(PROSE_WORD.fullmatch(w) and not _mathword(w.rstrip(".,;:!?")) for w in text.split())
+
+
+def _mathword(word: str) -> bool:
+    """``log``, ``theta``, ``dtheta``, ``mod``: a word a formula is written with."""
+    return word in KNOWN or word in GREEK_NAMES or word == "mod" or word[1:] in GREEK_NAMES
+
+
+def _as_prose(text: str, lang: str) -> Said:
+    """A span of words with formulas in it, read as prose: sure when every formula is."""
+    said, found = say_prose(text, lang)
+    unsure = [s.reason or f"no rule for {f!r}" for f, s in found if not s.confident]
+    return Said(said, not unsure, unsure[0] if unsure else "")
 
 
 def _contract(text: str, lang: str) -> str:
@@ -1213,53 +1477,101 @@ _SYMBOL_WORDS: dict[str, tuple[str, str]] = {
 
 _CALLED = "|".join(sorted((re.escape(f) for f in FUNCTIONS if f.isalnum()), key=len)[::-1])
 STRONG = re.compile(
-    r"[\^=<>≤≥≈≠→±×·∞∑∫√∇∂]|[α-ωΑ-Ω]|[a-zA-Z0-9]_[\w{]|(?<!\w)[a-zA-Z]'|[²³⁴ⁿ]|\d\("
-    rf"|(?<![\w.])(?:[a-zA-Z]|{_CALLED})\(|^[-−]\d"
+    r"[\^=<>≤≥≈≠→±×∞∑∫√∇∂∈∉⊆⊂⊇⊃∪∩∀∃¬∧∨⌊⌋⌈⌉≪≫∖{}]|[α-ωΑ-Ω]|[a-zA-Z0-9]_[\w{(]|(?<!\w)[a-zA-Z]'"
+    rf"|[{_SUP_CHARS}{_SUB_CHARS}]|\d\(|~(?=\d)|(?<!\w)(?:[a-zA-Z]|\d+)!|\)!"
+    r"|^\|{1,2}(?=[^\s|])|(?<=[^\s|])\|{1,2}$|\w·\w"  # |w|, ||x||, a·b; a spaced · is prose
+    rf"|(?<![\w.])(?:[a-zA-Z]|{_CALLED})\(|^[-−]\d|\w\*{{1,2}}\w"
 )
 """A word that is certainly a formula, or part of one."""
 WEAK = re.compile(
-    r"(?:\d+(?:[.,]\d+)?[a-zA-Z]?|[a-zA-Z]|\d+/\d+|log2?|ln|sin|cos|exp|sqrt|lim|sum|mod|"
+    r"(?:\d+(?:[.,]\d+)?[a-zA-Z]?|[a-zA-Z]\d{0,2}|\d+/\d+|log2?|ln|sin|cos|exp|sqrt|lim|sum|mod|"
     r"[-+*/%&]|\.\.\.|…|[()]+)"
 )
 """A word a formula may hold that prose holds too: a number, one letter, an operator."""
 QUOTES = "\"'“”‘’«»"
 ARTICLES = frozenset({"a", "A", "I", "y", "o", "e", "u"})
+JOINING = frozenset(
+    {"=", "==", "+", "*", "×", "<", ">", "<=", ">=", "≤", "≥", "≠", "!=", "≈", ":="}
+    | {"+=", "-=", "*=", "->", "→", "∈", "∉", "⊆", "⊂", "∪", "∩", "<<", ">>", "^", "⇒", "=>"}
+)
+"""Operators that make the words on both sides of them math: ``y = mx + b``,
+``alpha + n * beta``; a dash or a slash does not (``input / output``, ``word - here``)."""
+IDENT = re.compile(r"[\w(\[][\w.()\[\]/!,']*")
+_STOPWORDS = (
+    "is are was were be been the an and or of to in on at by for with as it its this that "
+    "then than so if when where which while not no yes we you they he she one each every all "
+    "es son era la el los las lo un una unos unas y o de del en al por para con que se si "
+    "cuando donde como su sus"
+)
+STOPWORDS = frozenset(_STOPWORDS.split())
+LEADS = frozenset({"lim", "log", "ln", "sqrt", "sum", "max", "min", "exp", "sin", "cos", "det"})
+"""Words that lead a formula when math follows: ``lim g != 0``."""
+LEFTOVER = re.compile(
+    r"[\^=<>≤≥≈≠→←⇒⇔±×÷∞∑∏∫√∇∂∈∉⊆⊂⊇⊃∪∩∀∃¬∧∨⌊⌋⌈⌉≪≫∖{}|\\`*~_\u2500-\u257f"
+    rf"{_SUP_CHARS}{_SUB_CHARS}]|(?<!\S)\+(?!\S)|&(?:[a-zA-Z]+|#\d+);"
+)
+"""A symbol prose should not hold once its formulas are read: one left is unsaid."""
 
 
 def formulas(prose: str) -> list[tuple[int, int]]:
     """Where the formulas in ``prose`` are: runs of words that are math, one of them certainly
-    so (``Φ = 2n - c``, ``x^p``, ``O(1)``) or an operator between two (``n - 1``); the words
-    around them are prose. A run ends with its sentence."""
-    words = [(m.start(), m.end(), m.group(0)) for m in re.finditer(r"\S+", prose)]
+    so (``Φ = 2n - c``, ``x^p``, ``O(1)``) or an operator between two (``n - 1``); a word
+    next to an operator such as ``=`` or ``+`` is math too (``y = mx + b``). The words around
+    them are prose. A run ends with its sentence."""
+    words = [
+        (m.start(), m.end(), m.group(0))
+        for m in re.finditer(r"(?:[^\s)]|\)(?!-[A-Za-z]{2}))+\)?|\S+", prose)
+    ]  # O(n)-time: the formula, then "-time"
+    kinds = [_kind(w) for _, _, w in words]
+    for k, (_, _, w) in enumerate(words):
+        if kinds[k] or not _ident(w):
+            continue
+        before = k > 0 and words[k - 1][2] in JOINING
+        after = k + 1 < len(words) and words[k + 1][2] in JOINING and w[-1] not in ".,;:!?"
+        if before or after:
+            kinds[k] = "weak"
     runs: list[tuple[int, int]] = []
     k = 0
     while k < len(words):
-        if _kind(words[k][2]) == "":
+        if kinds[k] == "":
             k += 1
             continue
         j = k
-        while j < len(words) and _kind(words[j][2]):
+        while j < len(words) and kinds[j]:
             j += 1
-            if words[j - 1][2][-1] in ".;:!?" and not words[j - 1][2].endswith("..."):
+            if _ends_sentence(words[j - 1][2]):
                 break
-        run = words[k:j]
-        while run and _kind(run[0][2]) != "strong" and not _joined(run, 0):
-            run = run[1:]
-        while run and _kind(run[-1][2]) != "strong" and not _joined(run, len(run) - 1):
-            if _depth(run[:-1]) > 0:
+        a, b = k, j
+        while a < b and kinds[a] != "strong" and not _joined(words, kinds, a, a, b):
+            a += 1
+        while a < b and kinds[b - 1] != "strong" and not _joined(words, kinds, b - 1, a, b):
+            if _depth(words[a : b - 1]) > 0:
                 break  # O(n log 100): the bracket closes the formula
-            run = run[:-1]
-        if any(_kind(w) == "strong" or _is_op(w) for _, _, w in run):
-            start, end = _trim(prose, run[0][0], run[-1][1])
+            b -= 1
+        while k < a < b and _depth(words[a:b]) < 0:
+            a -= 1  # [a, a + h] = ...: the bracket opens the formula
+        if any(kinds[n] == "strong" or _is_op(words[n][2]) for n in range(a, b)):
+            start, end = _trim(prose, words[a][0], words[b - 1][1])
             if end > start:
                 runs.append((start, end))
         k = j
     return runs
 
 
+def _ident(text: str) -> bool:
+    """A word that may be a quantity's name: ``mx``, ``beta``, ``(1/n)``, ``total``."""
+    core = _core(text).rstrip(")")
+    return (
+        bool(core)
+        and IDENT.fullmatch(core) is not None
+        and core.lower() not in STOPWORDS
+        and len(core) <= 30
+    )
+
+
 def _depth(run: list[tuple[int, int, str]]) -> int:
     text = " ".join(w for _, _, w in run)
-    return text.count("(") - text.count(")")
+    return text.count("(") + text.count("[") - text.count(")") - text.count("]")
 
 
 def _is_op(text: str) -> bool:
@@ -1269,7 +1581,20 @@ def _is_op(text: str) -> bool:
 def _core(text: str) -> str:
     if text.strip(QUOTES + "(),") in ("...", "…"):
         return "..."
-    return text.strip(QUOTES).rstrip(".,;:!?").strip(QUOTES).lstrip("(")
+    core = text.strip(QUOTES).rstrip(".,;:?")
+    if not FACTORIAL.search(core):
+        core = core.rstrip(".,;:!?")
+    return core.strip(QUOTES).lstrip("([")
+
+
+FACTORIAL = re.compile(r"(?:(?<![^\W\d_])[a-zA-Z]|\d|\))!\)*$")
+"""``n!``, ``7!``, ``(n-1)!``: a factorial, not an exclamation."""
+
+
+def _ends_sentence(text: str) -> bool:
+    if text.endswith("...") or FACTORIAL.search(text.rstrip(".,;:?")) and text[-1] in "!)":
+        return False
+    return text[-1] in ".;:!?"
 
 
 def _kind(text: str) -> str:
@@ -1280,20 +1605,20 @@ def _kind(text: str) -> str:
         return "strong"
     if core in ARTICLES:
         return "article"
-    if WEAK.fullmatch(core.rstrip(")")):
+    if WEAK.fullmatch(core.rstrip(")]")):
         return "weak"
     return ""
 
 
-def _joined(run: list[tuple[int, int, str]], k: int) -> bool:
-    """A word that may be prose stays in a formula when an operator or a strong word is next
-    to it, and an operator when math is on both sides of it."""
-    if _is_op(run[k][2]):
-        return 0 < k < len(run) - 1
-    return any(
-        0 <= n < len(run) and (_is_op(run[n][2]) or _kind(run[n][2]) == "strong")
-        for n in (k - 1, k + 1)
-    )
+def _joined(words: list[tuple[int, int, str]], kinds: list[str], k: int, a: int, b: int) -> bool:
+    """A word that may be prose stays in a formula (``words[a:b]``) when an operator or a
+    strong word is next to it, and an operator when math is on both sides of it; ``lim``
+    and ``log`` lead the math after them."""
+    if _is_op(words[k][2]):
+        return a < k < b - 1
+    if _core(words[k][2]) in LEADS and k + 1 < b and kinds[k + 1] in ("weak", "strong"):
+        return True
+    return any(a <= n < b and (_is_op(words[n][2]) or kinds[n] == "strong") for n in (k - 1, k + 1))
 
 
 def _trim(prose: str, start: int, end: int) -> tuple[int, int]:
@@ -1301,7 +1626,12 @@ def _trim(prose: str, start: int, end: int) -> tuple[int, int]:
     the formula's."""
     edge = ".,;:!?" + QUOTES
     while True:
-        while end > start and prose[end - 1] in edge and not prose[start:end].endswith("..."):
+        while (
+            end > start
+            and prose[end - 1] in edge
+            and not prose[start:end].endswith("...")
+            and not (prose[end - 1] == "!" and FACTORIAL.search(prose[start:end]))
+        ):
             end -= 1
         while start < end and prose[start] in QUOTES:
             start += 1
@@ -1314,20 +1644,71 @@ def _trim(prose: str, start: int, end: int) -> tuple[int, int]:
             return start, end
 
 
+def _known(prose: str, words: Mapping[str, str]) -> list[tuple[int, int]]:
+    """Where the map's keys are in ``prose``, as written, longest first, each a whole
+    word or words."""
+    taken: list[tuple[int, int]] = []
+    for key in sorted(words, key=len, reverse=True):
+        for m in re.finditer(re.escape(key), prose):
+            a, b = m.span()
+            if (a and _wordish(prose[a - 1]) and _wordish(key[0])) or (
+                b < len(prose) and _wordish(prose[b]) and _wordish(key[-1])
+            ):
+                continue
+            if not any(a < y and x < b for x, y in taken):
+                taken.append((a, b))
+    return taken
+
+
+def _wordish(c: str) -> bool:
+    return c.isalnum() or c == "_"
+
+
 def say_prose(
-    prose: str, lang: str, lookup: Callable[[str], str | None] | None = None
+    prose: str, lang: str, words: Mapping[str, str] | None = None
 ) -> tuple[str, list[tuple[str, Said]]]:
-    """``prose`` with each formula in words, and every formula read with its reading. A
-    formula ``lookup`` knows (the book's spoken map) is read its way, confidently."""
+    """``prose`` with each formula in words, and every formula read with its reading. Text
+    the book's spoken map (``words``) has a key for is read its way, wherever it is in the
+    prose; a symbol left once the formulas are read is listed as not said with confidence."""
+    words = words or {}
+    known = _known(prose, words)
+    runs = [
+        (a, b)
+        for a, b in formulas(prose)
+        if prose[a:b] in words or not any(x < b and a < y for x, y in known)
+    ]
+    known = [
+        (x, y)
+        for x, y in known
+        if not any(a < y and x < b and not (x <= a and b <= y) for a, b in runs)
+    ]
+    spans = sorted(
+        [(a, b, True) for a, b in known]
+        + [(a, b, False) for a, b in runs if not any(x <= a and b <= y for x, y in known)]
+    )
     out: list[str] = []
     found: list[tuple[str, Said]] = []
     last = 0
-    for start, end in formulas(prose):
+    for start, end, mapped in spans:
         formula = prose[start:end]
-        known = lookup(formula) if lookup else None
-        said = Said(known, True) if known is not None else say(formula, lang, partial=True)
+        if mapped or formula in words:
+            said = Said(words[formula], True)
+        else:
+            said = say(formula, lang, partial=True)
         found.append((formula, said))
         out += [prose[last:start], said.text]
+        _leftover(prose[last:start], found)
         last = end
     out.append(prose[last:])
+    _leftover(prose[last:], found)
     return "".join(out), found
+
+
+def _leftover(prose: str, found: list[tuple[str, Said]]) -> None:
+    """Each word of ``prose`` that still holds a symbol, as not said."""
+    for m in re.finditer(r"\S+", prose):
+        text = m.group(0)
+        symbol = LEFTOVER.search(f" {text} " if text == "+" else text)
+        if symbol:
+            why = f"a symbol left in prose: {symbol.group(0).strip()!r}"
+            found.append((text, Said(text, False, why)))

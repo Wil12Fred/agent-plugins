@@ -147,7 +147,7 @@ def xhtml_page(title: str, body: str, lang: str) -> str:
     )
 
 
-def indented_code(lines: list[str]) -> list[str]:
+def indented_code(lines: list[str], info: str = "") -> list[str]:
     """A typed block's text may hold code indented by four spaces after a blank line (a YAML
     block scalar is awkward with fences inside); it becomes a fenced block here."""
     out: list[str] = []
@@ -173,7 +173,7 @@ def indented_code(lines: list[str]) -> list[str]:
                 code.pop()
             runs = [len(r) for c in code for r in re.findall(r"`+", c)]
             fence = "`" * max(3, 1 + max(runs, default=0))  # longer than any run inside
-            out += [fence, *code, fence, ""]
+            out += [fence + info, *code, fence, ""]
             continue
         out.append(line)
         k += 1

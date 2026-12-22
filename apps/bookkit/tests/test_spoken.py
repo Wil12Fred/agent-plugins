@@ -36,7 +36,7 @@ def test_a_chapter_is_plain_text_a_voice_can_read() -> None:
         assert mark not in text, mark
     assert "A step over file number names a place" in text  # unsaid: the best effort
     assert "Chapter 1: Growth." in text
-    assert "Section 1.1: Orders of growth." in text
+    assert "Section 1 point 1: Orders of growth." in text
     assert "costs big O of n; three nested loops cost n cubed" in text
     assert "binary search costs theta of log n" in text
     assert "With the potential phi equals 2 n minus c the bound holds." in text
@@ -88,15 +88,18 @@ def test_exercises_are_read_with_their_options_and_answered_at_the_end() -> None
     order."""
     text = chapter()
     asked = text.index(
-        "Exercise 1.1. Which cost grows fastest? Option A: big O of n. Option B: n cubed."
+        "Exercise 1 point 1. Which cost grows fastest? Option A: big O of n. Option B: n cubed."
     )
     answers = text.index("Answers and solutions.")
     assert asked < answers
     tail = text[answers:]
-    assert "Exercise 1.1. Answer: option B. A cube outgrows a line" in tail
-    assert "Exercise 1.2. Answer: big O of n squared or n squared. n times n is n squared." in tail
+    assert "Exercise 1 point 1. Answer: option B. A cube outgrows a line" in tail
+    assert (
+        "Exercise 1 point 2. Answer: big O of n squared or n squared. n times n is n squared."
+        in tail
+    )
     assert "cost blank." in text  # the gap of a fill-blank
-    assert text.index("Exercise 1.1. Answer") < text.index("Exercise 1.2. Answer")
+    assert text.index("Exercise 1 point 1. Answer") < text.index("Exercise 1 point 2. Answer")
 
 
 def test_a_translation_is_read_in_its_language() -> None:
@@ -106,7 +109,7 @@ def test_a_translation_is_read_in_its_language() -> None:
     assert "cuesta O grande de n; tres bucles anidados cuestan n al cubo" in text
     assert "Una función total que devuelve la suma de su lista." in text
     assert "Respuestas y soluciones." in text
-    assert "Ejercicio 1.2. Respuesta: O grande de n al cuadrado o n al cuadrado." in text
+    assert "Ejercicio 1 punto 2. Respuesta: O grande de n al cuadrado o n al cuadrado." in text
 
 
 def test_a_language_the_book_lacks_is_refused() -> None:
@@ -290,3 +293,160 @@ def test_every_line_of_a_real_book_is_said_without_markdown() -> None:
     assert not re.search(r"[`*#|]|\]\(|<a ", text)
     assert "Definition: place value." in text
     assert "Common mistake." in text and "Theorem" in text and "Example." in text
+
+
+def _appended(copy_book: Callable[[str], Path], markdown: str) -> spoken.Spoken:
+    """The spoken text of the fixture with ``markdown`` added at its chapter's end."""
+    book = copy_book("spoken")
+    path = book / "01-growth.md"
+    path.write_text(path.read_text("utf-8") + "\n" + markdown, "utf-8")
+    return spoken.speak(read(book), "en")
+
+
+def test_markdown_marks_are_read_not_left(copy_book: Callable[[str], Path]) -> None:
+    """Rule: nested emphasis is stripped innermost first, an entity is its character, a
+    struck form is read as the wrong one and an arrow after it as its correction; math
+    written with stars keeps them for the rules."""
+    found = _appended(
+        copy_book,
+        "Compare *cheap**er** (than)*, ***Have** you?* and x**2 and a*b*c.\n\n"
+        "Double marking: ~~*more cheaper*~~ → *cheaper*.\n\n"
+        "Write A &amp; B.\n",
+    )
+    text = found.chapters[0].text
+    assert "Compare cheaper (than), Have you? and x squared and a times b times c." in text
+    assert "Double marking: not: more cheaper, instead: cheaper." in text
+    assert "Write A & B." in text
+    assert not re.search(r"[*~]|&amp;", text)
+
+
+def test_comments_and_tilde_fences_are_not_read(copy_book: Callable[[str], Path]) -> None:
+    """Rule: an HTML comment over several lines says nothing, and a ``~~~`` fence is a
+    fenced block like a backtick one."""
+    found = _appended(
+        copy_book,
+        "<!-- a note\nthat spans lines with ⊆ and → -->\n\n~~~python\nx = 1\n~~~\n",
+    )
+    text = found.chapters[0].text
+    assert "spans lines" not in text and "~" not in text
+    assert text.count("The book shows a line of Python code here.") == 2  # with the fixture's
+
+
+def test_a_table_reads_its_number_column_and_its_lines(
+    copy_book: Callable[[str], Path],
+) -> None:
+    """Rule: a ``#`` header is "Number"; an unsaid cell is reported on its own row's line."""
+    found = _appended(copy_book, "| # | Code |\n|---|---|\n| 1 | `a` |\n| 2 | `x.md` |\n")
+    text = found.chapters[0].text
+    assert "A table with 2 columns: Number and Code." in text
+    assert "Number: 1; Code: a." in text
+    header = (BOOK / "01-growth.md").read_text("utf-8").count("\n") + 2
+    assert [u.where for u in found.unsaid if u.text == "x.md"] == [f"01-growth.md:{header + 3}"]
+
+
+def test_a_text_block_is_prose_and_a_diagram_is_unsaid(copy_book: Callable[[str], Path]) -> None:
+    """Rule: a ``text`` fence is plain text with its formulas in words, sure only when no
+    symbol is left: a box drawing is unsaid, never read as a formula."""
+    found = _appended(
+        copy_book,
+        "```text\ncost = n + 1   per item\n```\n\n```text\n+---+    +---+\n| A | -> | B |\n"
+        "+---+    +---+\n```\n",
+    )
+    text = found.chapters[0].text
+    assert "cost equals n plus 1 per item." in text
+    assert "The book shows a block of 3 lines here." in text
+    assert [u.reason for u in found.unsaid if u.kind == "block" and "+---+" in u.text] == [
+        "a block the rules cannot read"
+    ]
+
+
+def test_a_spoken_block_after_an_exercise_leaves_its_answer_unsaid(
+    copy_book: Callable[[str], Path],
+) -> None:
+    """Rule: a spoken block speaks for an exercise where it is asked, not for its answer and
+    solution, read at the chapter's end: what they cannot say is still unsaid."""
+    found = _appended(
+        copy_book,
+        "```exercise\nid: ex-sets\ntype: short\nlevel: beginner\nconcept: growth\n"
+        'prompt: "Which set is smaller? `A ⊂⊂ B`"\nanswer: ["A ⊂⊂ B"]\n'
+        "solution: It is `⌊n/2⌋⌋` exactly.\n```\n\n```spoken\nWhich set is smaller?\n```\n",
+    )
+    unsaid = [(u.kind, u.text) for u in found.unsaid if "⊂⊂" in u.text or "⌋⌋" in u.text]
+    assert unsaid == [("answer", "A ⊂⊂ B"), ("span", "⌊n/2⌋⌋")]
+    assert "Which set is smaller?" in found.chapters[0].text
+
+
+def test_typed_block_code_is_a_listing(copy_book: Callable[[str], Path]) -> None:
+    """Rule: code a typed block indents by four spaces is code, read as a listing, never as
+    a formula."""
+    found = _appended(
+        copy_book,
+        "```example\nproblem: |\n  Run this.\n\n      x = 1\n      y = x << 2\n"
+        "solution: It sets y.\n```\n",
+    )
+    assert "Run this. The book shows 2 lines of code here." in found.chapters[0].text
+
+
+def test_another_language_says_its_labels_are_english(copy_book: Callable[[str], Path]) -> None:
+    """Rule: the labels speak English and Spanish; a translation in another language is told
+    its labels are read in English."""
+    book = copy_book("spoken")
+    (book / "translations" / "es").rename(book / "translations" / "pt")
+    edit(book / "book.toml", 'es = "translations/es"', 'pt = "translations/pt"')
+    found = spoken.speak(read(book), "pt")
+    assert any("labels" in u.reason and u.kind == "map" for u in found.unsaid)
+
+
+def test_write_removes_a_chapter_the_book_no_longer_has(tmp_path: Path) -> None:
+    """Rule: `spoken --out` leaves only the book's chapters: a renamed chapter's old file
+    goes."""
+    (tmp_path / "02-old.txt").write_text("old", "utf-8")
+    (tmp_path / "notes.txt").write_text("mine", "utf-8")
+    spoken.write(spoken.speak(read(BOOK), "en"), tmp_path)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["01-growth.txt", "notes.txt"]
+
+
+MARKS = re.compile(r"`|\*\*|~~|&lt;|&amp;|[²³₁₂]|(?<=\w)_(?=\w)|\]\(")
+
+
+def test_no_markdown_is_left_in_any_fixture() -> None:
+    """Rule: every fixture book, in every language, reads with no backtick, double star,
+    strikethrough, entity, superscript or snake_case underscore left."""
+    for name in ("good", "spoken"):
+        book = read(FIXTURES / name)
+        for lang in spoken.languages(book):
+            for chapter in spoken.speak(book, lang).chapters:
+                assert not MARKS.search(chapter.text), (name, lang, chapter.file)
+
+
+REAL = Path(__file__).resolve().parents[4] / "knowledge-base" / "books"
+
+
+@pytest.mark.skipif(not REAL.is_dir(), reason="the knowledge base is not checked out here")
+@pytest.mark.parametrize("name", ["calculus", "data-structures", "english-grammar-guide"])
+def test_a_real_book_is_said_without_markdown(name: str) -> None:
+    """Rule: a real book's spoken text has no backtick, double star, strikethrough, entity,
+    superscript or snake_case underscore left, in any language."""
+    book = read(REAL / name)
+    for lang in spoken.languages(book):
+        for chapter in spoken.speak(book, lang).chapters:
+            assert not MARKS.search(chapter.text), (
+                name,
+                lang,
+                chapter.file,
+                MARKS.search(chapter.text),
+            )
+
+
+def test_a_formula_line_is_read_column_by_column(copy_book: Callable[[str], Path]) -> None:
+    """Rule: a bare fence's line is split where wide gaps part its columns, never where an
+    operator goes on across the gap; a label's colon joins its formula."""
+    found = _appended(
+        copy_book,
+        "```\nsigmoid(z)  = 1 / (1 + z)      range (0, 1)\nform:  y = m x + c\n```\n",
+    )
+    text = found.chapters[0].text
+    assert (
+        "sigmoid of z equals 1 over the quantity 1 plus z; range (0, 1).\n"
+        "form: y equals m x plus c." in text
+    )
