@@ -137,18 +137,18 @@ text of each of its sections (byte for byte, as for the book) and its typed bloc
 ## Audiences
 
 A book whose knowledge is split by **who may know it**, not by difficulty (a support course
-read by a center's clients, its staff, the company's customer success and its developers),
+read by a studio's clients, its staff, the company's customer success and its developers),
 declares its audiences in `book.toml`, in order:
 
 ```toml
 [[audiences]]
 id = "client"
-title = "Client of a center"
-description = "Uses a center's services through the app."
+title = "Client of a studio"
+description = "Uses a studio's services through the app."
 
 [[audiences]]
 id = "staff"
-title = "Owner or staff of a center"
+title = "Owner or staff of a studio"
 includes = ["client"]          # staff may know everything a client may
 
 [[audiences]]
@@ -219,10 +219,23 @@ application that serves an audience that audience's bundle.
 a question's topic (a locator, a block id, a concept id, or words every one of which a
 section's title, a definition's term, a theorem's name or a concept's title holds, in any of
 the book's languages), which parts answer it and the audiences that may know each:
-`audience.who_may_know`. `audience.refuse(book, audience, locator)` raises `Restricted` (exit
-5) naming who may know a section, never its text; `book_section_get` does it for a call's
-audience. An agent answering a client checks the topic first and declines what needs a
-narrower audience.
+`audience.who_may_know`. These detailed answers are an operator's: `audience.refuse(book,
+audience, locator)` raises `Restricted` (exit 5) naming who may know a section, never its
+text, and `book_section_get` does it when a call names its audience on a server without one.
+
+**A server for one audience** (`bookkit mcp --audience client`) never shows that what the
+reader may not know exists: `book_section_get` on a hidden section gives, byte for byte, the
+`NotFoundError` of a section the book lacks (but for the locator asked), `book_audiences`
+lists no match for a hidden topic (the same answer as for a topic the book lacks), its
+matches and its list of audiences name only audiences the reader knows (itself and those it
+includes), and a book that does not declare the reader is refused without naming the
+book's audiences. `--referrals` lets a hidden part refer the reader: it is then
+`Restricted` with `ask: Owner or staff of a studio (staff)`, and in `book_audiences` a match
+`{"allowed": false, "ask": [{id, title}]}`, naming only the audiences that may know the
+part and list the reader in their own `includes` (a client is sent to staff, never further
+up to customer success or developers, nor to an audience outside its chain such as a
+partner). A part none of them may know still looks missing. A referral does tell the reader
+that something exists: that is what the option is for.
 
 ## Spoken text
 
@@ -360,8 +373,11 @@ and the same book always gives the same bytes. The schema ships in the package
 one audience: every call answers as it (or as an audience it includes, when the call names
 one; a wider one is refused), the writes and `book_check` (whose problems quote the whole
 book) are refused, as is a book that does not declare it unless the book is public, and a
-book that fails its check, without its problems. For
-`book_audiences` with an audience, a match it may not know shows only who may know it.
+book that fails its check, without its problems. There a hidden section or topic is
+indistinguishable from a missing one, unless `--referrals` (*Audiences*). Without a server
+audience (an operator's tools), a call naming an audience gets the details: a hidden section
+is `Restricted` naming who may know it, and a `book_audiences` match it may not know shows
+`allowed: false` and who may.
 Every tool names a book by its directory under the root; an id that is not a plain name is
 refused, and a write that would resolve outside the root (through a link) is refused too.
 The three writes rehearse unless `confirm` is true, refuse a book that does not pass its
@@ -391,7 +407,9 @@ that wants two examples of each mistake needs an optional list of extra pairs
 
 Audiences guard structure, not meaning: prose an audience sees that *mentions* what it may
 not know, without a link, is the writer's to keep out, and `who_may_know` matches titles,
-terms and ids, not the text of sections.
+terms and ids, not the text of sections. On a server for one audience, a call naming an
+audience the server's does not include is refused whether the book declares it or not,, so
+that refusal reveals nothing.
 
 The spoken text reads formulas by rules, and rules guess where notation is ambiguous: `[a, b]`
 is read as an interval (a list of two is not), a letter among `a b c i j k m n x` before a
@@ -408,7 +426,7 @@ read with `safe_load` only).
 
 ## Tests
 
-319 offline tests: every rule refused on a mutation of the good fixture book
+322 offline tests: every rule refused on a mutation of the good fixture book
 (`tests/fixtures/books/good` has every block kind and a figure spec; `bad-exercise` breaks
 four rules at once), the EPUB checks each shown to fail, the bundle against its schema,
 scaffolding and the MCP round trip, the spoken rules on the owner's examples in both

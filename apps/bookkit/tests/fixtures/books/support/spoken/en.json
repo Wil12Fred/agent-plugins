@@ -1,4 +1,4 @@
 {
-  "SELECT count(*) FROM establishments": "a query that counts the establishments",
-  "organizations": "organizations"
+  "SELECT count(*) FROM club_sites": "a query that counts the club sites",
+  "clubs": "clubs"
 }

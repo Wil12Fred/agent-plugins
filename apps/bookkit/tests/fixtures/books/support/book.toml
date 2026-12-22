@@ -10,19 +10,19 @@ es = "translations/es"
 
 [[audiences]]
 id = "client"
-title = "Client of a center"
-description = "Uses a center's services through the app."
+title = "Client of a studio"
+description = "Uses a studio's services through the app."
 
 [[audiences]]
 id = "staff"
-title = "Owner or staff of a center"
-description = "Runs a center with the admin and check-in tools."
+title = "Owner or staff of a studio"
+description = "Runs a studio with the admin and check-in tools."
 includes = ["client"]
 
 [[audiences]]
 id = "cs"
 title = "Customer success"
-description = "Supports every center, with the internal admin and the ticket system."
+description = "Supports every studio, with the internal admin and the ticket system."
 includes = ["staff"]
 
 [[audiences]]

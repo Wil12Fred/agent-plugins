@@ -4,8 +4,8 @@
 
 ## <a id="1.1"></a>1.1 Iniciar sesión
 
-Un cliente inicia sesión con el correo que registró el centro. Si falla, pide
-ayuda al centro.
+Un cliente inicia sesión con el correo que registró el estudio. Si falla, pide
+ayuda al estudio.
 
 ```definition
 id: def-account
@@ -23,8 +23,8 @@ options:
   - {id: a, text: "El correo registrado"}
   - {id: b, text: "Un número de teléfono"}
 answer: a
-hint: Lo registró el centro.
-solution: El correo que registró el centro.
+hint: Lo registró el estudio.
+solution: El correo que registró el estudio.
 ```
 
 ```exercise
@@ -46,7 +46,7 @@ Solo personal: qué herramienta restablece la contraseña de un cliente.
 ## <a id="1.2"></a>1.2 Roles
 <!-- audience: staff -->
 
-Un centro da a cada persona un rol en el admin. Iniciar sesión está en
+Un estudio da a cada persona un rol en el admin. Iniciar sesión está en
 [la sección 1.1](#1.1).
 
 ```definition
@@ -68,7 +68,7 @@ level: advanced
 concept: restrictions
 prompt: ¿Quién levanta una restricción tras un cambio de país?
 answer: customer success
-hint: No el centro.
+hint: No el estudio.
 solution: Customer success, desde el admin interno.
 ```
 
@@ -80,5 +80,5 @@ Los pagos se liquidan cada semana.
 ```definition
 id: def-settlement
 term: liquidación
-text: La transferencia semanal de los pagos de un centro.
+text: La transferencia semanal de los pagos de un estudio.
 ```

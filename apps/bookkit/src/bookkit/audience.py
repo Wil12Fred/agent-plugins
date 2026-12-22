@@ -5,12 +5,12 @@ A book declares its audiences in ``book.toml``, in order::
 
     [[audiences]]
     id = "client"
-    title = "Client of a center"
-    description = "Uses a center's services."
+    title = "Client of a studio"
+    description = "Uses a studio's services."
 
     [[audiences]]
     id = "staff"
-    title = "Owner or staff of a center"
+    title = "Owner or staff of a studio"
     includes = ["client"]
 
 ``includes`` names audiences declared before it whose knowledge it has too, so an audience
@@ -629,6 +629,18 @@ def may_know(book: Book, audience: str, locator: str) -> bool:
     return audience in seen.node(locator)
 
 
+def referrals(book: Book, reader: str, seen: frozenset[str]) -> list[dict[str, str]]:
+    """Whom ``reader`` may be sent to for a part only ``seen`` may know: the audiences among
+    ``seen`` that name the reader in their own ``includes`` (a client is sent to its studio's
+    staff), never one further up the chain (customer success, developers) nor outside it
+    (a partner). Empty: nobody it may be told of, and the part looks missing."""
+    return [
+        {"id": a.id, "title": a.title}
+        for a in book.meta.audiences
+        if a.id in seen and reader in a.includes
+    ]
+
+
 def refuse(book: Book, audience: str, locator: str) -> None:
     """Raise :class:`Restricted` when ``audience`` may not read ``locator``, naming the
     audiences that may (never its text)."""
@@ -647,6 +659,7 @@ __all__ = [
     "Visibility",
     "may_know",
     "problems",
+    "referrals",
     "refuse",
     "restrict",
     "view",

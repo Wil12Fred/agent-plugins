@@ -10,7 +10,10 @@ so a confirmed write leaves a book that still passes ``book_check``.
 
 Audiences: the read tools take an ``audience`` and answer only with what it may see (a
 section it may not read is refused, naming who may). A server started for one audience
-(``bookkit mcp --audience client``) answers every call as that audience, or one it includes,
+(``bookkit mcp --audience client``) answers every call as that audience, or one it includes;
+there a hidden section or topic looks exactly like a missing one, and no audience it does
+not know is named (``--referrals``: a hidden part names the audiences the reader may already
+know of that may know it, and only those),
 whatever the call asks; it refuses the writes and ``book_check`` (whose problems quote
 the whole book), and a book that does not declare that audience, unless the book is public.
 """
@@ -21,6 +24,7 @@ import asyncio
 import json
 import sys
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -28,7 +32,7 @@ from opscore.errors import BridgeError, NotFoundError, ValidationError
 
 from bookkit import audience, bundle, rules, scaffold, spoken
 from bookkit.book import Book, chapter_files, read
-from bookkit.errors import BookProblems, Restricted
+from bookkit.errors import BookProblems, Restricted, UnknownAudience
 
 SERVER_NAME = "bookkit"
 
@@ -205,8 +209,9 @@ TOOLS: tuple[dict[str, Any], ...] = (
             "locator, a block id, a concept id, or words of a title or term), the parts of "
             "the book that answer it and the audiences that may know each (null: a public "
             "book, everyone). With `audience`, each says whether it is `allowed`; one that is "
-            "not shows only who may know it. Use it to refuse a question the asker's audience "
-            "may not have answered."
+            "not shows only who may know it. On a server for one audience, what it may not "
+            "know is not listed at all (with referrals: only whom to ask). Use it to refuse a "
+            "question the asker's audience may not have answered."
         ),
         "schema": {
             "type": "object",
@@ -229,6 +234,15 @@ def _books(root: Path) -> list[str]:
     return sorted(p.name for p in root.iterdir() if p.is_dir() and chapter_files(p))
 
 
+@dataclass(frozen=True)
+class Serving:
+    """Whom a server answers as: ``audience`` for every call (none: an operator's tools,
+    with every detail), and whether a hidden part may refer the reader to someone."""
+
+    audience: str | None = None
+    referrals: bool = False
+
+
 def _audience(book: Book, arguments: dict[str, Any], fixed: str | None) -> str | None:
     """The audience a call answers as: the server's, or the one the call names, which under
     a server's audience must be that one or one it includes. ``None``: the whole book."""
@@ -237,7 +251,8 @@ def _audience(book: Book, arguments: dict[str, Any], fixed: str | None) -> str |
         return asked or fixed  # every reader sees all of it, once it passes its check
     seen = audience.Visibility(book)
     if fixed is not None:
-        seen.require(fixed)
+        if fixed not in seen.ids:  # never list the book's audiences to an outsider
+            raise UnknownAudience(f"{book.meta.id} is not written for the audience {fixed}")
         if asked is not None and asked not in seen.knows[fixed]:
             raise Restricted(f"this server answers as {fixed}, which does not include {asked}")
         return asked or fixed
@@ -271,12 +286,26 @@ def _outline(root: Path, arguments: dict[str, Any], fixed: str | None) -> Any:
         }
 
 
-def _section(root: Path, arguments: dict[str, Any], fixed: str | None) -> Any:
+def _section(root: Path, arguments: dict[str, Any], serving: Serving) -> Any:
     whole = _book(root, arguments)
-    reader = _audience(whole, arguments, fixed)
+    reader = _audience(whole, arguments, serving.audience)
     locator = _text(arguments, "locator")
-    if reader is not None and not whole.meta.public and whole.text.node(locator) is not None:
-        audience.refuse(whole, reader, locator)
+    hidden = (
+        reader is not None
+        and not whole.meta.public
+        and whole.text.node(locator) is not None
+        and not audience.may_know(whole, reader, locator)
+    )
+    if hidden and reader is not None and serving.audience is None:
+        audience.refuse(whole, reader, locator)  # an operator: who may know it
+    if hidden and reader is not None and serving.referrals:
+        ask = audience.referrals(whole, reader, audience.Visibility(whole).node(locator))
+        if ask:
+            raise Restricted(
+                f"{locator} is not for the audience {reader}",
+                detail="ask: " + ", ".join(f"{a['title']} ({a['id']})" for a in ask),
+            )
+    # an audience's server: hidden reads as missing, from the view that lacks it
     with audience.view(whole, reader) as book:
         return _section_of(book, locator, _text(arguments, "language", required=False))
 
@@ -311,9 +340,9 @@ def _spoken(root: Path, arguments: dict[str, Any], fixed: str | None) -> Any:
         return _spoken_of(book, arguments)
 
 
-def _audiences(root: Path, arguments: dict[str, Any], fixed: str | None) -> Any:
+def _audiences(root: Path, arguments: dict[str, Any], serving: Serving) -> Any:
     whole = _book(root, arguments)
-    reader = _audience(whole, arguments, fixed)
+    reader = _audience(whole, arguments, serving.audience)
     if reader is not None:  # an audience is answered only from a book that passes its check
         report = rules.check(whole)
         if not report.ok:
@@ -330,7 +359,7 @@ def _audiences(root: Path, arguments: dict[str, Any], fixed: str | None) -> Any:
             "audiences": [{**a.as_dict(), "knows": seen.listed(seen.knows[a.id])} for a in shown],
         }
     matches = audience.who_may_know(book, topic)
-    if reader is not None:
+    if reader is not None and serving.audience is None:  # an operator: every detail
         for index, match in enumerate(matches):
             allowed = reader in (match["audiences"] or [])
             matches[index] = (
@@ -338,6 +367,18 @@ def _audiences(root: Path, arguments: dict[str, Any], fixed: str | None) -> Any:
                 if allowed
                 else {"allowed": False, "audiences": match["audiences"]}
             )
+    elif reader is not None:  # an audience's server: what it may not know does not exist
+        known = seen.knows[reader]
+        listed: list[dict[str, Any]] = []
+        for match in matches:
+            who = frozenset(match["audiences"] or [])
+            if reader in who:
+                listed.append({**match, "allowed": True, "audiences": seen.listed(who & known)})
+            elif serving.referrals:
+                ask = audience.referrals(book, reader, who)
+                if ask:
+                    listed.append({"allowed": False, "ask": ask})
+        matches = listed
     return {"book": book.meta.id, "topic": topic, "audience": reader, "matches": matches}
 
 
@@ -380,18 +421,20 @@ def _write(arguments: dict[str, Any], change: Callable[[bool], scaffold.Change])
     return {**done.as_dict(), "written": confirm}
 
 
-def _call(name: str, arguments: dict[str, Any], root: Path, fixed: str | None = None) -> Any:
+def _call(name: str, arguments: dict[str, Any], root: Path, serving: Serving | None = None) -> Any:
+    serving = serving or Serving()
+    fixed = serving.audience
     if name == "book_outline":
         return _outline(root, arguments, fixed)
     if name == "book_section_get":
-        return _section(root, arguments, fixed)
+        return _section(root, arguments, serving)
     if name == "book_export":
         whole = _book(root, arguments)
         return bundle.export(whole, audience=_audience(whole, arguments, fixed))
     if name == "book_spoken":
         return _spoken(root, arguments, fixed)
     if name == "book_audiences":
-        return _audiences(root, arguments, fixed)
+        return _audiences(root, arguments, serving)
     if fixed is not None and any(t["name"] == name for t in TOOLS):
         raise Restricted(f"{name} is not served to an audience (this server answers as {fixed})")
     if name == "book_check":
@@ -448,13 +491,19 @@ def _call(name: str, arguments: dict[str, Any], root: Path, fixed: str | None = 
 
 
 def call(
-    name: str, arguments: dict[str, Any], root: Path, audience: str | None = None
+    name: str,
+    arguments: dict[str, Any],
+    root: Path,
+    audience: str | None = None,
+    *,
+    referrals: bool = False,
 ) -> tuple[str, bool]:
     """Run one tool: ``(JSON payload, is_error)``. Our own failures are an error payload.
-    ``audience``: the server's, which every call answers as."""
+    ``audience``: the server's, which every call answers as; ``referrals``: a hidden part
+    names whom the reader may ask (:func:`bookkit.audience.referrals`)."""
     try:
         try:
-            data = _call(name, arguments, root, audience)
+            data = _call(name, arguments, root, Serving(audience, referrals))
         except BookProblems as exc:
             if audience is None:
                 raise
@@ -468,7 +517,7 @@ def call(
     return json.dumps({"ok": True, "data": data}, ensure_ascii=False, indent=2), False
 
 
-def build_server(root: Path, audience: str | None = None) -> Any:
+def build_server(root: Path, audience: str | None = None, *, referrals: bool = False) -> Any:
     """The MCP server over ``root``, for any transport."""
     import mcp.types as types
     from mcp.server import Server
@@ -485,7 +534,7 @@ def build_server(root: Path, audience: str | None = None) -> Any:
 
     async def handle_call_tool(_ctx: Any, params: Any) -> Any:
         payload, is_error = await asyncio.to_thread(
-            call, params.name, params.arguments or {}, root, audience
+            lambda: call(params.name, params.arguments or {}, root, audience, referrals=referrals)
         )
         return types.CallToolResult(
             content=[types.TextContent(type="text", text=payload)], is_error=is_error
@@ -496,7 +545,7 @@ def build_server(root: Path, audience: str | None = None) -> Any:
     return server
 
 
-def serve(root: Path, audience: str | None = None) -> None:
+def serve(root: Path, audience: str | None = None, *, referrals: bool = False) -> None:
     """Run the server on stdio until the client disconnects."""
     try:
         from mcp.server.stdio import stdio_server
@@ -504,7 +553,7 @@ def serve(root: Path, audience: str | None = None) -> None:
         print(f"the MCP SDK is not installed: {exc}", file=sys.stderr)
         raise SystemExit(2) from exc
 
-    server = build_server(root, audience)
+    server = build_server(root, audience, referrals=referrals)
 
     async def _run() -> None:
         async with stdio_server() as (read_stream, write_stream):

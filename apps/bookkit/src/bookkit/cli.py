@@ -459,6 +459,14 @@ def mcp(
             "audience it includes), and writes and checks are refused.",
         ),
     ] = None,
+    referrals: Annotated[
+        bool,
+        typer.Option(
+            "--referrals",
+            help="With --audience: a hidden section or topic names whom the reader may ask "
+            "(only audiences that include it or that it includes), instead of looking missing.",
+        ),
+    ] = False,
 ) -> None:
     """Serve the books under the root over MCP (stdio). Nothing outside it is written."""
     from bookkit import mcp_server
@@ -466,7 +474,9 @@ def mcp(
     found = config.books_root(root)
     if not found.is_dir():
         raise NotFoundError(f"the books root {found} is not a directory")
-    mcp_server.serve(found, audience=for_audience)
+    if referrals and not for_audience:
+        raise ValidationError("--referrals is for a server of one audience: give --audience")
+    mcp_server.serve(found, audience=for_audience, referrals=referrals)
 
 
 @config_app.command("show")

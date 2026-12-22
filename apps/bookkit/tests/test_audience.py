@@ -31,8 +31,8 @@ ES2 = "translations/es/02-internals.md"
 SECRETS = {
     "client": [
         "412",
-        "establishments",
-        "establecimientos",
+        "club_sites",
+        "sedes",
         "SELECT",
         "resets",
         "restablece",
@@ -45,11 +45,11 @@ SECRETS = {
         "settled",
         "Settlements",
         "Liquidaciones",
-        "organizations",
+        "clubs",
         "02-internals",
         "the admin",
     ],
-    "staff": ["412", "SELECT", "Restrictions", "Restricciones", "settled", "organizations"],
+    "staff": ["412", "SELECT", "Restrictions", "Restricciones", "settled", "clubs"],
     "partner": ["Roles", "resets", "Restrictions", "412", "Staff only"],
 }
 """What each audience must never be shown, in any language, anywhere in an export."""
@@ -77,7 +77,7 @@ def test_the_support_fixture_passes_and_declares_its_audiences() -> None:
         ("dev", ("cs",)),
         ("partner", ()),
     ]
-    assert book.meta.audiences[1].title == "Owner or staff of a center"
+    assert book.meta.audiences[1].title == "Owner or staff of a studio"
 
 
 def test_an_audience_knows_what_it_includes_transitively_and_partner_only_itself() -> None:
@@ -107,7 +107,7 @@ def test_who_sees_each_section_and_block_by_inheritance() -> None:
     blocks = {b.id: seen.listed(seen.block(b)) for b in book.blocks}
     assert blocks["ex-reset-for-client"] == ["staff", "cs", "dev"]
     assert blocks["def-role"] == ["staff", "cs", "dev"]
-    assert blocks["def-organization"] == ["dev"]
+    assert blocks["def-club"] == ["dev"]
     assert seen.listed(seen.concept("restrictions")) == ["cs", "dev"]
 
 
@@ -170,7 +170,7 @@ MUTATIONS: list[tuple[str, str, str, str, str]] = [
     (
         "audience-link",
         "hints/es.json",
-        '"Con el correo que registró el centro."',
+        '"Con el correo que registró el estudio."',
         '"Ver [roles](01-basics.md#1.2)."',
         "a hint of a public section into a staff one",
     ),
@@ -200,14 +200,14 @@ MUTATIONS: list[tuple[str, str, str, str, str]] = [
     (
         "audience-link",
         B1,
-        "When that fails, ask the\ncenter for help.",
+        "When that fails, ask the\nstudio for help.",
         "When that fails, see [roles](#1.2).",
         "public prose into a staff section",
     ),
     (
         "audience-link",
         B1,
-        "solution: The email the center registered.",
+        "solution: The email the studio registered.",
         "solution: See [the internals](02-internals.md).",
         "a block's text into a dev chapter",
     ),
@@ -228,7 +228,7 @@ MUTATIONS: list[tuple[str, str, str, str, str]] = [
     (
         "audience-link",
         ES1,
-        "Si falla, pide\nayuda al centro.",
+        "Si falla, pide\nayuda al estudio.",
         "Si falla, ver [roles](#1.2).",
         "a translation's prose leaks",
     ),
@@ -243,8 +243,8 @@ MUTATIONS: list[tuple[str, str, str, str, str]] = [
     (
         "book-toml",
         "book.toml",
-        'id = "client"\ntitle = "Client of a center"',
-        'id = "client"\ntitle = "Client of a center"\nincludes = ["staff"]',
+        'id = "client"\ntitle = "Client of a studio"',
+        'id = "client"\ntitle = "Client of a studio"\nincludes = ["staff"]',
         "includes a later audience: no cycles",
     ),
     ("book-toml", "book.toml", 'id = "partner"', 'id = "client"', "declared twice"),
@@ -283,7 +283,7 @@ def test_a_mark_in_a_book_without_audiences_is_refused(
 def test_a_problem_names_the_audiences_and_the_place(copy_book: Callable[[str], Path]) -> None:
     """Rule: a leak names who would be led where, by file and line."""
     book = copy_book("support")
-    edit(book / B1, "When that fails, ask the\ncenter for help.", "See [roles](#1.2).")
+    edit(book / B1, "When that fails, ask the\nstudio for help.", "See [roles](#1.2).")
     (problem,) = [p for p in check(read(book)).problems if p.rule.startswith("audience")]
     assert problem.where == f"{B1}:7"
     assert problem.message == (
@@ -392,7 +392,7 @@ def test_no_file_of_a_view_holds_what_its_audience_may_not_know(tmp_path: Path, 
 def test_the_spoken_map_keeps_the_entries_the_view_holds(tmp_path: Path) -> None:
     """Rule: dev hears the query in words; client's map has no key from dev's chapter."""
     dev = audience.restrict(support(), "dev", tmp_path / "dev")
-    assert "SELECT count(*) FROM establishments" in json.loads(
+    assert "SELECT count(*) FROM club_sites" in json.loads(
         (dev.path / "spoken" / "en.json").read_text()
     )
     client = audience.restrict(support(), "client", tmp_path / "client")
@@ -407,7 +407,7 @@ def test_an_unknown_audience_is_refused_and_a_view_must_pass_its_check(
     with pytest.raises(UnknownAudience):
         audience.restrict(support(), "guest", tmp_path / "x")
     book = copy_book("support")
-    edit(book / B1, "When that fails, ask the\ncenter for help.", "See [roles](#1.2).")
+    edit(book / B1, "When that fails, ask the\nstudio for help.", "See [roles](#1.2).")
     from bookkit.errors import BookProblems
 
     with pytest.raises(BookProblems) as refused:
@@ -540,7 +540,7 @@ def test_who_may_know_a_topic() -> None:
     }
     found = audience.who_may_know(book, "restricciones")
     assert [(m["ref"], m["audiences"]) for m in found] == [(f"{B1}#1.2.1", ["cs", "dev"])]
-    found = audience.who_may_know(book, "Organization")
+    found = audience.who_may_know(book, "Club")
     assert [(m["kind"], m["audiences"]) for m in found] == [("definition", ["dev"])]
     assert audience.who_may_know(book, "nothing like this") == []
 
@@ -577,7 +577,7 @@ def test_the_commands_take_an_audience(tmp_path: Path, capsys: pytest.CaptureFix
     assert code == 0, out
     assert (tmp_path / "support-staff.epub").is_file()
     with zipfile.ZipFile(tmp_path / "support-staff.epub") as z:
-        assert "Support (Owner or staff of a center)" in z.read("OEBPS/content.opf").decode()
+        assert "Support (Owner or staff of a studio)" in z.read("OEBPS/content.opf").decode()
     code, _ = run(capsys, "spoken", book, "--audience", "client", "--out", str(tmp_path / "s"))
     assert code == 0
     assert (
@@ -602,10 +602,16 @@ def test_the_audiences_command(capsys: pytest.CaptureFixture[str]) -> None:
     assert "declares no audiences" in out
 
 
-def mcp(root: Path, name: str, fixed: str | None = None, **arguments: Any) -> tuple[Any, bool]:
+def raw(
+    root: Path, name: str, fixed: str | None = None, referrals: bool = False, **arguments: Any
+) -> tuple[str, bool]:
     from bookkit import mcp_server
 
-    payload, is_error = mcp_server.call(name, arguments, root, fixed)
+    return mcp_server.call(name, arguments, root, fixed, referrals=referrals)
+
+
+def mcp(root: Path, name: str, fixed: str | None = None, **arguments: Any) -> tuple[Any, bool]:
+    payload, is_error = raw(root, name, fixed, **arguments)
     return json.loads(payload), is_error
 
 
@@ -686,7 +692,7 @@ def test_a_server_for_one_audience_never_answers_wider(copy_book: Callable[[str]
     found, is_error = mcp(root, "book_outline", "client", book="good")
     assert not is_error and len(found["data"]["outline"]) == 8
     found, is_error = mcp(root, "book_section_get", "client", book="support", locator=f"{B1}#1.3")
-    assert is_error and "partner" in found["detail"]
+    assert is_error and found["error"] == "NotFoundError" and "partner" not in json.dumps(found)
 
 
 def test_an_exercise_added_by_mcp_keeps_its_audience(copy_book: Callable[[str], Path]) -> None:
@@ -721,3 +727,73 @@ def test_an_exercise_added_by_mcp_keeps_its_audience(copy_book: Callable[[str], 
         exercise={**exercise, "audience": "client"},
     )
     assert is_error and "audience-wider" in json.dumps(refused)
+
+
+def test_on_an_audiences_server_a_hidden_section_is_a_missing_one() -> None:
+    """Rule: answering as client, a section client may not read gives the very bytes a
+    section that does not exist gives (but for the locator asked); an operator, naming the
+    audience in the call, is told who may know it."""
+    hidden, is_error = raw(
+        FIXTURES, "book_section_get", "client", book="support", locator=f"{B1}#1.2"
+    )
+    missing, _ = raw(FIXTURES, "book_section_get", "client", book="support", locator=f"{B1}#1.9")
+    assert is_error and hidden == missing.replace("#1.9", "#1.2")
+    hidden, _ = raw(FIXTURES, "book_section_get", "client", book="support", locator=f"{B2}#2.1")
+    missing, _ = raw(FIXTURES, "book_section_get", "client", book="support", locator=f"{B2}#2.9")
+    assert hidden == missing.replace("#2.9", "#2.1")
+    operator, _ = mcp(
+        FIXTURES, "book_section_get", book="support", locator=f"{B1}#1.2", audience="client"
+    )
+    assert operator["error"] == "Restricted" and "staff" in operator["detail"]
+
+
+def test_on_an_audiences_server_a_hidden_topic_is_no_match() -> None:
+    """Rule: answering as client, a topic only staff, cs, dev or partner may know matches
+    nothing, byte for byte as a topic the book lacks; a match it may know names only the
+    audiences client knows."""
+    for topic in ("Tables", "Roles", "Settlements", "restricciones", "ex-reset-for-client"):
+        hidden, _ = raw(FIXTURES, "book_audiences", "client", book="support", topic=topic)
+        missing, _ = raw(FIXTURES, "book_audiences", "client", book="support", topic="Zzz")
+        assert hidden == missing.replace('"Zzz"', json.dumps(topic)), topic
+    found, _ = mcp(FIXTURES, "book_audiences", "client", book="support", topic="account")
+    assert found["data"]["matches"][0]["audiences"] == ["client"]
+    found, _ = mcp(FIXTURES, "book_audiences", "client", book="support")
+    assert [a["id"] for a in found["data"]["audiences"]] == ["client"]
+    found, is_error = mcp(FIXTURES, "book_outline", "guest", book="support")
+    assert is_error and "staff" not in json.dumps(found) and "client" not in json.dumps(found)
+
+
+def test_referrals_name_only_audiences_the_reader_may_know_of() -> None:
+    """Rule: with referrals, a hidden part names whom to ask: the audiences that may know it
+    and name the reader in their own includes (staff, for a client), never one further up
+    (customer success, developers) or outside the chain (partner); a part none of them may
+    know still looks missing, byte for byte."""
+    found, is_error = mcp_ref("book_section_get", locator=f"{B1}#1.2")
+    assert is_error and found["error"] == "Restricted"
+    assert found["detail"] == "ask: Owner or staff of a studio (staff)"
+    for hidden_locator in (f"{B1}#1.2.1", f"{B2}#2.1"):
+        found, _ = mcp_ref("book_section_get", locator=hidden_locator)
+        assert found["error"] == "NotFoundError", hidden_locator
+    tables, _ = raw(FIXTURES, "book_audiences", "client", True, book="support", topic="Tables")
+    none, _ = raw(FIXTURES, "book_audiences", "client", True, book="support", topic="Zzz")
+    assert tables == none.replace('"Zzz"', '"Tables"')
+    hidden, _ = raw(
+        FIXTURES, "book_section_get", "client", True, book="support", locator=f"{B1}#1.3"
+    )
+    missing, _ = raw(
+        FIXTURES, "book_section_get", "client", True, book="support", locator=f"{B1}#1.9"
+    )
+    assert hidden == missing.replace("#1.9", "#1.3")
+    found, _ = mcp_ref("book_audiences", topic="Roles")
+    asks = [m["ask"] for m in found["data"]["matches"]]
+    assert asks and all(
+        ask == [{"id": "staff", "title": "Owner or staff of a studio"}] for ask in asks
+    )
+    assert "partner" not in json.dumps(found)
+    found, _ = mcp_ref("book_audiences", topic="Settlements")
+    assert [m for m in found["data"]["matches"] if not m["allowed"]] == []
+
+
+def mcp_ref(name: str, **arguments: Any) -> tuple[Any, bool]:
+    payload, is_error = raw(FIXTURES, name, "client", True, book="support", **arguments)
+    return json.loads(payload), is_error

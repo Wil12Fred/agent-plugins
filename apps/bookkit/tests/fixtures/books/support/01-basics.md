@@ -4,8 +4,8 @@
 
 ## <a id="1.1"></a>1.1 Signing in
 
-A client signs in with the email the center registered. When that fails, ask the
-center for help.
+A client signs in with the email the studio registered. When that fails, ask the
+studio for help.
 
 ```definition
 id: def-account
@@ -23,8 +23,8 @@ options:
   - {id: a, text: "The registered email"}
   - {id: b, text: "A phone number"}
 answer: a
-hint: The center registered it.
-solution: The email the center registered.
+hint: The studio registered it.
+solution: The email the studio registered.
 ```
 
 ```exercise
@@ -46,13 +46,13 @@ Staff only: which tool resets a client's password.
 ## <a id="1.2"></a>1.2 Roles
 <!-- audience: staff -->
 
-A center gives each of its people a role in the admin. Signing in is in
+A studio gives each of its people a role in the admin. Signing in is in
 [section 1.1](#1.1).
 
 ```definition
 id: def-role
 term: role
-text: What a member of a center's staff may do in the admin.
+text: What a member of a studio's staff may do in the admin.
 ```
 
 ### <a id="1.2.1"></a>1.2.1 Restrictions
@@ -68,7 +68,7 @@ level: advanced
 concept: restrictions
 prompt: Who lifts a restriction after a change of country?
 answer: customer success
-hint: Not the center.
+hint: Not the studio.
 solution: Customer success, from the internal admin.
 ```
 
@@ -80,5 +80,5 @@ Payments are settled every week.
 ```definition
 id: def-settlement
 term: settlement
-text: The weekly transfer of a center's payments.
+text: The weekly transfer of a studio's payments.
 ```
