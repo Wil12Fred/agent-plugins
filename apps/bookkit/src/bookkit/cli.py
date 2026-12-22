@@ -7,6 +7,7 @@ would change, ``--confirm-prod-write`` writes.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import sys
 from collections.abc import Callable
@@ -19,7 +20,7 @@ from opscore.errors import NotFoundError, ValidationError
 from opscore.guard import Consequence, WriteIntent, check_write
 from opscore.output import Output, get_output, set_output
 
-from bookkit import bundle, config, contents, epub, rules, scaffold, spoken
+from bookkit import audience, bundle, config, contents, epub, rules, scaffold, spoken
 from bookkit.book import Book, chapter_files, read
 
 app = typer.Typer(
@@ -34,6 +35,14 @@ app.add_typer(config_app, name="config")
 BookArg = Annotated[Path, typer.Argument(help="The book's directory.")]
 DryRun = Annotated[bool, typer.Option("--dry-run", help="Show what would be written.")]
 Confirm = Annotated[bool, typer.Option("--confirm-prod-write", help="Really write the files.")]
+AudienceOpt = Annotated[
+    str | None,
+    typer.Option(
+        "--audience",
+        help="Only what this audience (book.toml [[audiences]]) may see; a book that "
+        "declares none is public and comes whole.",
+    ),
+]
 
 
 @app.callback()
@@ -108,13 +117,20 @@ def epub_command(
     out: Annotated[
         Path, typer.Option("--out", help="Where <id>.epub and html/<id>/ are written.")
     ] = Path("dist"),
+    for_audience: AudienceOpt = None,
 ) -> None:
-    """An EPUB 3 and an HTML copy of each book, then every check of the built EPUB."""
+    """An EPUB 3 and an HTML copy of each book, then every check of the built EPUB. With
+    --audience, a book that declares audiences is built as `<id>-<audience>.epub` from what
+    that audience may see."""
     results = []
     found_books = [(path, _book(path)) for path in books]
+    if for_audience:
+        for _, found in found_books:  # refused before anything is written
+            if found.meta.audiences:
+                audience.Visibility(found).require(for_audience)
     named: dict[str, list[str]] = {}
     for path, found in found_books:
-        named.setdefault(found.meta.id, []).append(str(path))
+        named.setdefault(_epub_id(found, for_audience), []).append(str(path))
     shared = {i: paths for i, paths in named.items() if len(paths) > 1}
     if shared:  # one --out: the second would replace the first's EPUB and HTML
         listed = "; ".join(f"{i}: {', '.join(paths)}" for i, paths in sorted(shared.items()))
@@ -124,10 +140,18 @@ def epub_command(
         )
     out.mkdir(parents=True, exist_ok=True)
     for path, found in found_books:
-        try:
-            built = epub.build(found, out)
-        except ValueError as exc:  # a book the build refuses: an error, not a traceback
-            raise ValidationError(f"{path}: {exc}") from None
+        with audience.view(found, for_audience) as shown:
+            if shown.audience:
+                who = audience.Visibility(shown).require(shown.audience)
+                shown.meta = dataclasses.replace(
+                    shown.meta,
+                    id=_epub_id(found, for_audience),
+                    title=f"{shown.meta.title} ({who.title})",
+                )
+            try:
+                built = epub.build(shown, out)
+            except ValueError as exc:  # a book the build refuses: an error, not a traceback
+                raise ValidationError(f"{path}: {exc}") from None
         built.problems += epub.epubcheck(built.epub)
         results.append(built)
     lines = []
@@ -144,6 +168,13 @@ def epub_command(
         raise ValidationError(f"the built EPUB fails its checks: {', '.join(failed)}")
 
 
+def _epub_id(book: Book, for_audience: str | None) -> str:
+    """The name of a book's EPUB: its id, and the audience's for a view of one."""
+    if for_audience and book.meta.audiences:
+        return f"{book.meta.id}-{for_audience}"
+    return book.meta.id
+
+
 @app.command()
 def export(
     book: BookArg,
@@ -154,9 +185,11 @@ def export(
         bool,
         typer.Option("--spoken", help="Add each language's spoken text (`spoken` in the bundle)."),
     ] = False,
+    for_audience: AudienceOpt = None,
 ) -> None:
-    """The book bundle (bundle-v1.schema.json). Refused for a book that fails its check."""
-    data = bundle.export(_book(book), spoken=with_spoken)
+    """The book bundle (bundle-v1.schema.json). Refused for a book that fails its check.
+    With --audience, only what that audience may see."""
+    data = bundle.export(_book(book), spoken=with_spoken, audience=for_audience)
     text = bundle.dumps(data)
     if target == "-":
         sys.stdout.write(text)
@@ -188,11 +221,13 @@ def spoken_command(
         str | None,
         typer.Option("--lang", help="The book's language (default) or a translation's."),
     ] = None,
+    for_audience: AudienceOpt = None,
 ) -> None:
     """The text a voice reads, one plain-text file per chapter: formulas in words, exercises
     with their answers at the chapter's end. What it cannot say confidently is counted; list
-    it with `spoken-check`."""
-    found = _speak(_book(book), lang)
+    it with `spoken-check`. With --audience, only what that audience may hear."""
+    with audience.view(_book(book), for_audience) as shown:
+        found = _speak(shown, lang)
     written = spoken.write(found, out)
     unsaid = len(found.unsaid)
     get_output().result(
@@ -240,6 +275,43 @@ def spoken_check(
     if failed:
         total = sum(len(r.unsaid) for r in results)
         raise ValidationError(f"{total} item(s) not said confidently in {', '.join(failed)}")
+
+
+@app.command("audiences")
+def audiences_command(
+    book: BookArg,
+    topic: Annotated[
+        str | None,
+        typer.Option(
+            "--topic",
+            help="A locator, block id, concept id, or words of a title: who may know it.",
+        ),
+    ] = None,
+) -> None:
+    """The book's audiences, or for a question's topic the parts that answer it and the
+    audiences that may know each."""
+    found = _book(book)
+    if topic is None:
+        seen = audience.Visibility(found)
+        rows = [
+            {**a.as_dict(), "knows": seen.listed(seen.knows[a.id])} for a in found.meta.audiences
+        ]
+        human = "\n".join(f"{a['id']}: {a['title']} (knows {', '.join(a['knows'])})" for a in rows)
+        get_output().result(
+            {"book": found.meta.id, "audiences": rows},
+            human=human or f"{found.meta.id} declares no audiences: it is public",
+        )
+        return
+    matches = audience.who_may_know(found, topic)
+    lines = [
+        f"{m['kind']} {m['ref']} ({m['title']}): "
+        + ("everyone" if m["audiences"] is None else ", ".join(m["audiences"]) or "nobody")
+        for m in matches
+    ]
+    get_output().result(
+        {"book": found.meta.id, "topic": topic, "matches": matches},
+        human="\n".join(lines) or f"nothing in {found.meta.id} matches {topic!r}",
+    )
 
 
 @app.command()
@@ -379,6 +451,14 @@ def mcp(
     root: Annotated[
         Path | None, typer.Option("--root", help="The books root (else BOOKKIT_ROOT).")
     ] = None,
+    for_audience: Annotated[
+        str | None,
+        typer.Option(
+            "--audience",
+            help="Serve only what this audience may see: every call is limited to it (or an "
+            "audience it includes), and writes and checks are refused.",
+        ),
+    ] = None,
 ) -> None:
     """Serve the books under the root over MCP (stdio). Nothing outside it is written."""
     from bookkit import mcp_server
@@ -386,7 +466,7 @@ def mcp(
     found = config.books_root(root)
     if not found.is_dir():
         raise NotFoundError(f"the books root {found} is not a directory")
-    mcp_server.serve(found)
+    mcp_server.serve(found, audience=for_audience)
 
 
 @config_app.command("show")

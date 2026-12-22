@@ -7,6 +7,12 @@ Writes (``book_section_add``, ``book_exercise_add``, ``book_concept_add``) rehea
 ``confirm`` is true: the rehearsal says which files would change. Each one refuses a book
 that does not pass its check, and validates what it adds by the checker's own rules first,
 so a confirmed write leaves a book that still passes ``book_check``.
+
+Audiences: the read tools take an ``audience`` and answer only with what it may see (a
+section it may not read is refused, naming who may). A server started for one audience
+(``bookkit mcp --audience client``) answers every call as that audience, or one it includes,
+whatever the call asks; it refuses the writes and ``book_check`` (whose problems quote
+the whole book), and a book that does not declare that audience, unless the book is public.
 """
 
 from __future__ import annotations
@@ -20,14 +26,22 @@ from typing import Any
 
 from opscore.errors import BridgeError, NotFoundError, ValidationError
 
-from bookkit import bundle, rules, scaffold, spoken
-from bookkit.book import chapter_files, read
+from bookkit import audience, bundle, rules, scaffold, spoken
+from bookkit.book import Book, chapter_files, read
+from bookkit.errors import Restricted
 
 SERVER_NAME = "bookkit"
 
 _BOOK = {"type": "string", "description": "The book's directory name under the books root."}
 _LOCATOR = {"type": "string", "description": "A section locator, <file>#<number>."}
 _CONFIRM = {"type": "boolean", "description": "Really write. Without it the call rehearses."}
+_AUDIENCE = {
+    "type": "string",
+    "description": (
+        "Answer as this audience (book.toml [[audiences]]): only what it may see. A server "
+        "started for one audience uses that one, or one it includes."
+    ),
+}
 
 TOOLS: tuple[dict[str, Any], ...] = (
     {
@@ -48,6 +62,7 @@ TOOLS: tuple[dict[str, Any], ...] = (
                     "maximum": 4,
                     "description": "Only headings this deep or shallower.",
                 },
+                "audience": _AUDIENCE,
             },
             "additionalProperties": False,
         },
@@ -56,11 +71,17 @@ TOOLS: tuple[dict[str, Any], ...] = (
         "name": "book_section_get",
         "description": (
             "One section's own text (its heading up to the next heading, as Markdown), its "
-            "typed blocks with every field, and its hints. `language` reads a translation."
+            "typed blocks with every field, and its hints. `language` reads a translation. "
+            "Refused when `audience` may not read it."
         ),
         "schema": {
             "type": "object",
-            "properties": {"book": _BOOK, "locator": _LOCATOR, "language": {"type": "string"}},
+            "properties": {
+                "book": _BOOK,
+                "locator": _LOCATOR,
+                "language": {"type": "string"},
+                "audience": _AUDIENCE,
+            },
             "required": ["book", "locator"],
             "additionalProperties": False,
         },
@@ -146,11 +167,11 @@ TOOLS: tuple[dict[str, Any], ...] = (
         "description": (
             "The book bundle (bundle-v1.schema.json): metadata, outline with each section's "
             "text, concepts, typed blocks, hints, translations. Refused for a book that does "
-            "not pass its check."
+            "not pass its check. With `audience`, only what it may see."
         ),
         "schema": {
             "type": "object",
-            "properties": {"book": _BOOK},
+            "properties": {"book": _BOOK, "audience": _AUDIENCE},
             "required": ["book"],
             "additionalProperties": False,
         },
@@ -165,7 +186,30 @@ TOOLS: tuple[dict[str, Any], ...] = (
         ),
         "schema": {
             "type": "object",
-            "properties": {"book": _BOOK, "locator": _LOCATOR, "language": {"type": "string"}},
+            "properties": {
+                "book": _BOOK,
+                "locator": _LOCATOR,
+                "language": {"type": "string"},
+                "audience": _AUDIENCE,
+            },
+            "required": ["book"],
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "book_audiences",
+        "description": (
+            "Who may know what. Without `topic`, the book's audiences (id, title, "
+            "description, includes, and every audience each one knows). With `topic` (a "
+            "locator, a block id, a concept id, or words of a title or term), the parts of "
+            "the book that answer it and the audiences that may know each (null: a public "
+            "book, everyone). With `audience`, each says whether it is `allowed`; one that is "
+            "not shows only who may know it. Use it to refuse a question the asker's audience "
+            "may not have answered."
+        ),
+        "schema": {
+            "type": "object",
+            "properties": {"book": _BOOK, "topic": {"type": "string"}, "audience": _AUDIENCE},
             "required": ["book"],
             "additionalProperties": False,
         },
@@ -184,26 +228,59 @@ def _books(root: Path) -> list[str]:
     return sorted(p.name for p in root.iterdir() if p.is_dir() and chapter_files(p))
 
 
-def _outline(root: Path, arguments: dict[str, Any]) -> Any:
+def _audience(book: Book, arguments: dict[str, Any], fixed: str | None) -> str | None:
+    """The audience a call answers as: the server's, or the one the call names, which under
+    a server's audience must be that one or one it includes. ``None``: the whole book."""
+    asked = _text(arguments, "audience", required=False) or None
+    if not book.meta.audiences:
+        return None  # a public book: every reader sees all of it
+    seen = audience.Visibility(book)
+    if fixed is not None:
+        seen.require(fixed)
+        if asked is not None and asked not in seen.knows[fixed]:
+            raise Restricted(f"this server answers as {fixed}, which does not include {asked}")
+        return asked or fixed
+    if asked is not None:
+        seen.require(asked)
+    return asked
+
+
+def _book(root: Path, arguments: dict[str, Any]) -> Book:
+    return read(scaffold.existing_book(root, _text(arguments, "book")))
+
+
+def _outline(root: Path, arguments: dict[str, Any], fixed: str | None) -> Any:
     if not arguments.get("book"):
         return {"books": _books(root)}
-    book = read(scaffold.existing_book(root, _text(arguments, "book")))
+    whole = _book(root, arguments)
     depth = arguments.get("depth") or 4
-    return {
-        "book": book.meta.as_dict(),
-        "outline": [
-            {"locator": n.locator, "depth": n.depth, "title": n.title}
-            for n in book.nodes
-            if n.depth <= depth
-        ],
-        "blocks": [{"kind": b.kind, "id": b.id, "locator": b.locator} for b in book.blocks],
-    }
+    with audience.view(whole, _audience(whole, arguments, fixed)) as book:
+        meta = book.meta.as_dict()
+        if book.audience:
+            knows = audience.Visibility(book).knows[book.audience]
+            meta["audiences"] = [a for a in meta["audiences"] if a["id"] in knows]
+        return {
+            "book": meta,
+            "outline": [
+                {"locator": n.locator, "depth": n.depth, "title": n.title}
+                for n in book.nodes
+                if n.depth <= depth
+            ],
+            "blocks": [{"kind": b.kind, "id": b.id, "locator": b.locator} for b in book.blocks],
+        }
 
 
-def _section(root: Path, arguments: dict[str, Any]) -> Any:
-    book = read(scaffold.existing_book(root, _text(arguments, "book")))
+def _section(root: Path, arguments: dict[str, Any], fixed: str | None) -> Any:
+    whole = _book(root, arguments)
+    reader = _audience(whole, arguments, fixed)
     locator = _text(arguments, "locator")
-    language = _text(arguments, "language", required=False)
+    if reader is not None and whole.text.node(locator) is not None:
+        audience.refuse(whole, reader, locator)
+    with audience.view(whole, reader) as book:
+        return _section_of(book, locator, _text(arguments, "language", required=False))
+
+
+def _section_of(book: Book, locator: str, language: str) -> Any:
     text = book.text
     if language and language != book.meta.language:
         if language not in book.translations:
@@ -227,8 +304,36 @@ def _section(root: Path, arguments: dict[str, Any]) -> Any:
     }
 
 
-def _spoken(root: Path, arguments: dict[str, Any]) -> Any:
-    book = read(scaffold.existing_book(root, _text(arguments, "book")))
+def _spoken(root: Path, arguments: dict[str, Any], fixed: str | None) -> Any:
+    whole = _book(root, arguments)
+    with audience.view(whole, _audience(whole, arguments, fixed)) as book:
+        return _spoken_of(book, arguments)
+
+
+def _audiences(root: Path, arguments: dict[str, Any], fixed: str | None) -> Any:
+    book = _book(root, arguments)
+    reader = _audience(book, arguments, fixed)
+    seen = audience.Visibility(book)
+    topic = _text(arguments, "topic", required=False)
+    if not topic:
+        shown = [a for a in book.meta.audiences if reader is None or a.id in seen.knows[reader]]
+        return {
+            "book": book.meta.id,
+            "audiences": [{**a.as_dict(), "knows": seen.listed(seen.knows[a.id])} for a in shown],
+        }
+    matches = audience.who_may_know(book, topic)
+    if reader is not None:
+        for index, match in enumerate(matches):
+            allowed = reader in (match["audiences"] or [])
+            matches[index] = (
+                {**match, "allowed": True}
+                if allowed
+                else {"allowed": False, "audiences": match["audiences"]}
+            )
+    return {"book": book.meta.id, "topic": topic, "audience": reader, "matches": matches}
+
+
+def _spoken_of(book: Book, arguments: dict[str, Any]) -> Any:
     language = _text(arguments, "language", required=False) or None
     try:
         said = spoken.speak(book, language)
@@ -267,17 +372,22 @@ def _write(arguments: dict[str, Any], change: Callable[[bool], scaffold.Change])
     return {**done.as_dict(), "written": confirm}
 
 
-def _call(name: str, arguments: dict[str, Any], root: Path) -> Any:
+def _call(name: str, arguments: dict[str, Any], root: Path, fixed: str | None = None) -> Any:
     if name == "book_outline":
-        return _outline(root, arguments)
+        return _outline(root, arguments, fixed)
     if name == "book_section_get":
-        return _section(root, arguments)
+        return _section(root, arguments, fixed)
+    if name == "book_export":
+        whole = _book(root, arguments)
+        return bundle.export(whole, audience=_audience(whole, arguments, fixed))
+    if name == "book_spoken":
+        return _spoken(root, arguments, fixed)
+    if name == "book_audiences":
+        return _audiences(root, arguments, fixed)
+    if fixed is not None and any(t["name"] == name for t in TOOLS):
+        raise Restricted(f"{name} is not served to an audience (this server answers as {fixed})")
     if name == "book_check":
         return rules.check(read(scaffold.existing_book(root, _text(arguments, "book")))).as_dict()
-    if name == "book_export":
-        return bundle.export(read(scaffold.existing_book(root, _text(arguments, "book"))))
-    if name == "book_spoken":
-        return _spoken(root, arguments)
     path = scaffold.existing_book(root, _text(arguments, "book"))
     if name == "book_section_add":
         hints = arguments.get("hints") or {}
@@ -329,16 +439,19 @@ def _call(name: str, arguments: dict[str, Any], root: Path) -> Any:
     raise ValidationError(f"no tool {name}")
 
 
-def call(name: str, arguments: dict[str, Any], root: Path) -> tuple[str, bool]:
-    """Run one tool: ``(JSON payload, is_error)``. Our own failures are an error payload."""
+def call(
+    name: str, arguments: dict[str, Any], root: Path, audience: str | None = None
+) -> tuple[str, bool]:
+    """Run one tool: ``(JSON payload, is_error)``. Our own failures are an error payload.
+    ``audience``: the server's, which every call answers as."""
     try:
-        data = _call(name, arguments, root)
+        data = _call(name, arguments, root, audience)
     except BridgeError as exc:
         return json.dumps({"ok": False, **exc.as_dict()}, ensure_ascii=False), True
     return json.dumps({"ok": True, "data": data}, ensure_ascii=False, indent=2), False
 
 
-def build_server(root: Path) -> Any:
+def build_server(root: Path, audience: str | None = None) -> Any:
     """The MCP server over ``root``, for any transport."""
     import mcp.types as types
     from mcp.server import Server
@@ -354,7 +467,9 @@ def build_server(root: Path) -> Any:
         )
 
     async def handle_call_tool(_ctx: Any, params: Any) -> Any:
-        payload, is_error = await asyncio.to_thread(call, params.name, params.arguments or {}, root)
+        payload, is_error = await asyncio.to_thread(
+            call, params.name, params.arguments or {}, root, audience
+        )
         return types.CallToolResult(
             content=[types.TextContent(type="text", text=payload)], is_error=is_error
         )
@@ -364,7 +479,7 @@ def build_server(root: Path) -> Any:
     return server
 
 
-def serve(root: Path) -> None:
+def serve(root: Path, audience: str | None = None) -> None:
     """Run the server on stdio until the client disconnects."""
     try:
         from mcp.server.stdio import stdio_server
@@ -372,7 +487,7 @@ def serve(root: Path) -> None:
         print(f"the MCP SDK is not installed: {exc}", file=sys.stderr)
         raise SystemExit(2) from exc
 
-    server = build_server(root)
+    server = build_server(root, audience)
 
     async def _run() -> None:
         async with stdio_server() as (read_stream, write_stream):
