@@ -7,7 +7,7 @@ import { Linking, Platform, ScrollView, StyleSheet, Text, View, type StyleProp, 
 import { Formula } from "./Formula";
 import { parseBlocks, parseInline, plainText, webLink, type Block, type Inline } from "./markdown";
 import { MediaItem } from "./Media";
-import { parseTex, toText, typeset, typesetCode } from "./math";
+import { isFormulaCode, parseTex, toText, typesetCode, typesetParts } from "./math";
 import { MONO, useChatStyles, type ChatColors } from "./theme";
 
 export type MarkdownProps = {
@@ -24,7 +24,7 @@ export type MarkdownProps = {
   textStyle?: StyleProp<TextStyle>;
 };
 
-type Draw = { textStyle?: StyleProp<TextStyle>; styles: ReturnType<typeof makeStyles>; plainMath: boolean; onLink: (href: string) => (() => void) | null };
+type Draw = { textStyle?: StyleProp<TextStyle>; styles: ReturnType<typeof makeStyles>; plainMath: boolean; onLink: (href: string) => (() => void) | null; size?: number };
 
 function openWeb(href: string): (() => void) | null {
   const target = webLink(href);
@@ -34,7 +34,7 @@ function openWeb(href: string): (() => void) | null {
 export const Markdown = memo(function Markdown({ text, wrapped = false, plainMath = false, onLink = openWeb, textStyle }: MarkdownProps) {
   const styles = useChatStyles(makeStyles);
   const blocks = useMemo(() => parseBlocks(text, { wrapped }), [text, wrapped]);
-  const draw: Draw = { styles, plainMath, onLink, textStyle };
+  const draw: Draw = { styles, plainMath, onLink, textStyle, size: StyleSheet.flatten([styles.body, textStyle])?.fontSize };
   return (
     <View style={styles.doc}>
       {blocks.map((block, i) => (
@@ -51,7 +51,7 @@ export function InlineMarkdown({ text, plainMath = false, style }: { text: strin
   const content = useMemo(() => parseInline(text), [text]);
   return (
     <Text style={[styles.body, style]}>
-      <Spans content={content} draw={{ styles, plainMath, onLink: openWeb }} />
+      <Spans content={content} draw={{ styles, plainMath, onLink: openWeb, size: StyleSheet.flatten([styles.body, style])?.fontSize }} />
     </Text>
   );
 }
@@ -135,8 +135,10 @@ function Spans({ content, draw }: { content: Inline[]; draw: Draw }) {
       {content.map((node, i) => {
         switch (node.kind) {
           case "text":
-            return plainMath ? typeset(node.text) : node.text;
+            return plainMath ? <Typeset key={i} text={node.text} size={draw.size} /> : node.text;
           case "code":
+            // A formula written as code (`a_n = (2n + 1) / (n + 3) -> 2`) is drawn as one.
+            if (plainMath && isFormulaCode(node.text)) return <Typeset key={i} text={node.text} size={draw.size} />;
             return (
               <Text key={i} style={styles.inlineCode}>
                 {plainMath ? typesetCode(node.text) : node.text}
@@ -164,6 +166,17 @@ function Spans({ content, draw }: { content: Inline[]; draw: Draw }) {
             );
         }
       })}
+    </>
+  );
+}
+
+/** A sentence's formulas as printed: on its line where Unicode has the letters, and drawn where it
+ * has none (`S_N`, `∑ₙ₌₀^∞`, `e^(-x^2)`). */
+export function Typeset({ text, size = 16 }: { text: string; size?: number }) {
+  const parts = useMemo(() => typesetParts(text), [text]);
+  return (
+    <>
+      {parts.map((part, i) => (typeof part === "string" ? part : <Formula key={i} node={part} size={size} inline />))}
     </>
   );
 }

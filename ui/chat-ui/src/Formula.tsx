@@ -5,40 +5,60 @@
 import { useMemo } from "react";
 import { StyleSheet, Text, View } from "react-native";
 
-import { parsePlain, parseTex, toText, type MathNode } from "./math";
+import { formulaChunks, isProseWord, parsePlain, parseTex, toText, type MathNode } from "./math";
 import { SERIF, useChatStyles, type ChatColors } from "./theme";
 
-export function Formula({ source, tex = false, size = 18, center = false }: { source: string; tex?: boolean; size?: number; center?: boolean }) {
+export type FormulaProps = {
+  source?: string;
+  /** The formula already read, in place of `source`. */
+  node?: MathNode;
+  tex?: boolean;
+  size?: number;
+  center?: boolean;
+  /** Inside a sentence: on one line, a sum's limits beside it and not above and below. */
+  inline?: boolean;
+};
+
+export function Formula({ source = "", node: given, tex = false, size = 18, center = false, inline = false }: FormulaProps) {
   const styles = useChatStyles(makeStyles);
-  const node = useMemo(() => (tex ? parseTex(source) : parsePlain(source)), [source, tex]);
+  const node = useMemo(() => given ?? (tex ? parseTex(source) : parsePlain(source)), [given, source, tex]);
+  const label = source || toText(node);
+  if (inline) {
+    return (
+      <View style={styles.row} accessible accessibilityRole="text" accessibilityLabel={label}>
+        <Node node={node} size={size} inline />
+      </View>
+    );
+  }
   return (
-    <View style={[styles.line, center && styles.center]} accessible accessibilityRole="text" accessibilityLabel={source}>
-      {/* The top row alone may break into lines: each of its parts stays whole. */}
-      {pieces(node).map((piece, i) => (
-        <Node key={i} node={piece} size={size} />
+    <View style={[styles.line, center && styles.center]} accessible accessibilityRole="text" accessibilityLabel={label}>
+      {/* The top row alone may break into lines, and only where a space is: each chunk stays whole. */}
+      {formulaChunks(node).map((chunk, i) => (
+        <View key={i} style={styles.row}>
+          {chunk.map((piece, j) => (
+            <Node key={j} node={piece} size={size} />
+          ))}
+        </View>
       ))}
     </View>
   );
 }
 
-/** The parts of a line, words one by one, so that a long one can wrap. */
-function pieces(node: MathNode): MathNode[] {
-  return node.kind === "row" ? node.items.flatMap(pieces) : [node];
-}
-
 const BIG = /^[∑∏∫∬∮]$/;
 const LIMITS = /^([∑∏]|lim|max|min|argmax|argmin|sup|inf)$/;
 
-function Node({ node, size }: { node: MathNode; size: number }) {
+function Node({ node, size, inline = false }: { node: MathNode; size: number; inline?: boolean }) {
   const styles = useChatStyles(makeStyles);
   const line = Math.round(size * 1.4);
   const word = (value: string, big = false) => {
     if (!value) return null;
     if (value === " ") return <View style={{ width: size * 0.28 }} />;
-    // A variable leans, as in print; names, numbers and signs stand.
+    // A variable leans, as in print; names, numbers and signs stand; the words of a sentence are
+    // written as the sentence around the formula is.
     const variable = /^[A-Za-zα-ω][\u0300-\u036f′]*$/.test(value);
-    const at = big ? size * 1.5 : size;
-    return <Text style={[styles.text, variable && styles.variable, { fontSize: at, lineHeight: Math.round(at * 1.4) }]}>{value}</Text>;
+    const prose = isProseWord(value);
+    const at = big ? size * (inline ? 1.2 : 1.5) : size;
+    return <Text style={[prose ? styles.prose : styles.text, variable && styles.variable, { fontSize: at, lineHeight: Math.round(at * 1.4) }]}>{value}</Text>;
   };
   switch (node.kind) {
     case "text":
@@ -47,7 +67,7 @@ function Node({ node, size }: { node: MathNode; size: number }) {
       return (
         <View style={styles.row}>
           {node.items.map((item, i) => (
-            <Node key={i} node={item} size={size} />
+            <Node key={i} node={item} size={size} inline={inline} />
           ))}
         </View>
       );
@@ -56,7 +76,7 @@ function Node({ node, size }: { node: MathNode; size: number }) {
       return (
         <View style={styles.row}>
           <Fence mark={node.open} tall={tall} size={size} />
-          <Node node={node.of} size={size} />
+          <Node node={node.of} size={size} inline={inline} />
           <Fence mark={node.close} tall={tall} size={size} />
         </View>
       );
@@ -66,11 +86,11 @@ function Node({ node, size }: { node: MathNode; size: number }) {
       return (
         <View style={styles.fraction}>
           <View style={styles.part}>
-            <Node node={node.over} size={inner} />
+            <Node node={node.over} size={inner} inline={inline} />
           </View>
           <View style={styles.bar} />
           <View style={styles.part}>
-            <Node node={node.under} size={inner} />
+            <Node node={node.under} size={inner} inline={inline} />
           </View>
         </View>
       );
@@ -80,7 +100,7 @@ function Node({ node, size }: { node: MathNode; size: number }) {
         <View style={styles.row}>
           <Text style={[styles.text, { fontSize: isTall(node.of) ? size * 1.7 : size * 1.1, lineHeight: isTall(node.of) ? size * 2.2 : line }]}>√</Text>
           <View style={styles.covered}>
-            <Node node={node.of} size={size} />
+            <Node node={node.of} size={size} inline={inline} />
           </View>
         </View>
       );
@@ -92,7 +112,7 @@ function Node({ node, size }: { node: MathNode; size: number }) {
             {(node.rows[0] ?? []).map((_, c) => (
               <View key={c} style={node.open === "{" || node.open === "" ? styles.leftColumn : styles.column}>
                 {node.rows.map((cells, r) => (
-                  <View key={r} style={[styles.cell, { minHeight: line }]}>{cells[c] ? <Node node={cells[c]} size={size * 0.94} /> : null}</View>
+                  <View key={r} style={[styles.cell, { minHeight: line }]}>{cells[c] ? <Node node={cells[c]} size={size * 0.94} inline={inline} /> : null}</View>
                 ))}
               </View>
             ))}
@@ -103,7 +123,7 @@ function Node({ node, size }: { node: MathNode; size: number }) {
     case "script": {
       const small = Math.max(10, size * 0.68);
       const base = toText(node.base);
-      if (LIMITS.test(base)) {
+      if (LIMITS.test(base) && !inline) {
         return (
           <View style={styles.limits}>
             {node.sup ? <Node node={node.sup} size={small} /> : node.sub && BIG.test(base) ? <View style={{ height: Math.round(small * 1.4) }} /> : null}
@@ -116,10 +136,10 @@ function Node({ node, size }: { node: MathNode; size: number }) {
       const half = { minHeight: Math.round(small * 1.1), justifyContent: "center" as const };
       return (
         <View style={styles.row}>
-          <Node node={node.base} size={size} />
+          <Node node={node.base} size={size} inline={inline} />
           <View style={styles.scripts}>
-            <View style={half}>{node.sup ? <Node node={node.sup} size={small} /> : null}</View>
-            <View style={half}>{node.sub ? <Node node={node.sub} size={small} /> : null}</View>
+            <View style={half}>{node.sup ? <Node node={node.sup} size={small} inline={inline} /> : null}</View>
+            <View style={half}>{node.sub ? <Node node={node.sub} size={small} inline={inline} /> : null}</View>
           </View>
         </View>
       );
@@ -178,6 +198,8 @@ const makeStyles = (c: ChatColors) =>
     row: { flexDirection: "row", alignItems: "center" },
     text: { color: c.text, fontFamily: SERIF },
     variable: { fontStyle: "italic" },
+    /** The app's own letters, upright. */
+    prose: { color: c.text },
     thin: { fontWeight: "300" },
     fraction: { alignItems: "center", marginHorizontal: 3 },
     part: { paddingHorizontal: 3 },

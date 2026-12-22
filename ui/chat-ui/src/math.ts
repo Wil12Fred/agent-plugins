@@ -253,9 +253,14 @@ const OPERATORS: [string, string][] = [["<=>", "⇔"], ["<->", "↔"], ["...", "
 const PLAIN_WORDS: Record<string, string> = { ...GREEK, inf: "∞", infinity: "∞" };
 /** Signs only where something follows to act on: "the sum of", "normalised to sum 1" are words. */
 const SIGNS: Record<string, string> = { sum: "∑", prod: "∏", grad: "∇" };
-const ACTS = /^(_|\(| \(| [A-Za-zα-ω](?![A-Za-z])(?!\s[a-z]{2}))/;
+const ACTS = /^(_|\(| \(| [A-Za-zα-ω](?![A-Za-z])(?!\s[a-z]{2})| \d+\/)/;
 const PLAIN_ACCENT: Record<string, string> = { bar: ACCENT.bar, hat: ACCENT.hat, tilde: ACCENT.tilde };
 const WORD = /^[A-Za-zΑ-Ωα-ωℝℕℤℚℂ]+['′]*/;
+/** A name of more letters with a number in it, `log1p`, `float64`, `atan2`: one name, never a
+ * product of letters and a number. A Greek name and its number (`eta0`) are a letter and a number. */
+const IDENTIFIER = /^([A-Za-z]{2,})(\d+[A-Za-z]*)(?![\wα-ω])/;
+/** A number in e-notation, `1e-8`, `1.7e-7`: one number, the e no variable. */
+const NUMBER = /^\d+(?:[.,]\d+)*(?:e[-−+]?\d+(?![\w.]))?/;
 
 /** `=` between two things: not "(= no later than)". */
 const RELATION = /[\w)!′'|] ?= ?[\w(|-]/;
@@ -287,7 +292,7 @@ export function isFormula(line: string): boolean {
     if (RELATION.test(line) && DIVIDED.test(line)) return true;
     if (/[\w)*] (?:<-|\+-|<=|>=) [\w(|]|\|\|\w[^|]*\|\|/.test(line)) return true;
   }
-  return /[≈≤≥]|['′]\(|\^|[A-Za-zα-ω)]_[({A-Za-z0-9]|[√∑∫Σ∏∂∇]|\b(sqrt|integral|lim)\b|\bsum\b.*[=(]|\[\[|[A-Za-zα-ω]['′]?\([^()\s]*\)\s*=|=.*\d|\d\s*=/.test(line);
+  return /[≈≤≥]|['′]\(|\^|\babs\([^()]*\) ?[<>=]|[A-Za-zα-ω)]_[({A-Za-z0-9]|[√∑∫Σ∏∂∇]|\b(sqrt|integral|lim)\b|\bsum\b.*[=(]|\[\[|[A-Za-zα-ω]['′]?\([^()\s]*\)\s*=|=.*\d|\d\s*=/.test(line);
 }
 
 /** A formula in the courses' notation. */
@@ -340,7 +345,7 @@ export function parsePlain(source: string): MathNode {
       i += size[0].length;
       return text(size[0]);
     }
-    const simple = /^[-+−]?(?:\d+(?:\.\d+)?|[A-Za-zα-ω]+|\*)|^\+(?![\w(])/.exec(s.slice(i));
+    const simple = /^[-+−]?(?:\d+(?:\.\d+)?|[A-Za-zα-ω]+|\*|∞)|^\+(?![\w(])/.exec(s.slice(i));
     if (!simple) return null;
     i += simple[0].length;
     // e^w_j is e^(w_j), while s^2_x puts both on s.
@@ -373,12 +378,13 @@ export function parsePlain(source: string): MathNode {
       // closed up, `b G` would read as a product.
       return text(gap.length >= 3 && i > gap.length && i < s.length ? "\u2003\u2003" : " ");
     }
-    const number = /^\d+(?:[.,]\d+)*/.exec(rest);
+    const number = NUMBER.exec(rest);
     if (number) {
       i += number[0].length;
-      return text(number[0]);
+      return text(number[0].replace(/e-/, "e−"));
     }
-    const word = WORD.exec(rest);
+    const identifier = IDENTIFIER.exec(rest);
+    const word = identifier && !(identifier[1] in GREEK) ? identifier : WORD.exec(rest);
     if (word) {
       const start = i;
       i += word[0].length;
@@ -417,6 +423,11 @@ export function parsePlain(source: string): MathNode {
           i = from;
         }
         return text("√");
+      }
+      // `abs(x)` is |x|.
+      if (word[0] === "abs" && s[i] === "(") {
+        const group = bracketed("(", ")");
+        if (group?.kind === "group") return { ...group, open: "|", close: "|" };
       }
       const sign = ACTS.test(s.slice(i)) ? SIGNS[word[0]] : undefined;
       // `phi'(z)` is φ′(z): the primes do not hide the name.
@@ -540,6 +551,88 @@ function withAccent(node: MathNode, accent: string): MathNode | null {
 
 const bare = (node: MathNode): MathNode => (node.kind === "group" ? node.of : node);
 
+// --- drawn on lines ----------------------------------------------------------
+
+/** The parts of a line, words one by one, so that a long one can wrap. A call, `log1p(x)`, is
+ * one part: its bracket never goes to a line of its own. A bracket of words, "(the ratio test on
+ * the terms)", wraps as the words do, when nothing in it is stacked. */
+function pieces(node: MathNode): MathNode[] {
+  if (node.kind === "group" && node.of.kind === "row" && !stacked(node.of) && node.of.items.some(isSpace)) {
+    return [text(node.open), ...pieces(node.of), text(node.close)];
+  }
+  if (node.kind !== "row") return [node];
+  if (node.items.length === 2 && node.items[0].kind === "text" && node.items[1].kind === "group") return [node];
+  return node.items.flatMap(pieces);
+}
+
+/** Whether a fraction or a matrix of rows is in it: then its brackets grow, and stay one. */
+function stacked(node: MathNode): boolean {
+  switch (node.kind) {
+    case "fraction":
+      return true;
+    case "matrix":
+      return node.rows.length > 1;
+    case "row":
+      return node.items.some(stacked);
+    case "group":
+    case "root":
+      return stacked(node.of);
+    case "script":
+      return stacked(node.base);
+    default:
+      return false;
+  }
+}
+
+const SPACE = /^\s+$/;
+/** A sign that stands between two things: it goes to the next line with what it acts on. */
+const OPERATOR = /^[-−+±∓×·÷*/=≠≈≡∼≃≅∝<>≤≥≪≫→←↔⇒⇐⇔↦∈∉⊂⊆⊃⊇∪∩]$/;
+
+/** The pieces in chunks that a line may not break inside: what stands between two spaces, with the
+ * space after it, and a sign glued to the operand that follows it. So no line ends on `/` or `<`,
+ * and none begins with a space. */
+export function formulaChunks(node: MathNode): MathNode[][] {
+  const items = pieces(node);
+  const words: MathNode[][] = [];
+  let word: MathNode[] = [];
+  for (const item of items) {
+    if (!isSpace(item) && word.length && !word.every(isSpace) && isSpace(word[word.length - 1])) {
+      words.push(word);
+      word = [];
+    }
+    word.push(item);
+  }
+  if (word.length) words.push(word);
+  // A word that is a sign alone, or ends with one before its space, takes the next word with it.
+  const out: MathNode[][] = [];
+  for (const one of words) {
+    const last = out[out.length - 1];
+    if (last && endsWithOperator(last)) last.push(...one);
+    else out.push([...one]);
+  }
+  return out;
+}
+
+const isSpace = (node: MathNode) => node.kind === "text" && SPACE.test(node.text);
+
+function endsWithOperator(word: MathNode[]): boolean {
+  const solid = word.filter((one) => !isSpace(one));
+  const last = solid[solid.length - 1];
+  if (last?.kind === "script") return ACTING.test(toText(last.base).trim());
+  const sign = last?.kind === "text" ? last.text.trim() : "";
+  return OPERATOR.test(sign) || ACTING.test(sign) || NAMED.has(sign);
+}
+
+/** A sign or a name that acts on what follows it: ∑ x, lim aₙ. */
+const ACTING = /^(?:[∑∏∫∬∮√]|lim|max|min|sup|inf|argmax|argmin)$/;
+
+/** A word of the text and not of the formula: "the ratio test", "converges", `float64`. A function's
+ * name (`lim`, `sin`), a differential (`dx`) and a name in capitals (`TP`) are the formula's. */
+export function isProseWord(value: string): boolean {
+  if (!/^[A-Za-z][A-Za-z0-9'’-]*[A-Za-z0-9]$/.test(value)) return false;
+  return !NAMED.has(value) && !/^(?:Var|Cov|sgn|tr|rank|diag)$/.test(value) && !/^d[A-Za-zθ]$/.test(value) && !/^[A-Z]+$/.test(value);
+}
+
 // --- on one line -----------------------------------------------------------
 
 /** The fractions Unicode writes in one letter, as the screenshots' `(x − ½)²` does. */
@@ -638,6 +731,7 @@ const MARKED = /(^|[^A-Za-z0-9_.])([A-Za-zα-ω])_(bar|hat|tilde)(\d?)(?![A-Za-z
 function scripts(source: string): string {
   const signs = source
     .replace(/\bsum(?=_[({a-z])/g, "∑")
+    .replace(/\bintegral(?=_[({a-z0-9])/g, "∫")
     .replace(/(_(?:\([^()]*\)|\{[^{}]*\}|[a-z0-9]))\^(?:inf|\(inf\)|\{inf\})(?![\w)}])/g, "$1^∞")
     // p_hat1 is p̂₁: the number is the sample's.
     .replace(MARKED, (_, before: string, base: string, mark: string, n: string) => before + base + PLAIN_ACCENT[mark] + (n ? SUB[n] : ""));
@@ -730,14 +824,17 @@ function products(span: string): string {
 /** A program in a sentence, by the words of one: there `*` and `lambda` are what they say. */
 const CODE = /\b(?:SELECT|FROM|WHERE)\b| \/\/ |\blambda \w+:|\b(?:print|len|range|sizeof)\(|\b(?:const|let|var) \w+ =|\bfor \w+ in\b|==|\w\[|\]\s*\*|\w\.\w+\(|[A-Za-z]\w*_\w+\(|\w\([^()]*\);/;
 
-/** A sentence of a course with its formulas as they are printed: `x^2` is x², `a_n` is aₙ,
- * `lambda = 6` is λ = 6, `3 * 4` is 3 × 4. Only where a formula is: a name stays a name. */
-export function typeset(sentence: string): string {
-  if (STATEMENTS.test(sentence)) return sentence;
+/** "sum a_n", "sum 1/n^p", "sum x^n / 3^n": the sign, where a term follows for it to act on. "The
+ * sum of", "sum to 1" and "normalised to sum 1" are words. */
+const SUM_OF = /(?<![\w-])sum (?=[A-Za-zα-ω](?:_|\^|\/)|\d+\/|[A-Za-zα-ω]\/|\(-?1\)\^)/g;
+
+/** The pieces of a sentence, each with whether it is to be typeset. */
+function typesetPieces(sentence: string): { text: string; shown: boolean }[] {
+  if (STATEMENTS.test(sentence)) return [{ text: sentence, shown: false }];
   // A sentence that holds a program keeps its `*` and its names: only its powers are raised.
   const code = CODE.test(sentence);
   const one = (span: string) => {
-    const raised = scripts(code ? span : signs(greek(span)))
+    const raised = scripts(code ? span : signs(greek(span)).replace(SUM_OF, "∑ ").replace(/(?<![\w.])abs\(([^()]*)\)/g, "|$1|"))
       .replace(/(^|[^\w.:])sqrt(?=\()/g, "$1√")
       .replace(/(^|[^\w.:])sqrt (?=\d)/g, "$1√")
       .replace(/ <= /g, " ≤ ")
@@ -748,24 +845,94 @@ export function typeset(sentence: string): string {
     return code ? raised : products(raised);
   };
   // What is to be typed is left as it is, and only that.
-  let out = "";
+  const out: { text: string; shown: boolean }[] = [];
   let last = 0;
   const typed = [...sentence.matchAll(AS_TYPED), ...(ANSWER_FORM.test(sentence) ? sentence.matchAll(AS_EXAMPLE) : [])].sort((a, b) => a.index - b.index);
   for (const match of typed) {
     if (match.index < last) continue;
     const end = match.index + match[0].length;
     const from = end - match[1].length;
-    out += one(sentence.slice(last, from)) + match[1];
+    out.push({ text: one(sentence.slice(last, from)), shown: !code }, { text: match[1], shown: false });
     last = end;
   }
-  return out + one(sentence.slice(last));
+  out.push({ text: one(sentence.slice(last)), shown: !code });
+  return out;
+}
+
+/** A sentence of a course with its formulas as they are printed: `x^2` is x², `a_n` is aₙ,
+ * `lambda = 6` is λ = 6, `3 * 4` is 3 × 4. Only where a formula is: a name stays a name. */
+export function typeset(sentence: string): string {
+  return typesetPieces(sentence)
+    .map((piece) => piece.text)
+    .join("");
+}
+
+/** A script Unicode has no letter for, left on the line by `typeset`: `S_N`, `∑ₙ₌₀^∞`, `e^(-x^2)`,
+ * `lim_(x→a)`. A base (one letter, a number, a big sign or a limit's name) and its scripts, each
+ * a bracket, ∞, a number or one or two letters. Not `user_id`, `t_last`, `self.a_b`. */
+const LOWERED = `[${Object.values(SUB).join("")}]`;
+const RAISED = `[${Object.values(SUP).join("")}]`;
+const LEFT_SCRIPT = new RegExp(
+  `(?<![\\w.′'\\\\])(?:[A-Za-zα-ωΑ-Ω]|\\d+|[∑∏∫∬]|lim|max|min|sup|inf)(?:${LOWERED}|${RAISED})*` +
+    `(?:[_^](?:\\((?:[^()]|\\([^()]*\\))*\\)|\\{[^{}]*\\}|∞|[-−]?\\d+(?:\\.\\d+)?(?![\\w.(])|[-−]?[A-Za-zα-ω]{1,2}(?![\\w(])))+`,
+  "g",
+);
+
+const UNSUB = Object.fromEntries(Object.entries(SUB).map(([c, low]) => [low, c]));
+const UNSUP = Object.fromEntries(Object.entries(SUP).map(([c, high]) => [high, c]));
+
+/** A token as `parsePlain` reads it: its small letters written as scripts again. */
+function unscripted(token: string): string {
+  return token
+    .replace(new RegExp(`${LOWERED}+`, "g"), (run) => `_(${[...run].map((c) => UNSUB[c]).join("")})`)
+    .replace(new RegExp(`${RAISED}+`, "g"), (run) => `^(${[...run].map((c) => UNSUP[c]).join("")})`);
+}
+
+/** A sentence as `typeset` writes it, with the formulas Unicode cannot write on a line (`S_N`,
+ * `∑ₙ₌₀^∞`, `e^(-x^2)`) as trees to be drawn in two dimensions. */
+export function typesetParts(sentence: string): (string | MathNode)[] {
+  const parts: (string | MathNode)[] = [];
+  const add = (piece: string | MathNode) => {
+    if (typeof piece === "string" && typeof parts[parts.length - 1] === "string") parts[parts.length - 1] += piece;
+    else if (piece !== "") parts.push(piece);
+  };
+  for (const piece of typesetPieces(sentence)) {
+    if (!piece.shown) {
+      add(piece.text);
+      continue;
+    }
+    let last = 0;
+    for (const match of piece.text.matchAll(LEFT_SCRIPT)) {
+      // A tower, 2^2^n, is the writer's to say: never (2²)ⁿ.
+      if ((match[0].replace(/\([^()]*\)|\{[^{}]*\}/g, "").match(/\^/g) ?? []).length > 1) continue;
+      add(piece.text.slice(last, match.index));
+      add(parsePlain(unscripted(match[0])));
+      last = match.index + match[0].length;
+    }
+    add(piece.text.slice(last));
+  }
+  return parts;
 }
 
 /** Marks of a program: such a span is shown as it is. */
 const PROGRAM = /["'`;%#$\\]|::|\(\)|==|\+\+|&&|\|\||<<|>>|\*\*|:=|\+=|\b(return|def|self|int|let|const|for|if|import|print|std|auto|lambda)\b|[A-Za-z0-9]{2,}_[A-Za-z]|\w\.\w*[a-z]/;
 
+/** What a program writes and a formula does not: a spaced `^` (exclusive or), `&`, braces, a name of
+ * a program (`lastEnd`, `lo = mid + 1`). */
+const NOT_MATHS = /\s\^\s|&|(?<![_^])\{|[a-z][A-Z]|^[A-Za-z]{2,}\w* = |->\w{3,}|::=|^[<>=]|\d+\.\d+\.\d|[A-Za-z]{2,}\d+[a-z]|_(?!(?:bar|hat|tilde)\b)[A-Za-z]{2,}|^-|\b[A-Z]{3,}\b/;
+/** What only a formula writes: a script, an arrow to a limit, `abs(x)`, a comparison. */
+const MATHS_MARK = /(?<![\w.])[A-Za-zα-ω]_[\w({]|\)_[\w({]|[\w)]\^[\w(+-]|->|\babs\(|[<>]=|\b(?:sqrt|lim|sum_)/;
+
+/** Whether a `code` span is a formula, to be drawn as one and not as code: `a_n = (2n + 1) / (n + 3)
+ * -> 2`, `abs(r) < 1`. A program stays code. */
+export function isFormulaCode(span: string): boolean {
+  if (PROGRAM.test(span) || STATEMENTS.test(span) || CODE.test(span) || NOT_MATHS.test(span)) return false;
+  return MATHS_MARK.test(span) && isFormula(span);
+}
+
 /** The same for a `code` span, where courses write formulas too; a program is left alone. */
 export function typesetCode(span: string): string {
+  if (isFormulaCode(span)) return typeset(span);
   if (!/[\^_]/.test(span) || PROGRAM.test(span)) return span;
   return scripts(span).replace(/(^|\W)sqrt(?=\()/g, "$1√");
 }

@@ -12,7 +12,7 @@ export { Meter } from "./Meter";
 export { Dots, Pulse, setMovingLights, useMovingLights } from "./Pulse";
 export { Formula } from "./Formula";
 export { Icon, type IconName } from "./Icon";
-export { InlineMarkdown, Markdown, type MarkdownProps } from "./Markdown";
+export { InlineMarkdown, Markdown, Typeset, type MarkdownProps } from "./Markdown";
 export { type Media, type MediaSource, type ResolveMedia } from "./media-types";
 export { ChatMedia, MediaList, stopSound } from "./Media";
 export { Bubble, From, Mine, Notice, Theirs, Working, type StepState, type StepView } from "./Message";

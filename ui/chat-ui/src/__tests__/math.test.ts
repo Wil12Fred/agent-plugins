@@ -1,4 +1,4 @@
-import { isFormula, parsePlain, parseTex, toText, typeset, typesetCode, type MathNode } from "../math";
+import { formulaChunks, isFormula, isFormulaCode, isProseWord, parsePlain, parseTex, toText, typeset, typesetCode, typesetParts, type MathNode } from "../math";
 import { parseBlocks, parseInline, plainText, type Inline } from "../markdown";
 
 const plain = (s: string) => toText(parsePlain(s));
@@ -367,4 +367,120 @@ describe("edge cases of a second review", () => {
     ["\\frac12 + \\frac34", "½ + ¾"], // every one has a glyph
     ["\\frac{a}{b} + \\frac12", "a/b + ½"], // a fraction of letters has none to have
   ])("writes the fractions of one formula alike: %s", (source, shown) => expect(tex(source)).toBe(shown));
+});
+
+/* A UX review on the emulator (screens of the Calculus course): formulas left as raw text, and
+ * words drawn as a formula. Each input is a line of the course as it is written. */
+
+const shown = (parts: (string | MathNode)[]) => parts.map((part) => (typeof part === "string" ? part : `[${toText(part)}]`)).join("");
+
+describe("what Unicode cannot write on a line is drawn, never left as ^ or _", () => {
+  it.each([
+    ["partial sums S_N = a_1 + ... + a_N approach", "partial sums [S_N] = a₁ + ... + [a_N] approach"],
+    ["sum_(n=0)^inf 5 (0.2)^n = 5 / 0.8 = 6.25", "[∑ₙ₌₀^∞] 5 (0.2)ⁿ = 5 / 0.8 = 6.25"],
+    ["sum_(n=1)^inf (-1)^(n+1)/n = 1 - 1/2", "[∑ₙ₌₁^∞] (-1)ⁿ⁺¹/n = 1 - 1/2"],
+    ["the series and integral from 1 to inf of f(x) dx converge", "the series and [∫₁^∞] f(x) dx converge"],
+    ["e^(-x^2) = 1 - x^2 + x^4/2 - ...", "[e^(−x²)] = 1 - x² + x⁴/2 - ..."],
+  ])("%s", (source, parts) => expect(shown(typesetParts(source))).toBe(parts));
+
+  it("reads a sum's limits as a sum's, in two dimensions", () => {
+    const [sum] = typesetParts("sum_(n=0)^inf a r^n");
+    expect(sum).toMatchObject({ kind: "script", base: { text: "∑" }, sup: { text: "∞" } });
+    expect(toText((sum as Extract<MathNode, { kind: "script" }>).sub!)).toBe("n=0");
+  });
+
+  it.each(["user_id and max_len, t_last", "2^2^n", "Write it as a power of two, such as 2^-10.", "int* p = get(e); if (p != 0) use(p^2);"])("leaves names, a tower, what is to be typed and a program (control): %s", (source) =>
+    expect(typesetParts(source)).toEqual([typeset(source)]),
+  );
+});
+
+describe("the word sum before a term is the sign", () => {
+  it.each([
+    ["A series sum a_n converges", "A series ∑ aₙ converges"],
+    ["the harmonic series sum 1/n diverges", "the harmonic series ∑ 1/n diverges"],
+    ["sum n/(n + 1) diverges (terms -> 1); sum 1/(n^2 + 3) converges", "∑ n/(n + 1) diverges (terms → 1); ∑ 1/(n² + 3) converges"],
+    ["sum x^n / 3^n: R = 3", "∑ xⁿ / 3ⁿ: R = 3"],
+    ["sum n/2^n: ratio -> 1/2, converges", "∑ n/2ⁿ: ratio → 1/2, converges"],
+    ["exactly when abs(r) < 1", "exactly when |r| < 1"],
+  ])("%s", (source, written) => expect(typeset(source)).toBe(written));
+
+  it.each(["the sum of the terms", "normalised to sum 1", "a sum to remember"])("and a word elsewhere (control): %s", (words) => expect(typeset(words)).toBe(words));
+
+  it("in a structure line too", () => {
+    expect(plain("a_n not -> 0: diverges; sum 1/n^p converges iff p > 1")).toBe("aₙ not → 0: diverges; ∑ 1/nᵖ converges iff p > 1");
+  });
+});
+
+describe("a formula written as code is drawn as a formula; a program stays code", () => {
+  it.each([
+    ["a_n = (2n + 1) / (n + 3) -> 2", "aₙ = (2n + 1) / (n + 3) → 2"],
+    ["abs(r) < 1", "|r| < 1"],
+    ["r^n -> 0", "rⁿ → 0"],
+    ["0 <= x <= 15", "0 ≤ x ≤ 15"],
+    ["x_{n+1} = g(x_n)", "xₙ₊₁ = g(xₙ)"],
+  ])("%s", (span, written) => {
+    expect(isFormulaCode(span)).toBe(true);
+    expect(typesetCode(span)).toBe(written);
+  });
+
+  it("draws what has no letters in two dimensions", () => {
+    expect(shown(typesetParts("integral_1^inf e^(-x^2) dx"))).toBe("[∫₁^∞] [e^(−x²)] dx");
+  });
+
+  it.each(["lo = mid + 1", "1 ^ 4 ^ 5 = 0", "compute_86", "O_NONBLOCK", "s >= lastEnd", "x >= a AND x <= b", "--prec-sqrt", ">=1.4.2, <1.5.0", "Conv2d(c_in, c_out, k)", "P -> F ^ P", "s = (s - 1) & m", "x_i = data['x']"])(
+    "and code is not: %s",
+    (span) => expect(isFormulaCode(span)).toBe(false),
+  );
+});
+
+describe("inside a formula, words are words and a number one number", () => {
+  const texts = (node: MathNode): string[] =>
+    node.kind === "text" ? [node.text]
+    : node.kind === "row" ? node.items.flatMap(texts)
+    : node.kind === "group" || node.kind === "root" ? texts(node.of)
+    : node.kind === "script" ? [node.base, node.sub, node.sup].flatMap((part) => (part ? texts(part) : []))
+    : [];
+
+  it("keeps a name with a number in it whole, and a number in e-notation", () => {
+    const step = texts(parsePlain("error ≈ C1 h^p + C2 eps/h: in float64 the best h is about 1e-8 (forward), 1.7e-7"));
+    expect(step).toEqual(expect.arrayContaining(["float64", "1e−8", "1.7e−7"]));
+    expect(step).not.toContain("e");
+    expect(texts(parsePlain("log1p(x) = ln(1 + x)"))).toContain("log1p");
+    expect(plain("eta = eta0 + x2")).toBe("η = η0 + x2"); // a Greek name and its number are a letter and a number
+  });
+
+  it.each([
+    ["the", true], ["ratio", true], ["converges", true], ["verdict", true], ["float64", true], ["log1p", true],
+    ["lim", false], ["sin", false], ["dx", false], ["TP", false], ["x", false], ["ε", false], ["1e−8", false],
+  ])("a word of the sentence, upright in its letters: %s", (word, prose) => expect(isProseWord(word)).toBe(prose));
+
+  it("reads abs(x) as |x| and the words around it as words", () => {
+    expect(plain("lim_{n->inf} a_n = L:  for every epsilon > 0, abs(a_n - L) < epsilon for all large n")).toBe("lim_(n→∞) aₙ = L: for every ε > 0, |aₙ − L| < ε for all large n");
+  });
+});
+
+describe("a long formula breaks after a space, never after a sign", () => {
+  const lines = (source: string) => formulaChunks(parsePlain(source)).map((chunk) => chunk.map(toText).join(""));
+
+  it.each([
+    "e^x = sum x^n/(n!), sin x = sum (-1)^n x^(2n+1)/(2n+1)!, cos x = sum (-1)^n x^(2n)/(2n)!",
+    "L = lim |a_(n+1) / a_n|: L < 1 converges, L > 1 diverges, L = 1 no verdict",
+    "lim_{n->inf} a_n = L:  for every epsilon > 0, abs(a_n - L) < epsilon for all large n",
+    "R = lim |c_n / c_(n+1)| (the ratio test on the terms)",
+    "error ≈ C1 h^p + C2 eps/h: forward p = 1, central p = 2; in float64 the best h is about 1e-8 (forward), 1e-5 (central)",
+    "log1p(x) = ln(1 + x)",
+  ])("%s", (source) => {
+    const chunks = lines(source);
+    for (const chunk of chunks) {
+      expect(chunk).not.toMatch(/^\s/); // no line begins with a space
+      expect(chunk.trimEnd()).not.toMatch(/[-−+=<>≤≥≈/·×→∑]$|(?:^|\s)(?:lim|sin|cos)$/); // nor ends on a sign
+    }
+    expect(chunks.join("")).toBe(plain(source).replace(/\u2003/g, " "));
+  });
+
+  it("keeps a call whole, and lets a bracket of words wrap", () => {
+    expect(lines("log1p(x) = ln(1 + x)")[0]).toBe("log1p(x) ");
+    expect(lines("x^(2n+1)/(2n+1)! + 1")[0]).toBe("x²ⁿ⁺¹/(2n+1)! ");
+    expect(lines("R = lim |c_n / c_(n+1)| (the ratio test on the terms)")).toEqual(["R ", "= lim |cₙ/cₙ₊₁| ", "(the ", "ratio ", "test ", "on ", "the ", "terms)"]);
+  });
 });
