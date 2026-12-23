@@ -27,7 +27,7 @@ def call(root: Path, name: str, **arguments: Any) -> tuple[dict[str, Any], bool]
 
 
 def test_the_tools_are_the_ones_the_spec_names() -> None:
-    """Rule: the server exposes exactly the nine tools of the README."""
+    """Rule: the server exposes exactly the eleven tools of the README."""
     assert [t["name"] for t in mcp_server.TOOLS] == [
         "book_outline",
         "book_section_get",
@@ -38,6 +38,8 @@ def test_the_tools_are_the_ones_the_spec_names() -> None:
         "book_export",
         "book_spoken",
         "book_audiences",
+        "book_library",
+        "book_search",
     ]
     assert mcp_server.build_server(Path(".")) is not None
 

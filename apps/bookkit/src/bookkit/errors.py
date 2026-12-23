@@ -17,6 +17,7 @@ class BookProblems(ValidationError):
         more = f"\n... and {len(problems) - 20} more" if len(problems) > 20 else ""
         super().__init__(f"{book}: {len(problems)} problem(s)", detail=shown + more)
         self.problems = list(problems)
+        self.book = book
 
     def as_dict(self) -> dict[str, object]:
         payload = super().as_dict()

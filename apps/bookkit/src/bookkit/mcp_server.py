@@ -1,7 +1,12 @@
-"""The MCP surface: a books root's books, read and extended by an agent.
+"""The MCP surface: a books root's or a library's books, read, searched and extended by an
+agent.
 
-Every tool names a ``book`` by its directory under the configured root; nothing outside the
-root is read or written, and a book id that is not a plain name (``..``, a slash) is refused.
+Every tool names a ``book`` by its name in the :class:`~bookkit.library.Library`: its
+directory under a books root (``--root``), or its id in a library (``--library``, every book
+anywhere under the directory). Nothing outside it is read or written, and a name that is not
+a plain id (``..``, a slash) is refused. ``book_library`` lists the books and ``book_search``
+ranks their sections and typed blocks for words (:mod:`bookkit.search`); both take the
+library's one argument, ``books`` (:data:`bookkit.library.BOOKS_SCHEMA`).
 
 Writes (``book_section_add``, ``book_exercise_add``, ``book_concept_add``) rehearse unless
 ``confirm`` is true: the rehearsal says which files would change. Each one refuses a book
@@ -30,13 +35,17 @@ from typing import Any
 
 from opscore.errors import BridgeError, NotFoundError, ValidationError
 
-from bookkit import audience, bundle, rules, scaffold, spoken
-from bookkit.book import Book, chapter_files, read
-from bookkit.errors import BookProblems, Restricted, UnknownAudience
+from bookkit import audience, bundle, rules, scaffold, search, spoken
+from bookkit.book import Book, read
+from bookkit.errors import BookProblems, Restricted
+from bookkit.library import BOOKS_SCHEMA, Library
 
 SERVER_NAME = "bookkit"
 
-_BOOK = {"type": "string", "description": "The book's directory name under the books root."}
+_BOOK = {
+    "type": "string",
+    "description": "The book: its directory under a books root, its id in a library.",
+}
 _LOCATOR = {"type": "string", "description": "A section locator, <file>#<number>."}
 _CONFIRM = {"type": "boolean", "description": "Really write. Without it the call rehearses."}
 _AUDIENCE = {
@@ -54,7 +63,7 @@ TOOLS: tuple[dict[str, Any], ...] = (
             "The outline of a book: every heading's locator (<file>#<number>), depth (1 "
             "chapter .. 4 item) and title, and the typed blocks (definition, theorem, "
             "example, exercise, mistake) with the locator of their section. Without `book`, "
-            "the books under the root."
+            "the names of the books served."
         ),
         "schema": {
             "type": "object",
@@ -220,6 +229,51 @@ TOOLS: tuple[dict[str, Any], ...] = (
             "additionalProperties": False,
         },
     },
+    {
+        "name": "book_library",
+        "description": (
+            "The books served: each one's id (the name every tool takes), title, "
+            "description, language, languages (its own, then its translations') and "
+            "audiences (id, title). With an audience, only the books it may read, and only "
+            "the audiences it knows."
+        ),
+        "schema": {
+            "type": "object",
+            "properties": {"books": BOOKS_SCHEMA, "audience": _AUDIENCE},
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "book_search",
+        "description": (
+            "The text entry point: words in, ranked locators out, over every book or "
+            "`books`. Each hit has book, language, locator (its section's), heading, kind "
+            "(section, definition, theorem, example, exercise, mistake), id (the typed "
+            "block's, else null), snippet and score; `total` counts every match. Ranked by "
+            "BM25 with heading and term boosts and English and Spanish stemming. With an "
+            "audience, only what it may see is searched. Follow a hit with book_section_get."
+        ),
+        "schema": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "The words to look for."},
+                "books": BOOKS_SCHEMA,
+                "language": {
+                    "type": "string",
+                    "description": "Only this language: a book's own or a translation's.",
+                },
+                "audience": _AUDIENCE,
+                "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": search.MAX_LIMIT,
+                    "description": f"The most hits (default {search.DEFAULT_LIMIT}).",
+                },
+            },
+            "required": ["query"],
+            "additionalProperties": False,
+        },
+    },
 )
 
 
@@ -230,44 +284,51 @@ def _text(arguments: dict[str, Any], name: str, *, required: bool = True) -> str
     return value
 
 
-def _books(root: Path) -> list[str]:
-    return sorted(p.name for p in root.iterdir() if p.is_dir() and chapter_files(p))
-
-
 @dataclass(frozen=True)
 class Serving:
     """Whom a server answers as: ``audience`` for every call (none: an operator's tools,
-    with every detail), and whether a hidden part may refer the reader to someone."""
+    with every detail), whether a hidden part may refer the reader to someone, and the
+    books it serves."""
 
     audience: str | None = None
     referrals: bool = False
+    library: Library | None = None
 
 
 def _audience(book: Book, arguments: dict[str, Any], fixed: str | None) -> str | None:
-    """The audience a call answers as: the server's, or the one the call names, which under
-    a server's audience must be that one or one it includes. ``None``: the whole book."""
+    """The audience a call answers as (:func:`bookkit.audience.reader`)."""
+    return audience.reader(book, _text(arguments, "audience", required=False) or None, fixed)
+
+
+def _book(root: Path | Library, arguments: dict[str, Any]) -> Book:
+    found = root if isinstance(root, Library) else Library(root)
+    return read(found.path(_text(arguments, "book")))
+
+
+def _served(library: Library, arguments: dict[str, Any], fixed: str | None) -> list[Any]:
+    """The books a call names (``books``) or every one, as the call's reader may read them;
+    under a server's audience a book that is not for it is left out of a listing."""
+    books, named = library.select(arguments)
     asked = _text(arguments, "audience", required=False) or None
-    if book.meta.public:
-        return asked or fixed  # every reader sees all of it, once it passes its check
-    seen = audience.Visibility(book)
-    if fixed is not None:
-        if fixed not in seen.ids:  # never list the book's audiences to an outsider
-            raise UnknownAudience(f"{book.meta.id} is not written for the audience {fixed}")
-        if asked is not None and asked not in seen.knows[fixed]:
-            raise Restricted(f"this server answers as {fixed}, which does not include {asked}")
-        return asked or fixed
-    if asked is not None:
-        seen.require(asked)
-    return asked
+    return search.served(books, asked, fixed, named=named)
 
 
-def _book(root: Path, arguments: dict[str, Any]) -> Book:
-    return read(scaffold.existing_book(root, _text(arguments, "book")))
+def _library(library: Library, arguments: dict[str, Any], fixed: str | None) -> Any:
+    return {"books": [search.library_entry(b) for b in _served(library, arguments, fixed)]}
 
 
-def _outline(root: Path, arguments: dict[str, Any], fixed: str | None) -> Any:
+def _search(library: Library, arguments: dict[str, Any], fixed: str | None) -> Any:
+    query = _text(arguments, "query")
+    language = _text(arguments, "language", required=False) or None
+    limit = search.limit_of(arguments.get("limit"))
+    return search.search(_served(library, arguments, fixed), query, language=language, limit=limit)
+
+
+def _outline(root: Library, arguments: dict[str, Any], fixed: str | None) -> Any:
     if not arguments.get("book"):
-        return {"books": _books(root)}
+        if fixed is None:
+            return {"books": list(root.books())}
+        return {"books": [b.name for b in _served(root, {}, fixed)]}
     whole = _book(root, arguments)
     depth = arguments.get("depth") or 4
     with audience.view(whole, _audience(whole, arguments, fixed)) as book:
@@ -286,7 +347,7 @@ def _outline(root: Path, arguments: dict[str, Any], fixed: str | None) -> Any:
         }
 
 
-def _section(root: Path, arguments: dict[str, Any], serving: Serving) -> Any:
+def _section(root: Library, arguments: dict[str, Any], serving: Serving) -> Any:
     whole = _book(root, arguments)
     reader = _audience(whole, arguments, serving.audience)
     locator = _text(arguments, "locator")
@@ -334,13 +395,13 @@ def _section_of(book: Book, locator: str, language: str) -> Any:
     }
 
 
-def _spoken(root: Path, arguments: dict[str, Any], fixed: str | None) -> Any:
+def _spoken(root: Library, arguments: dict[str, Any], fixed: str | None) -> Any:
     whole = _book(root, arguments)
     with audience.view(whole, _audience(whole, arguments, fixed)) as book:
         return _spoken_of(book, arguments)
 
 
-def _audiences(root: Path, arguments: dict[str, Any], serving: Serving) -> Any:
+def _audiences(root: Library, arguments: dict[str, Any], serving: Serving) -> Any:
     whole = _book(root, arguments)
     reader = _audience(whole, arguments, serving.audience)
     if reader is not None:  # an audience is answered only from a book that passes its check
@@ -424,22 +485,27 @@ def _write(arguments: dict[str, Any], change: Callable[[bool], scaffold.Change])
 def _call(name: str, arguments: dict[str, Any], root: Path, serving: Serving | None = None) -> Any:
     serving = serving or Serving()
     fixed = serving.audience
+    books = serving.library or Library(root)
+    if name == "book_library":
+        return _library(books, arguments, fixed)
+    if name == "book_search":
+        return _search(books, arguments, fixed)
     if name == "book_outline":
-        return _outline(root, arguments, fixed)
+        return _outline(books, arguments, fixed)
     if name == "book_section_get":
-        return _section(root, arguments, serving)
+        return _section(books, arguments, serving)
     if name == "book_export":
-        whole = _book(root, arguments)
+        whole = _book(books, arguments)
         return bundle.export(whole, audience=_audience(whole, arguments, fixed))
     if name == "book_spoken":
-        return _spoken(root, arguments, fixed)
+        return _spoken(books, arguments, fixed)
     if name == "book_audiences":
-        return _audiences(root, arguments, serving)
+        return _audiences(books, arguments, serving)
     if fixed is not None and any(t["name"] == name for t in TOOLS):
         raise Restricted(f"{name} is not served to an audience (this server answers as {fixed})")
     if name == "book_check":
-        return rules.check(read(scaffold.existing_book(root, _text(arguments, "book")))).as_dict()
-    path = scaffold.existing_book(root, _text(arguments, "book"))
+        return rules.check(_book(books, arguments)).as_dict()
+    path = books.path(_text(arguments, "book"))
     if name == "book_section_add":
         hints = arguments.get("hints") or {}
         if not isinstance(hints, dict) or not all(isinstance(v, str) for v in hints.values()):
@@ -497,27 +563,31 @@ def call(
     audience: str | None = None,
     *,
     referrals: bool = False,
+    library: bool = False,
 ) -> tuple[str, bool]:
     """Run one tool: ``(JSON payload, is_error)``. Our own failures are an error payload.
     ``audience``: the server's, which every call answers as; ``referrals``: a hidden part
-    names whom the reader may ask (:func:`bookkit.audience.referrals`)."""
+    names whom the reader may ask (:func:`bookkit.audience.referrals`); ``library``: ``root``
+    is a library (books anywhere under it, by id), not a books root."""
     try:
         try:
-            data = _call(name, arguments, root, Serving(audience, referrals))
+            serving = Serving(audience, referrals, Library(root, nested=library))
+            data = _call(name, arguments, root, serving)
         except BookProblems as exc:
             if audience is None:
                 raise
             # its problems quote the whole book: not for an audience's server
             raise ValidationError(
-                f"{arguments.get('book')} does not pass its check: it is served to no "
-                "audience until it does"
+                f"{exc.book} does not pass its check: it is served to no audience until it does"
             ) from exc
     except BridgeError as exc:
         return json.dumps({"ok": False, **exc.as_dict()}, ensure_ascii=False), True
     return json.dumps({"ok": True, "data": data}, ensure_ascii=False, indent=2), False
 
 
-def build_server(root: Path, audience: str | None = None, *, referrals: bool = False) -> Any:
+def build_server(
+    root: Path, audience: str | None = None, *, referrals: bool = False, library: bool = False
+) -> Any:
     """The MCP server over ``root``, for any transport."""
     import mcp.types as types
     from mcp.server import Server
@@ -534,7 +604,14 @@ def build_server(root: Path, audience: str | None = None, *, referrals: bool = F
 
     async def handle_call_tool(_ctx: Any, params: Any) -> Any:
         payload, is_error = await asyncio.to_thread(
-            lambda: call(params.name, params.arguments or {}, root, audience, referrals=referrals)
+            lambda: call(
+                params.name,
+                params.arguments or {},
+                root,
+                audience,
+                referrals=referrals,
+                library=library,
+            )
         )
         return types.CallToolResult(
             content=[types.TextContent(type="text", text=payload)], is_error=is_error
@@ -545,7 +622,9 @@ def build_server(root: Path, audience: str | None = None, *, referrals: bool = F
     return server
 
 
-def serve(root: Path, audience: str | None = None, *, referrals: bool = False) -> None:
+def serve(
+    root: Path, audience: str | None = None, *, referrals: bool = False, library: bool = False
+) -> None:
     """Run the server on stdio until the client disconnects."""
     try:
         from mcp.server.stdio import stdio_server
@@ -553,7 +632,7 @@ def serve(root: Path, audience: str | None = None, *, referrals: bool = False) -
         print(f"the MCP SDK is not installed: {exc}", file=sys.stderr)
         raise SystemExit(2) from exc
 
-    server = build_server(root, audience, referrals=referrals)
+    server = build_server(root, audience, referrals=referrals, library=library)
 
     async def _run() -> None:
         async with stdio_server() as (read_stream, write_stream):

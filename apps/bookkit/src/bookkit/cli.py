@@ -20,8 +20,9 @@ from opscore.errors import NotFoundError, ValidationError
 from opscore.guard import Consequence, WriteIntent, check_write
 from opscore.output import Output, get_output, set_output
 
-from bookkit import audience, bundle, config, contents, epub, rules, scaffold, spoken
-from bookkit.book import Book, chapter_files, read
+from bookkit import audience, bundle, config, contents, epub, rules, scaffold, search, spoken
+from bookkit.book import Book, chapter_files, read, read_meta
+from bookkit.library import Library, is_book
 
 app = typer.Typer(
     name="bookkit",
@@ -314,6 +315,44 @@ def audiences_command(
     )
 
 
+@app.command("search")
+def search_command(
+    where: Annotated[
+        Path, typer.Argument(help="A book's directory, or a library (books anywhere under it).")
+    ],
+    query: Annotated[str, typer.Argument(help="The words to look for.")],
+    for_audience: Annotated[
+        str | None,
+        typer.Option(
+            "--audience",
+            help="Search only what this audience may see; a library's books not written for "
+            "it are left out.",
+        ),
+    ] = None,
+    lang: Annotated[
+        str | None, typer.Option("--lang", help="Only this language (a book's or a translation's).")
+    ] = None,
+    limit: Annotated[int, typer.Option("--limit", help="The most hits.")] = search.DEFAULT_LIMIT,
+) -> None:
+    """Ranked sections and typed blocks for words: BM25 with heading and term boosts and
+    English and Spanish stemming, over one book or every book of a library."""
+    if not where.is_dir():
+        raise NotFoundError(f"{where} is not a directory")
+    if is_book(where):
+        books, named = [(read_meta(where, []).id, where)], True
+    else:
+        books, named = list(Library(where, nested=True).books().items()), False
+    served = search.served(books, for_audience, None, named=named)
+    found = search.search(served, query, language=lang, limit=search.limit_of(limit))
+    lines = [
+        f"{h['score']:7.3f}  {h['book']} {h['locator']} [{h['language']}] {h['kind']}"
+        + (f" {h['id']}" if h["id"] else "")
+        + f" - {h['heading']}\n         {h['snippet']}"
+        for h in found["hits"]
+    ]
+    get_output().result(found, human="\n".join(lines) or f"nothing matches {query!r}")
+
+
 @app.command()
 def schema() -> None:
     """The bundle's JSON Schema, as shipped."""
@@ -451,6 +490,14 @@ def mcp(
     root: Annotated[
         Path | None, typer.Option("--root", help="The books root (else BOOKKIT_ROOT).")
     ] = None,
+    library: Annotated[
+        Path | None,
+        typer.Option(
+            "--library",
+            help="Serve every book anywhere under this directory, each named by its id "
+            "(instead of --root).",
+        ),
+    ] = None,
     for_audience: Annotated[
         str | None,
         typer.Option(
@@ -468,15 +515,22 @@ def mcp(
         ),
     ] = False,
 ) -> None:
-    """Serve the books under the root over MCP (stdio). Nothing outside it is written."""
+    """Serve the books under the root, or a library's, over MCP (stdio). Nothing outside it
+    is written."""
     from bookkit import mcp_server
 
-    found = config.books_root(root)
+    if library is not None and root is not None:
+        raise ValidationError("give --root or --library, not both")
+    found = library.expanduser().resolve() if library is not None else config.books_root(root)
     if not found.is_dir():
-        raise NotFoundError(f"the books root {found} is not a directory")
+        raise NotFoundError(
+            f"the books {'library' if library else 'root'} {found} is not a directory"
+        )
     if referrals and not for_audience:
         raise ValidationError("--referrals is for a server of one audience: give --audience")
-    mcp_server.serve(found, audience=for_audience, referrals=referrals)
+    if library is not None:
+        Library(found, nested=True).books()  # two books with one id: refused before serving
+    mcp_server.serve(found, audience=for_audience, referrals=referrals, library=library is not None)
 
 
 @config_app.command("show")

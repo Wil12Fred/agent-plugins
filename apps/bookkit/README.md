@@ -20,7 +20,13 @@ bookkit add-section books/<book> --title T [--parent 03-x.md#3.2] [--hint es=...
 bookkit add-exercise books/<book> --section 03-x.md#3.2 --from exercise.yaml
 bookkit add-concept books/<book> --id c --title T --section 03-x.md#3.2 [--level beginner]
 bookkit mcp --root books/ [--audience id]    # MCP over stdio, confined to the root
+bookkit mcp --library knowledge/ [--audience id]  # every book under it, by id
+bookkit search <book-or-library> "words" [--audience id] [--lang es] [--limit 10]
 ```
+
+`search` takes a book's directory or a library (every book under it, *MCP*) and prints the
+ranked hits, or with `--json` the envelope of `book_search`; `--audience` searches only what
+that audience may see, leaving out a library's books not written for it.
 
 `export`, `epub` and `spoken` take `--audience <id>`: only what that audience may see (see
 *Audiences*).
@@ -242,6 +248,17 @@ the book's languages), which parts answer it and the audiences that may know eac
 audience, locator)` raises `Restricted` (exit 5) naming who may know a section, never its
 text, and `book_section_get` does it when a call names its audience on a server without one.
 
+**Search** (`book_search`, `bookkit search`) answers as `book_section_get` does: with an
+audience it searches that audience's view of each book, so a part the reader may not see is
+not in the index at all. On a server for one audience it never appears, never changes a
+score (the collection statistics are the reader's documents only) or a count, and is never
+hinted at: a query that matches only hidden text gives, byte for byte, what a query that
+matches nothing gives, with `--referrals` too (search never refers). A library's book not
+written for the reader (one that does not declare it, fails its check, or holds nothing for
+it) is left out of `book_library` and of a search over every book, and refused, without
+naming its audiences, when `books` names it. An operator's hits (no audience) carry
+`audiences`, who may see each.
+
 **A server for one audience** (`bookkit mcp --audience client`) never shows that what the
 reader may not know exists: `book_section_get` on a hidden section gives, byte for byte, the
 `NotFoundError` of a section the book lacks (but for the locator asked), `book_audiences`
@@ -384,10 +401,11 @@ and the same book always gives the same bytes. The schema ships in the package
 
 ## MCP
 
-`bookkit mcp` serves nine tools over stdio: `book_outline`, `book_section_get`,
+`bookkit mcp` serves eleven tools over stdio: `book_outline`, `book_section_get`,
 `book_section_add`, `book_exercise_add`, `book_concept_add`, `book_check`, `book_export`,
 `book_spoken` (a chapter's spoken text and its unsaid items, or each chapter's count),
-`book_audiences` (a book's audiences, or who may know a topic). The read tools take an
+`book_audiences` (a book's audiences, or who may know a topic), `book_library` and
+`book_search` (*A library and its search*). The read tools take an
 `audience` and answer only with what it may see; `bookkit mcp --audience client` serves
 one audience: every call answers as it (or as an audience it includes, when the call names
 one; a wider one is refused), the writes and `book_check` (whose problems quote the whole
@@ -397,8 +415,9 @@ indistinguishable from a missing one, unless `--referrals` (*Audiences*). Withou
 audience (an operator's tools), a call naming an audience gets the details: a hidden section
 is `Restricted` naming who may know it, and a `book_audiences` match it may not know shows
 `allowed: false` and who may.
-Every tool names a book by its directory under the root; an id that is not a plain name is
-refused, and a write that would resolve outside the root (through a link) is refused too.
+Every tool names a book by its directory under the root (`--root`), or by its `book.toml`
+`id` in a library (`--library`); a name that is not a plain id is refused, and a write that
+would resolve outside the root (through a link) is refused too.
 The three writes rehearse unless `confirm` is true, refuse a book that does not pass its
 check, and validate what they add by the checker's rules first. A new section in a book with
 translations is refused: the translations need the same anchor, which only a translator can
@@ -407,6 +426,66 @@ write.
 | Key | Variable | Default | |
 |---|---|---|---|
 | `root` | `BOOKKIT_ROOT` | none: refused when unset | the books directory; `--root` wins |
+
+`--library <dir>` (instead of `--root`) is given on the command line only.
+
+### A library and its search
+
+One server answers over many books: `bookkit mcp --library <dir>` serves every folder
+anywhere under `<dir>` that holds a `book.toml` or chapter files (a book's own folders are
+not searched for more; hidden folders are skipped), each named by its id. Two books with one
+id are refused, naming both folders: a fact lives in one book. `--root` keeps serving the
+directories right under it, by directory name, and `book_library` and `book_search` work
+there too.
+
+**The books argument.** A tool over several books takes one argument, `books`: an optional
+list of book names (missing: every book). Its schema is one fragment,
+`bookkit.library.BOOKS_SCHEMA`, read by one helper, `Library.select`; a tool added later
+(a lookup by id) takes the same.
+
+**`book_library`** (`books?`, `audience?`): each book's `id` (the name every tool takes),
+`title`, `description`, `language`, `languages` (its own, then its translations') and
+`audiences` (`id`, `title`; for an audience, only those it knows).
+
+**`book_search`** (`query`, `books?`, `language?`, `audience?`, `limit?` 1 to 100, default
+10) is the one text entry point: words in, ranked locators out.
+
+```json
+{"hits": [{"book": "arithmetic", "language": "en", "locator": "01-numbers.md#1.1",
+           "heading": "Place value", "kind": "definition", "id": "def-place-value",
+           "snippet": "place value. The value a digit has because of its position in a numeral.",
+           "score": 5.3192}],
+ "total": 4}
+```
+
+`locator` is always the section's; `kind` is `section` or the typed block's kind, and `id`
+the block's id (null for a section), so a lookup by id can follow from a hit; `total` counts
+every match before `limit`; `language` is the text's (the book's or a translation's, all of
+them unless `language` names one). Ties keep the order of the books and of the book.
+
+- **What is searched**: each section's own prose (its heading's text to the next heading,
+  without its typed blocks) and each typed block, as its own document. Never the front
+  matter, an audience mark, an anchor, a `spoken` block (in prose or in a block's field), the
+  concept map or the hints. Other code blocks are searched as text.
+- **Kinds** are a registry, `bookkit.search.KINDS`: kind -> `Fields(title, body)`, the
+  fields indexed (`options.text` names a field of each item). A kind registers its own with
+  `search.register`; one not there is not searched.
+
+  | kind | title | body |
+  |---|---|---|
+  | `definition` | `term` | `text` |
+  | `theorem` | `name` | `statement`, `proof` |
+  | `example` | | `problem`, `solution` |
+  | `exercise` | | `prompt`, `options.text`, `hint`, `solution`, `figure.caption`, `figure.alt` |
+  | `mistake` | | `wrong`, `right`, `why` |
+
+- **Ranking**: BM25 (k1 1.2, b 0.75) per language, a section's heading and a block's title
+  fields counted 3 times; words are letters and digits (`_` splits), case and accents folded,
+  English and Spanish stop words dropped and light stemming (plurals, `-ing`, `-ed`, `-ion`,
+  `-ly`; Spanish plurals, gender and verb endings), other languages only folded. Scores are
+  rounded to 4 places; the same books and query always give the same bytes.
+- **Index**: built in memory per book and reader, cached by the mtimes and sizes of the
+  book's files; any change rebuilds it. No embeddings, no dependency.
 
 Configuration file: `$XDG_CONFIG_HOME/bookkit/config.toml` or `BOOKKIT_CONFIG`;
 `bookkit config show|example`.
@@ -445,7 +524,7 @@ read with `safe_load` only).
 
 ## Tests
 
-336 offline tests: every rule refused on a mutation of the good fixture book
+366 offline tests: every rule refused on a mutation of the good fixture book
 (`tests/fixtures/books/good` has every block kind and a figure spec; `bad-exercise` breaks
 four rules at once), the EPUB checks each shown to fail, the bundle against its schema,
 scaffolding and the MCP round trip, the spoken rules on the owner's examples in both
@@ -456,4 +535,8 @@ nothing): every audience rule refused on a mutation, and for three audiences eve
 the view, the bundle, every entry of the EPUB and its HTML copy, and the spoken text of each
 language scanned for what that audience may not know; and front matter on every file of the
 good book, shown in no output, kept by `contents --write`, the scaffolding and an audience's
-view, and refused when malformed.
+view, and refused when malformed; and a library of the fixture books at several depths
+(ids, a duplicate refused, `book_library` per audience), search ranking (heading and term
+boosts, stemming, filters, the kind registry, the cache), and for every query that matches
+only what a client may not know, the very bytes of a query that matches nothing, with
+scores and counts equal to those of the client's view searched on its own.

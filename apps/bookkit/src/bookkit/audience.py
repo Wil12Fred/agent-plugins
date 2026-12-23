@@ -629,6 +629,25 @@ def may_know(book: Book, audience: str, locator: str) -> bool:
     return audience in seen.node(locator)
 
 
+def reader(book: Book, asked: str | None, fixed: str | None) -> str | None:
+    """The audience a call answers as: the server's (``fixed``), or the one the call names
+    (``asked``), which under a server's audience must be that one or one it includes.
+    ``None``: the whole book. A book that does not declare the server's audience is refused
+    without naming the audiences it declares."""
+    if book.meta.public:
+        return asked or fixed  # every reader sees all of it, once it passes its check
+    seen = Visibility(book)
+    if fixed is not None:
+        if fixed not in seen.ids:  # never list the book's audiences to an outsider
+            raise UnknownAudience(f"{book.meta.id} is not written for the audience {fixed}")
+        if asked is not None and asked not in seen.knows[fixed]:
+            raise Restricted(f"this server answers as {fixed}, which does not include {asked}")
+        return asked or fixed
+    if asked is not None:
+        seen.require(asked)
+    return asked
+
+
 def referrals(book: Book, reader: str, seen: frozenset[str]) -> list[dict[str, str]]:
     """Whom ``reader`` may be sent to for a part only ``seen`` may know: the audiences among
     ``seen`` that name the reader in their own ``includes`` (a client is sent to its studio's
@@ -659,6 +678,7 @@ __all__ = [
     "Visibility",
     "may_know",
     "problems",
+    "reader",
     "referrals",
     "refuse",
     "restrict",
