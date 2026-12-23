@@ -255,9 +255,11 @@ score (the collection statistics are the reader's documents only) or a count, an
 hinted at: a query that matches only hidden text gives, byte for byte, what a query that
 matches nothing gives, with `--referrals` too (search never refers). A library's book not
 written for the reader (one that does not declare it, fails its check, or holds nothing for
-it) is left out of `book_library` and of a search over every book, and refused, without
-naming its audiences, when `books` names it. An operator's hits (no audience) carry
-`audiences`, who may see each.
+it) is left out of `book_library`, of `book_outline`'s list and of a search over every
+book; when `books` names it, one that does not declare the server's audience gives, byte for
+byte, the `NotFoundError` of a book the library lacks (but for its name), and one that fails
+its check is refused without its problems. Two books sharing an id are refused without
+naming their folders. An operator's hits (no audience) carry `audiences`, who may see each.
 
 **A server for one audience** (`bookkit mcp --audience client`) never shows that what the
 reader may not know exists: `book_section_get` on a hidden section gives, byte for byte, the

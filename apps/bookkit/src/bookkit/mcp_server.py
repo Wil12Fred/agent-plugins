@@ -37,7 +37,7 @@ from opscore.errors import BridgeError, NotFoundError, ValidationError
 
 from bookkit import audience, bundle, rules, scaffold, search, spoken
 from bookkit.book import Book, read
-from bookkit.errors import BookProblems, Restricted
+from bookkit.errors import BookProblems, DuplicateBook, Restricted
 from bookkit.library import BOOKS_SCHEMA, Library
 
 SERVER_NAME = "bookkit"
@@ -310,7 +310,13 @@ def _served(library: Library, arguments: dict[str, Any], fixed: str | None) -> l
     under a server's audience a book that is not for it is left out of a listing."""
     books, named = library.select(arguments)
     asked = _text(arguments, "audience", required=False) or None
-    return search.served(books, asked, fixed, named=named)
+    return search.served(
+        books,
+        asked,
+        fixed,
+        named=named,
+        missing=lambda name: NotFoundError(f"no book {name} under {library.root}"),
+    )
 
 
 def _library(library: Library, arguments: dict[str, Any], fixed: str | None) -> Any:
@@ -573,6 +579,14 @@ def call(
         try:
             serving = Serving(audience, referrals, Library(root, nested=library))
             data = _call(name, arguments, root, serving)
+        except DuplicateBook as exc:
+            if audience is None:
+                raise
+            # its message names the library's folders: not for an audience's server
+            raise ValidationError(
+                "two books of the library share an id: it is served to no audience until "
+                "they do not"
+            ) from exc
         except BookProblems as exc:
             if audience is None:
                 raise

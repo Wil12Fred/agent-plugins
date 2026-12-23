@@ -23,7 +23,7 @@ from typing import Any
 from opscore.errors import NotFoundError, ValidationError
 
 from bookkit.book import BOOK_ID, META_FILE, chapter_files, read_meta
-from bookkit.errors import OutsideRoot
+from bookkit.errors import DuplicateBook, OutsideRoot
 
 BOOKS_SCHEMA: dict[str, Any] = {
     "type": "array",
@@ -68,7 +68,7 @@ class Library:
             ident = read_meta(here, []).id
             if ident in found:
                 first, second = (p.relative_to(self.root) for p in (found[ident], here))
-                raise ValidationError(
+                raise DuplicateBook(
                     f"two books under {self.root} have the id {ident}: {first} and {second}",
                     detail="a book's id is its name in the library: give each its own",
                 )

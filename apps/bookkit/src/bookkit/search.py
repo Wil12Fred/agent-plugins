@@ -26,7 +26,7 @@ import re
 import threading
 import unicodedata
 from collections import Counter
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -383,7 +383,7 @@ def cached_index(folder: Path, book: Book, reader: str | None) -> Index:
         with _LOCK:
             _INDEXES[key] = held = (sig, built)
     if isinstance(held[1], Exception):
-        raise held[1]
+        raise held[1].with_traceback(None)  # cached: never grow its traceback
     return held[1]
 
 
@@ -413,17 +413,22 @@ def served(
     fixed: str | None,
     *,
     named: bool,
+    missing: Callable[[str], Exception] | None = None,
 ) -> list[Served]:
     """The books a call may read, as its reader (:func:`bookkit.audience.reader`). A book
     the call did not name is left out, silently, when it is not for the reader (it does not
     declare it, fails its check, holds nothing for it); one it named is refused as every
-    other tool refuses it. A wider audience than the server's is always refused."""
+    other tool refuses it, or, under a server's audience (``fixed``) when it is not written
+    for that audience, as ``missing(name)``: as a book the library lacks. A wider audience
+    than the server's is always refused."""
     found: list[Served] = []
     for name, folder in books:
         whole = cached_book(folder)
         try:
             reader = audience.reader(whole, asked, fixed)  # a wider audience: Restricted
         except UnknownAudience:
+            if named and fixed is not None and missing is not None:
+                raise missing(name) from None
             if named:
                 raise
             continue

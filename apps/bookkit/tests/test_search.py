@@ -100,6 +100,8 @@ def test_two_books_with_one_id_are_refused(tmp_path: Path) -> None:
     shutil.copytree(FIXTURES / "good", root / "again")
     payload, is_error = call(root, "book_library")
     assert is_error and "arithmetic" in payload and "again" in payload
+    payload, is_error = call(root, "book_search", "client", query="x")
+    assert is_error and "again" not in payload and "maths" not in payload
 
 
 def test_every_tool_takes_the_books_id_in_a_library(tmp_path: Path) -> None:
@@ -394,6 +396,10 @@ def test_a_wider_audience_or_a_book_not_for_the_reader_is_refused() -> None:
         root, "book_search", "guest", nested=False, query="studio", books=["support"]
     )
     assert is_error and "client" not in payload and "staff" not in payload
+    missing, _ = call(root, "book_search", "guest", nested=False, query="studio", books=["nope"])
+    assert payload == missing.replace("nope", "support")  # as a book the library lacks
+    payload, _ = call(root, "book_library", "guest", nested=False, books=["support"])
+    assert "NotFoundError" in payload
     found = data(root, "book_search", "guest", nested=False, query="fraction")
     assert {h["book"] for h in found["hits"]} == {"good"}
     payload, is_error = call(

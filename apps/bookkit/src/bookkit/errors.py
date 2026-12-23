@@ -29,6 +29,10 @@ class OutsideRoot(GuardError):
     """A write would land outside the books root it was confined to."""
 
 
+class DuplicateBook(ValidationError):
+    """Two books of a library share an id."""
+
+
 class UnknownAudience(NotFoundError):
     """An audience the book does not declare."""
 
