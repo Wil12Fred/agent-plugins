@@ -316,7 +316,7 @@ def test_a_broken_audience_table_never_makes_a_book_public(
         bundle.export(found, audience="client")
     payload, is_error = mcp(book.parent, "book_outline", "client", book="support")
     assert is_error and "412" not in json.dumps(payload) and "problems" not in payload
-    assert payload["error"] in ("UnknownAudience", "ValidationError")
+    assert payload["error"] in ("UnknownAudience", "ValidationError", "NotFoundError")
 
 
 def test_a_public_book_that_fails_its_check_is_not_served_to_an_audience(
@@ -797,3 +797,33 @@ def test_referrals_name_only_audiences_the_reader_may_know_of() -> None:
 def mcp_ref(name: str, **arguments: Any) -> tuple[Any, bool]:
     payload, is_error = raw(FIXTURES, name, "client", True, book="support", **arguments)
     return json.loads(payload), is_error
+
+
+READ_TOOLS = {
+    "book_outline": {},
+    "book_section_get": {"locator": f"{B1}#1.1"},
+    "book_audiences": {"topic": "account"},
+    "book_export": {},
+    "book_spoken": {"locator": B1},
+    "book_check": {},
+}
+
+
+def test_on_an_audiences_server_a_book_not_for_it_is_a_missing_book() -> None:
+    """Rule: on a server for one audience, every read tool answers a named book that is not
+    written for that audience exactly as it answers a book the library lacks, byte for byte
+    but for the id asked: the reader is never told the book exists."""
+    fixed, book = "guest", "support"
+    for name, arguments in READ_TOOLS.items():
+        hidden, is_error = raw(FIXTURES, name, fixed, book=book, **arguments)
+        missing, _ = raw(FIXTURES, name, fixed, book="nope", **arguments)
+        assert is_error, name
+        assert hidden == missing.replace("nope", book, 1), name
+        assert "audience" not in hidden or name == "book_check", (name, hidden)
+    for name, arguments in (
+        ("book_search", {"query": "studio"}),
+        ("book_library", {}),
+    ):
+        hidden, is_error = raw(FIXTURES, name, fixed, books=[book], **arguments)
+        missing, _ = raw(FIXTURES, name, fixed, books=["nope"], **arguments)
+        assert is_error and hidden == missing.replace("nope", book, 1), name

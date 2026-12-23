@@ -256,9 +256,9 @@ hinted at: a query that matches only hidden text gives, byte for byte, what a qu
 matches nothing gives, with `--referrals` too (search never refers). A library's book not
 written for the reader (one that does not declare it, fails its check, or holds nothing for
 it) is left out of `book_library`, of `book_outline`'s list and of a search over every
-book; when `books` names it, one that does not declare the server's audience gives, byte for
-byte, the `NotFoundError` of a book the library lacks (but for its name), and one that fails
-its check is refused without its problems. Two books sharing an id are refused without
+book; when `books` names it, one that does not declare the server's audience is a missing
+book (as in every read tool, below), and one that fails its check is refused without its
+problems. Two books sharing an id are refused without
 naming their folders. An operator's hits (no audience) carry `audiences`, who may see each.
 
 **A server for one audience** (`bookkit mcp --audience client`) never shows that what the
@@ -266,8 +266,11 @@ reader may not know exists: `book_section_get` on a hidden section gives, byte f
 `NotFoundError` of a section the book lacks (but for the locator asked), `book_audiences`
 lists no match for a hidden topic (the same answer as for a topic the book lacks), its
 matches and its list of audiences name only audiences the reader knows (itself and those it
-includes), and a book that does not declare the reader is refused without naming the
-book's audiences. `--referrals` lets a hidden part refer the reader: it is then
+includes), and every read tool (`book_outline`, `book_section_get`, `book_audiences`,
+`book_export`, `book_spoken`, `book_library`, `book_search`) answers a book that does not
+declare the reader, unless it is public, with, byte for byte, the `NotFoundError` of a book
+the library lacks (but for the id asked): it never tells the reader the book exists, nor
+names its audiences (`book_check` is refused there for any book alike). `--referrals` lets a hidden part refer the reader: it is then
 `Restricted` with `ask: Owner or staff of a studio (staff)`, and in `book_audiences` a match
 `{"allowed": false, "ask": [{id, title}]}`, naming only the audiences that may know the
 part and list the reader in their own `includes` (a client is sent to staff, never further
@@ -411,8 +414,8 @@ and the same book always gives the same bytes. The schema ships in the package
 `audience` and answer only with what it may see; `bookkit mcp --audience client` serves
 one audience: every call answers as it (or as an audience it includes, when the call names
 one; a wider one is refused), the writes and `book_check` (whose problems quote the whole
-book) are refused, as is a book that does not declare it unless the book is public, and a
-book that fails its check, without its problems. There a hidden section or topic is
+book) are refused, a book that does not declare it (unless the book is public) is answered
+as a missing book, and a book that fails its check is refused without its problems. There a hidden section or topic is
 indistinguishable from a missing one, unless `--referrals` (*Audiences*). Without a server
 audience (an operator's tools), a call naming an audience gets the details: a hidden section
 is `Restricted` naming who may know it, and a `book_audiences` match it may not know shows
@@ -526,7 +529,7 @@ read with `safe_load` only).
 
 ## Tests
 
-366 offline tests: every rule refused on a mutation of the good fixture book
+367 offline tests: every rule refused on a mutation of the good fixture book
 (`tests/fixtures/books/good` has every block kind and a figure spec; `bad-exercise` breaks
 four rules at once), the EPUB checks each shown to fail, the bundle against its schema,
 scaffolding and the MCP round trip, the spoken rules on the owner's examples in both

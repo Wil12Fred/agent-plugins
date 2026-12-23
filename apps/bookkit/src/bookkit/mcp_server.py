@@ -20,7 +20,8 @@ there a hidden section or topic looks exactly like a missing one, and no audienc
 not know is named (``--referrals``: a hidden part names the audiences the reader may already
 know of that may know it, and only those),
 whatever the call asks; it refuses the writes and ``book_check`` (whose problems quote
-the whole book), and a book that does not declare that audience, unless the book is public.
+the whole book), and answers a book that does not declare that audience (unless the book is
+public) as a missing one, byte for byte but for the id.
 """
 
 from __future__ import annotations
@@ -37,7 +38,7 @@ from opscore.errors import BridgeError, NotFoundError, ValidationError
 
 from bookkit import audience, bundle, rules, scaffold, search, spoken
 from bookkit.book import Book, read
-from bookkit.errors import BookProblems, DuplicateBook, Restricted
+from bookkit.errors import BookProblems, DuplicateBook, Restricted, UnknownAudience
 from bookkit.library import BOOKS_SCHEMA, Library
 
 SERVER_NAME = "bookkit"
@@ -575,10 +576,17 @@ def call(
     ``audience``: the server's, which every call answers as; ``referrals``: a hidden part
     names whom the reader may ask (:func:`bookkit.audience.referrals`); ``library``: ``root``
     is a library (books anywhere under it, by id), not a books root."""
+    books = Library(root, nested=library)
+    serving = Serving(audience, referrals, books)
     try:
         try:
-            serving = Serving(audience, referrals, Library(root, nested=library))
             data = _call(name, arguments, root, serving)
+        except UnknownAudience as exc:
+            asked = arguments.get("book")
+            if audience is None or not isinstance(asked, str):
+                raise
+            # a book not written for the server's audience is, to it, a book the library lacks
+            raise NotFoundError(f"no book {asked} under {books.root}") from exc
         except DuplicateBook as exc:
             if audience is None:
                 raise
