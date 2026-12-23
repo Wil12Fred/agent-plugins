@@ -1,0 +1,25 @@
+id = "payments-kb"
+title = "Payments"
+language = "en"
+version = "0.1.0"
+description = "Which gateways exist, where each works, and how each is integrated."
+retired = ["gw-old", "integrate-a/s-legacy"]
+
+[[audiences]]
+id = "client"
+title = "Client"
+
+[[audiences]]
+id = "staff"
+title = "Staff"
+includes = ["client"]
+
+[[entity_types]]
+id = "gateway"
+title = "Payment gateway"
+attrs = { kind = "enum:card,wallet,transfer", docs = "text", launched = "date" }
+
+[[entity_types]]
+id = "country"
+title = "Country"
+attrs = { code = "text" }

@@ -75,6 +75,15 @@ def register(kind: str, fields: Fields) -> None:
     KINDS[kind] = fields
 
 
+# A knowledge book's kinds (:mod:`bookkit.knowledge`): an entity by its name and aliases.
+register("entity", Fields(("name", "aliases"), ("text", "attrs")))
+register("matrix", Fields(("title",), ("notes",)))
+register(
+    "procedure", Fields(("title",), ("preconditions.text", "steps.text", "steps.check", "result"))
+)
+register("pointer", Fields(("question",), ("how", "look.name")))
+
+
 # --- words -------------------------------------------------------------------------------
 
 

@@ -35,6 +35,25 @@
               "includes": {"type": "array", "items": {"$ref": "#/definitions/audience"}, "uniqueItems": true}
             }
           }
+        },
+        "entity_types": {
+          "description": "book.toml [[entity_types]], in order: what an entity block may be, each attribute with its type (text, number, date, list, enum:a,b,c, ref:<type>).",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "title", "attrs"],
+            "additionalProperties": false,
+            "properties": {
+              "id": {"$ref": "#/definitions/text"},
+              "title": {"type": "string"},
+              "attrs": {"type": "object", "additionalProperties": {"$ref": "#/definitions/text"}}
+            }
+          }
+        },
+        "retired": {
+          "description": "book.toml retired: ids and locators the book removed, never to be used again.",
+          "type": "array",
+          "items": {"$ref": "#/definitions/text"}
         }
       }
     },
@@ -168,7 +187,7 @@
       "required": ["kind", "id", "locator", "fields"],
       "additionalProperties": false,
       "properties": {
-        "kind": {"enum": ["definition", "theorem", "example", "exercise", "mistake"]},
+        "kind": {"enum": ["definition", "theorem", "example", "exercise", "mistake", "entity", "matrix", "procedure", "pointer"]},
         "id": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_.-]*$"},
         "locator": {"$ref": "#/definitions/locator"},
         "fields": {"type": "object"},
@@ -179,7 +198,11 @@
         {"properties": {"kind": {"const": "theorem"}, "fields": {"$ref": "#/definitions/theorem"}}},
         {"properties": {"kind": {"const": "example"}, "fields": {"$ref": "#/definitions/example"}}},
         {"properties": {"kind": {"const": "exercise"}, "fields": {"$ref": "#/definitions/exercise"}}},
-        {"properties": {"kind": {"const": "mistake"}, "fields": {"$ref": "#/definitions/mistake"}}}
+        {"properties": {"kind": {"const": "mistake"}, "fields": {"$ref": "#/definitions/mistake"}}},
+        {"properties": {"kind": {"const": "entity"}, "fields": {"$ref": "#/definitions/entity"}}},
+        {"properties": {"kind": {"const": "matrix"}, "fields": {"$ref": "#/definitions/matrix"}}},
+        {"properties": {"kind": {"const": "procedure"}, "fields": {"$ref": "#/definitions/procedure"}}},
+        {"properties": {"kind": {"const": "pointer"}, "fields": {"$ref": "#/definitions/pointer"}}}
       ]
     },
     "definition": {
@@ -259,6 +282,116 @@
           "properties": {"kind": {"$ref": "#/definitions/text"}},
           "description": "A figure spec. Its keys beyond kind belong to the application that renders it."
         }
+      }
+    },
+    "date": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$"},
+    "ids": {"type": "array", "items": {"$ref": "#/definitions/text"}},
+    "step": {
+      "type": "object",
+      "required": ["id", "text"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_.-]*$"},
+        "text": {"$ref": "#/definitions/text"},
+        "check": {"$ref": "#/definitions/text"}
+      }
+    },
+    "entity": {
+      "description": "A thing the knowledge is about, of a declared type, with its typed attributes and where they come from.",
+      "type": "object",
+      "required": ["type", "name", "source", "checked"],
+      "additionalProperties": false,
+      "properties": {
+        "type": {"$ref": "#/definitions/text"},
+        "name": {"$ref": "#/definitions/text"},
+        "aliases": {"$ref": "#/definitions/ids"},
+        "text": {"$ref": "#/definitions/text"},
+        "attrs": {"type": "object"},
+        "source": {"$ref": "#/definitions/text"},
+        "checked": {"$ref": "#/definitions/date"},
+        "commit": {"$ref": "#/definitions/text"},
+        "audience": {"$ref": "#/definitions/marked"}
+      }
+    },
+    "matrix": {
+      "description": "Facts between the entities of two types: each written cell one of values. A cell not written is unknown, never no.",
+      "type": "object",
+      "required": ["rows", "columns", "values", "cells", "source", "checked"],
+      "additionalProperties": false,
+      "properties": {
+        "title": {"$ref": "#/definitions/text"},
+        "rows": {"$ref": "#/definitions/text"},
+        "columns": {"$ref": "#/definitions/text"},
+        "values": {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/definitions/text"}},
+        "cells": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": {
+              "anyOf": [
+                {"$ref": "#/definitions/text"},
+                {
+                  "type": "object",
+                  "required": ["value"],
+                  "additionalProperties": false,
+                  "properties": {
+                    "value": {"$ref": "#/definitions/text"},
+                    "source": {"$ref": "#/definitions/text"},
+                    "checked": {"$ref": "#/definitions/date"},
+                    "commit": {"$ref": "#/definitions/text"}
+                  }
+                }
+              ]
+            }
+          }
+        },
+        "notes": {"type": "object", "additionalProperties": {"$ref": "#/definitions/text"}},
+        "source": {"$ref": "#/definitions/text"},
+        "checked": {"$ref": "#/definitions/date"},
+        "commit": {"$ref": "#/definitions/text"},
+        "audience": {"$ref": "#/definitions/marked"}
+      }
+    },
+    "procedure": {
+      "description": "Preconditions and numbered steps; a step's id is never reused.",
+      "type": "object",
+      "required": ["title", "steps", "source", "checked"],
+      "additionalProperties": false,
+      "properties": {
+        "title": {"$ref": "#/definitions/text"},
+        "applies_to": {"$ref": "#/definitions/ids"},
+        "preconditions": {"type": "array", "items": {"$ref": "#/definitions/step"}},
+        "steps": {"type": "array", "minItems": 1, "items": {"$ref": "#/definitions/step"}},
+        "result": {"$ref": "#/definitions/text"},
+        "source": {"$ref": "#/definitions/text"},
+        "checked": {"$ref": "#/definitions/date"},
+        "commit": {"$ref": "#/definitions/text"},
+        "audience": {"$ref": "#/definitions/marked"}
+      }
+    },
+    "pointer": {
+      "description": "Where to look for something live, by name, never its data.",
+      "type": "object",
+      "required": ["question", "look", "source", "checked"],
+      "additionalProperties": false,
+      "properties": {
+        "question": {"$ref": "#/definitions/text"},
+        "look": {
+          "type": "object",
+          "required": ["kind", "name"],
+          "additionalProperties": false,
+          "properties": {
+            "kind": {"enum": ["table", "log", "command", "screen", "api", "file", "page"]},
+            "name": {"$ref": "#/definitions/text"}
+          }
+        },
+        "how": {"$ref": "#/definitions/text"},
+        "resolver": {"$ref": "#/definitions/text"},
+        "applies_to": {"$ref": "#/definitions/ids"},
+        "source": {"$ref": "#/definitions/text"},
+        "checked": {"$ref": "#/definitions/date"},
+        "commit": {"$ref": "#/definitions/text"},
+        "audience": {"$ref": "#/definitions/marked"}
       }
     }
   }

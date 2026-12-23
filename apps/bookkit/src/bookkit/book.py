@@ -36,6 +36,7 @@ list all of them at once. :mod:`bookkit.rules` adds the rules that need the whol
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import re
 import tomllib
@@ -46,7 +47,10 @@ from typing import Any
 
 import yaml  # type: ignore[import-untyped]
 
-KINDS = ("definition", "theorem", "example", "exercise", "mistake")
+TEACHING_KINDS = ("definition", "theorem", "example", "exercise", "mistake")
+KNOWLEDGE_KINDS = ("entity", "matrix", "procedure", "pointer")
+"""A knowledge base's kinds (:mod:`bookkit.knowledge`): facts by entity, where to look."""
+KINDS = TEACHING_KINDS + KNOWLEDGE_KINDS
 SPOKEN = "spoken"
 """A fenced block of this kind gives the block or paragraph before it the words a voice
 reads (``bookkit spoken``). It is not code: the EPUB does not show it, and a translation
@@ -66,6 +70,8 @@ BLOCK_ID = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]*$")
 LANGUAGE = re.compile(r"^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$")
 TRANSLATIONS = "translations"
 AUDIENCES = "audiences"
+ENTITY_TYPES = "entity_types"
+RETIRED = "retired"
 AUDIENCE_ID = re.compile(r"^[a-z][a-z0-9-]*$")
 AUDIENCE_MARK = re.compile(r"^\s*<!--\s*audience\s*:\s*(.*?)\s*-->\s*$", re.IGNORECASE)
 """A section's audience: the first line under its heading, ``<!-- audience: staff, cs -->``.
@@ -110,7 +116,7 @@ def front_matter(text: str) -> FrontMatter:
     body = "".join(lines[1:end])
     try:
         data = yaml.safe_load(body) if body.strip() else {}
-    except yaml.YAMLError as exc:
+    except (yaml.YAMLError, ValueError) as exc:  # ValueError: a date like 2025-13-15
         reason = f"front matter is not valid YAML: {_yaml_reason(exc)}"
         return FrontMatter(block, end + 1, None, reason)
     if not isinstance(data, dict):
@@ -159,6 +165,19 @@ class Audience:
 
 
 @dataclass(frozen=True)
+class EntityType:
+    """A kind of entity a knowledge book holds facts about: ``book.toml``
+    ``[[entity_types]]``, each attribute with its type (:mod:`bookkit.knowledge`)."""
+
+    id: str
+    title: str = ""
+    attrs: dict[str, str] = field(default_factory=dict)
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"id": self.id, "title": self.title, "attrs": dict(self.attrs)}
+
+
+@dataclass(frozen=True)
 class Meta:
     id: str
     title: str
@@ -177,6 +196,10 @@ class Meta:
     audience_table: bool = False
     """Whether ``book.toml`` has ``audiences`` at all, valid or not: a book with a broken
     table is not public, it is refused until it is fixed."""
+    entity_types: tuple[EntityType, ...] = ()
+    """``book.toml`` ``[[entity_types]]``: what its ``entity`` blocks may be."""
+    retired: tuple[str, ...] = ()
+    """``book.toml`` ``retired``: ids and locators it removed, never to be used again."""
 
     @property
     def public(self) -> bool:
@@ -195,6 +218,10 @@ class Meta:
         }
         if self.audiences:
             found["audiences"] = [a.as_dict() for a in self.audiences]
+        if self.entity_types:
+            found["entity_types"] = [t.as_dict() for t in self.entity_types]
+        if self.retired:
+            found["retired"] = list(self.retired)
         return found
 
 
@@ -643,13 +670,26 @@ def _typed_block(
     text = "\n".join(body)
     try:
         data = yaml.safe_load(text) if text.strip() else None
-    except yaml.YAMLError as exc:
+    except (yaml.YAMLError, ValueError) as exc:  # ValueError: a date like 2025-13-15
         problem(line, "block-yaml", f"{kind} block is not valid YAML: {_yaml_reason(exc)}")
         return
     if not isinstance(data, dict):
         problem(line, "block-yaml", f"{kind} block is not a YAML mapping")
         return
+    if kind in KNOWLEDGE_KINDS:
+        data = plain(data)  # YAML reads a date as one: a block's data is JSON
     found.blocks.append(Block(kind, name, line, current.locator, data, text))
+
+
+def plain(value: Any) -> Any:
+    """``value`` with every date YAML read made its ISO text."""
+    if isinstance(value, dt.date):
+        return value.isoformat()
+    if isinstance(value, dict):
+        return {k: plain(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [plain(v) for v in value]
+    return value
 
 
 def _yaml_reason(exc: Exception) -> str:
@@ -687,6 +727,8 @@ def read_meta(book: Path, problems: list[Problem]) -> Meta:
         "author",
         TRANSLATIONS,
         AUDIENCES,
+        ENTITY_TYPES,
+        RETIRED,
     }
     for key in sorted(set(data) - known):
         problems.append(Problem(META_FILE, "book-toml", f"unknown key {key!r}"))
@@ -716,6 +758,11 @@ def read_meta(book: Path, problems: list[Problem]) -> Meta:
         problems.append(Problem(META_FILE, "book-toml", "levels repeats a level"))
     translations = _declared_translations(data, values["language"], problems)
     audiences = _declared_audiences(data, problems)
+    entity_types = _declared_entity_types(data, problems)
+    retired = data.get(RETIRED, [])
+    if not isinstance(retired, list) or not all(isinstance(r, str) and r for r in retired):
+        problems.append(Problem(META_FILE, "book-toml", f"{RETIRED} must be a list of ids"))
+        retired = []
     return Meta(
         values["id"] or fallback.id,
         values["title"] or fallback.title,
@@ -728,7 +775,63 @@ def read_meta(book: Path, problems: list[Problem]) -> Meta:
         translations=translations,
         audiences=audiences,
         audience_table=AUDIENCES in data,
+        entity_types=entity_types,
+        retired=tuple(retired),
     )
+
+
+def _declared_entity_types(data: dict[str, Any], problems: list[Problem]) -> tuple[EntityType, ...]:
+    from bookkit.knowledge import attr_type_problem
+
+    table = data.get(ENTITY_TYPES, [])
+    if not isinstance(table, list) or not all(isinstance(t, dict) for t in table):
+        problems.append(
+            Problem(META_FILE, "book-toml", f"{ENTITY_TYPES} must be [[{ENTITY_TYPES}]] tables")
+        )
+        return ()
+    found: list[EntityType] = []
+    for item in table:
+        ident, title, attrs = item.get("id"), item.get("title", ""), item.get("attrs", {})
+        where = f"{ENTITY_TYPES} {ident!r}"
+        for key in sorted(set(item) - {"id", "title", "attrs"}):
+            problems.append(Problem(META_FILE, "book-toml", f"{where}: unknown key {key!r}"))
+        if not (isinstance(ident, str) and AUDIENCE_ID.match(ident)):
+            problems.append(
+                Problem(
+                    META_FILE, "book-toml", f"{where}: id must be lowercase letters, digits and -"
+                )
+            )
+            continue
+        if any(t.id == ident for t in found):
+            problems.append(Problem(META_FILE, "book-toml", f"{where}: declared twice"))
+            continue
+        if not isinstance(title, str):
+            problems.append(Problem(META_FILE, "book-toml", f"{where}: title must be text"))
+            title = ""
+        if not isinstance(attrs, dict):
+            problems.append(Problem(META_FILE, "book-toml", f"{where}: attrs must be a table"))
+            attrs = {}
+        kept: dict[str, str] = {}
+        for name, spec in attrs.items():
+            problem = attr_type_problem(spec)
+            if problem:
+                problems.append(Problem(META_FILE, "book-toml", f"{where}: attrs.{name} {problem}"))
+            else:
+                kept[name] = spec
+        found.append(EntityType(ident, title.strip(), kept))
+    names = {t.id for t in found}
+    for kind in found:
+        for name, spec in kind.attrs.items():
+            if spec.startswith("ref:") and spec[4:] not in names:
+                problems.append(
+                    Problem(
+                        META_FILE,
+                        "book-toml",
+                        f"{ENTITY_TYPES} {kind.id!r}: attrs.{name} refers to no declared "
+                        f"type {spec[4:]!r}",
+                    )
+                )
+    return tuple(found)
 
 
 def _declared_audiences(data: dict[str, Any], problems: list[Problem]) -> tuple[Audience, ...]:

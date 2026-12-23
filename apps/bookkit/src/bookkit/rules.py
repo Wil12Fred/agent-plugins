@@ -28,6 +28,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from bookkit import knowledge
 from bookkit.book import (
     BLOCK_ID,
     CHAPTER_FILE,
@@ -36,6 +37,7 @@ from bookkit.book import (
     FENCE_OPEN,
     INLINE_CODE,
     KINDS,
+    KNOWLEDGE_KINDS,
     LINK,
     SPOKEN,
     Block,
@@ -63,6 +65,7 @@ FIELDS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
     "mistake": (frozenset({"id", "concept", "wrong", "right", "why"}), frozenset({"audience"})),
 }
 """Required and optional fields of each kind (``audience``: :mod:`bookkit.audience`)."""
+FIELDS.update(knowledge.FIELDS)
 
 TEXT_FIELDS: dict[str, tuple[str, ...]] = {
     "definition": ("term", "text"),
@@ -72,8 +75,9 @@ TEXT_FIELDS: dict[str, tuple[str, ...]] = {
     "mistake": ("wrong", "right", "why"),
 }
 """The fields that are Markdown, shown to a reader."""
+TEXT_FIELDS.update(knowledge.TEXT_FIELDS)
 
-FIXED_FIELDS = ("type", "level", "concept", "answer", "audience")
+FIXED_FIELDS = ("type", "level", "concept", "answer", "audience", *knowledge.FIXED_FIELDS[1:])
 """The fields of a typed block a translation copies unchanged (with its id, its option ids
 and its figure's data)."""
 
@@ -128,7 +132,9 @@ def check(book: Book) -> Report:
     _concepts(book, problems)
     _blocks(book, problems)
     _translations(book, problems)
+    problems += knowledge.book_problems(book)
     problems += audience_problems(book)
+    problems += knowledge.audience_problems(book)
     depths = Counter(n.depth for n in book.nodes)
     stats = {
         "chapters": depths[1],
@@ -161,11 +167,9 @@ def _links(
                     continue
                 links += [(CONTENTS, number, t) for t in LINK.findall(INLINE_CODE.sub("", line))]
         for block in text.blocks:
-            for name in TEXT_FIELDS[block.kind]:
-                value = block.data.get(name)
-                if isinstance(value, str):
-                    found = LINK.findall(INLINE_CODE.sub("", value))
-                    links += [(block.file, block.line, t) for t in found]
+            for _, value in block_texts(block):
+                found = LINK.findall(INLINE_CODE.sub("", value))
+                links += [(block.file, block.line, t) for t in found]
     for file, number, target in links:
         if re.match(r"^[a-z]+:", target):
             continue  # an external URL
@@ -294,6 +298,29 @@ def block_problems(block: Block, book: Book) -> list[tuple[str, str]]:
             bad(f"concept {concept!r} is not in {CONCEPT_MAP}", "block-concept")
     if kind == "exercise":
         found += [(f"{kind} {block.id or '(no id)'}: {m}", r) for m, r in _exercise(data, book)]
+    if kind in KNOWLEDGE_KINDS:
+        found += knowledge.block_problems(block, book)
+        for name, value in block_texts(block)[len([n for n in TEXT_FIELDS[kind] if n in data]) :]:
+            for offset, (line, fenced) in enumerate(fenced_lines(value)):
+                if not fenced and unclosed_code_span(line) is not None:
+                    bad(f"{name}: a code span is not closed on line {offset + 1}", "code-span")
+    return found
+
+
+def block_texts(block: Block) -> list[tuple[str, str]]:
+    """``(field, text)`` of every Markdown text of a typed block, its kind's text fields
+    first, then a procedure's steps and preconditions and a matrix's notes."""
+    data = block.data
+    found = [(n, data[n]) for n in TEXT_FIELDS[block.kind] if isinstance(data.get(n), str)]
+    if block.kind == "procedure":
+        for name in ("preconditions", "steps"):
+            for item in data.get(name) or []:
+                if isinstance(item, dict):
+                    for key in ("text", "check"):
+                        if isinstance(item.get(key), str):
+                            found.append((f"{name}.{item.get('id')}.{key}", item[key]))
+    if block.kind == "matrix" and isinstance(data.get("notes"), dict):
+        found += [(f"notes.{k}", v) for k, v in data["notes"].items() if isinstance(v, str)]
     return found
 
 
@@ -528,6 +555,14 @@ def _block_differences(source: Block, translated: Block) -> list[str]:
     texts: list[tuple[str, Any, Any]] = [
         (name, a.get(name), b.get(name)) for name in TEXT_FIELDS[source.kind]
     ]
+    if source.kind == "procedure":
+        for name in ("preconditions", "steps"):
+            ids_a = [i.get("id") for i in a.get(name) or [] if isinstance(i, dict)]
+            ids_b = [i.get("id") for i in b.get(name) or [] if isinstance(i, dict)]
+            if ids_a != ids_b:
+                found.append(f"{name} ids {ids_b}, the book has {ids_a}")
+        mine, theirs = dict(block_texts(source)), dict(block_texts(translated))
+        texts += [(n, mine[n], theirs.get(n)) for n in mine if n not in TEXT_FIELDS[source.kind]]
     options_a, options_b = a.get("options"), b.get("options")
     if isinstance(options_a, list) and isinstance(options_b, list):
         ids_a = [o.get("id") if isinstance(o, dict) else None for o in options_a]

@@ -1,0 +1,12 @@
+id = "devices-kb"
+title = "Devices"
+language = "en"
+
+[[entity_types]]
+id = "client-app"
+title = "Device client"
+
+[[entity_types]]
+id = "client-version"
+title = "Version of a device client"
+attrs = { of = "ref:client-app", released = "date", status = "enum:current,supported,retired" }

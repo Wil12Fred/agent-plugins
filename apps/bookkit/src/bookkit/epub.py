@@ -62,6 +62,17 @@ LABELS: dict[str, dict[str, str]] = {
         "right": "Right",
         "why": "Why",
         "figure": "Figure",
+        "matrix": "Table",
+        "procedure": "Procedure",
+        "preconditions": "Before you start",
+        "steps": "Steps",
+        "check": "Check",
+        "result": "Result",
+        "pointer": "Where to look",
+        "how": "How",
+        "source": "Source",
+        "checked": "checked",
+        "also": "Also called",
     },
     "es": {
         "contents": "Contenido",
@@ -81,6 +92,17 @@ LABELS: dict[str, dict[str, str]] = {
         "right": "Correcto",
         "why": "Por qué",
         "figure": "Figura",
+        "matrix": "Tabla",
+        "procedure": "Procedimiento",
+        "preconditions": "Antes de empezar",
+        "steps": "Pasos",
+        "check": "Comprobación",
+        "result": "Resultado",
+        "pointer": "Dónde mirar",
+        "how": "Cómo",
+        "source": "Fuente",
+        "checked": "comprobado",
+        "also": "También llamado",
     },
 }
 
@@ -193,6 +215,14 @@ def _unspoken(kind: str, body: list[str]) -> str | None:
     return "" if kind == SPOKEN else None
 
 
+def _shown(value: Any) -> str:
+    return ", ".join(str(v) for v in value) if isinstance(value, list) else str(value)
+
+
+def _cell(cell: Any) -> Any:
+    return cell.get("value") if isinstance(cell, dict) else cell
+
+
 class _Blocks:
     """Renders the typed blocks of one chapter and keeps its solutions for the end."""
 
@@ -209,7 +239,7 @@ class _Blocks:
             return None
         try:
             data = yaml.safe_load("\n".join(body))
-        except yaml.YAMLError:
+        except (yaml.YAMLError, ValueError):  # ValueError: an impossible date
             return None
         if not isinstance(data, dict):
             return None
@@ -246,6 +276,100 @@ class _Blocks:
         body += f'\n<p class="label">{self.labels["solution"]}</p>\n'
         body += self._md(data.get("solution"))
         return self._box("example", ident, self.labels["example"], body)
+
+    def _given(self, data: dict[str, Any]) -> str:
+        """Where a knowledge block's facts come from, and when they were measured."""
+        return (
+            f'\n<p class="source"><em>{self.labels["source"]}:</em> '
+            f"{inline(str(data.get('source', '')))} ({self.labels['checked']} "
+            f"{html.escape(str(data.get('checked', '')))})</p>"
+        )
+
+    def _entity(self, data: dict[str, Any], ident: str) -> str:
+        body = self._md(data.get("text"))
+        aliases = data.get("aliases") or []
+        if aliases:
+            shown = ", ".join(inline(str(a)) for a in aliases)
+            body += f"\n<p><em>{self.labels['also']}:</em> {shown}</p>"
+        attrs = data.get("attrs") or {}
+        if isinstance(attrs, dict) and attrs:
+            rows = "\n".join(
+                f"<tr><th>{html.escape(str(k))}</th><td>{inline(_shown(v))}</td></tr>"
+                for k, v in attrs.items()
+            )
+            body += f'\n<table class="attrs">\n{rows}\n</table>'
+        return self._box(
+            "entity", ident, inline(str(data.get("name", ""))), body + self._given(data)
+        )
+
+    def _matrix(self, data: dict[str, Any], ident: str) -> str:
+        cells = data.get("cells") or {}
+        columns = list(
+            dict.fromkeys(c for line in cells.values() if isinstance(line, dict) for c in line)
+        )
+        head = "".join(f"<th>{html.escape(str(c))}</th>" for c in columns)
+        rows = []
+        for row, line in cells.items():
+            line = line if isinstance(line, dict) else {}
+            shown = "".join(
+                f"<td>{html.escape(str(_cell(line[c])) if c in line else '')}</td>" for c in columns
+            )
+            rows.append(f"<tr><th>{html.escape(str(row))}</th>{shown}</tr>")
+        body = (
+            f'<table class="matrix">\n<tr><th></th>{head}</tr>\n' + "\n".join(rows) + "\n</table>"
+        )
+        notes = data.get("notes") or {}
+        if isinstance(notes, dict) and notes:
+            items = "\n".join(
+                f"<li>{html.escape(str(k))}: {inline(str(v))}</li>" for k, v in notes.items()
+            )
+            body += f"\n<ul>\n{items}\n</ul>"
+        label = self.labels["matrix"]
+        if data.get("title"):
+            label += f": {inline(str(data['title']))}"
+        return self._box("matrix", ident, label, body + self._given(data))
+
+    def _procedure(self, data: dict[str, Any], ident: str) -> str:
+        body = ""
+        before = [i for i in data.get("preconditions") or [] if isinstance(i, dict)]
+        if before:
+            items = "\n".join(
+                f'<li id="{html.escape(ident)}-{html.escape(str(i.get("id", "")))}">'
+                f"{inline(str(i.get('text', '')))}</li>"
+                for i in before
+            )
+            body += f'<p class="label">{self.labels["preconditions"]}</p>\n<ul>\n{items}\n</ul>\n'
+        steps = []
+        for item in data.get("steps") or []:
+            if not isinstance(item, dict):
+                continue
+            check = (
+                f" <em>{self.labels['check']}:</em> {inline(str(item['check']))}"
+                if item.get("check")
+                else ""
+            )
+            steps.append(
+                f'<li id="{html.escape(ident)}-{html.escape(str(item.get("id", "")))}">'
+                f"{inline(str(item.get('text', '')))}{check}</li>"
+            )
+        body += (
+            f'<p class="label">{self.labels["steps"]}</p>\n<ol>\n' + "\n".join(steps) + "\n</ol>"
+        )
+        if data.get("result"):
+            body += f'\n<p class="label">{self.labels["result"]}</p>\n{self._md(data["result"])}'
+        label = f"{self.labels['procedure']}: {inline(str(data.get('title', '')))}"
+        return self._box("procedure", ident, label, body + self._given(data))
+
+    def _pointer(self, data: dict[str, Any], ident: str) -> str:
+        look = data["look"] if isinstance(data.get("look"), dict) else {}
+        body = self._md(data.get("question"))
+        body += (
+            f"\n<p><em>{html.escape(str(look.get('kind', '')))}:</em> "
+            f"<code>{html.escape(str(look.get('name', '')), quote=False)}</code></p>"
+        )
+        if data.get("how"):
+            body += f'\n<p class="label">{self.labels["how"]}</p>\n{self._md(data["how"])}'
+        return self._box("pointer", ident, self.labels["pointer"], body + self._given(data))
 
     def _mistake(self, data: dict[str, Any], ident: str) -> str:
         parts = []

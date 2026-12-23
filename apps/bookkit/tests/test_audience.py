@@ -823,6 +823,8 @@ def test_on_an_audiences_server_a_book_not_for_it_is_a_missing_book() -> None:
     for name, arguments in (
         ("book_search", {"query": "studio"}),
         ("book_library", {}),
+        ("book_entity", {}),
+        ("book_facts", {"entity": "anything"}),
     ):
         hidden, is_error = raw(FIXTURES, name, fixed, books=[book], **arguments)
         missing, _ = raw(FIXTURES, name, fixed, books=["nope"], **arguments)

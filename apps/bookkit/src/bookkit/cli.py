@@ -20,7 +20,18 @@ from opscore.errors import NotFoundError, ValidationError
 from opscore.guard import Consequence, WriteIntent, check_write
 from opscore.output import Output, get_output, set_output
 
-from bookkit import audience, bundle, config, contents, epub, rules, scaffold, search, spoken
+from bookkit import (
+    audience,
+    bundle,
+    config,
+    contents,
+    epub,
+    knowledge,
+    rules,
+    scaffold,
+    search,
+    spoken,
+)
 from bookkit.book import Book, chapter_files, read, read_meta
 from bookkit.library import Library, is_book
 
@@ -353,6 +364,135 @@ def search_command(
     get_output().result(found, human="\n".join(lines) or f"nothing matches {query!r}")
 
 
+def _where(where: Path) -> tuple[list[tuple[str, Path]], bool]:
+    """A book's directory (that book) or a library (every book anywhere under it)."""
+    if not where.is_dir():
+        raise NotFoundError(f"{where} is not a directory")
+    if is_book(where):
+        return [(read_meta(where, []).id, where)], True
+    return list(Library(where, nested=True).books().items()), False
+
+
+WhereArg = Annotated[
+    Path, typer.Argument(help="A book's directory, or a library (books anywhere under it).")
+]
+
+
+@app.command("refs")
+def refs_command(
+    where: WhereArg,
+    source: Annotated[
+        Path,
+        typer.Option(
+            "--from",
+            help="A JSON list of references: a locator, a block id, procedure/step, "
+            "entity.attr, matrix/row/column, each `book:`-prefixed across a library.",
+        ),
+    ],
+) -> None:
+    """Whether each reference from outside the books still names something: ok, retired
+    (book.toml lists it) or missing; and every `book:id` the books themselves name that the
+    library lacks. Exits non-zero when one is not ok."""
+    found = [(n, _book(p)) for n, p in _where(where)[0]]
+    books = {b.meta.id: b for _, b in found}
+    try:
+        cited = json.loads(source.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValidationError(f"{source} is not a JSON list of references: {exc}") from exc
+    if not isinstance(cited, list) or not all(isinstance(r, str) for r in cited):
+        raise ValidationError(f"{source} must be a JSON list of text")
+    default = next(iter(books)) if len(books) == 1 else None
+    results = [{"ref": r, "state": knowledge.resolve_in(books, r, default)} for r in cited]
+    inside = knowledge.cross_problems(books)
+    lines = [f"{r['state'].upper():8} {r['ref']}" for r in results]
+    lines += [f"ERROR {p.render()}" for p in inside]
+    broken = [r["ref"] for r in results if r["state"] != knowledge.OK]
+    lines.append(f"{len(results) - len(broken)} of {len(results)} ok; {len(inside)} broken inside")
+    failed = broken + [p.where for p in inside]
+    _report({"refs": results, "problems": [p.as_dict() for p in inside]}, "\n".join(lines), failed)
+    if failed:
+        raise ValidationError(f"{len(failed)} reference(s) do not resolve")
+
+
+@app.command("stale")
+def stale_command(
+    books: Annotated[list[Path], typer.Argument(help="One or more book directories.")],
+    days: Annotated[int, typer.Option("--days", help="Older than this many days is stale.")],
+    today: Annotated[
+        str | None, typer.Option("--today", help="Count from this date (YYYY-MM-DD).")
+    ] = None,
+) -> None:
+    """The facts (knowledge blocks, and matrix cells with a date of their own) checked more
+    than --days days ago, oldest first, by locator. A report: `check` never fails on age.
+    Exits non-zero when one is stale."""
+    import datetime as dt
+
+    try:
+        now = dt.date.fromisoformat(today) if today else dt.date.today()
+    except ValueError as exc:
+        raise ValidationError(f"--today {today!r} is not YYYY-MM-DD") from exc
+    if days < 0:
+        raise ValidationError("--days is a whole number of days, 0 or more")
+    rows = []
+    for path in books:
+        found = _book(path)
+        rows += [{"book": found.meta.id, **f.as_dict()} for f in knowledge.stale(found, days, now)]
+    lines = [
+        f"STALE {r['checked']} {r['book']} {r['ref']} ({r['where']}) - {r['source']}" for r in rows
+    ]
+    lines.append(f"{len(rows)} fact(s) checked before {now - dt.timedelta(days=days)}")
+    _report(
+        {"stale": rows, "days": days, "today": now.isoformat()},
+        "\n".join(lines),
+        [r["ref"] for r in rows],
+    )
+    if rows:
+        raise ValidationError(f"{len(rows)} fact(s) older than {days} days")
+
+
+@app.command("entity")
+def entity_command(
+    where: WhereArg,
+    kind: Annotated[str | None, typer.Option("--type", help="Only entities of this type.")] = None,
+    ident: Annotated[str | None, typer.Option("--id", help="Only this entity (book:id).")] = None,
+    for_audience: AudienceOpt = None,
+) -> None:
+    """Lookup by id, no ranking: the entities, their typed attributes and provenance."""
+    books, named = _where(where)
+    found = knowledge.lookup_entities(
+        search.served(books, for_audience, None, named=named), kind, ident
+    )
+    lines = [
+        f"{e['book']}:{e['id']} [{e['type']}] {e['name']} ({e['locator']}, checked {e['checked']})"
+        for e in found["entities"]
+    ]
+    get_output().result(found, human="\n".join(lines) or "no such entity")
+
+
+@app.command("facts")
+def facts_command(
+    where: WhereArg,
+    entity: Annotated[str, typer.Argument(help="The entity's id (book:id across books).")],
+    about: Annotated[
+        str | None,
+        typer.Option("--about", help="Only matrix facts about this type, or procedure or pointer."),
+    ] = None,
+    for_audience: AudienceOpt = None,
+) -> None:
+    """Everything the books say about one entity: its matrix cells (a cell not written is
+    unknown), the procedures and pointers for it, each with locator and provenance."""
+    books, named = _where(where)
+    found = knowledge.lookup_facts(
+        search.served(books, for_audience, None, named=named), entity, about
+    )
+    lines = [
+        f"{c['matrix']}: {c['row']} x {c['column']} = {c['value']} (checked {c['checked']})"
+        for c in found["cells"]
+    ]
+    lines += [f"{a['kind']} {a['id']}: {a['title']} ({a['locator']})" for a in found["applies"]]
+    get_output().result(found, human="\n".join(lines) or f"nothing is said about {entity}")
+
+
 @app.command()
 def schema() -> None:
     """The bundle's JSON Schema, as shipped."""
@@ -436,7 +576,7 @@ def _mapping(source: str) -> dict[str, Any]:
     text = sys.stdin.read() if source == "-" else Path(source).read_text(encoding="utf-8")
     try:
         data = yaml.safe_load(text)
-    except yaml.YAMLError as exc:
+    except (yaml.YAMLError, ValueError) as exc:  # ValueError: an impossible date
         raise ValidationError(f"{source}: not YAML or JSON: {' '.join(str(exc).split())}") from exc
     if not isinstance(data, dict):
         raise ValidationError(f"{source}: expected a mapping of fields")

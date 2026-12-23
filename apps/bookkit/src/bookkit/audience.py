@@ -471,6 +471,8 @@ def _toml(value: Any) -> str:
     """A TOML value: text (a JSON string is a TOML basic string) or a list of text."""
     if isinstance(value, list | tuple):
         return "[" + ", ".join(_toml(v) for v in value) + "]"
+    if isinstance(value, dict):
+        return "{" + ", ".join(f"{_toml(k)} = {_toml(v)}" for k, v in value.items()) + "}"
     return json.dumps(value, ensure_ascii=False)
 
 
@@ -483,6 +485,7 @@ def _meta(book: Book, knows: frozenset[str]) -> str:
         for key in ("id", "title", "language", "version", "levels", "description", "author")
         if getattr(meta, key)
     ]
+    # no ``retired``: it may name what the audience does not see, and a view is never edited
     if meta.translations is not None:
         lines += ["", "[translations]"]
         lines += [f"{lang} = {_toml(folder)}" for lang, folder in meta.translations]
@@ -496,6 +499,12 @@ def _meta(book: Book, knows: frozenset[str]) -> str:
                 lines.append(f"includes = {_toml(item.includes)}")
         else:
             lines.append(f"title = {_toml(item.id)}")
+    for kind in meta.entity_types:  # what a visible entity may be; a type names no secret
+        lines += ["", "[[entity_types]]", f"id = {_toml(kind.id)}"]
+        if kind.title:
+            lines.append(f"title = {_toml(kind.title)}")
+        if kind.attrs:
+            lines.append(f"attrs = {_toml(kind.attrs)}")
     return "\n".join(lines) + "\n"
 
 

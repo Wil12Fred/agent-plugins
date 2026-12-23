@@ -4,7 +4,9 @@ A teaching book written in Markdown, read by people as an EPUB, by programs as d
 voice as plain text. `bookkit` is the one documented format for such a book and the toolkit
 for it: it checks a book, builds its EPUB, exports it as a versioned JSON bundle, writes the
 text an audiobook is read from, scaffolds it with correct numbering, and serves it to an
-agent over MCP. A book is then the single source of its theory, exercises and solutions.
+agent over MCP. A book is then the single source of its theory, exercises and solutions; a
+knowledge book (*A knowledge base*) is the single source of a product's facts, procedures
+and where to look for what is live.
 
 ```bash
 bookkit check books/<book> [more books]      # every problem, exit non-zero if any
@@ -22,6 +24,10 @@ bookkit add-concept books/<book> --id c --title T --section 03-x.md#3.2 [--level
 bookkit mcp --root books/ [--audience id]    # MCP over stdio, confined to the root
 bookkit mcp --library knowledge/ [--audience id]  # every book under it, by id
 bookkit search <book-or-library> "words" [--audience id] [--lang es] [--limit 10]
+bookkit entity <book-or-library> [--type T] [--id book:id] [--audience id]  # lookup by id
+bookkit facts <book-or-library> <entity> [--about type] [--audience id]     # all about one
+bookkit refs <book-or-library> --from refs.json  # outside citations: ok, retired or missing
+bookkit stale books/<book> --days N [--today YYYY-MM-DD]  # facts checked too long ago
 ```
 
 `search` takes a book's directory or a library (every book under it, *MCP*) and prints the
@@ -85,8 +91,13 @@ belongs to the heading above it:
 | `example` | `id`, `problem`, `solution` |
 | `exercise` | `id`, `type` (`choice`, `multi-choice`, `short-answer`, `fill-blank`), `level`, `concept`, `prompt`, `options?` (`[{id, text}]`), `answer`, `hint`, `solution`, `figure?` |
 | `mistake` | `id`, `concept`, `wrong`, `right`, `why` |
+| `entity` | `id`, `type`, `name`, `aliases?`, `text?`, `attrs?`, `source`, `checked`, `commit?` |
+| `matrix` | `id`, `title?`, `rows`, `columns`, `values`, `cells`, `notes?`, `source`, `checked`, `commit?` |
+| `procedure` | `id`, `title`, `applies_to?`, `preconditions?` (`[{id, text}]`), `steps` (`[{id, text, check?}]`), `result?`, `source`, `checked`, `commit?` |
+| `pointer` | `id`, `question`, `look` (`{kind, name}`), `how?`, `resolver?`, `applies_to?`, `source`, `checked`, `commit?` |
 
-Every kind may also carry `audience` (see *Audiences*).
+Every kind may also carry `audience` (see *Audiences*). The last four are a knowledge book's
+(*A knowledge base*).
 
 `figure` is a spec for the application that renders it: a mapping with a text `kind`, the
 rest its own (the EPUB shows its `caption`, else `alt`, else `kind`). Text fields are
@@ -267,7 +278,8 @@ reader may not know exists: `book_section_get` on a hidden section gives, byte f
 lists no match for a hidden topic (the same answer as for a topic the book lacks), its
 matches and its list of audiences name only audiences the reader knows (itself and those it
 includes), and every read tool (`book_outline`, `book_section_get`, `book_audiences`,
-`book_export`, `book_spoken`, `book_library`, `book_search`) answers a book that does not
+`book_export`, `book_spoken`, `book_library`, `book_search`, `book_entity`, `book_facts`)
+answers a book that does not
 declare the reader, unless it is public, with, byte for byte, the `NotFoundError` of a book
 the library lacks (but for the id asked): it never tells the reader the book exists, nor
 names its audiences (`book_check` is refused there for any book alike). `--referrals` lets a hidden part refer the reader: it is then
@@ -277,6 +289,81 @@ part and list the reader in their own `includes` (a client is sent to staff, nev
 up to customer success or developers, nor to an audience outside its chain such as a
 partner). A part none of them may know still looks missing. A referral does tell the reader
 that something exists: that is what the option is for.
+
+## A knowledge base
+
+A product's standardized knowledge can live in books too, one per domain, with **facts by
+entity** rather than prose. What only its owner may reach (real customers' cases, live data)
+stays out: a private extension cites the book and resolves its pointers, and no fact is
+written in both places.
+
+**Entities.** `book.toml` declares what they may be, each attribute with its type (`text`,
+`number`, `date`, `list`, `enum:a,b,c`, `ref:<type>`):
+
+```toml
+retired = ["gw-old", "integrate-a/s-legacy"]   # ids the book removed: never reused
+
+[[entity_types]]
+id = "gateway"
+title = "Payment gateway"
+attrs = { kind = "enum:card,wallet,transfer", docs = "text", launched = "date" }
+
+[[entity_types]]
+id = "client-version"
+attrs = { of = "ref:client-app", released = "date", status = "enum:current,supported,retired" }
+```
+
+and an `entity` block is one of them: `type`, `name`, `aliases` (searched like its name),
+`attrs` checked against the type (a `ref:` names an entity of that type, in the book or, as
+`book:id`, in another book of the library). A device client and its versions are entities,
+so *how many versions exist* is a count over data.
+
+**A matrix** holds facts between two types: `rows: gateway`, `columns: country`,
+`values: [yes, no, partial]`, `cells: {gw-a: {ct-north: yes}}`, `notes: {gw-a.ct-north: …}`.
+Every row and column is an entity of its type and every cell one of the values; **a cell that
+is not written is unknown, never no**, and no tool reports it as no.
+
+**A procedure** has `preconditions` and numbered `steps`, each `{id, text}` (a step may add
+the `check` that it worked), and the entities it `applies_to`. A step's id is its address
+(`integrate-a/s-keys`): a new step changes the numbers shown, never an id.
+
+**A pointer** says where to look for something live: `look: {kind: table, name: payments}`
+(`kind` one of `table`, `log`, `command`, `screen`, `api`, `file`, `page`), `how` to read it,
+and an opaque `resolver` key the private extension maps to real access. It names the place,
+never its data: in a public book the name is the only thing given.
+
+**Provenance.** Each block of these four kinds says where its facts come from (`source`: a
+URL, a locator or words) and when they were measured (`checked`, `YYYY-MM-DD`), and may name
+the `commit` they were read at; a matrix cell may carry its own (`{value, source, checked}`).
+`check` refuses a block without them, never one that is old: **freshness is a report**,
+`bookkit stale --days N`, oldest first (a gate of its own: it exits non-zero while one is
+stale).
+
+**Addresses.** What a case outside the book may cite: a section's locator, a block id,
+`procedure/step`, `entity.attr`, `matrix/row/column`, each `book:`-prefixed across a library.
+`bookkit refs <book-or-library> --from refs.json` answers each `ok`, `retired` (listed in
+`retired`) or `missing`, reports every `book:id` the books themselves name that the library
+lacks (a book's own check cannot see the library), and exits non-zero on one.
+
+**Rules `check` adds**: the four kinds' fields (`block-field`), provenance (`provenance`),
+declared types and typed attributes (`knowledge-type`), every reference to an entity of the
+book and of the right type (`knowledge-ref`), step ids unique (`block-id`), a retired id
+never reused (`retired`), and `audience-ref`: a block may not name an entity its readers
+cannot see, so an audience's view never holds a reference it cut. A view keeps the entity
+types and drops `retired` (it may name what the audience does not see).
+
+**Lookups** (MCP `book_entity`, `book_facts`; CLI `entity`, `facts`) are by id, no ranking;
+`book_search` is the one text entry point, and a hit of these kinds carries the `id` they
+take. `book_facts` gathers, across the library, an entity's attributes, every written cell
+of its row or column (`about: country`: in which countries a gateway works), and the
+procedures and pointers for it, each with locator and provenance. On a one-audience server an
+entity the reader may not see is answered, byte for byte but for the id, as one no book has.
+
+The EPUB draws an entity as a box with its attributes, a matrix as a table, a procedure as its
+preconditions and a numbered list (each step anchored by its id), a pointer as *Where to
+look*, each with its source and date; the spoken text reads a matrix row by row with the
+entities' names, and a date as words. A book with none of these kinds is unchanged: same
+check, bundle, EPUB and spoken text, byte for byte (measured on a real course).
 
 ## Spoken text
 
@@ -385,7 +472,7 @@ build reproducible.
 
 ```
 format "bookkit.bundle", version 1
-book         id, title, language, version, levels, description, author
+book         id, title, language, version, levels, description, author, entity_types?, retired?
 chapters     file, number, title, preamble, front_matter (optional: the file's front matter)
 outline      locator, file, anchor, depth, title (no * or `), parent, text
 concepts     id, title, level, sections
@@ -406,11 +493,12 @@ and the same book always gives the same bytes. The schema ships in the package
 
 ## MCP
 
-`bookkit mcp` serves eleven tools over stdio: `book_outline`, `book_section_get`,
+`bookkit mcp` serves thirteen tools over stdio: `book_outline`, `book_section_get`,
 `book_section_add`, `book_exercise_add`, `book_concept_add`, `book_check`, `book_export`,
 `book_spoken` (a chapter's spoken text and its unsaid items, or each chapter's count),
 `book_audiences` (a book's audiences, or who may know a topic), `book_library` and
-`book_search` (*A library and its search*). The read tools take an
+`book_search` (*A library and its search*), `book_entity` and `book_facts` (*A knowledge
+base*). The read tools take an
 `audience` and answer only with what it may see; `bookkit mcp --audience client` serves
 one audience: every call answers as it (or as an audience it includes, when the call names
 one; a wider one is refused), the writes and `book_check` (whose problems quote the whole
@@ -529,7 +617,7 @@ read with `safe_load` only).
 
 ## Tests
 
-367 offline tests: every rule refused on a mutation of the good fixture book
+419 offline tests: every rule refused on a mutation of the good fixture book
 (`tests/fixtures/books/good` has every block kind and a figure spec; `bad-exercise` breaks
 four rules at once), the EPUB checks each shown to fail, the bundle against its schema,
 scaffolding and the MCP round trip, the spoken rules on the owner's examples in both
@@ -544,4 +632,9 @@ view, and refused when malformed; and a library of the fixture books at several 
 (ids, a duplicate refused, `book_library` per audience), search ranking (heading and term
 boosts, stemming, filters, the kind registry, the cache), and for every query that matches
 only what a client may not know, the very bytes of a query that matches nothing, with
-scores and counts equal to those of the client's view searched on its own.
+scores and counts equal to those of the client's view searched on its own; and the knowledge
+library of `tests/fixtures/library` (two books, a reference across them): each knowledge
+rule refused on a mutation beside its control, `audience-ref`, a client's view without the
+staff parts or the retired list, every kind of address resolved ok, retired or missing,
+freshness counted from a fixed day, `book_facts` across books, a hidden entity answered as a
+missing one, the EPUB and spoken text of each kind, and the bundle against the schema.

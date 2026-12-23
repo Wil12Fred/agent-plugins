@@ -36,7 +36,7 @@ from typing import Any
 
 from opscore.errors import BridgeError, NotFoundError, ValidationError
 
-from bookkit import audience, bundle, rules, scaffold, search, spoken
+from bookkit import audience, bundle, knowledge, rules, scaffold, search, spoken
 from bookkit.book import Book, read
 from bookkit.errors import BookProblems, DuplicateBook, Restricted, UnknownAudience
 from bookkit.library import BOOKS_SCHEMA, Library
@@ -275,6 +275,57 @@ TOOLS: tuple[dict[str, Any], ...] = (
             "additionalProperties": False,
         },
     },
+    {
+        "name": "book_entity",
+        "description": (
+            "Lookup by id, no ranking: the entities of a knowledge book (a payment provider, a "
+            "country, a device client and each of its versions), of one `type` or with one `id` (a "
+            "library's `book:id` names one book's). Each with its book, type, name, aliases, "
+            "typed attrs, locator, source and checked date. With an audience, only what it may "
+            "see. Find an id with book_search first."
+        ),
+        "schema": {
+            "type": "object",
+            "properties": {
+                "books": BOOKS_SCHEMA,
+                "type": {"type": "string", "description": "Only entities of this type."},
+                "id": {"type": "string", "description": "Only this entity (book:id across books)."},
+                "audience": _AUDIENCE,
+            },
+            "additionalProperties": False,
+        },
+    },
+    {
+        "name": "book_facts",
+        "description": (
+            "Everything the books say about one entity, by id: the entity, every matrix cell of "
+            "its row or column (in which countries a payment provider works: about=country; a "
+            "cell not written is unknown, never no), and the procedures and pointers (where to "
+            "look) that apply to it, across books. Each fact with its locator, source and checked "
+            "date. With an audience, only what it may see; an entity it may not see is "
+            "answered as one no book has."
+        ),
+        "schema": {
+            "type": "object",
+            "properties": {
+                "entity": {
+                    "type": "string",
+                    "description": "The entity's id (book:id across books).",
+                },
+                "about": {
+                    "type": "string",
+                    "description": (
+                        "Only matrix facts whose other side is this entity type, or only "
+                        "`procedure` or `pointer`."
+                    ),
+                },
+                "books": BOOKS_SCHEMA,
+                "audience": _AUDIENCE,
+            },
+            "required": ["entity"],
+            "additionalProperties": False,
+        },
+    },
 )
 
 
@@ -497,6 +548,18 @@ def _call(name: str, arguments: dict[str, Any], root: Path, serving: Serving | N
         return _library(books, arguments, fixed)
     if name == "book_search":
         return _search(books, arguments, fixed)
+    if name == "book_entity":
+        return knowledge.lookup_entities(
+            _served(books, arguments, fixed),
+            _text(arguments, "type", required=False) or None,
+            _text(arguments, "id", required=False) or None,
+        )
+    if name == "book_facts":
+        return knowledge.lookup_facts(
+            _served(books, arguments, fixed),
+            _text(arguments, "entity"),
+            _text(arguments, "about", required=False) or None,
+        )
     if name == "book_outline":
         return _outline(books, arguments, fixed)
     if name == "book_section_get":

@@ -33,10 +33,12 @@ from bookkit.book import (
     ANCHORED,
     CODE_SPAN,
     KINDS,
+    KNOWLEDGE_KINDS,
     SPOKEN,
     Book,
     chapter_files,
     front_matter,
+    plain,
 )
 from bookkit.epub import indented_code
 from bookkit.markdown import LIST_ITEM, TABLE_SEP, split_row
@@ -98,6 +100,23 @@ LABELS: dict[str, dict[str, str]] = {
         "point": "point",
         "struck": "not: {text}",
         "instead": "instead:",
+        "also": "Also called: {text}.",
+        "matrix": "Table: {title}.",
+        "matrix-row": "{row}: {cells}.",
+        "note": "Note on {row} and {column}: {text}",
+        "procedure": "Procedure: {title}.",
+        "preconditions": "Before you start: {text}",
+        "step": "Step {n}: {text}",
+        "check": "Check: {text}",
+        "result": "Result: {text}",
+        "pointer": "Where to look: {text}",
+        "look": "Look in the {kind} {name}.",
+        "how": "How: {text}",
+        "given": "Source: {source}; checked on {date}.",
+        "months": (
+            "January February March April May June July August September October November December"
+        ),
+        "date": "{month} {day}, {year}",
     },
     "es": {
         "chapter": "Capítulo {n}: {title}.",
@@ -136,6 +155,24 @@ LABELS: dict[str, dict[str, str]] = {
         "point": "punto",
         "struck": "no: {text}",
         "instead": "en su lugar:",
+        "also": "También llamado: {text}.",
+        "matrix": "Tabla: {title}.",
+        "matrix-row": "{row}: {cells}.",
+        "note": "Nota sobre {row} y {column}: {text}",
+        "procedure": "Procedimiento: {title}.",
+        "preconditions": "Antes de empezar: {text}",
+        "step": "Paso {n}: {text}",
+        "check": "Comprobación: {text}",
+        "result": "Resultado: {text}",
+        "pointer": "Dónde mirar: {text}",
+        "look": "Mira en {kind} {name}.",
+        "how": "Cómo: {text}",
+        "given": "Fuente: {source}; comprobado el {date}.",
+        "months": (
+            "enero febrero marzo abril mayo junio julio agosto septiembre octubre noviembre "
+            "diciembre"
+        ),
+        "date": "{day} de {month} de {year}",
     },
 }
 
@@ -332,8 +369,16 @@ class _Reader:
     """Reads one chapter: its text, its answers at the end, what it could not say."""
 
     def __init__(
-        self, lang: str, words: dict[str, str], shown: str, file: str, chapter: int
+        self,
+        lang: str,
+        words: dict[str, str],
+        shown: str,
+        file: str,
+        chapter: int,
+        names: dict[str, str] | None = None,
     ) -> None:
+        self.names = names or {}
+        """An entity's name by its id: a matrix is read by names, not ids."""
         self.lang = lang
         self.labels = LABELS.get(lang, LABELS["en"])  # another language is unsaid in speak
         self.words = words
@@ -604,7 +649,7 @@ class _Reader:
     def typed(self, unit: _Unit) -> str:
         try:
             data = yaml.safe_load("\n".join(unit.lines))
-        except yaml.YAMLError:
+        except (yaml.YAMLError, ValueError):  # ValueError: an impossible date
             data = None
         if not isinstance(data, dict):
             self.miss(unit.line, "typed", "\n".join(unit.lines), "", "not a YAML mapping")
@@ -630,12 +675,111 @@ class _Reader:
                 f"{self.label('example')} {f(data.get('problem'), line)} "
                 f"{self.label('solution')} {f(data.get('solution'), line)}"
             )
+        if unit.info in KNOWLEDGE_KINDS:
+            return self.knowledge(unit.info, data, line)
         if unit.info == "mistake":
             return " ".join(
                 [self.label("mistake")]
                 + [self.label(k, text=f(data.get(k), line)) for k in ("wrong", "right", "why")]
             )
         return self.exercise(data, line)
+
+    def knowledge(self, kind: str, data: dict[str, Any], line: int) -> str:
+        """An entity, a matrix, a procedure or a pointer, and where its facts come from."""
+        data = plain(data)  # YAML reads a date as one
+        f, s = self.field, self.inline
+        said: list[str] = []
+        if kind == "entity":
+            said.append(f"{s(str(data.get('name', '')), line)}.")
+            said.append(f(data.get("text"), line))
+            aliases = [s(str(a), line) for a in data.get("aliases") or []]
+            if aliases:
+                said.append(self.label("also", text=_series(aliases, self.label("and"))))
+            attrs = data.get("attrs") or {}
+            if isinstance(attrs, dict) and attrs:
+                said.append(
+                    "; ".join(
+                        f"{s(str(k), line)}: {self._value(v, line)}" for k, v in attrs.items()
+                    )
+                    + "."
+                )
+        elif kind == "matrix":
+            said.append(self.label("matrix", title=s(str(data.get("title", "")), line)))
+            cells = data.get("cells") or {}
+            for row, values in cells.items() if isinstance(cells, dict) else ():
+                if not isinstance(values, dict):
+                    continue
+                shown = ", ".join(
+                    f"{self._name(column, line)} {s(str(_cell(cell)), line)}"
+                    for column, cell in values.items()
+                )
+                said.append(self.label("matrix-row", row=self._name(row, line), cells=shown))
+            notes = data.get("notes") or {}
+            for key, note in notes.items() if isinstance(notes, dict) else ():
+                row, _, column = str(key).partition(".")
+                said.append(
+                    self.label(
+                        "note",
+                        row=self._name(row, line),
+                        column=self._name(column, line),
+                        text=f(note, line),
+                    )
+                )
+        elif kind == "procedure":
+            said.append(self.label("procedure", title=s(str(data.get("title", "")), line)))
+            before = [
+                f(i.get("text"), line)
+                for i in data.get("preconditions") or []
+                if isinstance(i, dict)
+            ]
+            if before:
+                said.append(self.label("preconditions", text=" ".join(before)))
+            steps = [i for i in data.get("steps") or [] if isinstance(i, dict)]
+            for number, item in enumerate(steps, 1):
+                said.append(self.label("step", n=str(number), text=f(item.get("text"), line)))
+                if item.get("check"):
+                    said.append(self.label("check", text=f(item["check"], line)))
+            if data.get("result"):
+                said.append(self.label("result", text=f(data["result"], line)))
+        else:
+            said.append(self.label("pointer", text=f(data.get("question"), line)))
+            look = data["look"] if isinstance(data.get("look"), dict) else {}
+            said.append(
+                self.label(
+                    "look",
+                    kind=s(str(look.get("kind", "")), line),
+                    name=s(str(look.get("name", "")), line),
+                )
+            )
+            if data.get("how"):
+                said.append(self.label("how", text=f(data["how"], line)))
+        said.append(
+            self.label(
+                "given",
+                source=s(str(data.get("source", "")), line),
+                date=self._date(str(data.get("checked", ""))),
+            )
+        )
+        return " ".join(x for x in said if x)
+
+    def _name(self, ident: Any, line: int) -> str:
+        return self.inline(self.names.get(str(ident), str(ident)), line)
+
+    def _value(self, value: Any, line: int) -> str:
+        if isinstance(value, list):
+            return _series([self.inline(str(v), line) for v in value], self.label("and"))
+        if isinstance(value, str) and len(value) == 10 and value[4] == "-" and value[7] == "-":
+            return self._date(value)
+        return self.inline(str(value), line)
+
+    def _date(self, text: str) -> str:
+        """``2026-11-30`` as words: a date is never read as a subtraction."""
+        try:
+            year, month, day = (int(p) for p in text.split("-"))
+            name = self.label("months").split()[month - 1]
+        except (ValueError, IndexError):
+            return self.inline(text, 0)
+        return self.label("date", month=name, day=str(day), year=str(year))
 
     def exercise(self, data: dict[str, Any], line: int) -> str:
         self.exercises += 1
@@ -753,6 +897,10 @@ def _inside_run(text: str, start: int, end: int) -> bool:
     return k > end and k < len(text) and text[k].isalnum()
 
 
+def _cell(cell: Any) -> Any:
+    return cell.get("value") if isinstance(cell, dict) else cell
+
+
 def _spoken_block(lines: list[str]) -> str:
     """A spoken block's words: its paragraphs, each on one line."""
     paragraphs = re.split(r"\n\s*\n", "\n".join(lines))
@@ -808,7 +956,13 @@ def speak(book: Book, lang: str | None = None) -> Spoken:
         )
     for path in chapter_files(folder):
         number = int(path.name[:2])
-        reader = _Reader(lang, words, prefix + path.name, path.name, number)
+        text_of = book.text if lang == book.meta.language else book.translations[lang]
+        names = {
+            b.id: str(b.data.get("name"))
+            for b in text_of.blocks
+            if b.kind == "entity" and isinstance(b.data.get("name"), str)
+        }
+        reader = _Reader(lang, words, prefix + path.name, path.name, number, names)
         whole = path.read_text(encoding="utf-8")
         front = front_matter(whole)  # never read aloud
         lines = whole[len(front.text) :].splitlines()
