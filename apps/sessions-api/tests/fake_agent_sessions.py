@@ -430,6 +430,12 @@ elif args[1:3] == ["sessions", "answer"] and "--confirm-prod-write" in args:
     told = "Answered." if done else "finish it in its terminal" if half else "it is no longer open"
     data = {"sid": args[3], "answered": done, "half": half, "result": told}
     print(json.dumps({"ok": True, "command": "sessions answer", "data": data}))
+elif args[1:3] == ["sessions", "approve"] and "--confirm-prod-write" in args:
+    call, allow = args[args.index("--id") + 1], "--allow" in args
+    done = call == "toolu_ask"
+    told = ("Allowed, this once." if allow else "Refused.") if done else "it is no longer asked"
+    data = {"sid": args[3], "done": done, "allowed": allow, "result": told}
+    print(json.dumps({"ok": True, "command": "sessions approve", "data": data}))
 elif args[1:3] == ["sessions", "mode"] and "--confirm-prod-write" in args:
     stuck = args[4] == "manual"
     told = {"changed": not stuck, "mode": "auto" if stuck else args[4]}

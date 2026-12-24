@@ -29,6 +29,7 @@ DEFAULTS: Mapping[str, str] = {
     "cannot_model": "{engine} no sabe seguir una sesión con otro modelo.",
     "cannot_switch": "{engine} no sabe cambiar el modelo de una sesión abierta.",
     "cannot_answer": "{engine} no sabe responder preguntas desde aquí.",
+    "cannot_approve": "{engine} no sabe responder un pedido de permiso desde aquí.",
     "cannot_mode": "{engine} no sabe cambiar el modo de permisos de una sesión.",
     "mode_worker": "`{short}` es la sesión del worker `{worker}`: su modo lo fija su perfil.",
     "model_open": "`{short}` está abierta en una terminal: su modelo se cambia allí, con `/model`.",

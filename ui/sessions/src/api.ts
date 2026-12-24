@@ -97,7 +97,9 @@ export type MachineSession = {
 };
 /** A session waits for a person. `open`: what it asks is on its screen, and a message would answer
  * that; not so when it only ended its turn asking. `text` is often empty: then it is seen there. */
-export type Needs = { kind: string; text: string; since: number | null; open: boolean; /** The questions it asks, when they can be answered from here. */ form?: Form | null };
+export type Needs = { kind: string; text: string; since: number | null; open: boolean; /** The questions it asks, when they can be answered from here. */ form?: Form | null; /** The call it asks permission for, when that can be answered from here. */ permission?: Permission | null };
+/** `id`: the call's; an answer for another one is refused. `text`: what it would do, in a line. */
+export type Permission = { id: string; tool: string; text: string };
 export type FormQuestion = { header?: string; question: string; multi: boolean; options: { label: string; description?: string }[] };
 /** `id`: an answer to another one is refused. */
 export type Form = { id: string; questions: FormQuestion[] };
@@ -217,6 +219,11 @@ export function actOn(connection: Connection, sid: string, action: SessionAction
 /** Answer the form a session has open; refused, with why, when it is no longer that one. */
 export function answerForm(connection: Connection, sid: string, id: string, answers: FormAnswer[]): Promise<{ result: string }> {
   return call(connection, "POST", `/v1/sessions/${encodeURIComponent(sid)}/answer`, ANSWER_TIMEOUT_MS, { id, answers });
+}
+
+/** Allow, this once, or refuse what an open session asks permission for. */
+export function answerPermission(connection: Connection, sid: string, id: string, allow: boolean): Promise<{ allowed: boolean; result: string }> {
+  return call(connection, "POST", `/v1/sessions/${encodeURIComponent(sid)}/permission`, ANSWER_TIMEOUT_MS, { id, allow });
 }
 
 /** Put an open session in another permission mode: the answer says the one it is in now. */

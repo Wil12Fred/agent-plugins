@@ -812,6 +812,38 @@ class SessionsApiTest(ServerCase):
         ):
             self.assertEqual(put("dddd4444-w", bad)[0], 400, bad)
 
+    def test_a_permission_is_allowed_or_refused_for_the_call_asked(self) -> None:
+        """Rule: what an open session asks permission for is answered from here (2026-12-24: only
+        in its terminal), for the call named, and an id is never read as an option. Controls: one
+        no longer asked is refused, and a bad body runs nothing."""
+
+        def post(body: object) -> tuple[int, dict[str, Any]]:
+            status, _, text = self.call("POST", "/v1/sessions/dddd4444-w/permission", body)
+            return status, json.loads(text)
+
+        status, told = post({"id": "toolu_ask", "allow": True})
+        self.assertEqual(
+            (status, told["allowed"], told["result"]), (200, True, "Allowed, this once.")
+        )
+        status, told = post({"id": "toolu_ask", "allow": False})
+        self.assertEqual((status, told["allowed"]), (200, False))
+        flags = [c for c in self.sent() if "approve" in c]
+        self.assertEqual(
+            [("--allow" in c, "--deny" in c) for c in flags], [(True, False), (False, True)]
+        )
+        status, told = post({"id": "toolu_old", "allow": True})
+        self.assertEqual((status, told["error"]["code"]), (409, "refused"))
+        before = len(self.sent())
+        for bad in (
+            {},
+            {"id": "toolu_ask"},
+            {"id": "toolu_ask", "allow": "yes"},
+            {"id": "--allow", "allow": True},
+            {"id": "", "allow": True},
+        ):
+            self.assertEqual(post(bad)[0], 400, bad)
+        self.assertEqual(len(self.sent()), before)
+
     def test_a_form_is_answered_by_its_id_and_the_words_are_not_arguments(self) -> None:
         """Rule: what a person writes goes to the program's input, since any process can read
         arguments; and one that stayed half way is told apart, since it must not be sent again.

@@ -34,6 +34,10 @@ phone / browser ──token──► sessions-api ──► agent-sessions (a co
   empty folder of its own ([`workers/chat`](../workers/chat)).
 - An action that cannot be undone asks first, one thing is done at a time, and an open session is said
   to be closed before it is archived or deleted.
+- **A permission it asks**, in a Claude session open in a terminal, is shown with what it would do, and
+  answered from here: *Allow once* or *Deny*, the two answers every such prompt has; the others ("and don't
+  ask again") are given in its terminal. While it asks, what is written waits in line and goes once it is
+  answered: typed in at once, it would be the answer.
 - **Close session**, in the menu of one open in a terminal and at rest, ends its program and keeps the rest: it
   stays on the screen, and the next message resumes it. Resumed, Claude Code does not keep the permission mode
   it had (measured on 2026-12-19: Plan and Accept edits went on in the computer's default), which is said before.

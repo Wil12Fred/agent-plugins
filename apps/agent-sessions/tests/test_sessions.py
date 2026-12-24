@@ -250,6 +250,26 @@ def test_a_form_is_answered_by_the_engine_that_can() -> None:
         sessions.answer("nobody00", "t1", [])
 
 
+def test_a_permission_is_answered_by_the_engine_that_owns_the_session() -> None:
+    """Rule: what an open session asks permission for is answered from elsewhere (2026-12-24: it
+    could only be answered in its terminal), by its engine, for the call asked. Controls: an engine
+    that cannot says so, and an unknown session is not found."""
+    engine = FakeEngine(sid="abc12345-x")
+    sessions = make(engine)
+    told = sessions.approve("abc12345", "t1", True)
+    assert told["done"] is False and told["allowed"] is True and told["result"]
+    given: list[Any] = []
+    engine.answer_permission = lambda *a: (given.append(a), (True, "ok"))[1]  # type: ignore[attr-defined]
+    assert sessions.approve("abc12345", "t1", False) == {
+        "done": True,
+        "allowed": False,
+        "result": "ok",
+    }
+    assert given == [("abc12345-x", "t1", False)]
+    with pytest.raises(NotFoundError):
+        sessions.approve("nobody00", "t1", True)
+
+
 def test_the_mode_is_changed_by_the_engine_and_never_a_workers() -> None:
     """Rule: the mode told is the one read back; a worker's is its profile's."""
     engine = FakeEngine(sid="abc12345-x")

@@ -670,8 +670,10 @@ test.describe.serial("a chat from start to forgotten", () => {
     await settle(page);
     await rows.first().click();
     await expect(page.getByText("Answer it on the server, in its terminal", { exact: false })).toBeVisible();
+    // What is written waits for it to be answered: it would be the answer, typed in now.
     await page.getByLabel("Reply").fill("yes");
-    await expect(page.getByRole("button", { name: "Send" })).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Send" })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Queue message" })).toBeEnabled();
     await page.getByLabel("Reply").fill("");
     await settle(page);
     await page.goBack();
@@ -1354,6 +1356,57 @@ test.describe.serial("a chat from start to forgotten", () => {
     await expect(page.getByText(text, { exact: true })).toHaveCount(1, { timeout: 15_000 });
     await expect(page.getByTestId("queued")).toHaveCount(0);
     for (const path of ["activity", "history", "messages"]) await page.unroute(`**/v1/sessions/bbbb2222-y/${path}`);
+    await settle(page);
+    await page.goBack();
+  });
+
+  test("zl. what a session asks permission for is shown, allowed once or denied from here, and what is written meanwhile waits", async () => {
+    // Measured on a phone (2026-12-24): only "Answer it on the server, in its terminal", and nothing
+    // could be queued while it asked.
+    const cors = { "Access-Control-Allow-Origin": "*" };
+    let asking: { id: string; tool: string; text: string } | null = { id: "toolu_ask", tool: "Bash", text: "make check --all" };
+    const answered: Array<{ id: string; allow: boolean }> = [];
+    await page.route("**/v1/sessions/bbbb2222-y/activity", (route) => route.fulfill({ contentType: "text/event-stream", headers: cors, body: `event: activity\ndata: ${JSON.stringify({ running: false, since: "t1", steps: [], needs: asking ? { kind: "permission", text: "", since: 1, open: true, permission: asking } : null })}\n\n` }));
+    await page.route("**/v1/sessions/bbbb2222-y/permission", (route) => {
+      if (route.request().method() === "OPTIONS") return route.fallback();
+      const body = route.request().postDataJSON() as { id: string; allow: boolean };
+      answered.push(body);
+      return route.fulfill({ headers: cors, json: { sid: "bbbb2222-y", allowed: body.allow, result: body.allow ? "Allowed, this once." : "Refused. Tell it what to do instead." } });
+    });
+    const sent = (text: string) => commands().some((c) => c.includes("send") && c.at(-1) === text);
+    await settle(page);
+    await page.getByRole("button", { name: /^write tests, codex, / }).click();
+    // What an earlier test left in line goes first: this one starts from an empty line.
+    await expect(page.getByTestId("queued")).toHaveCount(0, { timeout: 30_000 });
+    const card = page.getByTestId("permission");
+    await expect(card).toContainText("Bash");
+    await expect(card).toContainText("make check --all");
+    // Written meanwhile: it waits in line, and nothing goes while the question is open.
+    await page.getByLabel("Reply").fill("then do the docs");
+    await page.getByRole("button", { name: "Queue message" }).click();
+    await expect(page.getByTestId("queued").filter({ hasText: "then do the docs" })).toContainText("Queued");
+    await page.waitForTimeout(4000);
+    expect(sent("then do the docs")).toBe(false);
+    // Denied: the call named, refused; the card goes at once.
+    await card.getByRole("button", { name: "Deny" }).click();
+    await expect.poll(() => answered.length).toBe(1);
+    expect(answered[0]).toEqual({ id: "toolu_ask", allow: false });
+    await expect(page.getByTestId("permission")).toHaveCount(0);
+    await expect(page.getByText("Refused. Tell it what to do instead.")).toBeVisible();
+    // The next one, allowed once.
+    asking = { id: "toolu_two", tool: "Write", text: "/p/notes.md" };
+    await settle(page);
+    await page.goBack();
+    await settle(page);
+    await page.getByRole("button", { name: /^write tests, codex, / }).click();
+    await expect(page.getByTestId("permission")).toContainText("/p/notes.md");
+    await page.getByRole("button", { name: "Allow once: Write" }).click();
+    await expect.poll(() => answered.length).toBe(2);
+    expect(answered[1]).toEqual({ id: "toolu_two", allow: true });
+    // Asked nothing any more: what waited goes by itself.
+    asking = null;
+    await expect.poll(() => sent("then do the docs"), { timeout: 30_000 }).toBe(true);
+    for (const path of ["activity", "permission"]) await page.unroute(`**/v1/sessions/bbbb2222-y/${path}`);
     await settle(page);
     await page.goBack();
   });

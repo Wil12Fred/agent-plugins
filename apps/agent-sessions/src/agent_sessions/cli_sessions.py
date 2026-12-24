@@ -385,6 +385,29 @@ def answer(sid: SidArgument, dry_run: DryRunOption = False, confirm: ConfirmOpti
         get_output().result({"sid": sid, **data}, human=data["result"])
 
 
+@app.command("approve")
+def approve(
+    sid: SidArgument,
+    call: Annotated[str, typer.Option("--id", help="The call asked for: needs.permission.id.")],
+    allow: Annotated[
+        bool, typer.Option("--allow/--deny", help="Allow it this once, or refuse it.")
+    ],
+    dry_run: DryRunOption = False,
+    confirm: ConfirmOption = False,
+) -> None:
+    """Answer what an open session asks permission for: allow the call this once, or refuse it."""
+    if permitted(
+        Consequence.WORKSTATION,
+        "allow what the session asks" if allow else "refuse what the session asks",
+        f"session {sid}",
+        {"sid": sid, "done": False, "allowed": allow},
+        dry_run=dry_run,
+        confirm=confirm,
+    ):
+        data = _sessions().approve(sid, call, allow)
+        get_output().result({"sid": sid, **data}, human=data["result"])
+
+
 @app.command("mode")
 def mode(
     sid: SidArgument,

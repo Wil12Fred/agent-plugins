@@ -9,7 +9,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from claude_sessions import forms, live, modes, noted, transcripts
+from claude_sessions import forms, live, modes, noted, permissions, transcripts
 
 MOST_STEPS = 30
 MOST_TEXT = 1000
@@ -106,6 +106,9 @@ def activity(sid: str) -> dict[str, Any]:
     if path and needs and needs["open"] and needs["kind"] == "answer":
         form = forms.pending(sid, transcripts.tail(path))
         now["needs"] = {**needs, "form": form} if form else needs
+    if file and needs and needs["open"] and needs["kind"] == "permission":
+        asked = permissions.asking(sid, file)
+        now["needs"] = {**needs, "permission": asked} if asked else needs
     pid = file.get("pid") if file else None
     if pid and (mode := modes.mode(pid, transcripts.tail(path) if path else [])):
         now["mode"] = mode

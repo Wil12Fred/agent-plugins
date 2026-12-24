@@ -66,6 +66,14 @@ ES: Mapping[str, str] = {
     "claude.form_half": (
         "Se escribieron las respuestas, pero el formulario no terminó: complétalo en su terminal."
     ),
+    "claude.permission_gone": "Ese permiso ya no se está pidiendo.",
+    "claude.permission_unmeasured": (
+        "Su terminal no muestra la pregunta como se midió: respóndela allí."
+    ),
+    "claude.permission_not_typed": "No se pudo responder en su terminal: {info}",
+    "claude.permission_allowed": "Permitido, esta vez.",
+    "claude.permission_denied": "Rechazado. Dile qué hacer en su lugar.",
+    "claude.permission_stuck": ("La tecla entró, pero la pregunta sigue ahí: mira su terminal."),
     "claude.mode_bad": "Ese modo no se puede poner desde aquí.",
     "claude.mode_unread": ("No se puede leer su terminal para comprobar el modo: cámbialo allí."),
     "claude.mode_busy": "Está trabajando: espera a que termine para cambiarle el modo.",

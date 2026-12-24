@@ -24,6 +24,7 @@ from claude_sessions import (
     live,
     messages,
     modes,
+    permissions,
     remotecontrol,
     rename,
     requirements,
@@ -117,6 +118,9 @@ class ClaudeEngine:
 
     def answer_form(self, sid: str, form: str, answers: Any) -> tuple[bool, bool, str]:
         return forms.answer(sid, form, answers)
+
+    def answer_permission(self, sid: str, call: str, allow: bool) -> tuple[bool, str]:
+        return permissions.answer(sid, call, allow)
 
     def change_mode(self, sid: str, mode: str) -> tuple[bool, str, str]:
         return modes.change(sid, mode)

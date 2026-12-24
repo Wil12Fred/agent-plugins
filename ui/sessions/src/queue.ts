@@ -103,10 +103,12 @@ export function holdFor(sid: string, held: boolean): void {
 }
 
 /** What may be given now, if anything: the first in line, when nothing else is on its way, the line
- * is not paused nor stuck on one that failed, and the session is known to be idle. */
-export function nextToSend(line: Line, running: boolean | undefined, heldHere: boolean): Queued | null {
+ * is not paused nor stuck on one that failed, the session is known to be idle, and nothing it asks
+ * is open on its screen (`asking`). */
+export function nextToSend(line: Line, running: boolean | undefined, heldHere: boolean, asking = false): Queued | null {
   const head = line.items[0];
-  if (!head || line.paused || heldHere || running !== false) return null;
+  // A prompt on its screen (a permission, a question) would take the message as its answer.
+  if (!head || line.paused || heldHere || asking || running !== false) return null;
   return head.state === "waiting" ? head : null;
 }
 
@@ -147,7 +149,7 @@ export function useQueueRunner(connection: Connection | null): void {
     async (sid: string) => {
       const one = watching.current.get(sid);
       if (!connection || !one || one.sending || Date.now() < Math.max(one.quietUntil, (letGo.get(sid) ?? 0) + SETTLE_MS)) return;
-      const next = nextToSend(lineOf(sid), one.activity?.running, busyHere.has(sid));
+      const next = nextToSend(lineOf(sid), one.activity?.running, busyHere.has(sid), Boolean(one.activity?.needs?.open));
       if (!next) return;
       one.sending = true;
       mark(sid, next.id, "sending");

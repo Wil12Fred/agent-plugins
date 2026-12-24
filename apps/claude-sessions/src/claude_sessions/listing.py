@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from claude_sessions import archive, live, noted, paths, transcripts
+from claude_sessions import archive, live, noted, paths, permissions, transcripts
 
 OPENING = 1000
 """How much of the first message a row says: enough to tell that an agent opened the session."""
@@ -53,6 +53,16 @@ def _row(
         "context_window": held.window,
         "updated_at": updated_at,
     }
+
+
+def _needs(state: dict[str, Any]) -> dict[str, Any] | None:
+    """What a running session needs of a person, with the call it asks permission for when that
+    can be answered from here (:mod:`claude_sessions.permissions`)."""
+    needs = live.needs(state)
+    if needs and needs["open"] and needs["kind"] == "permission":
+        call = permissions.asking(str(state.get("sessionId") or ""), state)
+        return {**needs, "permission": call} if call else needs
+    return needs
 
 
 def _transcript_mtime(sid: str, cwd: str) -> float:
@@ -113,7 +123,7 @@ def list_sessions(
 
     agents = live.agents()
     states = live.session_files()
-    asked = {d.get("sessionId"): live.needs(d) for d in states}
+    asked = {d.get("sessionId"): _needs(d) for d in states}
     # Its turn is over and a command it left goes on: `claude agents` calls that busy, and then a
     # session that only watches something looks at work for hours, with nothing to stop.
     resting = {d.get("sessionId") for d in states if d.get("status") == "shell"}

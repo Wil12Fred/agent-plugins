@@ -93,6 +93,9 @@ class Engine(Protocol):
     # Optional: ``switch_open(sid, model, effort) -> (done, words)``: the same for an open one.
     # Optional: ``answer_form(sid, form, answers) -> (answered, half, words)``: answer the form an
     # open session shows, which ``activity`` gives as ``needs.form``.
+    # Optional: ``answer_permission(sid, call, allow) -> (done, words)``: allow, this once, or
+    # refuse the call an open session asks permission for, which ``activity`` and listings give as
+    # ``needs.permission: {id, tool, text}``.
     # Optional: ``change_mode(sid, mode) -> (changed, mode, words)``: the permission mode of an
     # open session, which ``activity`` gives as ``mode: {now, offered, why?}`` (``why``: nothing
     # is offered, in words); ``mode`` as read back.

@@ -26,7 +26,7 @@ import {
 import { KeyboardAvoidingView, KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { answerForm, changeMode, type FormAnswer, filesOf, switchSession, sessionModels, type SessionModels, actOn, listFolders, startSession, startState, renameSession, type Folder, forgetChat, sendState, sendToSession, listMachineSessions, watchSessions, listModels, machineHistory, normalizeBase, send, watchSession, type Activity, type Connection, type MachineSession, type Needs, type Inside, listInside, type Said, type SessionAction, type Step } from "./api";
+import { answerForm, answerPermission, changeMode, type FormAnswer, filesOf, switchSession, sessionModels, type SessionModels, actOn, listFolders, startSession, startState, renameSession, type Folder, forgetChat, sendState, sendToSession, listMachineSessions, watchSessions, listModels, machineHistory, normalizeBase, send, watchSession, type Activity, type Connection, type MachineSession, type Needs, type Permission, type Inside, listInside, type Said, type SessionAction, type Step } from "./api";
 import { patched, actionsFor, closingWords, modeChoices, modeWords, effortWord, offeredFor, shortModel, ago, answered, arrived, standing, type Stood, foldersFor, matchesSearch, modelName, newKey, orderedModels, projectName, replyOf, sessionHeading, stepLine, stepsToShow, titleOf, type Chat, type Model, labelOf, findNested, insideLine, sessionInLink, needWords, nested, withSkill, writtenOf } from "./logic";
 import { attachmentsLeft, forgetAttachments, useAttachments, useSendWhenDue } from "chat-ui/src/attachments";
 import { draftOf, forgetDrafts, givenBack, keepDraft, useDraft } from "./drafts";
@@ -733,6 +733,24 @@ function ChatsView({
 }
 
 /** The session waits for a person: what for, and the words of it when they are known. */
+/** What a session asks permission for, and the two answers that are the same in every case. The
+ * others ("and don't ask again for …") change from case to case: they are given in its terminal. */
+function PermissionView({ styles, asked, busy, problem, onAnswer }: { styles: Styles; asked: Permission; busy: boolean; problem: string; onAnswer: (allow: boolean) => void }) {
+  return (
+    <View style={{ gap: 8 }} testID="permission">
+      <Text style={styles.text}>{asked.tool}</Text>
+      {asked.text ? <Text style={styles.asked} numberOfLines={4} selectable>{asked.text}</Text> : null}
+      {problem ? <Text style={styles.error} accessibilityLiveRegion="polite">{problem}</Text> : null}
+      <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 20 }}>
+        <Link styles={styles} label="Deny" onPress={() => onAnswer(false)} disabled={busy} />
+        <Pressable style={[styles.button, busy && { opacity: 0.6 }]} disabled={busy} onPress={() => onAnswer(true)} accessibilityRole="button" accessibilityLabel={`Allow once: ${asked.tool}`}>
+          <Text style={styles.buttonText}>Allow once</Text>
+        </Pressable>
+      </View>
+    </View>
+  );
+}
+
 function Need({ styles, needs, lines }: { styles: Styles; needs: Needs; lines?: number }) {
   return (
     <Text style={styles.need} numberOfLines={lines} accessibilityLiveRegion="polite">
@@ -1162,6 +1180,23 @@ function MachineSessionView({
   const form = needs?.open && needs.form?.questions.length && needs.form.id !== formDone && !(formProblem.half && formProblem.id === needs.form.id) ? needs.form : null;
   /** Typed into its terminal and not finished there: sending it again would type over it. */
   const halfDone = Boolean(formProblem.half && needs?.form && needs.form.id === formProblem.id);
+  /** The call allowed or refused from here: gone at once, before the session has said so. */
+  const [permDone, setPermDone] = useState("");
+  const [permProblem, setPermProblem] = useState({ id: "", text: "" });
+  const asked = needs?.open && needs.permission && needs.permission.id !== permDone ? needs.permission : null;
+  const answerPerm = (id: string, allow: boolean) =>
+    one.run(async () => {
+      setPermProblem({ id: "", text: "" });
+      setResult("");
+      try {
+        const answer = await answerPermission(connection, session.sid, id, allow);
+        if (!alive.current) return;
+        setPermDone(id);
+        setResult(answer.result || (allow ? "Allowed, this once." : "Refused. Tell it what to do instead."));
+      } catch (error) {
+        if (alive.current) setPermProblem({ id, text: (error as { message?: string }).message || "It was not answered." });
+      }
+    });
   const answerIt = (id: string, answers: FormAnswer[]) =>
     one.run(async () => {
       setAnswering(true);
@@ -1298,7 +1333,8 @@ function MachineSessionView({
     return () => holdFor(session.sid, false);
   }, [session.sid, pending]);
   /** At work, or something from here is on its way: what is written now waits its turn. */
-  const working = running || pending !== null || queue.items.length > 0;
+  // A prompt open on its screen (a permission, a question) would take a message as its answer.
+  const working = running || pending !== null || queue.items.length > 0 || Boolean(needs?.open);
   const reply = (written = typed) => {
     const text = written.trim();
     if (!working) return void one.run(() => sendReply(written));
@@ -1605,14 +1641,16 @@ function MachineSessionView({
           onEffort={(one) => void switchTo({ effort: one })}
         />
       ) : null}
-      {needs && !(needs.form && needs.form.id === formDone) ? (
+      {needs && !(needs.form && needs.form.id === formDone) && !(needs.permission && needs.permission.id === permDone) ? (
         <View style={styles.needs}>
           <Need styles={styles} needs={form ? { ...needs, text: "" } : needs} />
-          {form ? (
+          {asked ? (
+            <PermissionView styles={styles} asked={asked} busy={one.busy} problem={permProblem.id === asked.id ? permProblem.text : ""} onAnswer={(allow) => void answerPerm(asked.id, allow)} />
+          ) : form ? (
             <FormView key={form.id} form={form} sending={answering} problem={formProblem.id === form.id ? formProblem.text : ""} onSend={(answers) => void answerIt(form.id, answers)} />
           ) : halfDone ? (
             <Text style={styles.error} accessibilityLiveRegion="polite">{formProblem.text}</Text>
-          ) : needs.open ? <Text style={styles.muted}>Answer it on the server, in its terminal. A message from here would answer it blindly, so none is sent meanwhile.</Text> : null}
+          ) : needs.open ? <Text style={styles.muted}>Answer it on the server, in its terminal. What you write here waits until it is answered.</Text> : null}
         </View>
       ) : null}
       {canReply ? (
@@ -1636,7 +1674,8 @@ function MachineSessionView({
           // One line at any letter size: a longer one wrapped, and the field cut its second line.
           placeholder={waiting.length ? `Add to queue (${waiting.length})` : working ? "Reply (queued)" : "Reply"}
           editable={!(one.busy && pending === null)}
-          blocked={(one.busy && pending === null) || Boolean(needs?.open)}
+          // An open prompt does not stop writing: what is written waits in line until it is answered.
+          blocked={one.busy && pending === null}
           attached={files.attached}
           onRemove={files.remove}
           onRecord={files.record}
@@ -1968,6 +2007,7 @@ function makeStyles(c: Palette) {
     danger: { color: c.danger, fontSize: 14, fontWeight: "600" },
     text: { color: c.text, fontSize: 16 },
     sent: { color: c.onMine, fontSize: 14, marginTop: 2 },
+    asked: { color: c.text, backgroundColor: c.sunken, borderRadius: 8, padding: 10, fontSize: 13, fontFamily: Platform.select({ ios: "Menlo", default: "monospace" }) },
     queued: { alignSelf: "flex-end", maxWidth: "85%", gap: 4, backgroundColor: c.card, borderColor: c.accent, borderWidth: 1, borderStyle: "dashed", borderRadius: 16, paddingHorizontal: 14, paddingVertical: 10 },
     queuedFailed: { borderColor: c.danger },
     queuedActions: { flexDirection: "row", justifyContent: "flex-end", gap: 20, marginTop: 4 },

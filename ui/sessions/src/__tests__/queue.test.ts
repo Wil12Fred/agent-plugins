@@ -27,6 +27,9 @@ it("gives the first only once the session is known to be idle and nothing else o
   expect(nextToSend(line("s1"), undefined, false)).toBeNull();
   // The screen gives a message itself and follows it.
   expect(nextToSend(line("s1"), false, true)).toBeNull();
+  // It asks permission, or a question: typed in now, the message would be the answer (2026-12-24:
+  // nothing could be queued then). It waits until that is answered.
+  expect(nextToSend(line("s1"), false, false, true)).toBeNull();
 });
 
 it("waits when stopped by hand, and goes on when let go or when one is sent now", () => {

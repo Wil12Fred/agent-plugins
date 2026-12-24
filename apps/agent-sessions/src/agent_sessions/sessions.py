@@ -475,6 +475,20 @@ class Sessions:
         answered, half, words = give(full, form, answers)
         return {"answered": answered, "half": half, "result": self.texts.say(words, engine)}
 
+    def approve(self, sid: str, call: str, allow: bool) -> dict[str, Any]:
+        """Allow, this once, or refuse the call ``call`` an open session asks permission for:
+        ``{done, allowed, result}``."""
+        found = self.owner(sid)
+        if not found:
+            raise NotFoundError(self._not_found(sid))
+        engine, full = found
+        give = getattr(engine, "answer_permission", None)
+        if give is None:
+            words = self.texts("cannot_approve", engine=engine.label)
+            return {"done": False, "allowed": allow, "result": words}
+        done, words = give(full, call, allow)
+        return {"done": done, "allowed": allow, "result": self.texts.say(words, engine)}
+
     def mode_words(self, engine: Engine, full: str) -> Callable[[dict[str, Any]], dict[str, Any]]:
         """Completes what an engine says a session is doing: why its mode is not changed from
         here, in this manager's words. A worker's never is."""

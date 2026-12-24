@@ -72,6 +72,10 @@ START = re.compile(r"^/v1/starts/([0-9a-f]{16})$")
 MODEL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:\[\]-]{0,63}$")
 EFFORT = re.compile(r"^[a-z]{1,12}$")
 ANSWER = re.compile(r"^/v1/sessions/([^/]+)/answer$")
+PERMISSION = re.compile(r"^/v1/sessions/([^/]+)/permission$")
+"""What an open session asks permission for, allowed this once or refused."""
+CALL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,99}$")
+"""The id of a call a session made (``needs.permission.id``): never read as an option."""
 ANSWER_TIMEOUT = 90
 """Seconds an answer may take: it is typed into the session, some two for each question, and read
 back."""
@@ -474,6 +478,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._act(found.group(2), found.group(1))
         if method == "POST" and (found := ANSWER.match(path)):
             return self._answer(found.group(1))
+        if method == "POST" and (found := PERMISSION.match(path)):
+            return self._permission(found.group(1))
         if method == "POST" and (found := MODE.match(path)):
             return self._mode(found.group(1))
         if method == "PUT" and (found := SWITCH.match(path)):
@@ -1069,6 +1075,36 @@ class Handler(BaseHTTPRequestHandler):
         if data.get("answered") is not True:
             return self._error(409, "refused", said or "it was not answered")
         return self._json(200, {"sid": sid, "result": said})
+
+    def _permission(self, sid: str) -> None:
+        """Allow, this once, or refuse what an open session asks permission for:
+        ``{allowed, result}``. ``409 refused`` with why when the answer did not go in, the prompt
+        having gone or changed among others."""
+        if not SID.match(sid):
+            return self._error(
+                400, "invalid_request", "a session id is letters, digits and -, 4 to 64"
+            )
+        raw = self._body()
+        if raw is None:
+            return None
+        payload = json.loads(raw or b"{}")
+        asked = payload if isinstance(payload, dict) else {}
+        call, allow = asked.get("id"), asked.get("allow")
+        if not isinstance(call, str) or not CALL.match(call) or not isinstance(allow, bool):
+            return self._error(
+                400, "invalid_request", 'send {"id": needs.permission.id, "allow": true|false}'
+            )
+        flag = "--allow" if allow else "--deny"
+        data = self._run(
+            ["sessions", "approve", sid, "--id", call, flag, "--confirm-prod-write"],
+            ANSWER_TIMEOUT,
+        )
+        if data is None:
+            return None
+        said = str(data.get("result") or "")
+        if data.get("done") is not True:
+            return self._error(409, "refused", said or "it was not answered")
+        return self._json(200, {"sid": sid, "allowed": allow, "result": said})
 
     def _mode(self, sid: str) -> None:
         """Put an open session in another permission mode: ``{mode, result}``, the mode being the

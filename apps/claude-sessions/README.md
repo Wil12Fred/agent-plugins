@@ -79,8 +79,15 @@ typed would answer the prompt, and the Enter could approve it.
 
 When what is open is a form of questions, `activity` adds `needs.form`: `{id, questions: [{header,
 question, multi, options: [{label, description}]}]}`. `forms.answer` answers it with keys in the
-terminal, and calls it answered only once the transcript says so. A permission, a dialog and a
-form with previews have none: they are answered in the terminal. The questions come from a hook of
+terminal, and calls it answered only once the transcript says so. A dialog and a form with previews
+have none: they are answered in the terminal.
+
+When it is a permission prompt (`waitingFor: "permission prompt"`), `activity` and the listing add
+`needs.permission: {id, tool, text}`: the last call of the transcript that has no result, which
+Claude Code writes before it asks (measured on 2.1.358). `permissions.answer` allows it this once
+with the key `1`, with no Enter, or refuses it with ESC, after looking again that the same prompt
+is open and, where the screen can be read, that its first option allows. Only those two: the other
+options change from case to case. A sandbox or worker request was not measured and is left alone. The questions come from a hook of
 the [`agent-sessions` plugin](../../plugins/agent-sessions#questions-answered-from-elsewhere);
 without it, from the transcript, where Claude Code often writes them too late.
 

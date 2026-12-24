@@ -165,6 +165,7 @@ WRITES = [
     ["sessions", "archive", "0a1b2c3d"],
     ["sessions", "new", "hola"],
     ["sessions", "open", "s1"],
+    ["sessions", "approve", "0a1b2c3d", "--id", "t1", "--allow"],
     ["workers", "restart"],
     ["workers", "start"],
     ["serve"],
@@ -196,6 +197,17 @@ def test_confirmed_writes_act(stack: World, invoke: Invoke) -> None:
     assert stack.engines[0].acted == ["interrupt 4", "close 4"]
     _, env = invoke("--json", "sessions", "new", "hola", "--terminal", "none", ok)
     assert env["data"]["sid"] == "0a1b2c3d-x" and stack.engines[0].started[0]["terminal"] == "none"
+
+
+def test_approve_allows_or_refuses_the_call_asked(stack: World, invoke: Invoke) -> None:
+    """Rule: ``--allow`` and ``--deny`` reach the engine as they were given, for the call named."""
+    given: list[Any] = []
+    stack.engines[0].answer_permission = lambda *a: (given.append(a), (True, "ok"))[1]  # type: ignore[attr-defined]
+    ok = "--confirm-prod-write"
+    for flag in ("--allow", "--deny"):
+        code, env = invoke("--json", "sessions", "approve", "0a1b2c3d", "--id", "t1", flag, ok)
+        assert code == 0 and env["data"]["done"] is True
+    assert [a[1:] for a in given] == [("t1", True), ("t1", False)]
 
 
 def test_archive_refuses_a_workers_session(stack: World, invoke: Invoke) -> None:
