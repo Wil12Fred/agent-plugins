@@ -193,6 +193,19 @@ function Root() {
   useEffect(() => {
     if (connection) loadModels(connection);
   }, [connection, loadModels]);
+  // A failure is not kept: it was told while the server restarted (2026-12-24), and stayed on the
+  // list after the server answered again. They are asked again until they come, and at once when
+  // the app comes back.
+  useEffect(() => {
+    if (!connection || !modelsError) return undefined;
+    const again = () => void loadModels(connection);
+    const timer = setInterval(again, MODELS_AGAIN_MS);
+    const woken = AppState.addEventListener("change", (now) => now === "active" && again());
+    return () => {
+      clearInterval(timer);
+      woken.remove();
+    };
+  }, [connection, modelsError, loadModels]);
 
   if (!ready) {
     return (
@@ -424,6 +437,7 @@ function ServerView({
 
 /** How often the list is read again while it is looked at: reading it costs the server two seconds. */
 const LOOK_AGAIN_MS = 30_000;
+const MODELS_AGAIN_MS = 10_000;
 
 /** Every session, whoever started it: the ones that wait for a person, then the newest. What is wanted is narrowed behind the filter button; the archived ones are a list of their own, from where they
  * come back. */
@@ -593,59 +607,64 @@ function ChatsView({
           count={sessions ? shown.length : undefined}
           onShown={setShownOnes}
           onClose={() => setPanel(null)} /> : null}
+      {/* What chooses the chats stays over them: only the chats are pulled to be read again. */}
+      <View style={{ paddingHorizontal: 16, paddingTop: 16, paddingBottom: 8, gap: 8 }} testID="list-top">
+        {notice ? <Text style={styles.notice} numberOfLines={3} ellipsizeMode="tail">{notice}</Text> : null}
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <TextInput
+            style={[styles.field, { flex: 1 }]}
+            value={search}
+            onChangeText={setSearch}
+            placeholder="Search title or project"
+            placeholderTextColor={styles.muted.color}
+            autoCapitalize="none"
+            autoCorrect={false}
+            accessibilityLabel="Search"
+          />
+          <Pressable style={[styles.filter, chosen > 0 && styles.filterOn]} onPress={() => setPanel("filters")} accessibilityRole="button" accessibilityLabel={chosen ? `Filters, ${chosen} on` : "Filters"}>
+            {[18, 12, 6].map((width) => (
+              <View key={width} style={[styles.filterLine, { width }, chosen > 0 && styles.filterLineOn]} />
+            ))}
+          </Pressable>
+        </View>
+        {chosen ? (
+          <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }} accessibilityLabel="Filters on">
+            {QUESTIONS.flatMap(({ id }) =>
+              filters[id].map((value) => (
+                <Pressable key={`${id}:${value}`} style={styles.chip} hitSlop={6} onPress={() => setFilters(toggled(filters, id, value))} accessibilityRole="button" accessibilityLabel={`Remove the filter ${labelFor(id, value)}`}>
+                  <Text style={styles.chipText} numberOfLines={1}>{`${labelFor(id, value)}  ✕`}</Text>
+                </Pressable>
+              )),
+            )}
+            {archived ? (
+              <Pressable style={styles.chip} hitSlop={6} onPress={() => setShownOnes("active")} accessibilityRole="button" accessibilityLabel="Remove the filter Archived">
+                <Text style={styles.chipText}>Archived  ✕</Text>
+              </Pressable>
+            ) : null}
+          </View>
+        ) : null}
+        <View style={styles.countLine}>
+          <Text style={styles.muted} accessibilityLiveRegion="polite">
+            {sessions ? `${narrowed ? `${shown.length} of ` : ""}${looked.length} ${archived ? "archived" : "chats"}` : loading ? "Reading the server's sessions…" : ""}
+          </Text>
+          {closed && shown.length ? (
+            <Pressable style={styles.closedLink} onPress={turnClosed} accessibilityRole="button">
+              <Text style={styles.link}>{closedLink}</Text>
+            </Pressable>
+          ) : null}
+        </View>
+      </View>
       <FlatList
+        style={{ flex: 1 }}
+        testID="chats"
         data={shown}
         keyExtractor={(row) => row.key}
-        contentContainerStyle={{ padding: 16, gap: 8 }}
+        contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 16, gap: 8 }}
         refreshing={loading && sessions !== null}
         onRefresh={() => load()}
         keyboardShouldPersistTaps="handled"
         ListHeaderComponent={
           <View style={{ gap: 8 }}>
-            {notice ? <Text style={styles.notice} numberOfLines={3} ellipsizeMode="tail">{notice}</Text> : null}
-            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-              <TextInput
-                style={[styles.field, { flex: 1 }]}
-                value={search}
-                onChangeText={setSearch}
-                placeholder="Search title or project"
-                placeholderTextColor={styles.muted.color}
-                autoCapitalize="none"
-                autoCorrect={false}
-                accessibilityLabel="Search"
-              />
-              <Pressable style={[styles.filter, chosen > 0 && styles.filterOn]} onPress={() => setPanel("filters")} accessibilityRole="button" accessibilityLabel={chosen ? `Filters, ${chosen} on` : "Filters"}>
-                {[18, 12, 6].map((width) => (
-                  <View key={width} style={[styles.filterLine, { width }, chosen > 0 && styles.filterLineOn]} />
-                ))}
-              </Pressable>
-            </View>
-            {chosen ? (
-              <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }} accessibilityLabel="Filters on">
-                {QUESTIONS.flatMap(({ id }) =>
-                  filters[id].map((value) => (
-                    <Pressable key={`${id}:${value}`} style={styles.chip} hitSlop={6} onPress={() => setFilters(toggled(filters, id, value))} accessibilityRole="button" accessibilityLabel={`Remove the filter ${labelFor(id, value)}`}>
-                      <Text style={styles.chipText} numberOfLines={1}>{`${labelFor(id, value)}  ✕`}</Text>
-                    </Pressable>
-                  )),
-                )}
-                {archived ? (
-                  <Pressable style={styles.chip} hitSlop={6} onPress={() => setShownOnes("active")} accessibilityRole="button" accessibilityLabel="Remove the filter Archived">
-                    <Text style={styles.chipText}>Archived  ✕</Text>
-                  </Pressable>
-                ) : null}
-              </View>
-            ) : null}
-            <View style={styles.countLine}>
-              <Text style={styles.muted} accessibilityLiveRegion="polite">
-                {sessions ? `${narrowed ? `${shown.length} of ` : ""}${looked.length} ${archived ? "archived" : "chats"}` : loading ? "Reading the server's sessions…" : ""}
-              </Text>
-              {closed && shown.length ? (
-                <Pressable style={styles.closedLink} onPress={turnClosed} accessibilityRole="button">
-                  <Text style={styles.link}>{closedLink}</Text>
-                </Pressable>
-              ) : null}
-            </View>
             {problem ? (
               <View style={{ gap: 4 }}>
                 <Text style={styles.error}>{problem}</Text>

@@ -1481,4 +1481,24 @@ test.describe.serial("a chat from start to forgotten", () => {
     await settle(page);
     await page.goBack();
   });
+
+  test("zo. the search stays over the chats, which alone are pulled, and a list of models that failed is asked again", async () => {
+    // Measured on 2026-12-24: the list's top was in the list, so pulling to read it again took
+    // almost the whole screen; and the models' failure while the server restarted stayed on it
+    // after the server answered again.
+    let refused = 0;
+    await page.route("**/v1/models", (route) => {
+      if (refused++ === 0) return route.fulfill({ status: 502, contentType: "application/json", headers: { "Access-Control-Allow-Origin": "*" }, body: JSON.stringify({ error: { code: "channel_unreachable", message: "the agent channel did not answer: on purpose", retryable: true } }) });
+      return route.fallback();
+    });
+    await page.reload();
+    await expect(page.getByText("the agent channel did not answer: on purpose")).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByTestId("list-top").getByLabel("Search")).toBeVisible();
+    await expect(page.getByTestId("chats").getByLabel("Search")).toHaveCount(0);
+    await expect(page.getByTestId("chats").getByRole("button", { name: "write tests, codex, idle" })).toBeVisible({ timeout: 15_000 });
+    // Asked again by itself: the failure goes.
+    await expect(page.getByText("the agent channel did not answer: on purpose")).toHaveCount(0, { timeout: 20_000 });
+    expect(refused).toBeGreaterThan(1);
+    await page.unroute("**/v1/models");
+  });
 });
