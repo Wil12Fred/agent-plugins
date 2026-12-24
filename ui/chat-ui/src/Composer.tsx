@@ -35,6 +35,8 @@ export type ComposerProps = {
   maxLength?: number;
   attached?: Attached[];
   onRemove?: (key: string) => void;
+  /** Shown on one that could not be sent: it is sent again. */
+  onRetry?: (key: string) => void;
   actions?: ComposerAction[];
   /** Start a voice note: its button stands beside Send. Absent, there is none. */
   onRecord?: () => void;
@@ -45,7 +47,7 @@ export type ComposerProps = {
   recording?: Recording | null;
 };
 
-export function Composer({ value, onChange, onSend, onStop: stop, queues = false, label, placeholder, sendLabel = "Send", sendName, stopName, editable = true, blocked = false, maxLength, attached = [], onRemove, actions = [], onRecord, model, roomy = false, recording }: ComposerProps) {
+export function Composer({ value, onChange, onSend, onStop: stop, queues = false, label, placeholder, sendLabel = "Send", sendName, stopName, editable = true, blocked = false, maxLength, attached = [], onRemove, onRetry, actions = [], onRecord, model, roomy = false, recording }: ComposerProps) {
   const styles = useChatStyles(makeStyles);
   const [adding, setAdding] = useState(false);
   const latest = useRef(value);
@@ -83,6 +85,11 @@ export function Composer({ value, onChange, onSend, onStop: stop, queues = false
                   </Text>
                 ) : null}
               </View>
+              {onRetry && one.state === "failed" ? (
+                <Pressable onPress={() => onRetry(one.key)} hitSlop={12} accessibilityRole="button" accessibilityLabel={`Send ${one.name} again`}>
+                  <Text style={styles.retry}>Retry</Text>
+                </Pressable>
+              ) : null}
               {onRemove ? (
                 <Pressable onPress={() => onRemove(one.key)} hitSlop={12} accessibilityRole="button" accessibilityLabel={`Remove ${one.name}`}>
                   <Text style={styles.remove}>✕</Text>
@@ -275,6 +282,7 @@ const makeStyles = (c: ChatColors) =>
     note: { color: c.muted, fontSize: 13 },
     failed: { color: c.danger, fontSize: 13 },
     remove: { color: c.muted, fontSize: 16 },
+    retry: { color: c.accent, fontSize: 16, fontWeight: "600" },
     dot: { width: 12, height: 12, borderRadius: 6, backgroundColor: c.danger, alignSelf: "center" },
     recording: { flex: 1, color: c.text, fontSize: 16, alignSelf: "center" },
     plain: { minHeight: SIZE, justifyContent: "center", paddingHorizontal: 10 },

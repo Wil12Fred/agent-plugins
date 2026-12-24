@@ -988,6 +988,7 @@ function StartSessionView({ styles, connection, onBack, onStarted }: { styles: S
           blocked={waited !== null}
           attached={files.attached}
           onRemove={files.remove}
+          onRetry={files.retry}
           onRecord={files.record}
           recording={files.recording}
           actions={[
@@ -1678,6 +1679,7 @@ function MachineSessionView({
           blocked={one.busy && pending === null}
           attached={files.attached}
           onRemove={files.remove}
+          onRetry={files.retry}
           onRecord={files.record}
           recording={files.recording}
           actions={[
@@ -1948,6 +1950,7 @@ function ChatView({
         editable={pending === null && messages !== null}
         attached={files.attached}
         onRemove={files.remove}
+        onRetry={files.retry}
         onRecord={files.record}
           recording={files.recording}
         actions={files.actions}

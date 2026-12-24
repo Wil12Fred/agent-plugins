@@ -1410,4 +1410,41 @@ test.describe.serial("a chat from start to forgotten", () => {
     await settle(page);
     await page.goBack();
   });
+
+  test("zm. files chosen together go one after the other, and one that failed is sent again with Retry", async () => {
+    // Measured on a phone: of two photos sent at once the first failed before the server heard of
+    // it, and the second went.
+    let open = 0;
+    let most = 0;
+    let first = true;
+    await page.route("**/v1/files?**", async (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      open += 1;
+      most = Math.max(most, open);
+      await new Promise((done) => setTimeout(done, 400));
+      open -= 1;
+      if (first) {
+        first = false;
+        return route.abort("failed");
+      }
+      return route.fallback();
+    });
+    await settle(page);
+    await page.getByRole("button", { name: /^write tests/ }).click();
+    await attach([
+      { name: "one.txt", mimeType: "text/plain", buffer: Buffer.from("one") },
+      { name: "two.txt", mimeType: "text/plain", buffer: Buffer.from("two") },
+    ]);
+    await expect(page.getByText("The file could not be sent.")).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByText("1 kB")).toHaveCount(1, { timeout: 10_000 });
+    expect(most).toBe(1);
+    // The control: the same file goes when sent again.
+    await page.getByRole("button", { name: "Send one.txt again" }).click();
+    await expect(page.getByText("1 kB")).toHaveCount(2, { timeout: 10_000 });
+    await expect(page.getByText("The file could not be sent.")).toHaveCount(0);
+    for (const name of ["one.txt", "two.txt"]) await page.getByRole("button", { name: `Remove ${name}` }).click();
+    await page.unroute("**/v1/files?**");
+    await settle(page);
+    await page.goBack();
+  });
 });
