@@ -18,6 +18,8 @@ export type Queued = {
   extra: Omit<Extra, "files">;
   /** "waiting": in line; "sending": being given now; "failed": not taken, and why. */
   state: "waiting" | "sending" | "failed";
+  /** To be given into the work under way, not after it: "Send now". */
+  now?: boolean;
   why?: string;
 };
 
@@ -78,6 +80,15 @@ export function first(sid: string, id: string): void {
   put(sid, { paused: false, items: [again, ...line.items.filter((one) => one.id !== id)] });
 }
 
+/** First in line and given into the work under way, which goes on: Claude Code takes it at its next
+ * step, Codex into the turn (both measured on 2026-12-24, typed with Enter while at work). */
+export function intoWork(sid: string, id: string): void {
+  const line = lineOf(sid);
+  const found = line.items.find((one) => one.id === id);
+  if (!found || found.state === "sending") return;
+  const again = { ...found, state: "waiting" as const, why: undefined, now: true };
+  put(sid, { paused: false, items: [again, ...line.items.filter((one) => one.id !== id)] });
+}
 /** Stopped by hand: whoever stopped it may want to think again, so nothing more goes by itself. */
 export function pause(sid: string, paused: boolean): void {
   const line = lineOf(sid);
@@ -108,7 +119,8 @@ export function holdFor(sid: string, held: boolean): void {
 export function nextToSend(line: Line, running: boolean | undefined, heldHere: boolean, asking = false): Queued | null {
   const head = line.items[0];
   // A prompt on its screen (a permission, a question) would take the message as its answer.
-  if (!head || line.paused || heldHere || asking || running !== false) return null;
+  if (!head || line.paused || heldHere || asking) return null;
+  if (running !== false && !(head.now && running === true)) return null;
   return head.state === "waiting" ? head : null;
 }
 

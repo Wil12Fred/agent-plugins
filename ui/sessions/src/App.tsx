@@ -35,7 +35,7 @@ import { InsidePanel } from "./Inside";
 import { ALL, howMany, isActive, labelFor, passes, QUESTIONS, rowsOf, statusOf, toggled, type Filters, type Shown } from "./filters";
 import { ConnectorsPanel, FiltersPanel, ModelPanel, ModePanel, SkillsPanel } from "./Panels";
 import { pop, push, replace, top } from "./nav";
-import { enqueue, first, queuedOf as queuedOfSid, forgetQueues, holdFor, pause, queueLine, unqueue, useQueue, useQueueRunner, useQueuesVersion, type Queued } from "./queue";
+import { enqueue, first, intoWork, queuedOf as queuedOfSid, forgetQueues, holdFor, pause, queueLine, unqueue, useQueue, useQueueRunner, useQueuesVersion, type Queued } from "./queue";
 import { beginsDay, Day, Icon, type IconName, saidAt, Pulse, setMovingLights, useMovingLights, ChatTheme, Composer, Conversation, From, Mine, Notice, Theirs, Working, Standing, contextGauge } from "chat-ui";
 import { usePalette, type Palette } from "./palette";
 import { readConnection, saveConnection, readMoving, saveMoving } from "./store";
@@ -1053,7 +1053,7 @@ const queuedCount = (sid: string) => queuedOfSid(sid).length;
 
 /** A message of the person's that has not gone yet: drawn apart from those that went, with what can
  * be done with it. The first may be sent now, which stops the work first; any is taken back to the box. */
-function QueuedBubble({ styles, item, place, now, onNow, onRemove }: { styles: Styles; item: Queued; place: string; now: string; onNow: () => void; onRemove: () => void }) {
+function QueuedBubble({ styles, item, place, now, onNow, onInto, onRemove }: { styles: Styles; item: Queued; place: string; now: string; onNow: () => void; onInto?: () => void; onRemove: () => void }) {
   const failed = item.state === "failed";
   const label = failed ? `Not sent: ${item.why}` : item.state === "sending" ? "Sending…" : place ? `Queued · ${place}` : "Queued";
   return (
@@ -1063,6 +1063,11 @@ function QueuedBubble({ styles, item, place, now, onNow, onRemove }: { styles: S
       <Text style={[failed ? styles.danger : styles.muted, { fontSize: 13 }]}>{label}</Text>
       {item.state === "sending" ? null : (
         <View style={styles.queuedActions}>
+          {onInto ? (
+            <Pressable onPress={onInto} hitSlop={12} accessibilityRole="button" accessibilityLabel="Send this message now, into the work under way, which goes on">
+              <Text style={styles.link}>Send now</Text>
+            </Pressable>
+          ) : null}
           {now ? (
             <Pressable onPress={onNow} disabled={now === "Stopping…"} hitSlop={12} accessibilityRole="button" accessibilityLabel={now === "Stop & send" ? "Stop the current work and send this message now" : now === "Retry" ? "Send this message again" : now}>
               <Text style={styles.link}>{now}</Text>
@@ -1620,6 +1625,9 @@ function MachineSessionView({
                   place={waiting.length > 1 ? `${index + 1} of ${waiting.length}` : ""}
                   now={index === 0 ? (item.state === "failed" ? "Retry" : running || pending !== null ? (stopping ? "Stopping…" : "Stop & send") : queue.paused ? "Send now" : "") : ""}
                   onNow={() => void sendNow(item)}
+                  // Into the work, while it works and nothing it asks is open: the session takes it
+                  // as it goes on, which is not what Stop & send does.
+                  onInto={index === 0 && running && pending === null && !stopping && !needs?.open && item.state === "waiting" ? () => intoWork(session.sid, item.id) : undefined}
                   onRemove={() => takeBack(item)}
                 />
               ))}

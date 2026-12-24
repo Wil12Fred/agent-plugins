@@ -1501,4 +1501,25 @@ test.describe.serial("a chat from start to forgotten", () => {
     expect(refused).toBeGreaterThan(1);
     await page.unroute("**/v1/models");
   });
+
+  test("zp. Send now gives a queued message into the work under way, which goes on", async () => {
+    // Measured on 2026-12-24: typed with Enter while at work, Claude Code takes it at its next
+    // step and Codex into the turn. Stop & send stops it first; this does not.
+    const sent = (text: string) => commands().some((c) => c.includes("send") && c.at(-1) === text);
+    const stops = () => commands().filter((c) => c.includes("stop") && c.includes("aaaa1111-x")).length;
+    await settle(page);
+    await page.getByRole("button", { name: /^fix the build, / }).click();
+    await expect(page.getByRole("button", { name: "Stop the current work", exact: true })).toBeVisible({ timeout: 15_000 });
+    const before = stops();
+    await page.getByLabel("Reply").fill("into the work please");
+    await page.getByRole("button", { name: "Queue message" }).click();
+    await expect(page.getByTestId("queued")).toHaveCount(1);
+    expect(sent("into the work please")).toBe(false);
+    await page.getByRole("button", { name: "Send this message now, into the work under way, which goes on" }).click();
+    await expect.poll(() => sent("into the work please"), { timeout: 20_000 }).toBe(true);
+    expect(stops()).toBe(before);
+    await expect(page.getByTestId("queued")).toHaveCount(0, { timeout: 20_000 });
+    await settle(page);
+    await page.goBack();
+  });
 });

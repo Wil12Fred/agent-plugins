@@ -46,10 +46,14 @@ phone / browser ──token──► sessions-api ──► agent-sessions (a co
 - **While a session works**, the button is a red Stop with the box empty and Queue as soon as something is
   written, never both. What is queued waits in the app, drawn with a dashed border under the work, and goes by
   itself, in order, once the session is idle, while the app is open, whatever screen is in front. The first can
-  be sent now (*Stop & send*: the work is stopped first), any can be taken back to the box, and the list says
+  be given into the work, which goes on (*Send now*), or after stopping it (*Stop & send*); any can be taken
+  back to the box, and the list says
   "2 queued" on the session's card. Stopping by hand pauses the line until *Resume*; one that fails holds the
   rest until *Retry*. A message typed into a terminal at work would be answered after the work, or in the
-  middle of it: that is why it waits here, the same for Claude Code and Codex.
+  middle of it: that is why it waits here, the same for Claude Code and Codex. Measured on 2026-12-24: typed
+  with Enter while at work, Claude Code 2.1.358 takes it at its next step, about 2 s later, with no way to take
+  it back; Codex 0.177.4 gives it into the turn (Enter), or keeps it for after the turn (Tab), and gives the
+  last one back with shift+←. *Send now* is the Enter of both; what waits for the end of the work waits here.
 - New messages: they come by themselves while a session works; pulling up at the end looks for more,
   and so does *Refresh* in the menu.
 - The list follows the sessions by itself (`GET /v1/sessions/events`), whatever screen is in front: a row
