@@ -237,7 +237,17 @@ def _literal(value: Any) -> str:
 
 
 def _shown(value: Any) -> str:
-    return ", ".join(str(v) for v in value) if isinstance(value, list) else str(value)
+    """A value as text: a list by commas, an object as ``key: value; ...``, a bool as the
+    book writes it."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, dict):
+        return "; ".join(f"{k}: {_shown(v)}" for k, v in value.items())
+    if isinstance(value, list):
+        return (" | " if any(isinstance(v, dict) for v in value) else ", ").join(
+            _shown(v) for v in value
+        )
+    return str(value)
 
 
 def _cell(cell: Any) -> Any:

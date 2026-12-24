@@ -46,7 +46,10 @@
             "properties": {
               "id": {"$ref": "#/definitions/text"},
               "title": {"type": "string"},
-              "attrs": {"type": "object", "additionalProperties": {"$ref": "#/definitions/text"}}
+              "attrs": {"type": "object", "additionalProperties": {"$ref": "#/definitions/text"}},
+              "translatable": {"type": "array", "items": {"$ref": "#/definitions/text"}, "uniqueItems": true, "description": "Attributes a translation translates; it copies every other."},
+              "free_code": {"type": "array", "items": {"$ref": "#/definitions/text"}, "uniqueItems": true},
+              "translation_only": {"type": "array", "items": {"$ref": "#/definitions/text"}, "uniqueItems": true}
             }
           }
         },

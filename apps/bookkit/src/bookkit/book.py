@@ -210,9 +210,17 @@ class EntityType:
     id: str
     title: str = ""
     attrs: dict[str, str] = field(default_factory=dict)
+    translatable: tuple[str, ...] = ()
+    """Attributes a translation translates (text, list or shaped); it copies every other."""
+    free_code: tuple[str, ...] = ()
+    translation_only: tuple[str, ...] = ()
 
     def as_dict(self) -> dict[str, Any]:
-        return {"id": self.id, "title": self.title, "attrs": dict(self.attrs)}
+        found: dict[str, Any] = {"id": self.id, "title": self.title, "attrs": dict(self.attrs)}
+        if self.translatable:
+            found["translatable"] = list(self.translatable)
+        found.update(_extras(self.free_code, self.translation_only))
+        return found
 
 
 @dataclass(frozen=True)
@@ -1018,9 +1026,9 @@ def read_meta(book: Path, problems: list[Problem]) -> Meta:
         problems.append(Problem(META_FILE, "book-toml", "levels repeats a level"))
     translations = _declared_translations(data, values["language"], problems)
     audiences = _declared_audiences(data, problems)
-    entity_types = _declared_entity_types(data, problems)
     shapes = _declared_shapes(data, problems)
     shape_ids = frozenset(s.id for s in shapes)
+    entity_types = _declared_entity_types(data, problems, shape_ids)
     block_fields = _declared_block_fields(data, problems, shape_ids)
     block_types = _declared_block_types(data, problems, shape_ids)
     exercise_types = _declared_exercise_types(data, problems, shape_ids)
@@ -1590,7 +1598,12 @@ def _declared_block_fields(
     return tuple(found)
 
 
-def _declared_entity_types(data: dict[str, Any], problems: list[Problem]) -> tuple[EntityType, ...]:
+def _declared_entity_types(
+    data: dict[str, Any], problems: list[Problem], shapes: frozenset[str] = frozenset()
+) -> tuple[EntityType, ...]:
+    """``[[entity_types]]``: ``id``, ``title``, ``attrs`` (each a type: text, number, date,
+    list, bool, enum:..., ref:<type>, shape:<id>, list:<id>), and ``translatable``,
+    ``free_code`` and ``translation_only`` of its attributes."""
     from bookkit.knowledge import attr_type_problem
 
     table = data.get(ENTITY_TYPES, [])
@@ -1603,7 +1616,7 @@ def _declared_entity_types(data: dict[str, Any], problems: list[Problem]) -> tup
     for item in table:
         ident, title, attrs = item.get("id"), item.get("title", ""), item.get("attrs", {})
         where = f"{ENTITY_TYPES} {ident!r}"
-        for key in sorted(set(item) - {"id", "title", "attrs"}):
+        for key in sorted(set(item) - {"id", "title", "attrs", "translatable", *FIELD_LISTS}):
             problems.append(Problem(META_FILE, "book-toml", f"{where}: unknown key {key!r}"))
         if not (isinstance(ident, str) and AUDIENCE_ID.match(ident)):
             problems.append(
@@ -1623,12 +1636,39 @@ def _declared_entity_types(data: dict[str, Any], problems: list[Problem]) -> tup
             attrs = {}
         kept: dict[str, str] = {}
         for name, spec in attrs.items():
-            problem = attr_type_problem(spec)
+            problem = (
+                _field_type_problem(spec, shapes)
+                if spec == "bool" or (isinstance(spec, str) and shaped(spec) is not None)
+                else attr_type_problem(spec)
+            )
             if problem:
                 problems.append(Problem(META_FILE, "book-toml", f"{where}: attrs.{name} {problem}"))
             else:
                 kept[name] = spec
-        found.append(EntityType(ident, title.strip(), kept))
+
+        def bad(message: str) -> None:
+            problems.append(Problem(META_FILE, "book-toml", message))
+
+        translatable = item.get("translatable", [])
+        if not isinstance(translatable, list) or not all(isinstance(n, str) for n in translatable):
+            bad(f"{where}: translatable must be a list of attribute names")
+            translatable = []
+        shown = []
+        for name in translatable:
+            spec = kept.get(name, "")
+            if spec in ("text", "list") or shaped(spec) is not None:
+                shown.append(name)
+            else:
+                bad(f"{where}: translatable {name!r} is not a text, list or shaped attribute")
+        found.append(
+            EntityType(
+                ident,
+                title.strip(),
+                kept,
+                tuple(shown),
+                *_field_lists(where, item, kept, (), tuple(shown), bad),
+            )
+        )
     names = {t.id for t in found}
     for kind in found:
         for name, spec in kind.attrs.items():
@@ -1843,6 +1883,27 @@ def _inherit(book: Text, translated: Text, meta: Meta) -> None:
     known = {(b.locator, b.kind, b.id): b for b in book.blocks}
     for block in translated.blocks:
         source = known.get((block.locator, block.kind, block.id))
+        typed = next(
+            (
+                t
+                for t in meta.entity_types
+                if block.kind == "entity" and t.id == block.data.get("type")
+            ),
+            None,
+        )
+        if (
+            source is not None
+            and typed is not None
+            and (typed.translatable or typed.translation_only)
+        ):
+            mine, theirs = source.data.get("attrs"), block.data.get("attrs")
+            if isinstance(mine, dict) and (theirs is None or isinstance(theirs, dict)):
+                inherited = dict(theirs or {})
+                for name, value in mine.items():
+                    if name not in typed.translatable and name not in inherited:
+                        inherited[name] = value
+                block.data["attrs"] = inherited
+            continue
         shape = meta.shape_of(block.kind, source.data if source is not None else {})
         if source is None or shape is None:
             continue

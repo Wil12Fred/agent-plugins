@@ -206,10 +206,12 @@ def block_problems(block: Block, book: Book) -> list[tuple[str, str]]:
                 if name not in spec:
                     bad(f"attrs: {kind} has no attribute {name!r}", "knowledge-type")
                     continue
-                problem = attr_value_problem(spec[name], value)
-                if problem:
-                    bad(f"attrs.{name}: {problem}", "knowledge-type")
-                elif spec[name].startswith("ref:"):
+                from bookkit.rules import field_value_problems
+
+                problems = field_value_problems(spec[name], value, book)
+                for problem in problems:
+                    bad(f"attrs.{name}{problem.replace(' must', ': must', 1)}", "knowledge-type")
+                if not problems and spec[name].startswith("ref:"):
                     for ref in value if isinstance(value, list) else [value]:
                         entity_of(ref, spec[name][4:], f"attrs.{name}")
     elif block.kind == "matrix":

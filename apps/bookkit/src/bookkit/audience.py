@@ -522,6 +522,9 @@ def _meta(book: Book, knows: frozenset[str]) -> str:
             lines.append(f"title = {_toml(kind.title)}")
         if kind.attrs:
             lines.append(f"attrs = {_toml(kind.attrs)}")
+        for key in ("translatable", "free_code", "translation_only"):
+            if getattr(kind, key):
+                lines.append(f"{key} = {_toml(getattr(kind, key))}")
     for form in meta.shapes:  # the shape of an object names no secret
         fields = {(n if n in form.required else f"{n}?"): s for n, s in form.fields.items()}
         lines += ["", "[[shapes]]", f"id = {_toml(form.id)}", f"fields = {_toml(fields)}"]

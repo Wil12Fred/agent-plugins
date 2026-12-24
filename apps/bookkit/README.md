@@ -178,7 +178,7 @@ fields = { word = "text", gloss = "text", "example?" = "text", common = "bool" }
 translatable = ["gloss", "example"]
 ```
 
-and a field's type is `shape:meaning` (one) or `list:meaning` (a non-empty list of them).
+and a field's type is `shape:meaning` (one) or `list:meaning` (a list of them, which may be empty).
 A shape's fields are text, number, bool, list or enum, never another shape. `check` holds
 each object to its shape (its required fields, their types, no other field), and its text
 as a block's text (code spans, language spans). A shaped field named `translatable` is
@@ -504,7 +504,8 @@ stays out: a private extension cites the book and resolves its pointers, and no 
 written in both places.
 
 **Entities.** `book.toml` declares what they may be, each attribute with its type (`text`,
-`number`, `date`, `list`, `enum:a,b,c`, `ref:<type>`):
+`number`, `date`, `list`, `bool`, `enum:a,b,c`, `ref:<type>`, or an object of a declared
+shape, `shape:<id>` and `list:<id>`, *Shapes*):
 
 ```toml
 retired = ["gw-old", "integrate-a/s-legacy"]   # ids the book removed: never reused
@@ -523,6 +524,13 @@ and an `entity` block is one of them: `type`, `name`, `aliases` (searched like i
 `attrs` checked against the type (a `ref:` names an entity of that type, in the book or, as
 `book:id`, in another book of the library). A device client and its versions are entities,
 so *how many versions exist* is a count over data.
+
+A translation copies an entity's attributes unchanged, unless its type names those it
+translates: `translatable = ["forms", "gloss"]` (text, list or shaped attributes, a shaped
+one object by object), with `free_code` and `translation_only` as a declaration's fields
+have them. Then a translated entity keeps every attribute it does not translate (it may
+leave them out and has the book's) and has every one it does, and an attribute only a
+translation has is refused in the book.
 
 **A matrix** holds facts between two types: `rows: gateway`, `columns: country`,
 `values: [yes, no, partial]`, `cells: {gw-a: {ct-north: yes}}`, `notes: {gw-a.ct-north: …}`.
@@ -904,7 +912,7 @@ read with `safe_load` only).
 
 ## Tests
 
-650 offline tests: every rule refused on a mutation of the good fixture book
+664 offline tests: every rule refused on a mutation of the good fixture book
 (`tests/fixtures/books/good` has every block kind and a figure spec; `bad-exercise` breaks
 four rules at once), the EPUB checks each shown to fail, the bundle against its schema,
 scaffolding and the MCP round trip, the spoken rules on the owner's examples in both

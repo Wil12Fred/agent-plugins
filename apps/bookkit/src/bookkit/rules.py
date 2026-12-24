@@ -430,7 +430,7 @@ def field_value_problems(spec: str, value: Any, book: Book) -> list[str]:
     if form is None:  # book.toml reports it
         return []
     many = spec.startswith("list:")
-    if many and not (isinstance(value, list) and value):
+    if many and not isinstance(value, list):
         return [f" must be a list of {name}"]
     found: list[str] = []
     for k, item in enumerate(value if many else [value]):
@@ -1072,7 +1072,12 @@ def _block_differences(source: Block, translated: Block, book: Book) -> list[str
     missing, extra = sorted(set(a) - set(b)), sorted(set(b) - set(a) - only)
     if missing or extra:
         found.append(f"fields differ from the book: missing {missing}, extra {extra}")
+    typed = _entity_type(source, book)
+    if typed is not None:
+        found += _attr_differences(a.get("attrs"), b.get("attrs"), typed, book)
     for name in (*FIXED_FIELDS, *kept):
+        if typed is not None and name == "attrs":
+            continue
         if name in a and name in b and a[name] != b[name]:
             found.append(f"{name} changed from the book's: {a[name]!r} -> {b[name]!r}")
     if "figure" in a and "figure" in b:
@@ -1150,9 +1155,75 @@ def _block_differences(source: Block, translated: Block, book: Book) -> list[str
     return found
 
 
+def _entity_type(block: Block, book: Book) -> Any:
+    """The type of an entity block whose attributes a translation translates (or may add
+    to); ``None`` for any other block, whose ``attrs`` a translation copies whole."""
+    if block.kind != "entity":
+        return None
+    kind = block.data.get("type")
+    typed = next((t for t in book.meta.entity_types if t.id == kind), None)
+    return typed if typed is not None and (typed.translatable or typed.translation_only) else None
+
+
+def _attr_differences(a: Any, b: Any, typed: Any, book: Book) -> list[str]:
+    """How a translated entity's attributes depart from the book's: the same ones (and any
+    only a translation has), each it does not translate the book's, a translated list or
+    shaped one with as many items, and every code span of its text unless freed."""
+    a = a if isinstance(a, dict) else {}
+    b = b if isinstance(b, dict) else {}
+    only = set(typed.translation_only)
+    found: list[str] = []
+    missing, extra = sorted(set(a) - set(b)), sorted(set(b) - set(a) - only)
+    if missing or extra:
+        found.append(f"attrs differ from the book: missing {missing}, extra {extra}")
+    for name in a:
+        if name not in b:
+            continue
+        spec = typed.attrs.get(name, "")
+        label = f"attrs.{name}"
+        if name not in typed.translatable:
+            if a[name] != b[name]:
+                found.append(f"{label} changed from the book's: {a[name]!r} -> {b[name]!r}")
+            continue
+        pairs: list[tuple[str, Any, Any]] = []
+        if shaped(spec) is not None:
+            found += _shape_differences(label, spec, a[name], b[name], book)
+            form = book.meta.shape(shaped(spec) or "")
+            subs = form.translatable if form is not None else ()
+            mine = dict(shape_texts(label, spec, a[name], book))
+            theirs = dict(shape_texts(label, spec, b[name], book))
+            pairs += [(n, mine[n], theirs.get(n)) for n in mine if n.rsplit(".", 1)[-1] in subs]
+            free = form.free_code if form is not None else ()
+            pairs = [p for p in pairs if p[0].rsplit(".", 1)[-1] not in free]
+        elif spec == "list" and isinstance(a[name], list) and isinstance(b[name], list):
+            if len(a[name]) != len(b[name]):
+                found.append(f"{label} has {len(b[name])} items, the book's {len(a[name])}")
+            else:
+                pairs += [
+                    (f"{label}[{i}]", x, y)
+                    for i, (x, y) in enumerate(zip(a[name], b[name], strict=True))
+                ]
+        else:
+            pairs.append((label, a[name], b[name]))
+        if name in typed.free_code:
+            pairs = []
+        for shown, x, y in pairs:
+            if isinstance(x, str) and isinstance(y, str):
+                lost = _lost(code_spans(x), code_spans(y))
+                if lost:
+                    found.append(f"{shown}: code spans of the book missing: {', '.join(lost[:5])}")
+    return found
+
+
 def _translation_only(block: Block, book: Book) -> list[str]:
     """The fields (``name``, ``name[k].sub``) of a block of the book that its declaration
     gives only a translation."""
+    typed = _entity_type(block, book)
+    if typed is not None:
+        attrs = block.data.get("attrs")
+        return [
+            f"attrs.{n}" for n in typed.translation_only if isinstance(attrs, dict) and n in attrs
+        ]
     declared = shape(block.kind, book, block.data)
     if declared is None:
         return []

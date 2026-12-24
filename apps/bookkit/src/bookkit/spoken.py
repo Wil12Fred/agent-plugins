@@ -83,6 +83,8 @@ LABELS: dict[str, dict[str, str]] = {
         "answer-options": "options {ids}",
         "or": "or",
         "and": "and",
+        "yes": "yes",
+        "no": "no",
         "definition": "Definition: {term}.",
         "theorem": "Theorem.",
         "theorem-named": "Theorem: {name}.",
@@ -140,6 +142,8 @@ LABELS: dict[str, dict[str, str]] = {
         "answer-options": "opciones {ids}",
         "or": "o",
         "and": "y",
+        "yes": "sí",
+        "no": "no",
         "definition": "Definición: {term}.",
         "theorem": "Teorema.",
         "theorem-named": "Teorema: {name}.",
@@ -979,7 +983,9 @@ class _Reader:
             if isinstance(attrs, dict) and attrs:
                 said.append(
                     "; ".join(
-                        f"{s(str(k), line)}: {self._value(v, line)}" for k, v in attrs.items()
+                        f"{s(str(k), line)}: {self._value(v, line)}"
+                        for k, v in attrs.items()
+                        if v not in ([], "", {})  # an empty list says nothing
                     )
                     + "."
                 )
@@ -1046,6 +1052,14 @@ class _Reader:
         return self.inline(self.names.get(str(ident), str(ident)), line)
 
     def _value(self, value: Any, line: int) -> str:
+        if isinstance(value, bool):
+            return self.label("yes") if value else self.label("no")
+        if isinstance(value, dict):
+            return "; ".join(
+                f"{self.inline(str(k), line)}: {self._value(v, line)}" for k, v in value.items()
+            )
+        if isinstance(value, list) and any(isinstance(v, dict) for v in value):
+            return ". ".join(self._value(v, line) for v in value)
         if isinstance(value, list):
             return _series([self.inline(str(v), line) for v in value], self.label("and"))
         if isinstance(value, str) and len(value) == 10 and value[4] == "-" and value[7] == "-":
