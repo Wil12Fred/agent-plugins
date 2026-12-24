@@ -127,6 +127,15 @@ def list_sessions(
     # Its turn is over and a command it left goes on: `claude agents` calls that busy, and then a
     # session that only watches something looks at work for hours, with nothing to stop.
     resting = {d.get("sessionId") for d in states if d.get("status") == "shell"}
+    # And one whose turn is over while a subagent of its goes on is `busy` in its own file.
+    resting |= {
+        sid
+        for d in states
+        if d.get("status") == "busy"
+        and (sid := d.get("sessionId"))
+        and (path := transcripts.find_session(str(sid)))
+        and transcripts.turn_over(transcripts.tail(path))
+    }
     for agent in sorted(agents, key=lambda a: a.get("startedAt", 0), reverse=True):
         if agent.get("kind") != "interactive":
             continue

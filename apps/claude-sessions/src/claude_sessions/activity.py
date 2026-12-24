@@ -68,8 +68,8 @@ def newest_turn(path: Path, *, of_agent: bool = False) -> tuple[str, list[dict[s
                 since, steps, calls = at, [], {}
             continue
         for block in blocks:
-            if block.get("type") == "text" and str(block.get("text") or "").strip():
-                said = _clip(str(block["text"]).strip(), most)
+            if words := transcripts.words(record, block):
+                said = _clip(words, most)
                 steps.append({"kind": "text", "text": said, "state": "done", "at": at})
             elif block.get("name") == HANDBACK and isinstance(block.get("input"), dict):
                 said = _clip(str(block["input"].get("message") or "").strip(), most)
@@ -96,7 +96,7 @@ def activity(sid: str) -> dict[str, Any]:
     since, steps = newest_turn(path) if path else ("", [])
     running = any(
         d.get("sessionId") == sid and d.get("status") == "busy" for d in live.session_files()
-    )
+    ) and not (path and transcripts.turn_over(transcripts.tail(path)))
     if not running:  # it was stopped: nothing is running any more
         steps = [{**s, "state": "stopped"} if s["state"] == "running" else s for s in steps]
     now: dict[str, Any] = {"running": running, "since": since, "steps": steps}

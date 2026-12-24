@@ -20,7 +20,7 @@ from typing import Any
 import terminals
 from opscore.said import Said, said
 
-from claude_sessions import paths
+from claude_sessions import paths, transcripts
 
 
 def _proc_start(pid: int) -> str | None:
@@ -149,8 +149,12 @@ def live_pid(full_sid: str) -> int | None:
 
 
 def is_busy(full_sid: str) -> bool:
-    """True while the session is generating (``status == "busy"``)."""
-    return any(a.get("sessionId") == full_sid and a.get("status") == "busy" for a in agents())
+    """True while the session is generating: ``status == "busy"``, and its turn is not over
+    (:func:`claude_sessions.transcripts.turn_over`)."""
+    if not any(a.get("sessionId") == full_sid and a.get("status") == "busy" for a in agents()):
+        return False
+    path = transcripts.find_session(full_sid)
+    return not (path and transcripts.turn_over(transcripts.tail(path)))
 
 
 NEWLINE = "\x1b\r"

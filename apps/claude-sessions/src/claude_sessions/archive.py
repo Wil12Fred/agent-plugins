@@ -105,6 +105,8 @@ def history(sid: str) -> list[dict[str, Any]]:
     The SDK follows the conversation through its branches, and begins at the last time it was
     summarised (``/compact``): the summary is then the first message, as it is for the model."""
     said: list[dict[str, Any]] = []
+    path = transcripts.find_session(sid)
+    told = transcripts.told(path) if path else set()
     for one in _sdk("messages", sid) or []:
         role, message = one.get("type"), one.get("message")
         # A compaction's summary is marked meta too, but it is what the model goes on from.
@@ -116,9 +118,13 @@ def history(sid: str) -> list[dict[str, Any]]:
         content = message.get("content")
         images = 0
         if isinstance(content, list):
-            texts = [b for b in content if isinstance(b, dict) and b.get("type") == "text"]
-            images = sum(1 for b in content if isinstance(b, dict) and b.get("type") == "image")
-            content = "\n".join(str(b.get("text") or "") for b in texts)
+            blocks = [b for b in content if isinstance(b, dict)]
+            images = sum(1 for b in blocks if b.get("type") == "image")
+            content = "\n".join(
+                w
+                for b in blocks
+                if (w := transcripts.words({"staysIfReplyIsCut": one.get("uuid") in told}, b))
+            )
         text = content.strip() if isinstance(content, str) else ""
         if meta:
             other = heard.heard(text, one.get("origin")) if role == "user" and text else None

@@ -10,8 +10,10 @@ import glob
 import json
 import os
 import re
+from collections.abc import Sequence
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 from claude_sessions import paths
 
@@ -68,6 +70,68 @@ def said_at(path: Path) -> float | None:
         if not start:
             return None
     return None
+
+
+def words(record: dict[str, Any], block: dict[str, Any]) -> str:
+    """What a block of an assistant's record says to the person; ``""``: nothing.
+
+    Its text, and what it wrote to keep the person told while it works: Claude Code 2.1.358
+    keeps that as a ``thinking`` block whose text is there, in a record marked
+    ``staysIfReplyIsCut``, and shows it as words. Its reasoning is a ``thinking`` block too, with
+    no text and no such mark. Measured on 2026-12-24: the app showed none of those words."""
+    if block.get("type") == "text":
+        return str(block.get("text") or "").strip()
+    if block.get("type") == "thinking" and record.get("staysIfReplyIsCut") is True:
+        return str(block.get("thinking") or "").strip()
+    return ""
+
+
+def told(path: Path) -> set[str]:
+    """The ``uuid`` of each record that keeps the person told (:func:`words`): the vendor's SDK,
+    which reads the conversation for the history, leaves that mark out."""
+    found: set[str] = set()
+    try:
+        with path.open(encoding="utf-8", errors="replace") as handle:
+            for line in handle:
+                if '"staysIfReplyIsCut"' not in line:
+                    continue
+                try:
+                    record = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(record, dict) and record.get("staysIfReplyIsCut") is True:
+                    found.add(str(record.get("uuid") or ""))
+    except OSError:
+        return set()
+    return found
+
+
+def turn_over(lines: Sequence[str]) -> bool:
+    """The session's last turn ended, by the end of its transcript: ``turn_duration`` came after
+    what it was last told and after its last words.
+
+    Its state file can say ``busy`` long after that. While a subagent it started runs in the
+    background, Claude Code 2.1.357 kept a session ``busy`` that had ended its turn and took
+    what was typed: measured on 2026-12-24, ``busy`` from 16:04 on, with its turn over at 16:32,
+    and the app held a queued message with nothing working. A task's notice it was told
+    begins a turn again, as any message does.
+    """
+    over = False
+    for line in lines:
+        if '"turn_duration"' not in line and '"user"' not in line and '"assistant"' not in line:
+            continue
+        try:
+            record = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(record, dict) or record.get("isSidechain"):
+            continue
+        kind = record.get("type")
+        if kind == "system" and record.get("subtype") == "turn_duration":
+            over = True
+        elif kind in ("user", "assistant") and isinstance(record.get("message"), dict):
+            over = False
+    return over
 
 
 def _epoch(stamp: object) -> float | None:
