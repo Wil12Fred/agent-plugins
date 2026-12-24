@@ -21,7 +21,7 @@ from typing import Any
 from opscore import jsonschema
 
 from bookkit.audience import Visibility, view
-from bookkit.book import BUILT_IN_EXERCISES, KINDS, Block, Book, Chapter, Node, Text
+from bookkit.book import BUILT_IN_EXERCISES, KINDS, Block, Book, Chapter, Node, Text, without_marks
 from bookkit.errors import BookProblems
 from bookkit.rules import check
 from bookkit.spoken import languages, speak
@@ -85,7 +85,7 @@ def _node(node: Node) -> dict[str, Any]:
         "depth": node.depth,
         "title": node.title,
         "parent": node.parent or None,
-        "text": node.text,
+        "text": without_marks(node.text),
     }
 
 
@@ -131,7 +131,7 @@ def _translation(text: Text, who: _Who, book: Book) -> dict[str, Any]:
     found: dict[str, Any] = {
         "chapters": [_chapter(c) for c in text.chapters],
         "outline": [
-            who.node({"locator": n.locator, "title": n.title, "text": n.text}, n)
+            who.node({"locator": n.locator, "title": n.title, "text": without_marks(n.text)}, n)
             for n in text.nodes
         ],
         "blocks": [who.block(_block(b, book), b) for b in text.blocks],

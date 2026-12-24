@@ -37,7 +37,7 @@ from typing import Any
 from opscore.errors import BridgeError, NotFoundError, ValidationError
 
 from bookkit import audience, bundle, knowledge, rules, scaffold, search, spoken
-from bookkit.book import Book, read
+from bookkit.book import Book, read, without_marks
 from bookkit.errors import BookProblems, DuplicateBook, Restricted, UnknownAudience
 from bookkit.library import BOOKS_SCHEMA, Library
 
@@ -445,7 +445,7 @@ def _section_of(book: Book, locator: str, language: str) -> Any:
         "depth": node.depth,
         "title": node.title,
         "parent": node.parent or None,
-        "text": node.text,
+        "text": without_marks(node.text),
         "blocks": [
             {"kind": b.kind, "id": b.id, "fields": {k: v for k, v in b.data.items() if k != "id"}}
             for b in text.blocks

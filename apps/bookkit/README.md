@@ -624,8 +624,11 @@ audience     optional, `export --audience`: the audience the bundle holds
 In a book that declares audiences, `book.audiences`, and an `audiences` list on each outline
 node, concept, block and translated node and block (*Audiences*).
 
-A node's `text` is its heading line up to the next heading, byte for byte: a chapter's file
-is its front matter (if any), its `preamble` and its nodes' text. Only a book that passes its check is exported,
+A node's `text` is its heading line up to the next heading, byte for byte but for its
+audience mark: the mark is who may read the section, given in `audiences`, not text a reader
+sees, so the bundle and `book_section_get` leave its line out (one in a fenced block is code,
+and stays). A chapter's file is its front matter (if any), its `preamble` and its nodes'
+text, each mark back under its heading. Only a book that passes its check is exported,
 and the same book always gives the same bytes. The schema ships in the package
 (`bookkit schema`) and validates with `opscore.jsonschema`.
 
@@ -754,7 +757,7 @@ read with `safe_load` only).
 
 ## Tests
 
-548 offline tests: every rule refused on a mutation of the good fixture book
+551 offline tests: every rule refused on a mutation of the good fixture book
 (`tests/fixtures/books/good` has every block kind and a figure spec; `bad-exercise` breaks
 four rules at once), the EPUB checks each shown to fail, the bundle against its schema,
 scaffolding and the MCP round trip, the spoken rules on the owner's examples in both

@@ -597,6 +597,17 @@ def fenced_lines(text: str) -> list[tuple[str, bool]]:
     return out
 
 
+def without_marks(text: str) -> str:
+    """``text`` without its audience marks: a reader sees the section, not who may see it
+    (the bundle and the MCP tools give that apart). A mark in a fenced block is code, kept."""
+    lines = text.splitlines(keepends=True)
+    return "".join(
+        line
+        for line, (bare, fenced) in zip(lines, fenced_lines(text), strict=True)
+        if fenced or not AUDIENCE_MARK.match(bare)
+    )
+
+
 def read_text(
     folder: Path, problems: list[Problem], *, prefix: str = "", kinds: tuple[str, ...] = KINDS
 ) -> Text:
