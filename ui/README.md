@@ -43,6 +43,9 @@ phone / browser ──token──► sessions-api ──► agent-sessions (a co
 - **Close session**, in the menu of one open in a terminal and at rest, ends its program and keeps the rest: it
   stays on the screen, and the next message resumes it. Resumed, Claude Code does not keep the permission mode
   it had (measured on 2026-12-19: Plan and Accept edits went on in the computer's default), which is said before.
+- **Open in terminal**, in the menu of a closed session of Claude Code's, opens it again in a terminal on the
+  server (tmux unless the machine says otherwise), on the model it ran on, and says where. One open already is
+  refused with why. Codex sessions have no such command, so the option does not appear for them.
 - **While a session works**, the button is a red Stop with the box empty and Queue as soon as something is
   written, never both. What is queued waits in the app, drawn with a dashed border under the work, and goes by
   itself, in order, once the session is idle, while the app is open, whatever screen is in front. The first can

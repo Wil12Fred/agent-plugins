@@ -76,13 +76,15 @@ export function matchesSearch(
 }
 
 /** Which actions a machine session offers: what its engine and its state allow. */
-export function actionsFor(session: { engine: string; status: string; open?: boolean; can?: string[] }): ("compact" | "close" | "archive" | "unarchive" | "delete")[] {
+export function actionsFor(session: { engine: string; status: string; open?: boolean; can?: string[] }): ("compact" | "close" | "open" | "archive" | "unarchive" | "delete")[] {
   if (session.status === "archived") return ["unarchive", "delete"];
   const busy = session.status === "busy";
   // Only Claude compacts without its terminal; a session at work is left to finish.
   // The session of a worker that is kept running may not be closed from here.
   const closes = !busy && session.open === true && (session.can?.includes("close") ?? true);
-  return [...(session.engine === "claude" && !busy ? (["compact"] as const) : []), ...(closes ? (["close"] as const) : []), ...(busy ? [] : (["archive", "delete"] as const))];
+  // A closed one goes on in a terminal on the server again: only Claude's sessions open there.
+  const opens = session.engine === "claude" && session.status === "closed" && session.open !== true;
+  return [...(opens ? (["open"] as const) : []), ...(session.engine === "claude" && !busy ? (["compact"] as const) : []), ...(closes ? (["close"] as const) : []), ...(busy ? [] : (["archive", "delete"] as const))];
 }
 
 /** What is said before a session is closed. Resumed, it does not keep its permission mode: measured

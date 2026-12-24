@@ -52,12 +52,14 @@ SID = re.compile(r"^[0-9A-Za-z][0-9A-Za-z-]{3,63}$")
 SESSIONS = re.compile(r"^/v1/sessions$")
 HISTORY = re.compile(r"^/v1/sessions/([^/]+)/history$")
 SESSION = re.compile(r"^/v1/sessions/([^/]+)$")
-ACTION = re.compile(r"^/v1/sessions/([^/]+)/(archive|unarchive|compact|stop|close)$")
+ACTION = re.compile(r"^/v1/sessions/([^/]+)/(archive|unarchive|compact|stop|close|open)$")
 ACTIONS = {
     "archive": ["sessions", "archive", "{sid}", "--confirm-prod-write"],
     "unarchive": ["sessions", "unarchive", "{sid}", "--confirm-prod-write"],
     "stop": ["sessions", "stop", "{sid}", "--confirm-prod-write"],
     "close": ["sessions", "close", "{sid}", "--confirm-prod-write"],
+    # In a terminal on this machine, its engine's own; where it went is said.
+    "open": ["sessions", "open", "{sid}", "--confirm-prod-write"],
     # The session manager's control word: Claude's own `/compact`, in the session.
     "compact": ["sessions", "send", "{sid}", "compact", "--wait", "5", "--confirm-prod-write"],
     "delete": ["sessions", "delete", "{sid}", "--confirm-prod-write"],
@@ -1161,6 +1163,14 @@ class Handler(BaseHTTPRequestHandler):
         args = [sid if part == "{sid}" else part for part in ACTIONS[action]]
         if action in ("archive", "delete") and "close=1" in self.path.partition("?")[2].split("&"):
             args.append("--close")
+        if action == "open":
+            # Refused, it fails with why: open already, gone, or no terminal to open it in.
+            data, status, code, why = self._ask(args)
+            if status:
+                refused = code == "sessions_failed"
+                return self._error(*((409, "refused") if refused else (status, code)), why)
+            where = data.get("where") if isinstance(data, dict) else None
+            return self._json(200, {"action": action, "sid": sid, "result": where or "opened"})
         data = self._run(args, COMPACT_TIMEOUT if action == "compact" else SESSIONS_TIMEOUT)
         if data is not None:
             said = data.get("result") if isinstance(data, dict) else None

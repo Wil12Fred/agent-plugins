@@ -265,6 +265,24 @@ class SessionsApiTest(ServerCase):
         self.assertEqual(self.call("POST", "/v1/sessions/zzzz9999/close")[0], 404)
         self.assertEqual(self.call("POST", "/v1/sessions/dddd4444-w/close", token=None)[0], 401)
 
+    def test_a_closed_session_is_opened_in_a_terminal_and_one_open_is_refused(self) -> None:
+        """Rule: a closed session can be opened again from the app, in a terminal on the machine,
+        and the answer says where; one still open is refused with why, not reported opened."""
+        status, _, text = self.call("POST", "/v1/sessions/dddd4444-w/open")
+        self.assertEqual(
+            (status, json.loads(text)["error"]["message"]), (409, "`dddd4444` is already open")
+        )
+        self.assertEqual(self.call("POST", "/v1/sessions/dddd4444-w/close")[0], 200)
+        status, _, text = self.call("POST", "/v1/sessions/dddd4444-w/open")
+        self.assertEqual(
+            (status, json.loads(text)["result"]), (200, "tmux session claude-dddd4444")
+        )
+        self.assertIn(
+            ["--json", "sessions", "open", "dddd4444-w", "--confirm-prod-write"],
+            self.machine_calls(),
+        )
+        self.assertEqual(self.call("POST", "/v1/sessions/dddd4444-w/open", token=None)[0], 401)
+
     def test_what_runs_inside_a_session_is_listed_and_looked_at(self) -> None:
         """Rule: an id goes to the command only when it is one: never an option or a path."""
         status, _, text = self.call("GET", "/v1/sessions/aaaa1111/inside")

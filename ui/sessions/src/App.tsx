@@ -305,6 +305,10 @@ function Root() {
                 setMachineVersion((n) => n + 1);
                 setStack((now) => now.map((v) => (v.name === "session" && v.session.sid === view.session.sid ? { ...v, session: { ...v.session, open: false, status: "closed", needs: null } } : v)));
               }}
+              onReopened={() => {
+                setMachineVersion((n) => n + 1);
+                setStack((now) => now.map((v) => (v.name === "session" && v.session.sid === view.session.sid ? { ...v, session: { ...v.session, open: true, status: "idle" } } : v)));
+              }}
             />
           ) : view.name === "chat" ? (
             <ChatView
@@ -1021,8 +1025,8 @@ function StartSessionView({ styles, connection, onBack, onStarted }: { styles: S
   );
 }
 
-const DOING_LABEL: Record<SessionAction, string> = { compact: "Compacting… it may take minutes; you can go back", close: "Closing the session…", archive: "Archiving…", unarchive: "Bringing it back…", delete: "Deleting…" };
-const ACTION_LABEL: Record<SessionAction, string> = { compact: "Compact", close: "Close session", archive: "Archive", unarchive: "Unarchive", delete: "Delete" };
+const DOING_LABEL: Record<SessionAction, string> = { compact: "Compacting… it may take minutes; you can go back", close: "Closing the session…", open: "Opening it in a terminal…", archive: "Archiving…", unarchive: "Bringing it back…", delete: "Deleting…" };
+const ACTION_LABEL: Record<SessionAction, string> = { compact: "Compact", close: "Close session", open: "Open in terminal", archive: "Archive", unarchive: "Unarchive", delete: "Delete" };
 
 /** Yes or no before a write that cannot be undone; the browser's own dialog on the web. */
 function confirmed(question: string, detail: string, yes: string): Promise<boolean> {
@@ -1036,9 +1040,9 @@ function confirmed(question: string, detail: string, yes: string): Promise<boole
   );
 }
 
-function MenuItem({ styles, label, danger = false, onPress }: { styles: Styles; label: string; danger?: boolean; onPress: () => void }) {
+function MenuItem({ styles, label, spoken, danger = false, onPress }: { styles: Styles; label: string; spoken?: string; danger?: boolean; onPress: () => void }) {
   return (
-    <Pressable style={styles.menuItem} onPress={onPress} accessibilityRole="menuitem" accessibilityLabel={label.endsWith(" session") ? label : `${label} session`}>
+    <Pressable style={styles.menuItem} onPress={onPress} accessibilityRole="menuitem" accessibilityLabel={spoken || (label.endsWith(" session") ? label : `${label} session`)}>
       <Text style={danger ? [styles.danger, { fontSize: 16 }] : styles.text}>{label}</Text>
     </Pressable>
   );
@@ -1093,6 +1097,7 @@ function MachineSessionView({
   onRenamed,
   onChanged,
   onClosed,
+  onReopened,
 }: {
   styles: Styles;
   connection: Connection;
@@ -1104,6 +1109,8 @@ function MachineSessionView({
   onChanged: (said: string, here: boolean) => void;
   /** Its program ended; it is still looked at, and can be written to. */
   onClosed: () => void;
+  /** It is in a terminal on the server again. */
+  onReopened: () => void;
 }) {
   const [messages, setMessages] = useState<Said[] | null>(null);
   const [problem, setProblem] = useState("");
@@ -1416,6 +1423,12 @@ function MachineSessionView({
         setResult(said);
         AccessibilityInfo.announceForAccessibility(said);
         onClosed();
+      } else if (action === "open") {
+        const said = answer.result ? `Opened: ${answer.result}.` : "Opened in a terminal on the server.";
+        setResult(said);
+        AccessibilityInfo.announceForAccessibility(said);
+        onReopened();
+        load();
       } else if (action === "compact") {
         setResult(answer.result || "Compacted.");
         load();
@@ -1428,7 +1441,7 @@ function MachineSessionView({
         onChanged(answer.result || `${ACTION_LABEL[action]}: done.`, alive.current);
       }
     } catch (error) {
-      setProblem((error as { message?: string }).message || (action === "close" ? "It was not closed." : `${ACTION_LABEL[action]} did not work.`));
+      setProblem((error as { message?: string }).message || (action === "close" ? "It was not closed." : action === "open" ? "It was not opened." : `${ACTION_LABEL[action]} did not work.`));
     } finally {
       setDoing(null);
     }
@@ -1560,7 +1573,7 @@ function MachineSessionView({
               <>
                 {archived ? null : <MenuItem styles={styles} label="Rename" onPress={() => choose(() => setNaming(heading))} />}
                 {actionsFor({ ...session, status }).map((action) => (
-                  <MenuItem key={action} styles={styles} label={ACTION_LABEL[action]} danger={action === "delete"} onPress={() => choose(() => run(action))} />
+                  <MenuItem key={action} styles={styles} label={ACTION_LABEL[action]} spoken={action === "open" ? "Open this session in a terminal on the server" : undefined} danger={action === "delete"} onPress={() => choose(() => run(action))} />
                 ))}
               </>
             )}

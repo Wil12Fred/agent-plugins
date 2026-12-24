@@ -53,14 +53,15 @@ def kept():
     ]
 
 
-def ended(sid):
-    """Whether it was closed, and not written to since."""
+def ended(sid, before=0):
+    """Whether it was closed, and not written to nor opened since; ``before``: the newest calls
+    left out, this one's own among them."""
     try:
         with open(os.environ.get("FAKE_AGENT_SESSIONS_CALLS") or "", encoding="utf-8") as calls:
-            asked = [json.loads(line) for line in calls]
+            asked = [json.loads(line) for line in calls][: -before or None]
     except OSError:
         return False
-    verbs = [one[2] for one in asked if sid in one and one[2:3] in (["close"], ["send"])]
+    verbs = [one[2] for one in asked if sid in one and one[2:3] in (["close"], ["send"], ["open"])]
     return verbs[-1:] == ["close"]
 
 
@@ -478,6 +479,15 @@ elif args[1:3] == ["sessions", "send"] and "--" in args:
             }
         )
     )
+elif args[1:3] == ["sessions", "open"] and "--confirm-prod-write" in args:
+    # Only one that was closed opens: one still open is refused, as `agent-sessions` does.
+    sid = args[3]
+    if not ended(sid, before=1):
+        message = f"`{sid[:8]}` is already open"
+        print(json.dumps({"ok": False, "error": "ValidationError", "message": message}))
+        sys.exit(7)
+    told = {"sid": sid, "where": f"tmux session claude-{sid[:8]}"}
+    print(json.dumps({"ok": True, "command": "sessions open", "data": told}))
 elif (
     args[1:3]
     in (

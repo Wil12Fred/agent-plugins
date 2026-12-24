@@ -204,7 +204,7 @@ export function sendState(connection: Connection, sid: string): Promise<SendStat
   return call(connection, "GET", `/v1/sessions/${encodeURIComponent(sid)}/messages`);
 }
 
-export type SessionAction = "close" | "archive" | "unarchive" | "compact" | "delete";
+export type SessionAction = "close" | "open" | "archive" | "unarchive" | "compact" | "delete";
 /** The server allows a compaction 300 s: the model rewrites the whole conversation. */
 const COMPACT_TIMEOUT_MS = 310_000;
 

@@ -1177,6 +1177,8 @@ test.describe.serial("a chat from start to forgotten", () => {
     for (const path of ["activity", "history", "messages"]) await page.unroute(`**/v1/sessions/bbbb2222-y/${path}`);
   });
 
+  const OPEN = "Open this session in a terminal on the server";
+
   test("zg. an open session is closed after a yes: it stays on the screen, closed, and its next message goes", async () => {
     await page.route("**/v1/sessions/dddd4444-w/history", (route) => route.fulfill({ headers: { "Access-Control-Allow-Origin": "*" }, json: { engine: "claude", sid: "dddd4444-w", messages: [{ role: "assistant", content: "Ready when you are.", at: new Date().toISOString() }] } }));
     await settle(page);
@@ -1185,11 +1187,15 @@ test.describe.serial("a chat from start to forgotten", () => {
     await options(page);
     await expect(page.getByRole("menuitem", { name: "Archive session" })).toBeVisible();
     await expect(page.getByRole("menuitem", { name: "Close session" })).toHaveCount(0);
+    await expect(page.getByRole("menuitem", { name: OPEN })).toHaveCount(0);
     await page.getByLabel("Close menu").click({ position: { x: 5, y: 5 } });
     await settle(page);
     await page.goBack();
     await settle(page);
     await page.getByRole("button", { name: "left open, claude, idle" }).click();
+    await options(page);
+    await expect(page.getByRole("menuitem", { name: OPEN })).toHaveCount(0);
+    await page.getByLabel("Close menu").click({ position: { x: 5, y: 5 } });
     await expect(page.getByText("Ready when you are.")).toBeVisible();
     const closed = () => commands().filter((c) => c[2] === "close").length;
     const before = closed();
@@ -1221,6 +1227,14 @@ test.describe.serial("a chat from start to forgotten", () => {
     await options(page);
     await expect(page.getByRole("menuitem", { name: "Archive session" })).toBeVisible();
     await expect(page.getByRole("menuitem", { name: "Close session" })).toHaveCount(0);
+    // Closed, it can be opened again in a terminal on the server, and is open then.
+    await page.getByRole("menuitem", { name: OPEN }).click();
+    await expect(page.getByText("Opened: tmux session claude-dddd4444.")).toBeVisible();
+    await expect(page.getByText(/· idle$/)).toBeVisible();
+    expect(commands().filter((c) => c[2] === "open" && c[3] === "dddd4444-w")).toHaveLength(1);
+    await options(page);
+    await expect(page.getByRole("menuitem", { name: OPEN })).toHaveCount(0);
+    await expect(page.getByRole("menuitem", { name: "Close session" })).toBeVisible();
     await page.getByLabel("Close menu").click({ position: { x: 5, y: 5 } });
     await page.getByLabel("Reply").fill("go on");
     await page.getByRole("button", { name: "Send" }).click();

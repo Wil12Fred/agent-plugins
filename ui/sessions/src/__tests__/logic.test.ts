@@ -69,6 +69,15 @@ it("offers what the engine and the state allow: compact is Claude's, a busy sess
   expect(actionsFor({ engine: "codex", status: "archived" })).toEqual(["unarchive", "delete"]);
 });
 
+it("opening in a terminal is for a closed session of Claude's, and only that one", () => {
+  expect(actionsFor({ engine: "claude", status: "closed", open: false })).toEqual(["open", "compact", "archive", "delete"]);
+  // The controls: Codex opens none from here, and one open, at work or archived is not opened.
+  expect(actionsFor({ engine: "codex", status: "closed", open: false })).not.toContain("open");
+  expect(actionsFor({ engine: "claude", status: "idle", open: true })).not.toContain("open");
+  expect(actionsFor({ engine: "claude", status: "busy", open: true })).not.toContain("open");
+  expect(actionsFor({ engine: "claude", status: "archived" })).not.toContain("open");
+});
+
 it("closing is for one open in a terminal, at rest, that may be closed", () => {
   const offers = (more: object) => actionsFor({ engine: "codex", status: "idle", open: true, ...more }).includes("close");
   expect(offers({})).toBe(true);
