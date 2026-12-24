@@ -1754,10 +1754,13 @@ function NewChatView({
 /** The day, over the first message said in it. */
 const dayOver = (said: Said[]) => (item: Said, index: number) => (item.at && beginsDay(said.slice(0, index), item.at) ? <Day at={item.at} /> : null);
 
-/** What the person wrote, and under it the names of what went with it. */
-function Wrote({ styles, content, at }: { styles: Styles; content: string; at?: string }) {
+/** What the person wrote, and under it what went with it: the files' names when sent from here,
+ * and how many pictures when they were pasted somewhere else, which have no name. */
+function Wrote({ styles, content, at, images = 0 }: { styles: Styles; content: string; at?: string; images?: number }) {
   const wrote = writtenOf(content);
-  return <Mine text={wrote.text} time={saidAt(at, "mine")}>{wrote.files.length ? <Text style={styles.sent}>{`📎 ${wrote.files.join(", ")}`}</Text> : null}</Mine>;
+  const pictures = images ? `${images} ${images === 1 ? "picture" : "pictures"}` : "";
+  const went = [...wrote.files, ...(pictures ? [pictures] : [])];
+  return <Mine text={wrote.text} time={saidAt(at, "mine")}>{went.length ? <Text style={styles.sent}>{`📎 ${went.join(", ")}`}</Text> : null}</Mine>;
 }
 
 /** How each thing said is drawn, by who said it. The long ones that were opened are known by what they
@@ -1765,7 +1768,7 @@ function Wrote({ styles, content, at }: { styles: Styles; content: string; at?: 
 function useDrawn(styles: Styles) {
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
   return (item: Said) => {
-    if (item.role === "user") return <Wrote styles={styles} content={item.content} at={item.at} />;
+    if (item.role === "user") return <Wrote styles={styles} content={item.content} at={item.at} images={item.images} />;
     if (item.role === "notice") return <Notice text={item.content} time={saidAt(item.at, "from")} />;
     if (item.role !== "agent") return <Theirs text={item.content} time={saidAt(item.at, "theirs")} />;
     const key = `${item.at} ${item.from} ${item.content}`;

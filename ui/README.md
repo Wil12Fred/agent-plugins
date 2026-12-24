@@ -27,6 +27,8 @@ phone / browser ──token──► sessions-api ──► agent-sessions (a co
   "From" and its name; a long one shows its beginning and "Show all". That a session it waited for is idle is
   one line. The reports of a session's own subagents are not in the chat: they are its work, and "Agents and
   commands" lists them.
+- A message sent with pictures from somewhere else (pasted in a terminal, sent from the web) says how many, under
+  its words; one that was only pictures is there too. They are not shown yet.
 - What is written and not sent waits in its session, with the files the server has, for as long as the app runs.
 - **Nothing of a conversation is kept on the device**: only the server's address and its token, in the
   keystore. What was said is read from the programs' own transcripts each time.

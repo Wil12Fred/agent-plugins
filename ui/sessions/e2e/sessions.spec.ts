@@ -1447,4 +1447,25 @@ test.describe.serial("a chat from start to forgotten", () => {
     await settle(page);
     await page.goBack();
   });
+
+  test("zn. a message sent with pictures from somewhere else says so, and one that was only pictures is there", async () => {
+    // What was pasted in a terminal, or sent from the web, has no name and no line of its own: it
+    // read as words alone, and a message of pictures alone was not there.
+    const cors = { "Access-Control-Allow-Origin": "*" };
+    await page.route("**/v1/sessions/bbbb2222-y/history", (route) => route.fulfill({ headers: cors, json: { engine: "codex", sid: "bbbb2222-y", messages: [
+      { role: "user", content: "look at this", images: 1, at: "2026-01-01T00:00:00Z" },
+      { role: "user", content: "", images: 2, at: "2026-01-01T00:01:00Z" },
+      { role: "assistant", content: "Seen.", at: "2026-01-01T00:02:00Z" },
+    ] } }));
+    await settle(page);
+    await page.getByRole("button", { name: /^write tests, codex, / }).click();
+    await expect(page.getByText("look at this")).toBeVisible();
+    await expect(page.getByText("📎 1 picture", { exact: true })).toBeVisible();
+    await expect(page.getByText("📎 2 pictures", { exact: true })).toBeVisible();
+    // The control: an answer says nothing of pictures.
+    await expect(page.getByText(/📎/)).toHaveCount(2);
+    await page.unroute("**/v1/sessions/bbbb2222-y/history");
+    await settle(page);
+    await page.goBack();
+  });
 });

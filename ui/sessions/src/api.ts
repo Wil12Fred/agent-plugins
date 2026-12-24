@@ -114,7 +114,8 @@ export type Mode = { now: string; offered: string[]; /** Why it cannot be change
 export type Held = { model?: string; effort?: string; tokens: number | null; window: number | null };
 /** `agent`: another session's words, written to this one, by who `from` says; `notice`: something that
  * happened to one. */
-export type Said = { role: string; content: string; at?: string; from?: string };
+/** `images`: pictures the person's message carried, sent from somewhere else (a terminal, the web). */
+export type Said = { role: string; content: string; at?: string; from?: string; images?: number };
 
 export function listMachineSessions(connection: Connection, archived = false): Promise<{ sessions: MachineSession[] }> {
   return call(connection, "GET", archived ? "/v1/sessions?archived=1" : "/v1/sessions", MACHINE_TIMEOUT_MS);

@@ -242,6 +242,47 @@ def test_a_compacted_session_begins_at_its_summary(
     assert [m["content"] for m in archive.history(SID)] == [summary]
 
 
+def test_pictures_sent_with_a_message_are_counted_and_one_alone_is_a_message(
+    session: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule: a message the person sent with pictures (pasted in a terminal, sent from the web) says
+    how many; one that was only a picture is a message too. Failure it comes from: such a message
+    read as words alone, and one with no words was not there at all. Control: a picture a tool gave
+    back (inside its result) is no message, and an answer carries no count."""
+    picture = {
+        "type": "image",
+        "source": {"type": "base64", "media_type": "image/png", "data": "x"},
+    }
+    messages = [
+        {
+            "type": "user",
+            "message": {
+                "role": "user",
+                "content": [{"type": "text", "text": "mira"}, picture, picture],
+            },
+            "timestamp": "t1",
+        },
+        {"type": "user", "message": {"role": "user", "content": [picture]}, "timestamp": "t2"},
+        {
+            "type": "user",
+            "message": {"role": "user", "content": [{"type": "tool_result", "content": [picture]}]},
+            "timestamp": "t3",
+        },
+        {
+            "type": "assistant",
+            "message": {"role": "assistant", "content": [{"type": "text", "text": "visto"}]},
+            "timestamp": "t4",
+        },
+    ]
+    answer = json.dumps({"ok": True, "result": messages})
+    monkeypatch.setattr(
+        archive, "_run", lambda argv, env: subprocess.CompletedProcess(argv, 0, answer, "")
+    )
+    monkeypatch.setenv("CLAUDE_SESSIONS_NODE_BINARY", sys.executable)
+    said = [(m["role"], m["content"], m.get("images")) for m in archive.history(SID)]
+    assert said == [("user", "mira", 2), ("user", "", 1), ("assistant", "visto", None)]
+
+
 def _history(monkeypatch: pytest.MonkeyPatch, *messages: dict[str, Any]) -> list[dict[str, str]]:
     rows = [
         {

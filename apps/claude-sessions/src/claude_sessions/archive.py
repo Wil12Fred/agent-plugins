@@ -95,14 +95,16 @@ def archived_sessions() -> set[str]:
     return old | {mark.parent.name for mark in marks if _marked(mark)}
 
 
-def history(sid: str) -> list[dict[str, str]]:
-    """What was said: ``{role, content, at}``, oldest first. The person's words and the answers'
-    text; not the tools, nor the reminders Claude Code adds. What another session wrote to it has
-    the role ``agent`` and a ``from``, and a notice about one ``notice`` (:mod:`heard`).
+def history(sid: str) -> list[dict[str, Any]]:
+    """What was said: ``{role, content, at}``, oldest first, and ``images``: how many pictures the
+    person's message carried (pasted in a terminal, sent from the web), when it carried some. The
+    person's words and the answers' text; not the tools, nor the reminders Claude Code adds. What
+    another session wrote to it has the role ``agent`` and a ``from``, and a notice about one
+    ``notice`` (:mod:`heard`).
 
     The SDK follows the conversation through its branches, and begins at the last time it was
     summarised (``/compact``): the summary is then the first message, as it is for the model."""
-    said: list[dict[str, str]] = []
+    said: list[dict[str, Any]] = []
     for one in _sdk("messages", sid) or []:
         role, message = one.get("type"), one.get("message")
         # A compaction's summary is marked meta too, but it is what the model goes on from.
@@ -112,8 +114,10 @@ def history(sid: str) -> list[dict[str, str]]:
         if message.get("model") == "<synthetic>":
             continue  # Claude Code's own line where nobody answered, not an answer
         content = message.get("content")
+        images = 0
         if isinstance(content, list):
             texts = [b for b in content if isinstance(b, dict) and b.get("type") == "text"]
+            images = sum(1 for b in content if isinstance(b, dict) and b.get("type") == "image")
             content = "\n".join(str(b.get("text") or "") for b in texts)
         text = content.strip() if isinstance(content, str) else ""
         if meta:
@@ -121,8 +125,16 @@ def history(sid: str) -> list[dict[str, str]]:
             if other:
                 said.append({**other, "at": str(one.get("timestamp") or "")})
             continue
-        if text and not (role == "user" and text.startswith("<")):
-            said.append({"role": role, "content": text, "at": str(one.get("timestamp") or "")})
+        # A picture alone is a message too: only what Claude Code adds starts with "<".
+        if (text or images) and not (role == "user" and text.startswith("<")):
+            said.append(
+                {
+                    "role": role,
+                    "content": text,
+                    "at": str(one.get("timestamp") or ""),
+                    **({"images": images} if images and role == "user" else {}),
+                }
+            )
     return said
 
 
