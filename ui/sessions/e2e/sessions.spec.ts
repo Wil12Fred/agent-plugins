@@ -293,7 +293,11 @@ test.describe.serial("a chat from start to forgotten", () => {
     await settle(page);
     await page.getByRole("button", { name: "write tests, codex, idle" }).click();
     await page.getByLabel("Reply").fill("slow please");
+    await expect(page.getByLabel("Reply")).toBeFocused();
     await page.getByRole("button", { name: "Send" }).click();
+    // Sent: the keyboard goes, and the answer has the screen. (The button keeps the focus in the
+    // field, so it is the send that lets it go.)
+    await expect(page.getByLabel("Reply")).not.toBeFocused();
     await expect(page.getByTestId("working")).toHaveText(/^Working\.\.\.\d+s$/);
     await expect(page.getByText("answered: slow please")).toBeVisible({ timeout: 20_000 });
     // Among the messages, under what was asked, though the history has neither yet.

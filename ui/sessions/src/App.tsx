@@ -8,6 +8,7 @@ import {
   Alert,
   AppState,
   BackHandler,
+  Keyboard,
   Linking,
   FlatList,
   Modal,
@@ -1610,7 +1611,11 @@ function MachineSessionView({
           model={modelShown ? { label: modelShown, detail: efforts.length ? effortWord(thinks) : "", ...(!offer.models.length || status === "busy" ? {} : { onPress: () => setPanel("model") }) } : undefined}
           value={typed}
           onChange={setTyped}
-          onSend={reply}
+          // What was written is gone: the keyboard goes with it, and the answer has the screen.
+          onSend={(written) => {
+            Keyboard.dismiss();
+            reply(written);
+          }}
           onStop={running && !stopping ? () => void halt() : undefined}
           stopName="Stop the current work"
           queues
@@ -1883,7 +1888,10 @@ function ChatView({
       <Composer
         value={typed}
         onChange={setTyped}
-        onSend={sendTyped}
+        onSend={(written) => {
+          Keyboard.dismiss();
+          sendTyped(written);
+        }}
         onStop={pending !== null ? () => abort.current?.() : undefined}
         // It is chosen when the chat is begun, and stays.
         model={{ label: modelName(chat.model, models) }}
