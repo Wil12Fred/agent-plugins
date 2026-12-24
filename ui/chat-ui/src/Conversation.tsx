@@ -261,9 +261,15 @@ export type ConversationProps<T> = {
   /** The composer, and what stands over it. */
   children?: ReactNode;
   label?: string;
+  /** How far the bottom of the conversation is from the bottom of the screen, when the app knows
+   * it: 0 for one that fills the screen down to its end. Given, it is used as it is. Not given, it
+   * is measured, and on Android the measure can come back without the status bar on the first
+   * keyboard after the app opens (seen on 2026-12-24 on a phone and an emulator): the room left for
+   * the keyboard was short by that much, and the composer's buttons went under the keyboard. */
+  keyboardOffset?: number;
 };
 
-export function Conversation<T>({ onRefresh, head, items, keyOf, render, before, empty, top, tail, follow = false, at, sent, startOfLong = false, children, label }: ConversationProps<T>) {
+export function Conversation<T>({ onRefresh, head, items, keyOf, render, before, empty, top, tail, follow = false, at, sent, startOfLong = false, children, label, keyboardOffset }: ConversationProps<T>) {
   const stick = useStickToEnd(at, follow);
   const { list, atEnd, settling, toEnd, onContentSizeChange, onScroll, onLayout } = stick;
   const start = useHeldStart(startOfLong, stick, { count: items.length, follow, sent });
@@ -285,7 +291,7 @@ export function Conversation<T>({ onRefresh, head, items, keyOf, render, before,
   return (
     // Android draws edge to edge, so the window no longer shrinks for the keyboard. The offset is
     // measured: under a header of its own, or over a tab bar, the place on the screen differs.
-    <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding" automaticOffset>
+    <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding" {...(keyboardOffset === undefined ? { automaticOffset: true } : { keyboardVerticalOffset: keyboardOffset })}>
       {head}
       <View style={{ flex: 1 }} accessibilityLabel={label}>
         <Hold.Provider value={hold}>

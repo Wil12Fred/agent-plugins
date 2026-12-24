@@ -1433,6 +1433,8 @@ function MachineSessionView({
 
   return (
     <Conversation
+      // It fills the screen under the status bar: nothing to measure, and the measure can be wrong.
+      keyboardOffset={0}
       at={`${messages?.length ?? -1}:${pending ?? ""}`}
       sent={sent}
       follow
@@ -1599,7 +1601,8 @@ function MachineSessionView({
           // the queued ones from under the finger that taps them, and the tap would be lost.
           roomy={queue.items.length > 0}
           label="Reply"
-          placeholder={queue.items.length ? `Add to queue (${queue.items.length} waiting)` : working ? "Reply. Sends when it finishes" : "Reply"}
+          // One line at any letter size: a longer one wrapped, and the field cut its second line.
+          placeholder={queue.items.length ? `Add to queue (${queue.items.length})` : working ? "Reply (queued)" : "Reply"}
           editable={!(one.busy && pending === null)}
           blocked={(one.busy && pending === null) || Boolean(needs?.open)}
           attached={files.attached}
@@ -1809,6 +1812,8 @@ function ChatView({
 
   return (
     <Conversation
+      // It fills the screen under the status bar: nothing to measure, and the measure can be wrong.
+      keyboardOffset={0}
       at={messages ? shown.length : -1}
       onRefresh={sid && pending === null ? load : undefined}
       follow={pending !== null}

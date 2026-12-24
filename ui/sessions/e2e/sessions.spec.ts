@@ -342,7 +342,7 @@ test.describe.serial("a chat from start to forgotten", () => {
     await expect(page.getByLabel("Bash: Run the checks, done")).toBeVisible();
     // How full it is, as it works; and the closed field is one line, whatever it says.
     await expect(page.getByLabel("190,000 of 200,000 tokens of context used, 95 percent", { exact: true })).toHaveText("190k / 200k");
-    expect((await page.getByPlaceholder("Reply. Sends when it finishes").boundingBox())!.height).toBe(54);
+    expect((await page.getByPlaceholder("Reply (queued)").boundingBox())!.height).toBe(54);
     await expect(page.getByLabel("Edit: /p/app.py, running")).toBeInViewport();
     await settle(page);
     await page.goBack();
@@ -1241,7 +1241,7 @@ test.describe.serial("a chat from start to forgotten", () => {
     await page.getByRole("button", { name: "Queue message" }).click();
     await expect(page.getByTestId("queued")).toHaveCount(2);
     await expect(page.getByTestId("queued").first()).toContainText("Queued · 1 of 2");
-    await expect(page.getByPlaceholder("Add to queue (2 waiting)")).toBeVisible();
+    await expect(page.getByPlaceholder("Add to queue (2)")).toBeVisible();
     // Only the first can be sent now; any can be taken back to the box.
     await expect(page.getByRole("button", { name: "Stop the current work and send this message now" })).toHaveCount(1);
     await page.getByTestId("queued").nth(1).getByRole("button", { name: "Remove queued message, return it to the input" }).click();
