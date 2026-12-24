@@ -331,3 +331,50 @@ def test_a_span_of_another_class_is_refused(copy_book: Callable[[str], Path]) ->
     book = copy_book("good")
     edit(book / N1, EN_LINE, f'{EN_LINE}\nA <span class="mention" title="x">word</span>.')
     assert "lang-span" in rules(book)
+
+
+# --- spans in a spoken block ----------------------------------------------------------------
+
+SPOKEN_ES = (
+    "\n\n| Forma | Ejemplo |\n|---|---|\n| pasado | She lived here |\n\n"
+    '```spoken\nEn pasado se dice <span lang="en">She lived here</span>, '
+    'con <span lang="en" class="mention">lived</span>.\n```\n'
+)
+SPOKEN_EN = (
+    "\n\n| Form | Example |\n|---|---|\n| past | She lived here |\n\n"
+    "```spoken\nIn the past it is She lived here, with lived.\n```\n"
+)
+
+
+def test_a_spoken_block_reads_its_spans(copy_book: Callable[[str], Path]) -> None:
+    """A spoken block is the words a voice says, so its English run is said in English and
+    its mention on its own; what a voice reads has no markup."""
+    book = copy_book("good")
+    edit(book / N1, EN_LINE, EN_LINE + SPOKEN_EN)
+    edit(book / ES1, ES_LINE, ES_LINE + SPOKEN_ES)
+    assert rules(book) == []
+    said = chapter(book, "es")
+    assert "En pasado se dice She lived here, con lived." in said.text
+    assert "<span" not in said.text
+    parts = spoken.segments(said.marked, "es")
+    assert ("en", "She lived here") in [(s.lang, s.text) for s in parts]
+    assert [(s.lang, s.text) for s in parts if s.mention] == [("en", "lived")]
+
+
+def test_a_span_in_a_spoken_block_is_held_like_one_in_prose(
+    copy_book: Callable[[str], Path],
+) -> None:
+    """``lang-span``: in a spoken block a span is read, so one out of shape is refused
+    there too; in any other code block it is code (the control)."""
+    book = copy_book("good")
+    edit(book / N1, EN_LINE, EN_LINE + SPOKEN_EN)
+    edit(book / ES1, ES_LINE, ES_LINE + SPOKEN_ES.replace('lang="en">She', 'lang="english">She'))
+    assert "lang-span" in rules(book)
+
+
+def test_a_span_in_another_code_block_is_code(copy_book: Callable[[str], Path]) -> None:
+    other = copy_book("good")
+    code = '\n\n```text\n<span lang="english">x</span>\n```\n'
+    edit(other / N1, EN_LINE, EN_LINE + code)
+    edit(other / ES1, ES_LINE, ES_LINE + code)
+    assert "lang-span" not in rules(other)

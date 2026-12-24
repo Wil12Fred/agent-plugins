@@ -717,7 +717,9 @@ in another language. A voice reads a lone "an" in its weak form, which a listene
 another word; a mention is its own segment, said in its strong form. With `book.toml`
 `[spoken] mention = "emphasis"`, one emphasised word (`*an*`, `_an_`) is a mention too;
 not two words, not bold, and never a code span (the map and the rules say code). The EPUB
-shows a mention in italics; the written text files are unchanged.
+shows a mention in italics; the written text files are unchanged. A `spoken` block is the words a
+voice says, so its spans are read too (and held by `check`, as in prose); nothing else in
+it is Markdown.
 
 Which runs are in another language is said by these marks, never guessed. `spoken-check`
 does list, as `MAYBE` and without failing, a run in English or Spanish text that looks
@@ -912,7 +914,7 @@ read with `safe_load` only).
 
 ## Tests
 
-664 offline tests: every rule refused on a mutation of the good fixture book
+667 offline tests: every rule refused on a mutation of the good fixture book
 (`tests/fixtures/books/good` has every block kind and a figure spec; `bad-exercise` breaks
 four rules at once), the EPUB checks each shown to fail, the bundle against its schema,
 scaffolding and the MCP round trip, the spoken rules on the owner's examples in both

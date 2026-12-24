@@ -702,6 +702,22 @@ class _Reader:
         finally:
             self.depth -= 1
 
+    def spoken_block(self, lines: list[str]) -> str:
+        """A spoken block's words, as written: its paragraphs, each on one line. Its spans
+        are the voice's too: ``<span lang>`` is read in that language, ``class="mention"``
+        on its own; nothing else in it is Markdown."""
+
+        def one(m: re.Match[str]) -> str:
+            lang, mention, problem = span_of(m)
+            if problem:  # check refuses it; read as the text it is
+                return m.group(2)
+            body = " ".join(m.group(2).split())
+            if lang and lang != self.lang and body:
+                body = f"{OPEN}{lang}{SEP}{body}{CLOSE}"
+            return f"{MOPEN}{body}{MCLOSE}" if mention and body else body
+
+        return LANG_SPAN.sub(one, _spoken_block(lines))
+
     def _put(self, out: list[str], said: str) -> None:
         """A paragraph of the text, and, for the chapter's own (not a block's field), the
         section it is read in: what :func:`sections` groups."""
@@ -715,7 +731,7 @@ class _Reader:
         for k, unit in enumerate(units):
             if unit.kind == "spoken":
                 if k == 0 or units[k - 1].kind == "spoken":
-                    said = _spoken_block(unit.lines)
+                    said = self.spoken_block(unit.lines)
                     self.miss(
                         unit.line,
                         "spoken",
@@ -729,7 +745,7 @@ class _Reader:
                 self.silenced += 1
                 self._unit(unit)
                 self.silenced -= 1
-                self._put(out, _spoken_block(units[k + 1].lines))
+                self._put(out, self.spoken_block(units[k + 1].lines))
             else:
                 self._put(out, self._unit(unit))
         return [p for p in out if p]

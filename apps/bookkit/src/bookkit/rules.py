@@ -1011,8 +1011,16 @@ def _lang_spans(book: Book, problems: list[Problem]) -> None:
     ]
     for prefix, text in texts:
         for node in text.nodes:
+            voiced = False  # inside a spoken block: its spans are read, so they are held too
             for offset, (line, fenced) in enumerate(fenced_lines(node.text)):
-                if fenced:
+                opened = FENCE_OPEN.match(line)
+                if fenced and opened and not voiced:
+                    voiced = opened.group(2).strip().split()[:1] == [SPOKEN]
+                    continue
+                if fenced and voiced and re.match(r"^\s*`{3,}\s*$", line):
+                    voiced = False
+                    continue
+                if fenced and not voiced:
                     continue
                 for message in lang_span_problems(INLINE_CODE.sub("", line)):
                     where = f"{prefix}{node.file}:{node.line + offset}"
