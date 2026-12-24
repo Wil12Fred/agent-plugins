@@ -59,7 +59,9 @@ apps/                      services and CLIs, sharing `opscore`
 ├── jiractl/               JIRA Cloud: every REST operation by name, markdown → ADF, and an MCP server
 ├── slackctl/              the Slack Web API: every method by name, pages followed, writes guarded
 ├── gitlabctl/             the GitLab REST API v4: every operation by name, repos and reviews, a read-only MCP server
+├── totalpass/             TotalPass partner API client: confirmed writes, staging by default
 ├── transbank-sandbox/     Transbank integration environment: Oneclick Mall, Webpay Plus, test cards
+├── mercadopago-sandbox/   Mercado Pago test cards, webhook signatures, test payment lookup and refund
 ├── model-gateway/         a local model gateway: contract-v1 API for applications, the coding agent's frontend
 ├── anthropic-models/ ollama-models/ openai-models/  its backends (and the messages <-> responses translator)
 ├── gateway-chat/          an engine for keyed sessions: no memory; each turn one gateway /v1/chat
@@ -87,7 +89,9 @@ apps/                      services and CLIs, sharing `opscore`
 | `apps/cloudprobe` | 86 |
 | `apps/opscore` | 242 |
 | `apps/gpull` | 10 |
+| `apps/totalpass` | 102 + 4 integration |
 | `apps/transbank-sandbox` | 72 + 4 integration |
+| `apps/mercadopago-sandbox` | 69 + 5 integration |
 | `apps/jiractl` | 80 + 4 integration |
 | `apps/slackctl` | 88 |
 | `apps/gitlabctl` | 61 + 2 integration |

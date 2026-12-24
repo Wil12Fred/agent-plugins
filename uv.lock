@@ -25,6 +25,7 @@ members = [
     "gpull",
     "jiractl",
     "mcp-hub",
+    "mercadopago-sandbox",
     "model-gateway",
     "notifiers",
     "ollama-models",
@@ -37,6 +38,7 @@ members = [
     "slack-bridge",
     "slackctl",
     "terminals",
+    "totalpass",
     "transbank-sandbox",
 ]
 
@@ -1156,6 +1158,37 @@ wheels = [
 ]
 
 [[package]]
+name = "mercadopago-sandbox"
+version = "0.1.0"
+source = { editable = "apps/mercadopago-sandbox" }
+dependencies = [
+    { name = "opscore" },
+    { name = "rich" },
+    { name = "typer" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "mypy" },
+    { name = "pytest" },
+    { name = "ruff" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "opscore", editable = "apps/opscore" },
+    { name = "rich", specifier = ">=13.9" },
+    { name = "typer", specifier = ">=0.15" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "mypy", specifier = ">=1.14" },
+    { name = "pytest", specifier = ">=8" },
+    { name = "ruff", specifier = ">=0.9" },
+]
+
+[[package]]
 name = "model-gateway"
 version = "0.1.0"
 source = { editable = "apps/model-gateway" }
@@ -2193,6 +2226,37 @@ sdist = { url = "https://files.pythonhosted.org/packages/35/58/e8bb0b0fb05baf07b
 name = "terminals"
 version = "0.1.0"
 source = { editable = "apps/terminals" }
+dependencies = [
+    { name = "opscore" },
+    { name = "rich" },
+    { name = "typer" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "mypy" },
+    { name = "pytest" },
+    { name = "ruff" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "opscore", editable = "apps/opscore" },
+    { name = "rich", specifier = ">=13.9" },
+    { name = "typer", specifier = ">=0.15" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "mypy", specifier = ">=1.14" },
+    { name = "pytest", specifier = ">=8" },
+    { name = "ruff", specifier = ">=0.9" },
+]
+
+[[package]]
+name = "totalpass"
+version = "0.1.0"
+source = { editable = "apps/totalpass" }
 dependencies = [
     { name = "opscore" },
     { name = "rich" },

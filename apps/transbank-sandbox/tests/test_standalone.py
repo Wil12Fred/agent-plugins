@@ -18,7 +18,7 @@ pytestmark = pytest.mark.integration
 
 APPS = Path(__file__).parents[2]
 NAME = "transbank-sandbox"
-MODULES = ("agent_sessions", "slackbridge", "transbank_sandbox")
+MODULES = ("agent_sessions", "slackbridge", "totalpass", "transbank_sandbox", "mercadopago_sandbox")
 
 
 def answer(path: str) -> Any:

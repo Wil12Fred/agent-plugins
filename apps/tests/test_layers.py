@@ -25,7 +25,9 @@ OURS = {
     "slackbridge",
     "slack_app",
     "slack_channel",
+    "totalpass",
     "transbank_sandbox",
+    "mercadopago_sandbox",
     "mcphub",
     "jiractl",
     "slackctl",
@@ -64,10 +66,10 @@ PROVIDERS = {
 }
 """A provider package names its own service and no other."""
 VENDORS = {
+    "totalpass": "totalpass",
     "transbank-sandbox": "transbank",
+    "mercadopago-sandbox": r"mercado.?pago",
 }
-OTHER_VENDORS = r"totalpass|mercado.?pago"
-"""Vendors with a skill and no package here: a package still may not know them."""
 
 
 @dataclass(frozen=True)
@@ -256,9 +258,7 @@ LAYERS = (
             package,
             "opscore",
             {
-                "another vendor": "|".join(
-                    [OTHER_VENDORS, *(v for p, v in VENDORS.items() if p != package)]
-                ),
+                "another vendor": "|".join(v for p, v in VENDORS.items() if p != package),
                 "an agent": AGENT,
                 "a channel": CHANNEL,
                 "the session manager": GATEWAY,
@@ -339,7 +339,7 @@ NAMING: dict[str, dict[str, str]] = {
     "a channel": {"": "SLACK_TOKEN"},
     "a terminal": {"": "tmux attach"},
     "the session manager": {"": "the agent-sessions port"},
-    "another vendor": {"": "Mercado Pago"},
+    "another vendor": {"": "Mercado Pago", "mercadopago-sandbox": "Transbank"},
     "a product": {"": "jiractl"},
     "a provider or agent": {"": "Ollama"},
     "another channel": {"": "SLACK_TOKEN"},
