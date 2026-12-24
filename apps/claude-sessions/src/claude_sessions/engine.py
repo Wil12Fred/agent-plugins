@@ -15,6 +15,7 @@ from opscore.said import said
 from claude_sessions import (
     activity,
     archive,
+    changes,
     choices,
     delivery,
     forms,
@@ -126,6 +127,25 @@ class ClaudeEngine:
         return sessions.list_sessions(
             project=project, all_projects=all_projects, limit=limit, include_closed=include_closed
         )
+
+    def row(self, sid: str) -> dict[str, Any] | None:
+        """The one row of ``sid``, as ``rows`` gives it; ``None``: not listed."""
+        found = listing.list_sessions(all_projects=True, limit=1, include_closed=True, only=sid)
+        return found[0] if found else None
+
+    def _heard(self) -> changes.Changes:
+        if getattr(self, "_changes", None) is None:
+            self._changes = changes.Changes()
+        return self._changes
+
+    def watch_paths(self) -> list[tuple[Path, int]]:
+        return self._heard().watch_paths()
+
+    def changes(self, path: Path, kind: str) -> list[tuple[str, str]]:
+        return self._heard().changes(path, kind)
+
+    def live_pids(self) -> dict[str, int]:
+        return self._heard().live_pids()
 
     def stop(self, sid: str) -> tuple[bool, str] | None:
         return live.stop(sid)

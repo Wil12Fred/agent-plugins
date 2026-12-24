@@ -3,7 +3,8 @@
  * connection open. React Native's `fetch` cannot read a body as it arrives on Android, so it is
  * read from `XMLHttpRequest` progress, which every platform delivers. */
 
-export type SseFrame = { event: string; data: string };
+/** `id`: the frame's own, when the server gives one; a stream made again asks for what came after it. */
+export type SseFrame = { event: string; data: string; id?: string };
 
 /** The complete frames in `buffer`, and the tail to keep for the next chunk. */
 export function parseSse(buffer: string): { frames: SseFrame[]; rest: string } {
@@ -22,6 +23,7 @@ export function parseSse(buffer: string): { frames: SseFrame[]; rest: string } {
 
 function frameOf(block: string): SseFrame | null {
   let event = "message";
+  let id: string | undefined;
   const data: string[] = [];
   for (const line of block.split("\n")) {
     if (!line || line.startsWith(":")) continue;
@@ -31,8 +33,9 @@ function frameOf(block: string): SseFrame | null {
     if (value.startsWith(" ")) value = value.slice(1);
     if (field === "event") event = value;
     else if (field === "data") data.push(value);
+    else if (field === "id") id = value;
   }
-  return data.length ? { event, data: data.join("\n") } : null;
+  return data.length ? { event, data: data.join("\n"), ...(id !== undefined ? { id } : {}) } : null;
 }
 
 /** Takes chunks as they arrive and hands back each frame once it is whole. */

@@ -1304,4 +1304,23 @@ test.describe.serial("a chat from start to forgotten", () => {
     await settle(page);
     await page.goBack();
   });
+
+  test("zj. what the server hears in the sessions comes by itself: a row changes, without the list being read again", async () => {
+    // Measured on 2026-12-24: the list was read again every 30 s while it was in front, and stale
+    // when one came back to it.
+    const listed = () => commands().filter((c) => c.includes("list") && !c.includes("--live") && !c.includes("--archived")).length;
+    const row = { engine: "codex", sid: "bbbb2222-y", short: "bbbb2222", name: null, status: "busy", title: "tests renamed elsewhere", project: "/q", model: "n", open: true, updated_at: Date.now() / 1000 };
+    const said = { change: "status", sid: "bbbb2222-y", engine: "codex", row };
+    await page.route("**/v1/sessions/events", (route) => route.fulfill({ contentType: "text/event-stream", headers: { "Access-Control-Allow-Origin": "*" }, body: `id: 7\nevent: session\ndata: ${JSON.stringify(said)}\n\n` }));
+    // Opened again with that stream: the list is read once, then the event is in it by itself.
+    await page.reload();
+    await expect(page.getByRole("button", { name: "Filters" })).toBeVisible();
+    await expect(page.getByText(/\d+ chats/)).toBeVisible({ timeout: 15_000 });
+    const before = listed();
+    await expect(page.getByRole("button", { name: /^tests renamed elsewhere, codex, busy/ })).toBeVisible({ timeout: 15_000 });
+    expect(listed()).toBe(before);
+    await page.unroute("**/v1/sessions/events");
+    // The real stream again: it starts with resync, and the list is read again as it is.
+    await expect(page.getByRole("button", { name: "write tests, codex, idle" })).toBeVisible({ timeout: 40_000 });
+  });
 });

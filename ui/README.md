@@ -46,6 +46,9 @@ phone / browser ──token──► sessions-api ──► agent-sessions (a co
   middle of it: that is why it waits here, the same for Claude Code and Codex.
 - New messages: they come by themselves while a session works; pulling up at the end looks for more,
   and so does *Refresh* in the menu.
+- The list follows the sessions by itself (`GET /v1/sessions/events`), whatever screen is in front: a row
+  changes, comes or goes as the server hears it, and it is as it is when one comes back to it. Read again
+  whole only when the server says changes may have been missed, and every 30 s while the stream is down.
 
 ## Using `chat-ui` in another app
 

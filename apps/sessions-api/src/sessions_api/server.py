@@ -88,6 +88,14 @@ MAX_NAME = 100
 """The longest name, as the session manager has it."""
 REPLY = re.compile(r"^/v1/sessions/([^/]+)/messages$")
 WATCH = re.compile(r"^/v1/sessions/([^/]+)/activity$")
+EVENTS = "/v1/sessions/events"
+"""Every session as it changes, to whoever listens: one session manager for all of them."""
+EVENTS_KEPT = 500
+"""Events kept for one that comes back (``Last-Event-ID``); further back, it reads the list."""
+EVENTS_AGAIN = 1.0
+"""Seconds before the session manager is started again, when it ends while somebody listens."""
+CHATS_KEPT = 30.0
+"""Seconds the channel's chats are reused for the rows of events: they change when one is made."""
 INSIDE = re.compile(r"^/v1/sessions/([^/]+)/inside(?:/([0-9A-Za-z-]{4,64}))?$")
 """What runs inside a session, or one of those things."""
 WATCH_SECONDS = 1800
@@ -290,8 +298,117 @@ class Sends:
         return found
 
 
+def chats_of(settings: Settings) -> list[dict[str, str]]:
+    """The channel's chats that have a conversation (``key``, ``session_id``, ``model``).
+
+    None when it does not answer: their sessions are listed all the same, and can be read."""
+    request = urllib.request.Request(
+        f"{settings.channel_url}/v1/apps/{settings.profile}/sessions",
+        headers={"Authorization": f"Bearer {settings.channel_key}"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=CHATS_TIMEOUT) as answer:
+            found = json.load(answer).get("sessions") or []
+    except (OSError, ValueError):
+        return []
+    return [
+        {k: str(one.get(k) or "") for k in ("key", "session_id", "model")}
+        for one in found
+        if isinstance(one, dict) and one.get("session_id")
+    ]
+
+
+def listed(one: Mapping[str, Any], chats: Mapping[str, dict[str, str]]) -> dict[str, Any]:
+    """A row of the session manager as the app is given it: what it shows, and its chat."""
+    return {
+        **{k: one.get(k) for k in LISTED},
+        "open": bool(one.get("pid")),
+        "title": CONTEXT.sub("", str(one.get("title") or "")),
+        "chat": chats.get(bare(str(one.get("sid") or ""))),
+    }
+
+
+class Hub:
+    """One ``sessions events`` for every listener: started with the first, stopped with the last,
+    started again (and ``resync`` said) when it ends while somebody listens. Each event gets an
+    id; the last ones are kept for a listener that comes back."""
+
+    def __init__(self, command: list[str], shape: Any) -> None:
+        self.command, self.shape = command, shape
+        self.lock = threading.Lock()
+        self.listeners: set[queue.Queue[tuple[int, dict[str, Any]]]] = set()
+        self.child: subprocess.Popen[str] | None = None
+        self.kept: list[tuple[int, dict[str, Any]]] = []
+        self.last = 0
+
+    def join(self) -> queue.Queue[tuple[int, dict[str, Any]]]:
+        mine: queue.Queue[tuple[int, dict[str, Any]]] = queue.Queue()
+        with self.lock:
+            self.listeners.add(mine)
+            if self.child is None:
+                self._start()
+        return mine
+
+    def leave(self, mine: queue.Queue[tuple[int, dict[str, Any]]]) -> None:
+        with self.lock:
+            self.listeners.discard(mine)
+            if not self.listeners and self.child is not None:
+                child, self.child = self.child, None
+                _end(child)
+
+    def since(self, last: int) -> list[tuple[int, dict[str, Any]]] | None:
+        """What came after ``last``; ``None`` when that is no longer kept."""
+        with self.lock:
+            if last > self.last or (self.kept and last < self.kept[0][0] - 1):
+                return None
+            return [one for one in self.kept if one[0] > last]
+
+    def _start(self) -> None:
+        child = subprocess.Popen(
+            [*self.command, "--json", "sessions", "events"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            text=True,
+            start_new_session=True,
+        )
+        self.child = child
+        threading.Thread(target=self._read, args=(child,), daemon=True).start()
+
+    def _read(self, child: subprocess.Popen[str]) -> None:
+        assert child.stdout is not None
+        for line in child.stdout:
+            try:
+                event = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(event, dict) and event.get("change"):
+                self.publish(event)
+        child.wait()
+        child.stdout.close()
+        time.sleep(EVENTS_AGAIN)
+        with self.lock:
+            if self.child is child and self.listeners:
+                self._start()  # it says resync first: whatever happened meanwhile is read again
+
+    def publish(self, event: dict[str, Any]) -> None:
+        if isinstance(event.get("row"), dict):
+            event = {**event, "row": self.shape(event["row"])}
+        with self.lock:
+            self.last += 1
+            self.kept = [*self.kept[-(EVENTS_KEPT - 1) :], (self.last, event)]
+            for one in self.listeners:
+                one.put((self.last, event))
+
+
+def _end(child: subprocess.Popen[str]) -> None:
+    # Its own group: the command may be a wrapper, whose child would stay behind.
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(child.pid, signal.SIGKILL)
+
+
 class Handler(BaseHTTPRequestHandler):
     settings: Settings
+    hub: Hub
     sends: Sends
     starts: Sends
     files: chat_files.Files
@@ -328,6 +445,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._forward("GET", f"{base}/models", None)
         if method == "GET" and path == "/v1/chats":
             return self._forward("GET", f"{base}/sessions", None)
+        if method == "GET" and path == EVENTS:
+            return self._events()
         if method == "GET" and SESSIONS.match(path):
             return self._sessions(archived="archived=1" in self.path.partition("?")[2].split("&"))
         if method == "GET" and path == "/v1/folders":
@@ -394,36 +513,51 @@ class Handler(BaseHTTPRequestHandler):
                 bare(one["session_id"]): {"key": one["key"], "model": one["model"]}
                 for one in self._chats()
             }
-            listed = [
-                {
-                    **{k: one.get(k) for k in LISTED},
-                    "open": bool(one.get("pid")),
-                    "title": CONTEXT.sub("", str(one.get("title") or "")),
-                    "chat": chats.get(bare(str(one.get("sid") or ""))),
-                }
-                for one in data
-                if isinstance(one, dict)
-            ]
-            self._json(200, {"sessions": listed})
+            rows = [listed(one, chats) for one in data if isinstance(one, dict)]
+            self._json(200, {"sessions": rows})
+
+    def _events(self) -> None:
+        """Every session as it changes, as Server-Sent Events: ``event: session`` with
+        ``{change, sid, engine, row}`` (``row`` as the list gives it; ``null``: no longer listed),
+        each with its ``id``. ``change: resync`` first and whenever some may have been missed: read
+        the list again then. ``Last-Event-ID`` gives what came after it, when it is still kept."""
+        mine = self.hub.join()
+        self.close_connection = True
+        try:
+            self.send_response(200)
+            self._cors()
+            self.send_header("Content-Type", "text/event-stream")
+            self.send_header("Cache-Control", "no-cache")
+            self.send_header("Connection", "close")
+            self.end_headers()
+            asked = self.headers.get("Last-Event-ID", "")
+            if asked.isdigit():
+                missed = self.hub.since(int(asked))
+                for number, event in missed if missed is not None else []:
+                    self._event(number, event)
+                if missed is None:
+                    self._event(0, {"change": "resync"})
+            while True:
+                try:
+                    number, event = mine.get(timeout=PING_SECONDS)
+                except queue.Empty:
+                    self.wfile.write(b": ping\n\n")
+                    self.wfile.flush()
+                    continue
+                self._event(number, event)
+        except (OSError, ValueError):
+            pass  # the app went away
+        finally:
+            self.hub.leave(mine)
+        return None
+
+    def _event(self, number: int, event: dict[str, Any]) -> None:
+        head = f"id: {number}\n" if number else ""
+        self.wfile.write(f"{head}event: session\ndata: {json.dumps(event)}\n\n".encode())
+        self.wfile.flush()
 
     def _chats(self) -> list[dict[str, str]]:
-        """The channel's chats that have a conversation (``key``, ``session_id``, ``model``).
-
-        None when it does not answer: their sessions are listed all the same, and can be read."""
-        request = urllib.request.Request(
-            f"{self.settings.channel_url}/v1/apps/{self.settings.profile}/sessions",
-            headers={"Authorization": f"Bearer {self.settings.channel_key}"},
-        )
-        try:
-            with urllib.request.urlopen(request, timeout=CHATS_TIMEOUT) as answer:
-                found = json.load(answer).get("sessions") or []
-        except (OSError, ValueError):
-            return []
-        return [
-            {k: str(one.get(k) or "") for k in ("key", "session_id", "model")}
-            for one in found
-            if isinstance(one, dict) and one.get("session_id")
-        ]
+        return chats_of(self.settings)
 
     def _remembered(self, key: str, raw: bytes) -> bytes:
         """The message with what was said before in its chat, for a model that remembers nothing.
@@ -1148,12 +1282,29 @@ class DualStack(ThreadingHTTPServer):
         super().server_bind()
 
 
+def _shaper(settings: Settings) -> Any:
+    """Rows of events as the list gives them; the channel's chats asked again every so often."""
+    kept: dict[str, Any] = {"at": -CHATS_KEPT, "chats": {}}
+
+    def shape(row: dict[str, Any]) -> dict[str, Any]:
+        if time.monotonic() - kept["at"] > CHATS_KEPT:
+            kept["chats"] = {
+                bare(one["session_id"]): {"key": one["key"], "model": one["model"]}
+                for one in chats_of(settings)
+            }
+            kept["at"] = time.monotonic()
+        return listed(row, kept["chats"])
+
+    return shape
+
+
 def build(settings: Settings, host: str, port: int) -> ThreadingHTTPServer:
     handler = type(
         "BoundHandler",
         (Handler,),
         {
             "settings": settings,
+            "hub": Hub(list(settings.sessions_command), _shaper(settings)),
             "sends": Sends(),
             "starts": Sends(),
             "connecting": threading.Lock(),

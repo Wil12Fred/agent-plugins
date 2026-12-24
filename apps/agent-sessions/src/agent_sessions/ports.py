@@ -102,6 +102,14 @@ class Engine(Protocol):
     # Optional: ``skills(cwd) -> [{name, description, call}]``: what a person can call by name
     # in a session there; ``call`` is what is typed.
     # Optional: ``trusted() -> paths``: the folders its own program was told to trust.
+    # Optional, to be heard as it changes (``sessions events``): ``watch_paths() ->
+    # [(path, depth)]``, the folders whose files are its sessions' truth, with how many levels of
+    # folders under each are heard too; ``changes(path,
+    # kind) -> [(sid, change)]`` for a file there that was ``created``, ``modified`` or
+    # ``deleted``, ``change`` one of ``message`` (a person or the agent said something; its own
+    # bookkeeping is not one), ``status``, ``opened``, ``closed``, ``changed`` or ``resync``;
+    # ``live_pids() -> {sid: pid}`` of the open ones, whose ends are heard from the kernel; and
+    # ``row(sid) -> row | None``, the row of one session as ``rows`` gives it, more cheaply.
     # Optional: ``open(sid, terminal) -> (sid | None, where)``: the session in a terminal
     # (``""``: the one the engine prefers).
     # Optional: ``archived(limit) -> rows``: the archived sessions, newest first, as ``rows``

@@ -327,3 +327,17 @@ export function modeWords(mode: string): { name: string; about: string } {
   const [name, about] = MODES[mode] ?? [mode, ""];
   return { name, about };
 }
+
+/** A change the server heard in the sessions: `resync` asks for the list again; any other carries
+ * the session's row as the list gives it, `null` when it is no longer listed. */
+export type SessionEvent = { change: string; sid?: string; engine?: string; row?: Record<string, unknown> | null };
+
+/** The list with one event in it: the row put where it was, a new one first, a gone one taken
+ * out. `null`: read the list again. The list's own order is kept by whoever draws it. */
+export function patched<S extends { sid: string; engine: string }>(rows: S[], event: SessionEvent): S[] | null {
+  if (event.change === "resync" || !event.sid) return null;
+  const same = (one: S) => one.sid === event.sid && (!event.engine || one.engine === event.engine);
+  if (!event.row) return rows.filter((one) => !same(one));
+  const row = event.row as unknown as S;
+  return rows.some(same) ? rows.map((one) => (same(one) ? row : one)) : [row, ...rows];
+}

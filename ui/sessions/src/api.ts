@@ -4,7 +4,7 @@
 import { uploadFile, type FileDoor } from "chat-ui/src/upload";
 import { openStream, SseDecoder, type XhrLike } from "chat-ui/src/stream";
 
-import type { Model } from "./logic";
+import type { Model, SessionEvent } from "./logic";
 
 export type Connection = { base: string; token: string };
 export type ApiError = { code: string; message: string };
@@ -250,9 +250,22 @@ const WATCH_IDLE_MS = 30_000;
 /** Follow what a machine session is doing until the returned function is called; a broken
  * connection is made again. */
 export function watchSession(connection: Connection, sid: string, onActivity: (activity: Activity) => void): () => void {
+  return follow(connection, `/v1/sessions/${encodeURIComponent(sid)}/activity`, "activity", (data) => onActivity(data as Activity));
+}
+
+/** Follow every session as the server hears it change, until the returned function is called.
+ * `onLive` says whether the stream is up: while it is not, the list is looked at by itself. */
+export function watchSessions(connection: Connection, onEvent: (event: SessionEvent) => void, onLive: (live: boolean) => void = () => {}): () => void {
+  return follow(connection, "/v1/sessions/events", "session", (data) => onEvent(data as SessionEvent), onLive);
+}
+
+/** One stream of Server-Sent Events, made again when it breaks; a new one gets what it missed when
+ * the server still has it (`Last-Event-ID`). */
+function follow(connection: Connection, path: string, name: string, onData: (data: unknown) => void, onLive: (live: boolean) => void = () => {}): () => void {
   let stopped = false;
   let xhr: XMLHttpRequest | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let last = "";
   const open = () => {
     if (stopped) return;
     const request = new XMLHttpRequest();
@@ -265,6 +278,7 @@ export function watchSession(connection: Connection, sid: string, onActivity: (a
       ended = true;
       clearTimeout(timer);
       request.abort();
+      if (wait) onLive(false);
       if (!stopped) timer = setTimeout(open, wait);
     };
     const touch = () => {
@@ -274,13 +288,15 @@ export function watchSession(connection: Connection, sid: string, onActivity: (a
     request.onprogress = () => {
       if (ended || stopped || request.status !== 200) return;
       touch();
+      onLive(true);
       const all = request.responseText || "";
       const frames = decoder.push(all.slice(seen));
       seen = all.length;
       for (const frame of frames) {
-        if (frame.event !== "activity") continue;
+        if (frame.id) last = frame.id;
+        if (frame.event !== name) continue;
         try {
-          onActivity(JSON.parse(frame.data) as Activity);
+          onData(JSON.parse(frame.data));
         } catch {
           /* not JSON: the next change says it all again */
         }
@@ -289,9 +305,10 @@ export function watchSession(connection: Connection, sid: string, onActivity: (a
     };
     request.onload = () => again(WATCH_AGAIN_MS);
     request.onerror = () => again(WATCH_AGAIN_MS);
-    request.open("GET", `${connection.base}/v1/sessions/${encodeURIComponent(sid)}/activity`);
-    for (const [name, value] of Object.entries(headers(connection))) request.setRequestHeader(name, value);
+    request.open("GET", `${connection.base}${path}`);
+    for (const [key, value] of Object.entries(headers(connection))) request.setRequestHeader(key, value);
     request.setRequestHeader("Accept", "text/event-stream");
+    if (last) request.setRequestHeader("Last-Event-ID", last);
     touch();
     request.send();
   };

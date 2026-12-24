@@ -97,8 +97,9 @@ def list_sessions(
     all_projects: bool = False,
     limit: int = 10,
     include_closed: bool = True,
+    only: str = "",
 ) -> list[dict[str, Any]]:
-    """Claude sessions as uniform rows.
+    """Claude sessions as uniform rows; ``only``: the one of that full id, if it is listed.
 
     Live rows come from ``claude agents`` (authoritative status + pid); closed sessions
     are read from the transcripts and reported as ``closed`` with ``pid=None``, so a caller can
@@ -124,6 +125,8 @@ def list_sessions(
             continue
         started_ms = agent.get("startedAt", 0) / 1000
         sid = agent.get("sessionId", "?")
+        if only and sid != only:
+            continue
         if sid in archived and not agent.get("pid"):
             continue
         rows.append(
@@ -162,7 +165,7 @@ def list_sessions(
     behind = {d.get("sessionId"): d for d in live.session_files()}
     behind |= {a.get("sessionId"): a for a in agents if a.get("pid")}
     pids = {a.get("sessionId"): a.get("pid") for a in agents}
-    files = [f for d in directories if d.is_dir() for f in d.glob("*.jsonl")]
+    files = [f for d in directories if d.is_dir() for f in d.glob(f"{only or '*'}.jsonl")]
     files.sort(key=lambda p: p.stat().st_mtime, reverse=True)
     added = 0
     for path in files:

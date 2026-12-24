@@ -358,6 +358,26 @@ elif args[:3] == ["--json", "sessions", "inside"]:
         }
         data = looks[args[4]]
     print(json.dumps({"ok": True, "command": "sessions inside", "data": data}))
+elif args[:3] == ["--json", "sessions", "events"]:
+    # The start, then one session that said something, then nothing until it is stopped.
+    print(json.dumps({"change": "resync", "how": "inotify"}), flush=True)
+    if not os.environ.get("FAKE_AGENT_SESSIONS_EVENT"):
+        time.sleep(600)
+        sys.exit(0)
+    time.sleep(float(os.environ.get("FAKE_AGENT_SESSIONS_EVENT_DELAY") or 0.3))
+    row = {
+        "engine": "claude",
+        "sid": "aaaa1111-x",
+        "short": "aaaa1111",
+        "status": "idle",
+        "title": "fix the build",
+        "project": "/p",
+        "pid": 4,
+        "updated_at": 2.0,
+    }
+    said = {"change": "message", "sid": "aaaa1111-x", "engine": "claude", "row": row}
+    print(json.dumps(said), flush=True)
+    time.sleep(60)
 elif args[:3] == ["--json", "sessions", "watch"]:
     if args[3].startswith("zzzz"):
         print(json.dumps({"ok": False, "error": "NotFoundError", "message": "session not found"}))

@@ -25,8 +25,8 @@ import {
 import { KeyboardAvoidingView, KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { answerForm, changeMode, type FormAnswer, filesOf, switchSession, sessionModels, type SessionModels, actOn, listFolders, startSession, startState, renameSession, type Folder, forgetChat, sendState, sendToSession, listMachineSessions, listModels, machineHistory, normalizeBase, send, watchSession, type Activity, type Connection, type MachineSession, type Needs, type Inside, listInside, type Said, type SessionAction, type Step } from "./api";
-import { actionsFor, closingWords, modeChoices, modeWords, effortWord, offeredFor, shortModel, ago, answered, arrived, standing, type Stood, foldersFor, matchesSearch, modelName, newKey, orderedModels, projectName, replyOf, sessionHeading, stepLine, stepsToShow, titleOf, type Chat, type Model, labelOf, findNested, insideLine, sessionInLink, needWords, nested, withSkill, writtenOf } from "./logic";
+import { answerForm, changeMode, type FormAnswer, filesOf, switchSession, sessionModels, type SessionModels, actOn, listFolders, startSession, startState, renameSession, type Folder, forgetChat, sendState, sendToSession, listMachineSessions, watchSessions, listModels, machineHistory, normalizeBase, send, watchSession, type Activity, type Connection, type MachineSession, type Needs, type Inside, listInside, type Said, type SessionAction, type Step } from "./api";
+import { patched, actionsFor, closingWords, modeChoices, modeWords, effortWord, offeredFor, shortModel, ago, answered, arrived, standing, type Stood, foldersFor, matchesSearch, modelName, newKey, orderedModels, projectName, replyOf, sessionHeading, stepLine, stepsToShow, titleOf, type Chat, type Model, labelOf, findNested, insideLine, sessionInLink, needWords, nested, withSkill, writtenOf } from "./logic";
 import { attachmentsLeft, forgetAttachments, useAttachments, useSendWhenDue } from "chat-ui/src/attachments";
 import { draftOf, forgetDrafts, givenBack, keepDraft, useDraft } from "./drafts";
 import { FormView } from "./Form";
@@ -496,20 +496,38 @@ function ChatsView({
   useEffect(() => {
     load();
   }, [load, version]);
-  // Who waits for a person has to show without asking: looked at again while the list is in front,
-  // and as soon as one comes back to it.
+  // Every change the server hears comes by itself, whatever screen is in front: the list is as it
+  // is when one comes back to it. Only the archived ones are not followed: they do not change.
+  const [streaming, setStreaming] = useState(false);
+  useEffect(() => {
+    if (archived) return undefined;
+    const stop = watchSessions(
+      connection,
+      (event) => {
+        if (event.change === "resync" || !event.sid) return void load(true);
+        setSessions((now) => (now ? patched(now, event) ?? now : now));
+      },
+      setStreaming,
+    );
+    return () => {
+      stop();
+      setStreaming(false);
+    };
+  }, [connection, archived, load]);
+  // Without the stream, who waits for a person has to show all the same: looked at again while the
+  // list is in front; and in any case as soon as one comes back to the app.
   useEffect(() => {
     if (!visible) return undefined;
     const again = () => {
       if (AppState.currentState === "active") void load(true);
     };
-    const timer = setInterval(again, LOOK_AGAIN_MS);
+    const timer = streaming ? undefined : setInterval(again, LOOK_AGAIN_MS);
     const woken = AppState.addEventListener("change", again);
     return () => {
       clearInterval(timer);
       woken.remove();
     };
-  }, [visible, load]);
+  }, [visible, load, streaming]);
 
   const rows = useMemo(() => rowsOf(nested(sessions || [])), [sessions]);
   const searching = search.trim() !== "";

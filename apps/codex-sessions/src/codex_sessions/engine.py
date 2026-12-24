@@ -13,6 +13,7 @@ from terminals import hosts
 
 from codex_sessions import (
     activity,
+    changes,
     choices,
     config,
     listing,
@@ -98,6 +99,17 @@ class CodexEngine:
         self, *, project: Path | None, all_projects: bool, limit: int, include_closed: bool
     ) -> list[dict[str, Any]]:
         return sessions.list_sessions(project=project, all_projects=all_projects, limit=limit)
+
+    def _heard(self) -> changes.Changes:
+        if getattr(self, "_changes", None) is None:
+            self._changes = changes.Changes()
+        return self._changes
+
+    def watch_paths(self) -> list[tuple[Path, int]]:
+        return self._heard().watch_paths()
+
+    def changes(self, path: Path, kind: str) -> list[tuple[str, str]]:
+        return self._heard().changes(path, kind)
 
     def stop(self, sid: str) -> tuple[bool, str] | None:
         if processes.interrupt_run(sid):

@@ -37,6 +37,9 @@ def matches(row: dict[str, Any], query: str) -> bool:
     return all(term in haystack for term in query.lower().split())
 
 
+ROW_LIMIT = 1000
+"""How far into an engine's listing a row is looked for, when the engine cannot give one alone:
+as far as the app lists."""
 CLOSE_WAIT = 10.0
 """Seconds a session that was told to close is given to be gone."""
 MOST_NAME = 100
@@ -141,6 +144,30 @@ class Sessions:
         elif active_only:
             rows = [r for r in rows if r.get("pid") or r.get("status") == "busy" or r.get("name")]
         return self._of(rows, query, app)
+
+    def row_of(self, engine: Engine, sid: str) -> dict[str, Any] | None:
+        """The one row of ``sid`` as ``sessions list`` gives it; ``None`` when it would not
+        have it (archived, deleted). From the engine's own ``row`` when it has one, which is
+        cheaper; else from its whole listing."""
+        one = getattr(engine, "row", None)
+        found = (
+            one(sid)
+            if one
+            else next(
+                (
+                    r
+                    for r in engine.rows(
+                        project=None, all_projects=True, limit=ROW_LIMIT, include_closed=True
+                    )
+                    if r.get("sid") == sid
+                ),
+                None,
+            )
+        )
+        if not found:
+            return None
+        row = self._of([found], "", "")[0]
+        return {**row, "doing": self.doing(row)}
 
     def _of(self, rows: list[dict[str, Any]], query: str, app: str) -> list[dict[str, Any]]:
         """``rows``, each with its ``app``, those ``query`` and ``app`` ask for. Routes that do

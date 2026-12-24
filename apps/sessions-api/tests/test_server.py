@@ -311,6 +311,74 @@ class SessionsApiTest(ServerCase):
         self.assertEqual([one["steps"][-1]["text"] for one in got], ["Run the checks", "/p/app.py"])
         self.assertIsNotNone(started[0].poll())
 
+    def _listen(self, last: str = "") -> Any:
+        headers = {"Authorization": f"Bearer {TOKEN}", **({"Last-Event-ID": last} if last else {})}
+        request = urllib.request.Request(f"{self.base}/v1/sessions/events", headers=headers)
+        return urllib.request.urlopen(request, timeout=10)
+
+    @staticmethod
+    def _frames(answer: Any, count: int) -> list[tuple[str, dict[str, Any]]]:
+        got: list[tuple[str, dict[str, Any]]] = []
+        number = ""
+        while len(got) < count:
+            line = answer.readline().decode()
+            if line.startswith("id: "):
+                number = line[4:].strip()
+            elif line.startswith("data: "):
+                got.append((number, json.loads(line[6:])))
+                number = ""
+        return got
+
+    def test_every_listener_hears_one_session_manager_that_ends_with_the_last(self) -> None:
+        """Rule: the changes of every session come from one ``sessions events`` for all who listen,
+        each change with its row as the list gives it; it starts with the first listener and ends
+        with the last, or one would run per phone, or forever. Measured on 2026-12-24: the list
+        was read again every 30 s while it was in front, and was stale otherwise."""
+        started: list[subprocess.Popen[str]] = []
+        real = subprocess.Popen
+
+        def note(*args: Any, **kwargs: Any) -> Any:
+            started.append(real(*args, **kwargs))
+            return started[-1]
+
+        # A listener that went away is noticed at the next ping.
+        with (
+            unittest.mock.patch.dict(os.environ, {"FAKE_AGENT_SESSIONS_EVENT": "1"}),
+            unittest.mock.patch.object(server, "PING_SECONDS", 0.2),
+            unittest.mock.patch.object(server.subprocess, "Popen", side_effect=note),
+        ):
+            one = self._listen()
+            first = self._frames(one, 2)
+            other = self._listen()
+            self.assertEqual(len(started), 1)  # the second listener shares it
+            last = first[-1][0]
+            again = self._listen(last="1")
+            [(number, missed)] = self._frames(again, 1)  # what came after 1, kept
+            self.assertEqual((number, missed["change"]), (last, "message"))
+            for answer in (one, other, again):
+                answer.close()
+            deadline = time.time() + 5
+            while started[0].poll() is None and time.time() < deadline:
+                time.sleep(0.05)
+        self.assertEqual([e["change"] for _, e in first], ["resync", "message"])
+        row = first[1][1]["row"]
+        self.assertEqual((row["title"], row["open"]), ("fix the build", True))
+        self.assertNotIn("pid", row)  # its process id stays on the machine, as in the list
+        self.assertIsNotNone(started[0].poll())
+        self.assertEqual(self.call("GET", "/v1/sessions/events", token=None)[0], 401)
+
+    def test_one_that_comes_back_too_late_reads_the_list_again(self) -> None:
+        """Rule: a listener that asks for events no longer kept is told ``resync``, not given a
+        gap: it would show a list that missed a change."""
+        with unittest.mock.patch.dict(os.environ, {"FAKE_AGENT_SESSIONS_EVENT": "1"}):
+            first = self._listen()
+            self._frames(first, 2)  # it runs, and has said its own resync already
+        answer = self._listen(last="99999")
+        [(number, said)] = self._frames(answer, 1)
+        for one in (first, answer):
+            one.close()
+        self.assertEqual((number, said["change"]), ("", "resync"))
+
     def test_a_session_is_renamed_on_one_line_or_says_why_not(self) -> None:
         """A name that looks like an option is still the name; a refusal is not a success."""
         status, _, text = self.call("PUT", "/v1/sessions/aaaa1111/name", {"name": " --new\n name "})

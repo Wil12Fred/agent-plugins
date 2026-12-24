@@ -158,6 +158,36 @@ def watch(
         time.sleep(max(0.1, every))
 
 
+@app.command("events")
+def events_(
+    seconds: Annotated[
+        float, typer.Option("--for", help="Stop after N seconds; 0: until interrupted.")
+    ] = 0,
+    looking: Annotated[
+        bool,
+        typer.Option("--looking", help="Look for changes in a loop, not from the kernel."),
+    ] = False,
+) -> None:
+    """Follow every session as it changes: one JSON line per change, ``{change, sid, engine,
+    row}``, ``row`` as ``list`` gives it (``null``: no longer listed). ``{"change": "resync"}``
+    first, and whenever changes may have been missed: read the listing again then.
+
+    It is a stream, with no envelope, ``--json`` or not. Reads files; runs nothing."""
+    from agent_sessions import events
+
+    end = time.monotonic() + seconds if seconds > 0 else None
+
+    def emit(event: dict[str, Any]) -> None:
+        typer.echo(json.dumps(event))
+
+    events.follow(
+        _sessions(),
+        emit,
+        kernel=not looking,
+        until=lambda: end is not None and time.monotonic() >= end,
+    )
+
+
 def _steps(now: dict[str, Any]) -> str:
     head = "working" if now["running"] else "not working"
     lines = [
