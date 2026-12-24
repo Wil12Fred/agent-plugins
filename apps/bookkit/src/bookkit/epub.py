@@ -54,6 +54,7 @@ LABELS: dict[str, dict[str, str]] = {
         "example": "Example",
         "exercise": "Exercise",
         "mistake": "Common mistake",
+        "lesson": "Lesson",
         "solution": "Solution",
         "solutions": "Solutions",
         "answer": "Answer",
@@ -84,6 +85,7 @@ LABELS: dict[str, dict[str, str]] = {
         "example": "Ejemplo",
         "exercise": "Ejercicio",
         "mistake": "Error común",
+        "lesson": "Lección",
         "solution": "Solución",
         "solutions": "Soluciones",
         "answer": "Respuesta",
@@ -370,6 +372,10 @@ class _Blocks:
         if data.get("how"):
             body += f'\n<p class="label">{self.labels["how"]}</p>\n{self._md(data["how"])}'
         return self._box("pointer", ident, self.labels["pointer"], body + self._given(data))
+
+    def _lesson(self, data: dict[str, Any], ident: str) -> str:
+        """What the section teaches; the blocks it names follow in the section."""
+        return self._box("lesson", ident, self.labels["lesson"], self._md(data.get("objective")))
 
     def _mistake(self, data: dict[str, Any], ident: str) -> str:
         parts = []

@@ -122,8 +122,9 @@ def cell_value(cell: Any) -> Any:
 
 
 def references(block: Block, types: Mapping[str, EntityType]) -> list[str]:
-    """The entity ids ``block`` names: a ``ref:`` attribute's, a matrix's rows and columns,
-    what a procedure or a pointer applies to. A ``book:id`` names another book's."""
+    """The ids ``block`` names: a ``ref:`` attribute's, a matrix's rows and columns, what a
+    procedure or a pointer applies to (entities), a lesson's items (blocks). A ``book:id``
+    names another book's."""
     data = block.data
     found: list[str] = []
     if block.kind == "entity":
@@ -142,6 +143,8 @@ def references(block: Block, types: Mapping[str, EntityType]) -> list[str]:
                     found += [c for c in row if isinstance(c, str) and c not in found]
     elif block.kind in ("procedure", "pointer"):
         found += _ids(data.get("applies_to"))
+    elif block.kind == "lesson":
+        found += _ids(data.get("items"))
     return [f for f in dict.fromkeys(found) if isinstance(f, str)]
 
 
@@ -200,7 +203,7 @@ def block_problems(block: Block, book: Book) -> list[tuple[str, str]]:
                 if name not in spec:
                     bad(f"attrs: {kind} has no attribute {name!r}", "knowledge-type")
                     continue
-                problem = _attr_problem(spec[name], value)
+                problem = attr_value_problem(spec[name], value)
                 if problem:
                     bad(f"attrs.{name}: {problem}", "knowledge-type")
                 elif spec[name].startswith("ref:"):
@@ -317,7 +320,7 @@ def _date(text: str) -> dt.date | None:
         return None
 
 
-def _attr_problem(spec: str, value: Any) -> str:
+def attr_value_problem(spec: str, value: Any) -> str:
     if spec == "text" or spec.startswith("ref:"):
         many = isinstance(value, list) and spec.startswith("ref:")
         ok = all(isinstance(v, str) and v.strip() for v in (value if many else [value]))
@@ -376,22 +379,25 @@ def audience_problems(book: Book) -> list[Problem]:
         return []
     types = {t.id: t for t in book.meta.entity_types}
     known = entities(book)
+    blocks = {b.id: b for b in book.blocks if b.id}
     found: list[Problem] = []
     for block in book.blocks:
-        if block.kind not in KINDS:
+        if block.kind not in (*KINDS, "lesson"):
             continue
         mine = seen.block(block)
+        named = blocks if block.kind == "lesson" else known
         for ref in references(block, types):
-            if not local(ref) or ref not in known:
+            if not local(ref) or ref not in named:
                 continue
-            extra = seen.listed(mine - seen.block(known[ref]))
+            extra = seen.listed(mine - seen.block(named[ref]))
             if extra:
+                what = named[ref].kind if block.kind == "lesson" else "entity"
                 found.append(
                     Problem(
                         block.where,
                         "audience-ref",
                         f"{block.kind} {block.id} is shown to {', '.join(extra)}, who may not "
-                        f"see the entity {ref} it names",
+                        f"see the {what} {ref} it names",
                     )
                 )
     return found
@@ -448,7 +454,7 @@ def cross_problems(books: Mapping[str, Book]) -> list[Problem]:
     for name, book in books.items():
         types = {t.id: t for t in book.meta.entity_types}
         for block in book.blocks:
-            if block.kind not in KINDS:
+            if block.kind not in (*KINDS, "lesson"):
                 continue
             for ref in references(block, types):
                 if local(ref):

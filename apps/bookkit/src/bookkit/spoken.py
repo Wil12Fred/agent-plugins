@@ -83,6 +83,7 @@ LABELS: dict[str, dict[str, str]] = {
         "example": "Example.",
         "solution": "Solution.",
         "mistake": "Common mistake.",
+        "lesson": "Lesson.",
         "wrong": "Wrong: {text}",
         "right": "Right: {text}",
         "why": "Why: {text}",
@@ -138,6 +139,7 @@ LABELS: dict[str, dict[str, str]] = {
         "example": "Ejemplo.",
         "solution": "Solución.",
         "mistake": "Error frecuente.",
+        "lesson": "Lección.",
         "wrong": "Incorrecto: {text}",
         "right": "Correcto: {text}",
         "why": "Por qué: {text}",
@@ -677,6 +679,8 @@ class _Reader:
             )
         if unit.info in KNOWLEDGE_KINDS:
             return self.knowledge(unit.info, data, line)
+        if unit.info == "lesson":
+            return f"{self.label('lesson')} {f(data.get('objective'), line)}"
         if unit.info == "mistake":
             return " ".join(
                 [self.label("mistake")]

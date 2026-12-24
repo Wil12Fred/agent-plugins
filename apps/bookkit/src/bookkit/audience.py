@@ -505,6 +505,12 @@ def _meta(book: Book, knows: frozenset[str]) -> str:
             lines.append(f"title = {_toml(kind.title)}")
         if kind.attrs:
             lines.append(f"attrs = {_toml(kind.attrs)}")
+    for shape in meta.block_fields:  # the shape of a block's fields names no secret either
+        fields = {(n if n in shape.required else f"{n}?"): t for n, t in shape.fields.items()}
+        lines += ["", "[[block_fields]]", f"kind = {_toml(shape.kind)}"]
+        lines.append(f"fields = {_toml(fields)}")
+        if shape.translatable:
+            lines.append(f"translatable = {_toml(shape.translatable)}")
     return "\n".join(lines) + "\n"
 
 

@@ -70,13 +70,21 @@ def _node(node: Node) -> dict[str, Any]:
     }
 
 
-def _block(block: Block) -> dict[str, Any]:
-    return {
+def _block(block: Block, book: Book) -> dict[str, Any]:
+    """A typed block: its kind's own fields in ``fields``, and the fields the book declares
+    for the kind (``[[block_fields]]``) apart in ``declared``, so ``fields`` keeps v1's shape."""
+    shape = book.meta.fields_of(block.kind)
+    mine = shape.fields if shape is not None else {}
+    found: dict[str, Any] = {
         "kind": block.kind,
         "id": block.id,
         "locator": block.locator,
-        "fields": {k: v for k, v in block.data.items() if k != "id"},
+        "fields": {k: v for k, v in block.data.items() if k != "id" and k not in mine},
     }
+    declared = {k: v for k, v in block.data.items() if k in mine}
+    if declared:
+        found["declared"] = declared
+    return found
 
 
 class _Who:
@@ -100,14 +108,14 @@ class _Who:
         return self(item, self.seen.block(block))
 
 
-def _translation(text: Text, who: _Who) -> dict[str, Any]:
+def _translation(text: Text, who: _Who, book: Book) -> dict[str, Any]:
     return {
         "chapters": [_chapter(c) for c in text.chapters],
         "outline": [
             who.node({"locator": n.locator, "title": n.title, "text": n.text}, n)
             for n in text.nodes
         ],
-        "blocks": [who.block(_block(b), b) for b in text.blocks],
+        "blocks": [who.block(_block(b, book), b) for b in text.blocks],
     }
 
 
@@ -136,13 +144,13 @@ def export(book: Book, *, spoken: bool = False, audience: str | None = None) -> 
         "chapters": [_chapter(c) for c in book.chapters],
         "outline": [who.node(_node(n), n) for n in book.nodes],
         "concepts": [who(c.as_dict(), who.seen.concept(c.id)) for c in book.concepts],
-        "blocks": [who.block(_block(b), b) for b in book.blocks],
+        "blocks": [who.block(_block(b, book), b) for b in book.blocks],
         "hints": {
             lang: {k: hints[k] for k in sorted(hints, key=lambda k: order.get(k, len(order)))}
             for lang, hints in sorted(book.hints.items())
         },
         "translations": {
-            lang: _translation(text, who) for lang, text in sorted(book.translations.items())
+            lang: _translation(text, who, book) for lang, text in sorted(book.translations.items())
         },
     }
     if book.audience:

@@ -47,7 +47,7 @@ from typing import Any
 
 import yaml  # type: ignore[import-untyped]
 
-TEACHING_KINDS = ("definition", "theorem", "example", "exercise", "mistake")
+TEACHING_KINDS = ("definition", "theorem", "example", "exercise", "mistake", "lesson")
 KNOWLEDGE_KINDS = ("entity", "matrix", "procedure", "pointer")
 """A knowledge base's kinds (:mod:`bookkit.knowledge`): facts by entity, where to look."""
 KINDS = TEACHING_KINDS + KNOWLEDGE_KINDS
@@ -71,6 +71,11 @@ LANGUAGE = re.compile(r"^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$")
 TRANSLATIONS = "translations"
 AUDIENCES = "audiences"
 ENTITY_TYPES = "entity_types"
+BLOCK_FIELDS = "block_fields"
+FIELD_NAME = re.compile(r"^[a-z][a-z0-9_]*$")
+FIELD_TYPES = ("text", "number", "list")
+"""What a declared field may be, beside ``enum:a,b,c``: a date or a reference is an
+entity's (``[[entity_types]]``), not a teaching block's."""
 RETIRED = "retired"
 REQUIRE = "require"
 SOURCES_MODES = ("off", "chapter", "section")
@@ -181,6 +186,28 @@ class EntityType:
 
 
 @dataclass(frozen=True)
+class DeclaredFields:
+    """Fields a book adds to one kind of typed block: ``book.toml`` ``[[block_fields]]``.
+    bookkit checks their types and carries them; what they mean is the consumer's."""
+
+    kind: str
+    fields: dict[str, str] = field(default_factory=dict)
+    """Each field's type: ``text``, ``number``, ``list`` or ``enum:a,b,c``."""
+    required: tuple[str, ...] = ()
+    """The fields every block of the kind must have (declared without ``?``)."""
+    translatable: tuple[str, ...] = ()
+    """The text and list fields a translation translates; every other one it copies."""
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "kind": self.kind,
+            "fields": dict(self.fields),
+            "required": list(self.required),
+            "translatable": list(self.translatable),
+        }
+
+
+@dataclass(frozen=True)
 class Meta:
     id: str
     title: str
@@ -201,6 +228,8 @@ class Meta:
     table is not public, it is refused until it is fixed."""
     entity_types: tuple[EntityType, ...] = ()
     """``book.toml`` ``[[entity_types]]``: what its ``entity`` blocks may be."""
+    block_fields: tuple[DeclaredFields, ...] = ()
+    """``book.toml`` ``[[block_fields]]``: fields the book adds to its kinds of blocks."""
     retired: tuple[str, ...] = ()
     """``book.toml`` ``retired``: ids and locators it removed, never to be used again."""
     require_sources: str = "off"
@@ -226,9 +255,15 @@ class Meta:
             found["audiences"] = [a.as_dict() for a in self.audiences]
         if self.entity_types:
             found["entity_types"] = [t.as_dict() for t in self.entity_types]
+        if self.block_fields:
+            found["block_fields"] = [d.as_dict() for d in self.block_fields]
         if self.retired:
             found["retired"] = list(self.retired)
         return found
+
+    def fields_of(self, kind: str) -> DeclaredFields | None:
+        """The fields this book adds to ``kind``, if it adds any."""
+        return next((d for d in self.block_fields if d.kind == kind), None)
 
 
 @dataclass
@@ -734,6 +769,7 @@ def read_meta(book: Path, problems: list[Problem]) -> Meta:
         TRANSLATIONS,
         AUDIENCES,
         ENTITY_TYPES,
+        BLOCK_FIELDS,
         RETIRED,
         REQUIRE,
     }
@@ -766,6 +802,7 @@ def read_meta(book: Path, problems: list[Problem]) -> Meta:
     translations = _declared_translations(data, values["language"], problems)
     audiences = _declared_audiences(data, problems)
     entity_types = _declared_entity_types(data, problems)
+    block_fields = _declared_block_fields(data, problems)
     retired = data.get(RETIRED, [])
     if not isinstance(retired, list) or not all(isinstance(r, str) and r for r in retired):
         problems.append(Problem(META_FILE, "book-toml", f"{RETIRED} must be a list of ids"))
@@ -784,6 +821,7 @@ def read_meta(book: Path, problems: list[Problem]) -> Meta:
         audiences=audiences,
         audience_table=AUDIENCES in data,
         entity_types=entity_types,
+        block_fields=block_fields,
         retired=tuple(retired),
         require_sources=require_sources,
     )
@@ -809,6 +847,83 @@ def _declared_require(data: dict[str, Any], problems: list[Problem]) -> str:
         )
         return "off"
     return str(mode)
+
+
+def _declared_block_fields(
+    data: dict[str, Any], problems: list[Problem]
+) -> tuple[DeclaredFields, ...]:
+    """``[[block_fields]]``: ``kind``, ``fields`` (``name = type``, ``"name?" = type`` when
+    optional) and ``translatable``. A field may not be one the kind already has."""
+    from bookkit.knowledge import attr_type_problem
+    from bookkit.rules import FIELDS
+
+    def bad(message: str) -> None:
+        problems.append(Problem(META_FILE, "book-toml", message))
+
+    table = data.get(BLOCK_FIELDS, [])
+    if not isinstance(table, list) or not all(isinstance(t, dict) for t in table):
+        bad(f"{BLOCK_FIELDS} must be [[{BLOCK_FIELDS}]] tables")
+        return ()
+    found: list[DeclaredFields] = []
+    for item in table:
+        kind, fields, translatable = (
+            item.get("kind"),
+            item.get("fields", {}),
+            item.get("translatable", []),
+        )
+        where = f"{BLOCK_FIELDS} {kind!r}"
+        for key in sorted(set(item) - {"kind", "fields", "translatable"}):
+            bad(f"{where}: unknown key {key!r}")
+        if kind not in FIELDS or kind == "entity":
+            choices = ", ".join(k for k in FIELDS if k != "entity")
+            bad(f"{where}: kind must be one of {choices} (an entity's are its type's attrs)")
+            continue
+        if any(d.kind == kind for d in found):
+            bad(f"{where}: declared twice")
+            continue
+        if not isinstance(fields, dict) or not fields:
+            bad(f"{where}: fields must be a table of name = type")
+            continue
+        own = FIELDS[kind][0] | FIELDS[kind][1] | {"id"}
+        kept: dict[str, str] = {}
+        required: list[str] = []
+        for key, spec in fields.items():
+            name = key[:-1] if key.endswith("?") else key
+            if not FIELD_NAME.match(name):
+                bad(f"{where}: field {key!r} is not lowercase letters, digits and _")
+                continue
+            if name in own:
+                bad(f"{where}: field {name!r} is already one of the kind's own")
+                continue
+            if name in kept:
+                bad(f"{where}: field {name!r} is declared twice")
+                continue
+            problem = (
+                ""
+                if spec in FIELD_TYPES or (isinstance(spec, str) and spec.startswith("enum:"))
+                else f"is not one of {', '.join(FIELD_TYPES)}, enum:..."
+            ) or attr_type_problem(spec)
+            if problem:
+                bad(f"{where}: fields.{name} {problem}")
+                continue
+            kept[name] = spec
+            if not key.endswith("?"):
+                required.append(name)
+        if not isinstance(translatable, list) or not all(isinstance(n, str) for n in translatable):
+            bad(f"{where}: translatable must be a list of field names")
+            translatable = []
+        for name in translatable:
+            if kept.get(name) not in ("text", "list"):
+                bad(f"{where}: translatable {name!r} is not a declared text or list field")
+        found.append(
+            DeclaredFields(
+                kind,
+                kept,
+                tuple(required),
+                tuple(n for n in translatable if kept.get(n) in ("text", "list")),
+            )
+        )
+    return tuple(found)
 
 
 def _declared_entity_types(data: dict[str, Any], problems: list[Problem]) -> tuple[EntityType, ...]:

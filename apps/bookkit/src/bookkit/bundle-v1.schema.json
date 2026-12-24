@@ -54,6 +54,21 @@
           "description": "book.toml retired: ids and locators the book removed, never to be used again.",
           "type": "array",
           "items": {"$ref": "#/definitions/text"}
+        },
+        "block_fields": {
+          "description": "book.toml [[block_fields]], in order: fields the book adds to a kind of typed block, each with its type (text, number, list, enum:a,b,c). A block carries them in its declared.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["kind", "fields", "required", "translatable"],
+            "additionalProperties": false,
+            "properties": {
+              "kind": {"$ref": "#/definitions/text"},
+              "fields": {"type": "object", "minProperties": 1, "additionalProperties": {"$ref": "#/definitions/text"}},
+              "required": {"type": "array", "items": {"$ref": "#/definitions/text"}, "uniqueItems": true},
+              "translatable": {"type": "array", "items": {"$ref": "#/definitions/text"}, "uniqueItems": true}
+            }
+          }
         }
       }
     },
@@ -187,10 +202,11 @@
       "required": ["kind", "id", "locator", "fields"],
       "additionalProperties": false,
       "properties": {
-        "kind": {"enum": ["definition", "theorem", "example", "exercise", "mistake", "entity", "matrix", "procedure", "pointer"]},
+        "kind": {"enum": ["definition", "theorem", "example", "exercise", "mistake", "lesson", "entity", "matrix", "procedure", "pointer"]},
         "id": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_.-]*$"},
         "locator": {"$ref": "#/definitions/locator"},
         "fields": {"type": "object"},
+        "declared": {"type": "object", "minProperties": 1, "description": "The fields the book declares for this kind (book.block_fields), apart from the kind's own."},
         "audiences": {"$ref": "#/definitions/audiences"}
       },
       "oneOf": [
@@ -199,6 +215,7 @@
         {"properties": {"kind": {"const": "example"}, "fields": {"$ref": "#/definitions/example"}}},
         {"properties": {"kind": {"const": "exercise"}, "fields": {"$ref": "#/definitions/exercise"}}},
         {"properties": {"kind": {"const": "mistake"}, "fields": {"$ref": "#/definitions/mistake"}}},
+        {"properties": {"kind": {"const": "lesson"}, "fields": {"$ref": "#/definitions/lesson"}}},
         {"properties": {"kind": {"const": "entity"}, "fields": {"$ref": "#/definitions/entity"}}},
         {"properties": {"kind": {"const": "matrix"}, "fields": {"$ref": "#/definitions/matrix"}}},
         {"properties": {"kind": {"const": "procedure"}, "fields": {"$ref": "#/definitions/procedure"}}},
@@ -233,6 +250,17 @@
       "properties": {
         "problem": {"$ref": "#/definitions/text"},
         "solution": {"$ref": "#/definitions/text"},
+        "audience": {"$ref": "#/definitions/marked"}
+      }
+    },
+    "lesson": {
+      "description": "Its section is a lesson: what it teaches, and the blocks it is made of (an id of this book, or book:id).",
+      "type": "object",
+      "required": ["objective"],
+      "additionalProperties": false,
+      "properties": {
+        "objective": {"$ref": "#/definitions/text"},
+        "items": {"type": "array", "items": {"$ref": "#/definitions/text"}, "uniqueItems": true},
         "audience": {"$ref": "#/definitions/marked"}
       }
     },

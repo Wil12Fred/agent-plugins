@@ -6,7 +6,10 @@
   each hints file covers every section and subsection;
 * typed blocks: the fields of their kind and no others; ids unique in the book; an
   exercise's ``concept`` in the concept map and its ``level`` among ``book.toml`` levels;
-  a choice answer among the options; every exercise with a solution;
+  a choice answer among the options; every exercise with a solution; the fields a book
+  declares for a kind (``[[block_fields]]``) present and of their type;
+* a lesson is its section's first typed block, one per section, its items blocks of the book
+  that are not lessons;
 * a translation (declared in ``book.toml`` ``[translations]``, else every folder under
   ``translations/``) has every chapter and the same headings: the same anchors and numbers
   at the same levels, in the same order. Section by section it keeps what is not prose: every
@@ -67,6 +70,7 @@ FIELDS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
         frozenset({"options", "figure", "audience", "origin", "source"}),
     ),
     "mistake": (frozenset({"id", "concept", "wrong", "right", "why"}), frozenset({"audience"})),
+    "lesson": (frozenset({"id", "objective"}), frozenset({"items", "audience"})),
 }
 """Required and optional fields of each kind (``audience``: :mod:`bookkit.audience`)."""
 FIELDS.update(knowledge.FIELDS)
@@ -77,6 +81,7 @@ TEXT_FIELDS: dict[str, tuple[str, ...]] = {
     "example": ("problem", "solution"),
     "exercise": ("prompt", "hint", "solution"),
     "mistake": ("wrong", "right", "why"),
+    "lesson": ("objective",),
 }
 """The fields that are Markdown, shown to a reader."""
 TEXT_FIELDS.update(knowledge.TEXT_FIELDS)
@@ -88,6 +93,7 @@ FIXED_FIELDS = (
     "answer",
     "audience",
     "origin",
+    "items",
     *knowledge.FIXED_FIELDS[1:],
 )
 """The fields of a typed block a translation copies unchanged (with its id, its option ids
@@ -156,6 +162,7 @@ def check(book: Book) -> Report:
     _hints(book, problems)
     _concepts(book, problems)
     _blocks(book, problems)
+    _lesson_places(book, problems)
     _translations(book, problems)
     _sources(book, problems)
     problems += knowledge.book_problems(book)
@@ -297,6 +304,10 @@ def block_problems(block: Block, book: Book) -> list[tuple[str, str]]:
         found.append((f"{kind} {block.id or '(no id)'}: {message}", rule))
 
     required, optional = FIELDS[kind]
+    declared = book.meta.fields_of(kind)
+    if declared is not None:
+        required = required | set(declared.required)
+        optional = optional | set(declared.fields)
     for name in sorted(required - set(data)):
         bad(f"{name} is required", "block-solution" if name == "solution" else "block-field")
     for name in sorted(set(data) - required - optional):
@@ -318,6 +329,17 @@ def block_problems(block: Block, book: Book) -> list[tuple[str, str]]:
         for offset, (line, fenced) in enumerate(fenced_lines(value)):
             if not fenced and unclosed_code_span(line) is not None:
                 bad(f"{name}: a code span is not closed on line {offset + 1}", "code-span")
+    for name, spec in declared.fields.items() if declared is not None else ():
+        if name in data:
+            problem = knowledge.attr_value_problem(spec, data[name])
+            if problem:
+                bad(f"{name} {problem}" + (" (quote it in YAML)" if spec == "text" else ""))
+            elif spec == "text":
+                for offset, (line, fenced) in enumerate(fenced_lines(data[name])):
+                    if not fenced and unclosed_code_span(line) is not None:
+                        bad(f"{name}: a code span is not closed on line {offset + 1}", "code-span")
+    if kind == "lesson" and "items" in data:
+        found += [(f"{kind} {block.id or '(no id)'}: {m}", r) for m, r in _lesson(data, book)]
     if kind in ("exercise", "mistake") and "concept" in data:
         concept = data["concept"]
         if not isinstance(concept, str) or concept not in book.concept_ids:
@@ -426,6 +448,61 @@ def _exercise(data: Mapping[str, Any], book: Book) -> list[tuple[str, str]]:
             )
         )
     return found
+
+
+def _lesson(data: Mapping[str, Any], book: Book) -> list[tuple[str, str]]:
+    """A lesson's ``items``: distinct block ids, each a block of this book that is not a
+    lesson (``book:id`` names another book's, checked with its library)."""
+    items = data["items"]
+    if not isinstance(items, list) or not all(isinstance(i, str) and i.strip() for i in items):
+        return [("items must be a list of block ids", "block-field")]
+    found: list[tuple[str, str]] = []
+    if len(set(items)) != len(items):
+        found.append(("items repeat an id", "block-field"))
+    kinds = {b.id: b.kind for b in book.blocks if b.id}
+    for item in dict.fromkeys(items):
+        if not knowledge.local(item):
+            continue
+        if item not in kinds:
+            state = knowledge.resolve(book, item)
+            what = "a section, not a block" if state == knowledge.OK else f"{state} in the book"
+            found.append((f"item {item} is {what}", "lesson-item"))
+        elif kinds[item] == "lesson":
+            found.append(
+                (f"item {item} is a lesson: a lesson holds blocks, not lessons", "lesson-item")
+            )
+    return found
+
+
+def _lesson_places(book: Book, problems: list[Problem]) -> None:
+    """``lesson-place``: a section holds at most one lesson, and it is its first typed
+    block, so what follows it is the lesson."""
+    first: dict[str, Block] = {}
+    lessons: dict[str, Block] = {}
+    for block in book.blocks:
+        first.setdefault(block.locator, block)
+        if block.kind != "lesson":
+            continue
+        if block.locator in lessons:
+            problems.append(
+                Problem(
+                    block.where,
+                    "lesson-place",
+                    f"lesson {block.id}: section {block.locator} already is lesson "
+                    f"{lessons[block.locator].id}",
+                )
+            )
+            continue
+        lessons[block.locator] = block
+        if first[block.locator] is not block:
+            problems.append(
+                Problem(
+                    block.where,
+                    "lesson-place",
+                    f"lesson {block.id}: it must be the first typed block of section "
+                    f"{block.locator}",
+                )
+            )
 
 
 def _origin(data: Mapping[str, Any]) -> list[tuple[str, str]]:
@@ -553,7 +630,7 @@ def _translations(book: Book, problems: list[Problem]) -> None:
                     )
                 )
                 continue
-            for message in _block_differences(source, block):
+            for message in _block_differences(source, block, book):
                 problems.append(
                     Problem(
                         prefix + block.where, "translation", f"{block.kind} {block.id}: {message}"
@@ -644,15 +721,19 @@ def _section_differences(source: str, translated: str) -> list[str]:
     return found
 
 
-def _block_differences(source: Block, translated: Block) -> list[str]:
+def _block_differences(source: Block, translated: Block, book: Book) -> list[str]:
     """How a translated typed block departs from the book's: its fields, the values it must
-    copy, and the code spans of each text field."""
+    copy (a declared field it does not translate too), and the code spans of each text
+    field."""
     a, b = source.data, translated.data
+    declared = book.meta.fields_of(source.kind)
+    own = declared.fields if declared is not None else {}
+    kept = [n for n in own if n not in (declared.translatable if declared else ())]
     found: list[str] = []
     missing, extra = sorted(set(a) - set(b)), sorted(set(b) - set(a))
     if missing or extra:
         found.append(f"fields differ from the book: missing {missing}, extra {extra}")
-    for name in FIXED_FIELDS:
+    for name in (*FIXED_FIELDS, *kept):
         if name in a and name in b and a[name] != b[name]:
             found.append(f"{name} changed from the book's: {a[name]!r} -> {b[name]!r}")
     if "figure" in a and "figure" in b:
@@ -660,6 +741,15 @@ def _block_differences(source: Block, translated: Block) -> list[str]:
     texts: list[tuple[str, Any, Any]] = [
         (name, a.get(name), b.get(name)) for name in TEXT_FIELDS[source.kind]
     ]
+    for name in declared.translatable if declared is not None else ():
+        x, y = a.get(name), b.get(name)
+        if own[name] == "list" and isinstance(x, list) and isinstance(y, list):
+            if len(x) != len(y):
+                found.append(f"{name} has {len(y)} items, the book's {len(x)}")
+            else:
+                texts += [(f"{name}[{i}]", p, q) for i, (p, q) in enumerate(zip(x, y, strict=True))]
+        else:
+            texts.append((name, x, y))
     if source.kind == "procedure":
         for name in ("preconditions", "steps"):
             ids_a = [i.get("id") for i in a.get(name) or [] if isinstance(i, dict)]

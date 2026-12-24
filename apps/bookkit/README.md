@@ -92,13 +92,43 @@ belongs to the heading above it:
 | `example` | `id`, `problem`, `solution` |
 | `exercise` | `id`, `type` (`choice`, `multi-choice`, `short-answer`, `fill-blank`), `level`, `concept`, `prompt`, `options?` (`[{id, text}]`), `answer`, `hint`, `solution`, `figure?`, `origin?` (`authored`, `adapted`, `exam-style`), `source?` |
 | `mistake` | `id`, `concept`, `wrong`, `right`, `why` |
+| `lesson` | `id`, `objective`, `items?` (block ids) |
 | `entity` | `id`, `type`, `name`, `aliases?`, `text?`, `attrs?`, `source`, `checked`, `commit?` |
 | `matrix` | `id`, `title?`, `rows`, `columns`, `values`, `cells`, `notes?`, `source`, `checked`, `commit?` |
 | `procedure` | `id`, `title`, `applies_to?`, `preconditions?` (`[{id, text}]`), `steps` (`[{id, text, check?}]`), `result?`, `source`, `checked`, `commit?` |
 | `pointer` | `id`, `question`, `look` (`{kind, name}`), `how?`, `resolver?`, `applies_to?`, `source`, `checked`, `commit?` |
 
-Every kind may also carry `audience` (see *Audiences*). The last four are a knowledge book's
-(*A knowledge base*).
+Every kind may also carry `audience` (see *Audiences*), and the fields its book declares
+for it (*Declared fields*). The last four are a knowledge book's (*A knowledge base*).
+
+**A lesson** makes its section one: what it teaches (`objective`, translated) and the blocks
+it is made of (`items`: ids of this book's blocks, or `book:id` of another's, which `bookkit
+refs` checks with the library). It is its section's first typed block, and a section has at
+most one (`lesson-place`); an item is a block that is not a lesson, named once
+(`lesson-item`), and in a book with audiences every reader of the lesson may see it
+(`audience-ref`). The EPUB boxes its objective and the spoken text reads it in place. A book
+without lessons is read as before: what a lesson is, for it, is its reader's choice.
+
+### Declared fields
+
+A book may add fields to a kind of block: `book.toml` `[[block_fields]]`, one table per kind,
+each field with its type (`text`, `number`, `list`, `enum:a,b,c`), optional when its name
+ends in `?`:
+
+```toml
+[[block_fields]]
+kind = "exercise"
+fields = { assessments = "list", "placement_phase?" = "enum:probe,sweep", "feedback?" = "text" }
+translatable = ["feedback"]
+```
+
+`check` holds them as it holds the kind's own: a required one present, each of its type, and
+still no field the kind and the book do not have. A translation translates the `text` and
+`list` fields named `translatable` (a list keeps its length) and copies every other one, like
+an exercise's `answer`. A declared field may not be one the kind has, nor be a date or a
+reference (an entity's attributes are its type's, `[[entity_types]]`). bookkit carries them
+and gives them no meaning: the bundle holds them apart, in the block's `declared`, and
+neither the EPUB nor the spoken text shows them.
 
 `figure` is a spec for the application that renders it: a mapping with a text `kind`, the
 rest its own (the EPUB shows its `caption`, else `alt`, else `kind`). Text fields are
@@ -496,11 +526,12 @@ build reproducible.
 
 ```
 format "bookkit.bundle", version 1
-book         id, title, language, version, levels, description, author, entity_types?, retired?
+book         id, title, language, version, levels, description, author, entity_types?,
+             block_fields?, retired?
 chapters     file, number, title, preamble, front_matter (optional: the file's front matter)
 outline      locator, file, anchor, depth, title (no * or `), parent, text
 concepts     id, title, level, sections
-blocks       kind, id, locator (its section), fields
+blocks       kind, id, locator (its section), fields, declared? (the book's own fields)
 hints        {lang: {locator: hint}}
 translations {lang: {chapters, outline: [locator, title, text], blocks}}
 spoken       optional, `export --spoken`: {lang: {chapters: [file, text], unsaid}}
@@ -641,7 +672,7 @@ read with `safe_load` only).
 
 ## Tests
 
-443 offline tests: every rule refused on a mutation of the good fixture book
+475 offline tests: every rule refused on a mutation of the good fixture book
 (`tests/fixtures/books/good` has every block kind and a figure spec; `bad-exercise` breaks
 four rules at once), the EPUB checks each shown to fail, the bundle against its schema,
 scaffolding and the MCP round trip, the spoken rules on the owner's examples in both
@@ -664,4 +695,8 @@ freshness counted from a fixed day, `book_facts` across books, a hidden entity a
 missing one, the EPUB and spoken text of each kind, and the bundle against the schema; and the
 sources rules (`tests/test_sources.py`): each form of a sources list and what is not one,
 `[require] sources` per chapter and per section, an adapted or exam-style exercise without its
-source, and its `origin` and `source` kept by a translation, in the bundle and in the EPUB.
+source, and its `origin` and `source` kept by a translation, in the bundle and in the EPUB;
+and lessons and declared fields (`tests/test_lessons.py`): each placement, item and field
+rule refused beside its control, an item across books, a lesson for one audience, what a
+translation keeps and translates, the bundle's `declared` against the schema, and an
+audience's view that still declares them.
