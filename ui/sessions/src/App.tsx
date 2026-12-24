@@ -34,6 +34,7 @@ import { InsidePanel } from "./Inside";
 import { ALL, howMany, isActive, labelFor, passes, QUESTIONS, rowsOf, statusOf, toggled, type Filters, type Shown } from "./filters";
 import { ConnectorsPanel, FiltersPanel, ModelPanel, ModePanel, SkillsPanel } from "./Panels";
 import { pop, push, replace, top } from "./nav";
+import { enqueue, first, queuedOf as queuedOfSid, forgetQueues, holdFor, pause, queueLine, unqueue, useQueue, useQueueRunner, useQueuesVersion, type Queued } from "./queue";
 import { beginsDay, Day, Icon, type IconName, saidAt, Pulse, setMovingLights, useMovingLights, ChatTheme, Composer, Conversation, From, Mine, Notice, Theirs, Working, Standing, contextGauge } from "chat-ui";
 import { usePalette, type Palette } from "./palette";
 import { readConnection, saveConnection, readMoving, saveMoving } from "./store";
@@ -69,6 +70,7 @@ function Root() {
   const c = usePalette();
   const styles = useMemo(() => makeStyles(c), [c]);
   const [connection, setConnection] = useState<Connection | null>(null);
+  useQueueRunner(connection);
   const [models, setModels] = useState<Model[]>([]);
   const [fallback, setFallback] = useState("");
   const [modelsError, setModelsError] = useState("");
@@ -209,6 +211,7 @@ function Root() {
           onSaved={async (saved) => {
             if (saved.base !== connection?.base) {
               forgetDrafts();
+              forgetQueues();
               forgetAttachments();
               openedHere.clear();
             }
@@ -510,7 +513,8 @@ function ChatsView({
 
   const rows = useMemo(() => rowsOf(nested(sessions || [])), [sessions]);
   const searching = search.trim() !== "";
-  const stays = (session: MachineSession) => openedHere.has(session.sid) || draftLine(session) !== "";
+  useQueuesVersion();
+  const stays = (session: MachineSession) => openedHere.has(session.sid) || draftLine(session) !== "" || queueLine(session.sid) !== null;
   // A search looks through them all.
   const looked = shownOnes === "active" && !searching ? rows.filter((row) => isActive(row, stays)) : rows;
   const shown = looked.filter((row) => passes(row, filters) && matchesSearch({ title: row.heading, project: row.project, name: row.under, sid: row.session.sid, engine: row.agent }, search));
@@ -579,7 +583,7 @@ function ChatsView({
         keyboardShouldPersistTaps="handled"
         ListHeaderComponent={
           <View style={{ gap: 8 }}>
-            {notice ? <Text style={styles.notice}>{notice}</Text> : null}
+            {notice ? <Text style={styles.notice} numberOfLines={3} ellipsizeMode="tail">{notice}</Text> : null}
             <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
               <TextInput
                 style={[styles.field, { flex: 1 }]}
@@ -654,6 +658,7 @@ function ChatsView({
           const { session } = item;
           const status = statusOf(session);
           const draft = draftLine(session);
+          const queued = queueLine(session.sid);
           const about = [
             // Most were started by hand: only an application's says whose it is.
             !item.origin ? projectName(item.project) : labelFor("origin", item.origin),
@@ -661,7 +666,7 @@ function ChatsView({
             contextGauge(session.context_tokens, session.context_window)?.text.replace(" tokens", ""),
           ];
           return (
-            <Pressable style={styles.row} onPress={() => onSession(session, item.heading)} accessibilityRole="button" accessibilityLabel={[item.heading, session.engine, status, session.needs ? needWords(session.needs.kind) : "", draft ? "draft" : ""].filter(Boolean).join(", ")}>
+            <Pressable style={styles.row} onPress={() => onSession(session, item.heading)} accessibilityRole="button" accessibilityLabel={[item.heading, session.engine, status, session.needs ? needWords(session.needs.kind) : "", draft ? "draft" : "", queued?.text ?? ""].filter(Boolean).join(", ")}>
               <View style={{ flex: 1 }}>
                 <View style={{ flexDirection: "row", gap: 10 }}>
                   {session.status === "busy" ? (
@@ -681,6 +686,7 @@ function ChatsView({
                     {draft}
                   </Text>
                 ) : null}
+                {queued ? <Text style={queued.failed ? [styles.danger, { fontSize: 14 }] : styles.draft}>{queued.text}</Text> : null}
                 {item.under ? (
                   <Text style={styles.muted} numberOfLines={1}>
                     {item.under}
@@ -981,6 +987,37 @@ function MenuItem({ styles, label, danger = false, onPress }: { styles: Styles; 
   );
 }
 
+/** Files taken off the box with a queued message, given back to it if the message is taken back. */
+const givenBackFiles = new Map<string, () => void>();
+const queuedIdOfLast = (sid: string) => queuedOfSid(sid).at(-1)?.id;
+const queuedCount = (sid: string) => queuedOfSid(sid).length;
+
+/** A message of the person's that has not gone yet: drawn apart from those that went, with what can
+ * be done with it. The first may be sent now, which stops the work first; any is taken back to the box. */
+function QueuedBubble({ styles, item, place, now, onNow, onRemove }: { styles: Styles; item: Queued; place: string; now: string; onNow: () => void; onRemove: () => void }) {
+  const failed = item.state === "failed";
+  const label = failed ? `Not sent: ${item.why}` : item.state === "sending" ? "Sending…" : place ? `Queued · ${place}` : "Queued";
+  return (
+    <View style={[styles.queued, failed && styles.queuedFailed]} accessibilityLiveRegion={failed ? "polite" : undefined} testID="queued">
+      <Text style={styles.text} selectable accessibilityLabel={`${failed ? "Message not sent" : `Queued message${place ? ` ${place}` : ""}`}: ${item.text}`}>{item.text}</Text>
+      {item.names.length ? <Text style={styles.muted}>{`📎 ${item.names.join(", ")}`}</Text> : null}
+      <Text style={[failed ? styles.danger : styles.muted, { fontSize: 13 }]}>{label}</Text>
+      {item.state === "sending" ? null : (
+        <View style={styles.queuedActions}>
+          {now ? (
+            <Pressable onPress={onNow} disabled={now === "Stopping…"} hitSlop={12} accessibilityRole="button" accessibilityLabel={now === "Stop & send" ? "Stop the current work and send this message now" : now === "Retry" ? "Send this message again" : now}>
+              <Text style={styles.link}>{now}</Text>
+            </Pressable>
+          ) : null}
+          <Pressable onPress={onRemove} hitSlop={12} accessibilityRole="button" accessibilityLabel="Remove queued message, return it to the input">
+            <Text style={[styles.muted, { fontSize: 16, fontWeight: "600" }]}>Remove</Text>
+          </Pressable>
+        </View>
+      )}
+    </View>
+  );
+}
+
 /** What was said in one session on the machine, oldest first, what can be done with it, and
  * a reply: typed into it when it is open in a terminal, resumed when it is closed. */
 function MachineSessionView({
@@ -1018,9 +1055,13 @@ function MachineSessionView({
   /** When it was sent, by this device. Never put among the messages: their times, all of the
    * server's clock, are compared to know what is new. */
   const [pendingAt, setPendingAt] = useState("");
+  /** What the session answered to the last send, from the server, while its history does not have
+   * it yet: drawn among the messages, never over them. */
+  const [given, setGiven] = useState<{ asked: string; answer: string; at: string; stood: Stood } | null>(null);
   const [waited, setWaited] = useState(0);
   const [activity, setActivity] = useState<Activity | null>(null);
   const files = useAttachments(filesOf(connection), session.sid);
+  const queue = useQueue(session.sid);
   /** The model the next messages go on with; "": its own. */
   const [model, setModel] = useState("");
   const offer = useSessionModels(connection, session.engine, session.project || "");
@@ -1118,6 +1159,9 @@ function MachineSessionView({
 
   // A turn that began has its question in the history, and one that ended its answer.
   const running = activity?.running ?? false;
+  /** As it is now, for what an await finds when it comes back. */
+  const runningNow = useRef(running);
+  runningNow.current = running;
   const wasRunning = useRef(false);
   useEffect(() => {
     if (wasRunning.current !== running) load();
@@ -1148,6 +1192,7 @@ function MachineSessionView({
     setProblem("");
     setResult("");
     setPending(text);
+    setGiven(null);
     setPendingFiles(files.names);
     setPendingAt(new Date().toISOString());
     setWaited(0);
@@ -1179,11 +1224,18 @@ function MachineSessionView({
           const last = await machineHistory(connection, session.sid).then((h) => h.messages).catch(() => null);
           if (!alive.current) return;
           if (last) setMessages(last);
-          if (!(last && answered(last, before))) setResult(state.result || "Sent. Refresh to see the answer.");
+          // What it answered is only drawn among the messages: the notice is over the list and
+          // does not scroll, and a whole answer there covered the chat. Idle, the server's words
+          // are the answer to this message, until its history has it; at work still, they may be
+          // the answer to an earlier turn, and the answer comes with the history.
+          if (!(last && answered(last, before))) {
+            if (state.result && !runningNow.current) setGiven({ asked: text, answer: state.result, at: new Date().toISOString(), stood: before });
+            else setResult("Sent. The answer will show below.");
+          }
           return;
         }
       }
-      if (alive.current) setResult("No answer yet: it is still working. Refresh to see it.");
+      if (alive.current) setResult("No answer yet: it is still working.");
     } catch (error) {
       setProblem((error as { message?: string }).message || "The message did not get through.");
       undo();
@@ -1203,6 +1255,8 @@ function MachineSessionView({
     try {
       await actOn(connection, session.sid, "stop");
       stopped.current = true;
+      // Whoever stops it may want to think again: what is queued waits to be let go.
+      pause(session.sid, true);
       if (alive.current) setResult("Stopped.");
     } catch (error) {
       if (alive.current) setProblem((error as { message?: string }).message || "It was not stopped.");
@@ -1213,7 +1267,40 @@ function MachineSessionView({
 
   const one = useOneAtATime();
   const run = (action: SessionAction) => one.run(() => act(action));
-  const reply = (written = typed) => one.run(() => sendReply(written));
+  // The line waits while this screen gives a message itself and follows its answer.
+  useEffect(() => {
+    holdFor(session.sid, pending !== null);
+    return () => holdFor(session.sid, false);
+  }, [session.sid, pending]);
+  /** At work, or something from here is on its way: what is written now waits its turn. */
+  const working = running || pending !== null || queue.items.length > 0;
+  const reply = (written = typed) => {
+    const text = written.trim();
+    if (!working) return void one.run(() => sendReply(written));
+    if (!(text || files.ids.length)) return;
+    const extra = { ...(model && !session.open ? { model } : {}), ...(effort && !session.open ? { effort } : {}) };
+    const item = { text, files: files.ids, names: files.names, extra };
+    const giveBack = files.take();
+    enqueue(session.sid, item);
+    const id = queuedIdOfLast(session.sid);
+    if (id) givenBackFiles.set(id, giveBack);
+    setTyped("");
+    setSent((now) => now + 1);
+    const waiting = queuedCount(session.sid);
+    AccessibilityInfo.announceForAccessibility(waiting > 1 ? `Queued, ${waiting} waiting` : "Queued");
+  };
+  /** Out of the line, and back in the box: written again from there, or dropped. */
+  const takeBack = (item: Queued) => {
+    if (!unqueue(session.sid, item.id)) return;
+    setTyped((now) => givenBack(item.text, now));
+    givenBackFiles.get(item.id)?.();
+    givenBackFiles.delete(item.id);
+  };
+  /** The work is stopped, and this one goes first. */
+  const sendNow = async (item: Queued) => {
+    if (running || pending !== null) await halt();
+    if (stopped.current || !(running || pending !== null)) first(session.sid, item.id);
+  };
   const rename = () => one.run(saveName);
 
   async function act(action: SessionAction) {
@@ -1408,7 +1495,8 @@ function MachineSessionView({
           <Link styles={styles} label="Cancel" onPress={() => setNaming(null)} disabled={saving} />
         </View>
       ) : null}
-      {result ? <Text style={[styles.notice, { marginHorizontal: 16 }]}>{result}</Text> : null}
+      {/* Over the list, and it does not scroll: a few lines at most, whatever the server said. */}
+      {result ? <Text style={[styles.notice, { marginHorizontal: 16 }]} numberOfLines={3} ellipsizeMode="tail" accessibilityLiveRegion="polite">{result}</Text> : null}
       {problem ? <Text style={[styles.error, { margin: 16 }]}>{problem}</Text> : null}
       </>}
       items={messages || []}
@@ -1416,19 +1504,45 @@ function MachineSessionView({
       render={drawn}
       before={dayOver(messages || [])}
       tail={
-          pending !== null || running ? (
+          pending !== null || running || queue.items.length || (given && !answered(messages || [], given.stood)) ? (
             <View style={{ gap: 10 }}>
+              {given && pending === null && !answered(messages || [], given.stood) ? (
+                <>
+                  {arrived(messages || [], given.stood, given.asked) ? null : <Mine text={given.asked} time={saidAt(pendingAt, "mine")} />}
+                  <Theirs text={given.answer} time={saidAt(given.at, "theirs")} />
+                </>
+              ) : null}
               {pending === null || arrived(messages || [], stood.current, pending) ? null : (
                 <>
                   {beginsDay(messages || [], pendingAt) ? <Day at={pendingAt} /> : null}
                   <Mine text={pending} time={saidAt(pendingAt, "mine")}>{pendingFiles.length ? <Text style={styles.sent}>{`📎 ${pendingFiles.join(", ")}`}</Text> : null}</Mine>
                 </>
               )}
-              <Working
-                line={pending !== null ? `Working… ${waited}s` : "Working…"}
-                earlier={earlier}
-                steps={shown.map((step, index) => ({ key: `${step.at}-${index}`, text: step.kind === "text" ? step.text : stepLine(step), words: step.kind === "text", state: step.state }))}
-              />
+              {pending !== null || running ? (
+                <Working
+                  line={pending !== null ? `Working… ${waited}s` : "Working…"}
+                  earlier={earlier}
+                  steps={shown.map((step, index) => ({ key: `${step.at}-${index}`, text: step.kind === "text" ? step.text : stepLine(step), words: step.kind === "text", state: step.state }))}
+                />
+              ) : null}
+              {/* After the work: they go when it is done, in this order. */}
+              {queue.items.map((item, index) => (
+                <QueuedBubble
+                  key={item.id}
+                  styles={styles}
+                  item={item}
+                  place={queue.items.length > 1 ? `${index + 1} of ${queue.items.length}` : ""}
+                  now={index === 0 ? (item.state === "failed" ? "Retry" : running || pending !== null ? (stopping ? "Stopping…" : "Stop & send") : queue.paused ? "Send now" : "") : ""}
+                  onNow={() => void sendNow(item)}
+                  onRemove={() => takeBack(item)}
+                />
+              ))}
+              {queue.paused ? (
+                <View style={styles.paused}>
+                  <Text style={[styles.muted, { flex: 1 }]}>Queue paused: it was stopped.</Text>
+                  <Link styles={styles} label="Resume" onPress={() => pause(session.sid, false)} />
+                </View>
+              ) : null}
             </View>
           ) : undefined
       }
@@ -1478,11 +1592,16 @@ function MachineSessionView({
           onChange={setTyped}
           onSend={reply}
           onStop={running && !stopping ? () => void halt() : undefined}
+          stopName="Stop the current work"
           queues
+          sendName={working ? "Queue message" : undefined}
+          // It keeps its height while some wait: shrinking as it loses the keyboard, it would move
+          // the queued ones from under the finger that taps them, and the tap would be lost.
+          roomy={queue.items.length > 0}
           label="Reply"
-          placeholder={status === "busy" ? "Queue a reply" : "Reply"}
-          editable={!one.busy}
-          blocked={one.busy || Boolean(needs?.open)}
+          placeholder={queue.items.length ? `Add to queue (${queue.items.length} waiting)` : working ? "Reply. Sends when it finishes" : "Reply"}
+          editable={!(one.busy && pending === null)}
+          blocked={(one.busy && pending === null) || Boolean(needs?.open)}
           attached={files.attached}
           onRemove={files.remove}
           onRecord={files.record}
@@ -1777,7 +1896,9 @@ function makeStyles(c: Palette) {
     blocking: { position: "absolute", top: HEADER_HEIGHT, left: 0, right: 0, bottom: 0, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(0,0,0,0.35)" },
     blockingCard: { flexDirection: "row", alignItems: "center", gap: 12, maxWidth: "85%", backgroundColor: c.card, borderRadius: 12, padding: 18 },
     naming: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 16, paddingTop: 10 },
-    notice: { color: c.text, backgroundColor: c.card, borderColor: c.accent, borderWidth: 1, borderRadius: 10, padding: 10, fontSize: 14 },
+    // A line of state, not a message: no border, muted and small, so that it is not
+    // taken for a bubble.
+    notice: { color: c.muted, backgroundColor: c.card, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6, fontSize: 13 },
     tabs: { flexDirection: "row", marginHorizontal: 16, marginTop: 12, borderRadius: 10, borderWidth: 1, borderColor: c.border, overflow: "hidden" },
     tab: { flex: 1, paddingVertical: 8, alignItems: "center", backgroundColor: c.card },
     tabOn: { backgroundColor: c.accent },
@@ -1807,5 +1928,9 @@ function makeStyles(c: Palette) {
     danger: { color: c.danger, fontSize: 14, fontWeight: "600" },
     text: { color: c.text, fontSize: 16 },
     sent: { color: c.onMine, fontSize: 14, marginTop: 2 },
+    queued: { alignSelf: "flex-end", maxWidth: "85%", gap: 4, backgroundColor: c.card, borderColor: c.accent, borderWidth: 1, borderStyle: "dashed", borderRadius: 16, paddingHorizontal: 14, paddingVertical: 10 },
+    queuedFailed: { borderColor: c.danger },
+    queuedActions: { flexDirection: "row", justifyContent: "flex-end", gap: 20, marginTop: 4 },
+    paused: { flexDirection: "row", alignItems: "center", gap: 8 },
   });
 }

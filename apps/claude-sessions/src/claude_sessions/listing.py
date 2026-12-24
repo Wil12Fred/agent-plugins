@@ -56,12 +56,21 @@ def _row(
 
 
 def _transcript_mtime(sid: str, cwd: str) -> float:
-    """Last-write time of a Claude transcript, used for session recency ordering."""
+    """When a Claude transcript last had a message, used for session recency ordering."""
     path = (
         paths.PROJECTS / (transcripts.encode_project(Path(cwd)) + f"/{sid}.jsonl") if cwd else None
     )
+    return _said_or_written(path) if path else 0.0
+
+
+def _said_or_written(path: Path) -> float:
+    """The time of its last message; the file's own time only when it has none, as a session that
+    has only just begun."""
+    said = transcripts.said_at(path)
+    if said is not None:
+        return said
     try:
-        return path.stat().st_mtime if path else 0.0
+        return path.stat().st_mtime
     except OSError:
         return 0.0
 
@@ -176,7 +185,7 @@ def list_sessions(
                 project=transcripts.session_cwd(path) or "",
                 pid=pids.get(sid),
                 name=noted.given_name(path),
-                updated_at=path.stat().st_mtime,
+                updated_at=_said_or_written(path),
                 held=noted.held(path),
                 needs=asked.get(sid),
                 opening=transcripts.first_prompt(path),
@@ -207,7 +216,7 @@ def archived_rows(limit: int = 10) -> list[dict[str, Any]]:
             project=transcripts.session_cwd(path) or "",
             pid=None,
             name=noted.given_name(path),
-            updated_at=path.stat().st_mtime,
+            updated_at=_said_or_written(path),
             held=noted.held(path),
             opening=transcripts.first_prompt(path),
         )

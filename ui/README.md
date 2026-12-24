@@ -37,6 +37,13 @@ phone / browser ──token──► sessions-api ──► agent-sessions (a co
 - **Close session**, in the menu of one open in a terminal and at rest, ends its program and keeps the rest: it
   stays on the screen, and the next message resumes it. Resumed, Claude Code does not keep the permission mode
   it had (measured on 2026-12-19: Plan and Accept edits went on in the computer's default), which is said before.
+- **While a session works**, the button is a red Stop with the box empty and Queue as soon as something is
+  written, never both. What is queued waits in the app, drawn with a dashed border under the work, and goes by
+  itself, in order, once the session is idle, while the app is open, whatever screen is in front. The first can
+  be sent now (*Stop & send*: the work is stopped first), any can be taken back to the box, and the list says
+  "2 queued" on the session's card. Stopping by hand pauses the line until *Resume*; one that fails holds the
+  rest until *Retry*. A message typed into a terminal at work would be answered after the work, or in the
+  middle of it: that is why it waits here, the same for Claude Code and Codex.
 - New messages: they come by themselves while a session works; pulling up at the end looks for more,
   and so does *Refresh* in the menu.
 

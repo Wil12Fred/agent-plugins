@@ -10,6 +10,7 @@ import glob
 import json
 import os
 import re
+from datetime import datetime
 from pathlib import Path
 
 from claude_sessions import paths
@@ -29,6 +30,53 @@ def tail(path: Path) -> list[str]:
     except OSError:
         return []
     return lines[1:] if start else lines
+
+
+SAID_FIRST_BYTES = 256_000
+"""How much of a transcript's end is read first for its last message; all of ``TAIL_BYTES`` only
+when none is there."""
+
+
+def said_at(path: Path) -> float | None:
+    """When the last message of a transcript was written, user or assistant, as epoch seconds;
+    ``None`` when its end holds none.
+
+    Not the file's own time: Claude Code writes records of its own into a transcript
+    (``atis-latch``, ``bridge-session``, ``api-request-route``, ``data-flow-records``, without a
+    time), hours after the last message. Measured on 2026-12-24: a session's last message was at
+    19:43, its file was written at 01:01, and the list said "13 min" and put it among the newest."""
+    for most in (SAID_FIRST_BYTES, TAIL_BYTES):
+        try:
+            with path.open("rb") as handle:
+                handle.seek(0, os.SEEK_END)
+                size = handle.tell()
+                start = max(0, size - most)
+                handle.seek(start)
+                lines = handle.read().decode("utf-8", errors="replace").splitlines()
+        except OSError:
+            return None
+        for line in reversed(lines[1:] if start else lines):
+            if '"timestamp"' not in line or not ('"user"' in line or '"assistant"' in line):
+                continue
+            try:
+                record = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            at = _epoch(record.get("timestamp"))
+            if record.get("type") in ("user", "assistant") and at is not None:
+                return at
+        if not start:
+            return None
+    return None
+
+
+def _epoch(stamp: object) -> float | None:
+    if not isinstance(stamp, str) or not stamp:
+        return None
+    try:
+        return datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return None
 
 
 def encode_project(path: Path) -> str:

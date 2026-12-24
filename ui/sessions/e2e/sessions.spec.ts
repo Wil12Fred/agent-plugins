@@ -296,6 +296,9 @@ test.describe.serial("a chat from start to forgotten", () => {
     await page.getByRole("button", { name: "Send" }).click();
     await expect(page.getByTestId("working")).toHaveText(/^Working\.\.\.\d+s$/);
     await expect(page.getByText("answered: slow please")).toBeVisible({ timeout: 20_000 });
+    // Among the messages, under what was asked, though the history has neither yet.
+    await expect(page.getByText("slow please", { exact: true })).toBeVisible();
+    await expect(page.getByText(/^Sent\./)).toHaveCount(0);
     await expect(page.getByTestId("working")).toHaveCount(0);
     await settle(page);
     await page.goBack();
@@ -339,7 +342,7 @@ test.describe.serial("a chat from start to forgotten", () => {
     await expect(page.getByLabel("Bash: Run the checks, done")).toBeVisible();
     // How full it is, as it works; and the closed field is one line, whatever it says.
     await expect(page.getByLabel("190,000 of 200,000 tokens of context used, 95 percent", { exact: true })).toHaveText("190k / 200k");
-    expect((await page.getByPlaceholder("Queue a reply").boundingBox())!.height).toBe(54);
+    expect((await page.getByPlaceholder("Reply. Sends when it finishes").boundingBox())!.height).toBe(54);
     await expect(page.getByLabel("Edit: /p/app.py, running")).toBeInViewport();
     await settle(page);
     await page.goBack();
@@ -829,7 +832,7 @@ test.describe.serial("a chat from start to forgotten", () => {
   test("z7. a message joined to what the session's box already held is shown once, while it works", async () => {
     let went = false;
     const at = new Date().toISOString();
-    await page.route("**/v1/sessions/bbbb2222-y/activity", (route) => route.fulfill({ contentType: "text/event-stream", headers: { "Access-Control-Allow-Origin": "*" }, body: `event: activity\ndata: ${JSON.stringify({ running: true, since: went ? "t2" : "t1", steps: [], needs: null })}\n\n` }));
+    await page.route("**/v1/sessions/bbbb2222-y/activity", (route) => route.fulfill({ contentType: "text/event-stream", headers: { "Access-Control-Allow-Origin": "*" }, body: `event: activity\ndata: ${JSON.stringify({ running: went, since: went ? "t2" : "t1", steps: [], needs: null })}\n\n` }));
     await page.route("**/v1/sessions/bbbb2222-y/history", (route) => route.fulfill({ headers: { "Access-Control-Allow-Origin": "*" }, json: { engine: "codex", sid: "bbbb2222-y", messages: [{ role: "assistant", content: "Ready.", at: "2026-01-01T00:00:00Z" }, ...(went ? [{ role: "user", content: "add those placesYes, write in the thread", at }] : [])] } }));
     await page.route("**/v1/sessions/bbbb2222-y/messages", (route) => {
       if (route.request().method() === "POST") went = true;
@@ -837,7 +840,8 @@ test.describe.serial("a chat from start to forgotten", () => {
     });
     await settle(page);
     await page.getByRole("button", { name: /^write tests, codex, / }).click();
-    await expect(page.getByPlaceholder("Queue a reply")).toBeVisible();
+    // Idle when it is sent (one written while it works waits its turn), at work as soon as it went.
+    await expect(page.getByPlaceholder("Reply", { exact: true })).toBeVisible();
     await page.getByLabel("Reply").fill("Yes, write in the thread");
     await page.getByRole("button", { name: "Send" }).click();
     await expect(page.getByText("add those placesYes, write in the thread")).toBeVisible({ timeout: 10_000 });
@@ -1007,11 +1011,11 @@ test.describe.serial("a chat from start to forgotten", () => {
 
   test("zb. a session at work can be stopped, and what is written meanwhile is sent instead", async () => {
     await page.getByRole("button", { name: /^fix the build, / }).click();
-    const stop = page.getByRole("button", { name: "Stop", exact: true });
+    const stop = page.getByRole("button", { name: "Stop the current work", exact: true });
     await expect(stop).toBeVisible();
     await page.getByLabel("Reply").fill("and then this");
     await expect(stop).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Send" })).toBeEnabled();
+    await expect(page.getByRole("button", { name: "Queue message" })).toBeEnabled();
     await page.getByLabel("Reply").fill("");
     await stop.click();
     await expect(page.getByText("Stopped.")).toBeVisible();
@@ -1203,6 +1207,100 @@ test.describe.serial("a chat from start to forgotten", () => {
     await page.getByRole("button", { name: "Send" }).click();
     await expect.poll(() => commands().some((c) => c.includes("send") && c.includes("dddd4444-w") && c.at(-1) === "go on")).toBe(true);
     await page.unroute("**/v1/sessions/dddd4444-w/history");
+    await settle(page);
+    await page.goBack();
+  });
+
+  test("zh. what is written while it works waits in line, drawn apart, and goes in turn; it can be taken back, or sent now", async () => {
+    const sent = (text: string) => commands().some((c) => c.includes("send") && c.at(-1) === text);
+    // While the message before is on its way, the next waits for it, and then goes by itself.
+    await settle(page);
+    await page.getByRole("button", { name: /^write tests, codex, / }).click();
+    await page.getByLabel("Reply").fill("slow first");
+    await page.getByRole("button", { name: "Send" }).click();
+    await page.getByLabel("Reply").fill("then the second");
+    await page.getByRole("button", { name: "Queue message" }).click();
+    await expect(page.getByTestId("queued")).toContainText("Queued");
+    await expect(page.getByLabel("Reply")).toHaveValue("");
+    expect(sent("then the second")).toBe(false);
+    await expect.poll(() => sent("then the second"), { timeout: 20_000 }).toBe(true);
+    await expect(page.getByTestId("queued")).toHaveCount(0, { timeout: 15_000 });
+    expect(commands().findIndex((c) => c.at(-1) === "slow first")).toBeLessThan(commands().findIndex((c) => c.at(-1) === "then the second"));
+    await settle(page);
+    await page.goBack();
+    // At work: Stop while the box is empty, Queue as soon as something is written; never both.
+    await settle(page);
+    await page.getByRole("button", { name: /^fix the build, / }).click();
+    const stop = page.getByRole("button", { name: "Stop the current work", exact: true });
+    await expect(stop).toBeVisible();
+    await page.getByLabel("Reply").fill("later one");
+    await expect(stop).toHaveCount(0);
+    await page.getByRole("button", { name: "Queue message" }).click();
+    await expect(stop).toBeVisible();
+    await page.getByLabel("Reply").fill("and another");
+    await page.getByRole("button", { name: "Queue message" }).click();
+    await expect(page.getByTestId("queued")).toHaveCount(2);
+    await expect(page.getByTestId("queued").first()).toContainText("Queued · 1 of 2");
+    await expect(page.getByPlaceholder("Add to queue (2 waiting)")).toBeVisible();
+    // Only the first can be sent now; any can be taken back to the box.
+    await expect(page.getByRole("button", { name: "Stop the current work and send this message now" })).toHaveCount(1);
+    await page.getByTestId("queued").nth(1).getByRole("button", { name: "Remove queued message, return it to the input" }).click();
+    await expect(page.getByTestId("queued")).toHaveCount(1);
+    await expect(page.getByLabel("Reply")).toHaveValue("and another");
+    await page.getByLabel("Reply").fill("");
+    // The list says so, and nothing of it went while it worked.
+    await settle(page);
+    await page.goBack();
+    await expect(page.getByText("1 queued")).toBeVisible();
+    expect(sent("later one")).toBe(false);
+    await settle(page);
+    await page.getByRole("button", { name: /^fix the build, / }).click();
+    // Stopped by hand, the line waits to be let go.
+    const stops = () => commands().filter((c) => c.includes("stop") && c.includes("aaaa1111-x")).length;
+    const before = stops();
+    await stop.click();
+    await expect(page.getByText("Queue paused: it was stopped.")).toBeVisible();
+    await page.getByRole("button", { name: "Resume" }).click();
+    await expect(page.getByText("Queue paused: it was stopped.")).toHaveCount(0);
+    // Sent now: the work is stopped first. This session says it still works, so it waits its turn.
+    await page.getByRole("button", { name: "Stop the current work and send this message now" }).click();
+    await expect.poll(stops).toBe(before + 2);
+    await expect(page.getByText("Queue paused: it was stopped.")).toHaveCount(0);
+    await page.waitForTimeout(4000);
+    expect(sent("later one")).toBe(false);
+    await page.getByRole("button", { name: "Remove queued message, return it to the input" }).click();
+    await page.getByLabel("Reply").fill("");
+    await settle(page);
+    await page.goBack();
+  });
+
+  test("zi. what the session answered to a send is not put over the chat: answers are only in it, from its history", async () => {
+    // Measured on a phone: the answer came back with the send while the history did not have it yet,
+    // and was drawn whole in the notice, fixed over the list, covering most of the chat.
+    const answer = ["The API is restarted with content version 50.", "", "I'm waiting on the figures agent before building the app.", "", "The other agent is still running."].join("\n");
+    const cors = { "Access-Control-Allow-Origin": "*" };
+    // Idle when it is sent; at work again at once, as with subagents of its own, so that what the
+    // server says it answered may be the answer to an earlier turn.
+    let went = false;
+    await page.route("**/v1/sessions/bbbb2222-y/activity", (route) => route.fulfill({ contentType: "text/event-stream", headers: cors, body: `event: activity\ndata: ${JSON.stringify({ running: went, since: went ? "t2" : "t1", steps: [], needs: null })}\n\n` }));
+    await page.route("**/v1/sessions/bbbb2222-y/history", (route) => route.fulfill({ headers: cors, json: { engine: "codex", sid: "bbbb2222-y", messages: [{ role: "assistant", content: "Ready.", at: "2026-01-01T00:00:00Z" }] } }));
+    await page.route("**/v1/sessions/bbbb2222-y/messages", (route) => {
+      const method = route.request().method();
+      if (method === "OPTIONS") return route.fallback();
+      if (method === "POST") went = true;
+      return route.fulfill({ status: method === "POST" ? 202 : 200, headers: cors, json: method === "POST" ? { state: "sending", result: "" } : { state: "done", result: answer } });
+    });
+    await settle(page);
+    await page.getByRole("button", { name: /^write tests, codex, / }).click();
+    await page.getByLabel("Reply").fill("restart it");
+    await page.getByRole("button", { name: "Send" }).click();
+    await expect(page.getByText(/^Sent\./)).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByText(/figures agent/)).toHaveCount(0);
+    // What the notice is for is still said there, in a line. (The control, an answer to a session
+    // at rest drawn among the messages, is in l.)
+    const notice = page.getByText(/^Sent\./);
+    expect((await notice.boundingBox())!.height).toBeLessThan(80);
+    for (const path of ["activity", "history", "messages"]) await page.unroute(`**/v1/sessions/bbbb2222-y/${path}`);
     await settle(page);
     await page.goBack();
   });
