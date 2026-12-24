@@ -115,10 +115,18 @@ def turn_over(lines: Sequence[str]) -> bool:
     what was typed: measured on 2026-12-24, ``busy`` from 16:04 on, with its turn over at 16:32,
     and the app held a queued message with nothing working. A task's notice it was told
     begins a turn again, as any message does.
+
+    But not one taken from its queue (``queue-operation`` ``dequeue``) while the turn was ending:
+    that one is written after ``turn_duration`` and begins nothing. Measured on 2026-12-24 with
+    2.1.357: taken at 17:37:51 before the turn ended, written just after it, and nothing more
+    until the person wrote at 17:41:07, while the app said it worked. A notice that begins a turn
+    is taken after the end, as it was in a session that took one 9 s later.
     """
-    over = False
+    over, owed = False, 0
     for line in lines:
-        if '"turn_duration"' not in line and '"user"' not in line and '"assistant"' not in line:
+        if not any(
+            mark in line for mark in ('"turn_duration"', '"user"', '"assistant"', '"dequeue"')
+        ):
             continue
         try:
             record = json.loads(line)
@@ -127,9 +135,16 @@ def turn_over(lines: Sequence[str]) -> bool:
         if not isinstance(record, dict) or record.get("isSidechain"):
             continue
         kind = record.get("type")
-        if kind == "system" and record.get("subtype") == "turn_duration":
+        if kind == "queue-operation" and record.get("operation") == "dequeue":
+            owed = 0 if over else owed + 1
+        elif kind == "system" and record.get("subtype") == "turn_duration":
             over = True
         elif kind in ("user", "assistant") and isinstance(record.get("message"), dict):
+            told = kind == "user" and isinstance(record["message"].get("content"), str)
+            if told and owed:
+                owed -= 1  # what was taken while it worked: before the end it is in the turn
+                if over:
+                    continue  # after the end, it belongs to the turn that ended
             over = False
     return over
 

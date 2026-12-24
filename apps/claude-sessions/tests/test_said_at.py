@@ -106,3 +106,16 @@ def test_a_session_whose_turn_is_over_is_idle_though_its_file_says_busy(
         assert activity.activity(SID)["running"] is busy
         [row] = listing.list_sessions(all_projects=True, include_closed=False)
         assert row["status"] == ("busy" if busy else "idle")
+
+
+def test_a_notice_taken_while_the_turn_ended_begins_no_turn() -> None:
+    """Rule: one taken from its queue before ``turn_duration`` is written after it and begins
+    nothing: measured on 2026-12-24, taken at 17:37:51, written just after the end, and nothing
+    more until 17:41:07, while the app said the session worked. The control: one taken after the
+    end begins a turn, and so does one taken during the turn and written in it."""
+    taken = {"type": "queue-operation", "operation": "dequeue"}
+    notice = {"type": "user", "message": {"role": "user", "content": "<task-notification>"}}
+    assert transcripts.turn_over(_lines(PROMPT, WORDS, taken, ENDED, notice))
+    assert not transcripts.turn_over(_lines(PROMPT, WORDS, ENDED, taken, notice))
+    assert not transcripts.turn_over(_lines(PROMPT, taken, notice, WORDS))
+    assert not transcripts.turn_over(_lines(PROMPT, WORDS, taken, ENDED, notice, WORDS))
