@@ -27,7 +27,7 @@ import { KeyboardAvoidingView, KeyboardProvider } from "react-native-keyboard-co
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { answerForm, answerPermission, changeMode, type FormAnswer, filesOf, switchSession, sessionModels, type SessionModels, actOn, listFolders, startSession, startState, renameSession, type Folder, forgetChat, sendState, sendToSession, listMachineSessions, watchSessions, listModels, machineHistory, normalizeBase, send, watchSession, type Activity, type Connection, type MachineSession, type Needs, type Permission, type Inside, listInside, type Said, type SessionAction, type Step } from "./api";
-import { patched, actionsFor, closingWords, modeChoices, modeWords, effortWord, offeredFor, shortModel, ago, answered, arrived, standing, type Stood, foldersFor, matchesSearch, modelName, newKey, orderedModels, projectName, replyOf, sessionHeading, stepLine, stepsToShow, titleOf, type Chat, type Model, labelOf, findNested, insideLine, sessionInLink, needWords, nested, withSkill, writtenOf } from "./logic";
+import { patched, actionsFor, closingWords, modeChoices, modeWords, effortWord, offeredFor, shortModel, ago, answered, arrived, standing, type Stood, foldersFor, matchesSearch, modelName, newKey, orderedModels, projectName, replyOf, sessionHeading, stepLine, stepsToShow, titleOf, type Chat, type Model, labelOf, findNested, insideLine, runningLine, sessionInLink, needWords, nested, withSkill, writtenOf } from "./logic";
 import { attachmentsLeft, forgetAttachments, useAttachments, useSendWhenDue } from "chat-ui/src/attachments";
 import { draftOf, forgetDrafts, givenBack, keepDraft, useDraft } from "./drafts";
 import { FormView } from "./Form";
@@ -701,6 +701,7 @@ function ChatsView({
           const status = statusOf(session);
           const draft = draftLine(session);
           const queued = queueLine(session.sid);
+          const within = runningLine(session.opened || [], session.running);
           const about = [
             // Most were started by hand: only an application's says whose it is.
             !item.origin ? projectName(item.project) : labelFor("origin", item.origin),
@@ -708,7 +709,7 @@ function ChatsView({
             contextGauge(session.context_tokens, session.context_window)?.text.replace(" tokens", ""),
           ];
           return (
-            <Pressable style={styles.row} onPress={() => onSession(session, item.heading)} accessibilityRole="button" accessibilityLabel={[item.heading, session.engine, status, session.needs ? needWords(session.needs.kind) : "", draft ? "draft" : "", queued?.text ?? ""].filter(Boolean).join(", ")}>
+            <Pressable style={styles.row} onPress={() => onSession(session, item.heading)} accessibilityRole="button" accessibilityLabel={[item.heading, session.engine, status, session.needs ? needWords(session.needs.kind) : "", draft ? "draft" : "", queued?.text ?? "", within].filter(Boolean).join(", ")}>
               <View style={{ flex: 1 }}>
                 <View style={{ flexDirection: "row", gap: 10 }}>
                   {session.status === "busy" ? (
@@ -741,6 +742,11 @@ function ChatsView({
                     {["", ...about.filter(Boolean)].join(" · ")}
                   </Text>
                 </View>
+                {within ? (
+                  <Text style={styles.withinText} numberOfLines={1}>
+                    {`↳ ${within}`}
+                  </Text>
+                ) : null}
                 {session.doing ? (
                   <Text style={styles.muted} numberOfLines={1}>
                     {`▸ ${session.doing.replace(/\s+/g, " ")}`}

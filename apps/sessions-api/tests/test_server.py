@@ -227,6 +227,8 @@ class SessionsApiTest(ServerCase):
         self.assertEqual([s["sid"] for s in sessions], ["aaaa1111-x", "bbbb2222-y"])
         self.assertEqual(sessions[0]["title"], "fix the build")
         self.assertTrue(all("pid" not in s for s in sessions))
+        # What still runs in it is said; one with nothing that runs says nothing of it.
+        self.assertEqual([s.get("running") for s in sessions], [{"agents": 2, "commands": 1}, None])
         self.assertEqual(
             self.machine_calls(),
             [["--json", "sessions", "list", "--limit", str(server.LIST_LIMIT)]],

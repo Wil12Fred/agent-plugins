@@ -71,6 +71,12 @@ claude-sessions new --name my-worker --cwd /path/to/project --terminal tmux \
 
 ### A headless worker: one keyed session
 
+**What still runs in it** (`inside.running`). A live row carries `running`: `{agents, commands}`,
+how many of its subagents and background commands go on, or `null` when none does or it is closed.
+Only what its transcript says since its process began is read, found by halving the file on its
+timestamps: ten live sessions took 1.06 s to read whole and take 0.16 s so (measured on
+2026-12-24), which is what the list pays for it.
+
 **What a session needs of a person** (`live.needs`). A row, and `activity`, carry `needs`:
 `{kind, text, since, open}`, or `null` when nothing is known to be needed. `kind` is `permission`,
 `answer` or `dialog`; `text` is known only for a background session; `open` says that a prompt is on

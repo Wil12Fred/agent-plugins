@@ -161,6 +161,9 @@ test.describe.serial("a chat from start to forgotten", () => {
     const first = page.getByRole("button", { name: "fix the build, claude, busy" });
     await expect(first).toBeVisible();
     await expect(page.getByRole("button", { name: "write tests, codex, idle" })).toBeVisible();
+    // What still runs in it is in its row, as on its screen; one where nothing runs says nothing.
+    await expect(first.getByText("↳ Running: 2 subagents · 1 command")).toBeVisible();
+    await expect(page.getByRole("button", { name: "write tests, codex, idle" }).getByText(/Running:/)).toHaveCount(0);
     await settle(page);
     await first.click();
     await expect(page.getByText("hello", { exact: true })).toBeVisible();
@@ -174,7 +177,7 @@ test.describe.serial("a chat from start to forgotten", () => {
   });
 
   test("i2. the filter button: several answers in each tab, counted, said over the list, and taken off", async () => {
-    const rows = page.getByRole("button", { name: /, (claude|codex), \w+$/ });
+    const rows = page.getByRole("button", { name: /, (claude|codex), \w+($|, )/ });
     await expect(rows).toHaveCount(4);
     await page.getByRole("button", { name: "Filters" }).click();
     await expect(page.getByRole("tab", { name: "From" })).toHaveAttribute("aria-selected", "true");

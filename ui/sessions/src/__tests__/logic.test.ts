@@ -1,6 +1,6 @@
 /* What the sessions app decides by itself. */
 
-import { findNested, sessionInLink, actionsFor, closingWords, connectorNote, effortWord, offeredFor, shortModel, ago, answered, arrived, standing, matchesSearch, newKey, projectName, orderedModels, replyOf, titleOf, type Model, stepLine, stepsToShow, sessionHeading, foldersFor, writtenOf, insideLine, nested, formAnswers, picked, modeChoices, modeWords, type Draft } from "../logic";
+import { findNested, sessionInLink, actionsFor, closingWords, connectorNote, effortWord, offeredFor, shortModel, ago, answered, arrived, standing, matchesSearch, newKey, projectName, orderedModels, replyOf, titleOf, type Model, stepLine, stepsToShow, sessionHeading, foldersFor, writtenOf, insideLine, runningLine, nested, formAnswers, picked, modeChoices, modeWords, type Draft } from "../logic";
 import { SseDecoder } from "chat-ui/src/stream";
 
 it("a new chat has a new key the channel accepts", () => {
@@ -206,6 +206,12 @@ describe("what a session opened is seen inside it", () => {
     expect(insideLine([{ status: "idle" }], rows.slice(1))).toBe("");
     // A session that waits for a person is not over.
     expect(insideLine([{ status: "busy" }, { status: "idle", needs: { kind: "answer" } }], [{ kind: "command", state: "running" }])).toBe("Running: 2 sessions · 1 command");
+  });
+  it("a row of the list says it from the counts the list gives, and nothing from none", () => {
+    expect(runningLine([], { agents: 4, commands: 3 })).toBe("Running: 4 subagents · 3 commands");
+    expect(runningLine([{ status: "busy" }], { agents: 0, commands: 1 })).toBe("Running: 1 session · 1 command");
+    expect(runningLine([], null)).toBe("");
+    expect(runningLine([], undefined)).toBe("");
   });
 });
 

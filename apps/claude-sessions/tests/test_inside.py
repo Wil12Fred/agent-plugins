@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import mmap
 from pathlib import Path
 from typing import Any
 
@@ -127,3 +128,68 @@ def test_a_subagent_says_its_task_and_its_steps_and_the_session_does_not(told: A
     assert states() == {"abcd1234": "done"}
     meta.write_text("{")
     assert inside.inside(SID)[0]["name"] == "Subagent"
+
+
+def test_the_list_says_how_many_go_on_in_a_live_session_and_only_those(
+    told: Any, tasks: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule: the list says what still runs in a session, as its screen does; one that ended is
+    not counted. Measured on 2026-12-24: study-tutor ran 4 subagents and 3 commands while its
+    row said nothing of them. The control: the same transcript with its process gone says none."""
+    from claude_sessions import listing
+
+    records = [r for k in ("t1", "t2") for r in (call(k, command=k), left(k, k, str(tasks / k)))]
+    told(*records, notice("t1", "completed"))
+    assert inside.running(SID) == {"agents": 0, "commands": 1}
+    agent = {"sessionId": SID, "status": "idle", "pid": 4242, "kind": "interactive", "cwd": "/w"}
+    monkeypatch.setattr(live, "agents", lambda: [{**agent, "startedAt": 1}])
+    [row] = listing.list_sessions(all_projects=True, include_closed=False)
+    assert row["running"] == {"agents": 0, "commands": 1}
+    told(*records, notice("t1", "completed"), notice("t2", "completed"))
+    [row] = listing.list_sessions(all_projects=True, include_closed=False)
+    assert row["running"] is None
+    told(*records, began=None)
+    monkeypatch.setattr(live, "agents", lambda: [])
+    assert inside.running(SID) is None
+    assert [r["running"] for r in listing.list_sessions(all_projects=True)] == [None]
+
+
+def test_counting_reads_only_what_was_written_since_its_process_began(
+    told: Any, tasks: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule: the count agrees with the full look, also in a long transcript of which only the
+    end is read; what was left before its process began is not counted, and what began since is,
+    until it ends. Measured on 2026-12-24: reading ten live transcripts whole took 1.06 s and
+    added that to every list; from where their processes began, 0.16 s."""
+    old = "2025-06-01T00:00:00.000Z"
+    filler = [
+        {
+            "type": "assistant",
+            "timestamp": old,
+            "message": {"content": [{"type": "text"}]},
+            "x": "y" * 900,
+        }
+        for _ in range(600)
+    ]
+    lately = [{**r, "timestamp": AT} for r in filler]
+    before = [{**r, "timestamp": old} for r in (call("a", command="a"), left("a", "ta", ""))]
+    now = [r for k in ("b", "c") for r in (call(k, command=k), left(k, "t" + k, str(tasks / k)))]
+    told(*filler, *before, *filler, *now, *lately, notice("tc", "completed"))
+    assert states() == {"ta": "stopped", "tb": "running", "tc": "done"}
+    looked: list[int] = []
+    real = inside._from
+    monkeypatch.setattr(
+        inside, "_from", lambda m, since: looked.append(real(m, since)) or looked[-1]
+    )
+    assert inside.running(SID) == {"agents": 0, "commands": 1}
+    assert looked and looked[0] > 0  # it began past what was written before
+    # And it does skip: it begins after what was written before, and no later than what began.
+    path = paths.PROJECTS / "-w" / f"{SID}.jsonl"
+    whole = path.read_bytes()
+    with path.open("rb") as handle, mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ) as m:
+        first = inside._from(m, BEGAN - 60)
+    assert whole.index(b'"tb"') - (1 << 17) < first <= whole.index(b'"command": "b"')
+    told(
+        *filler, *before, *filler, *now, *lately, notice("tc", "completed"), notice("tb", "failed")
+    )
+    assert inside.running(SID) is None

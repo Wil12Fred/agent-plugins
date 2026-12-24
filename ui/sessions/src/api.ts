@@ -94,6 +94,8 @@ export type MachineSession = {
   chat?: { key: string; model: string } | null;
   /** The last step of a busy one, in a few words. */
   doing?: string | null;
+  /** Its subagents and background commands that go on; null or absent: none, or not known. */
+  running?: { agents: number; commands: number } | null;
 };
 /** A session waits for a person. `open`: what it asks is on its screen, and a message would answer
  * that; not so when it only ended its turn asking. `text` is often empty: then it is seen there. */

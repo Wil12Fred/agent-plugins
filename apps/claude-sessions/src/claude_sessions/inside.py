@@ -9,6 +9,7 @@ be written to. Neither is a documented interface (measured on 2.1.349).
 from __future__ import annotations
 
 import json
+import mmap
 import os
 import re
 from datetime import datetime
@@ -43,9 +44,55 @@ def _about(given: object) -> str:
     return " ".join(str(next(found, "")).split())
 
 
-def _commands(path: Path) -> tuple[dict[str, dict[str, Any]], dict[str, str]]:
+STAMP = re.compile(rb'"timestamp":\s*"([^"]+)"')
+
+
+def _from(whole: mmap.mmap, since: float) -> int:
+    """Where the lines written since ``since`` begin, about: a transcript is written in order, so
+    it is halved until there. A minute early, for a clock that is a little off."""
+    low, high = 0, len(whole)
+    while high - low > 1 << 16:
+        middle = (low + high) // 2
+        line = whole.find(b"\n", middle) + 1
+        stamp = STAMP.search(whole, line, min(len(whole), line + (1 << 16))) if line else None
+        if stamp is None or _seconds(stamp.group(1).decode()) >= since - 60:
+            high = middle
+        else:
+            low = middle
+    return whole.rfind(b"\n", 0, low) + 1
+
+
+def _marked(handle: Any, marks: tuple[bytes, ...], since: float = 0.0) -> list[bytes]:
+    """The lines that hold one of ``marks``, in order, of those written since ``since``: looked
+    for in the bytes, which is many times quicker than going line by line."""
+    try:
+        whole = mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ)
+    except ValueError:  # empty
+        return []
+    starts: set[int] = set()
+    with whole:
+        first = _from(whole, since) if since else 0
+        for mark in marks:
+            at = whole.find(mark, first)
+            while at >= 0:
+                start = whole.rfind(b"\n", 0, at) + 1
+                starts.add(start)
+                end = whole.find(b"\n", at)
+                at = whole.find(mark, end if end >= 0 else len(whole))
+        lines = []
+        for start in sorted(starts):
+            end = whole.find(b"\n", start)
+            lines.append(whole[start : end if end >= 0 else len(whole)])
+    return lines
+
+
+def _commands(
+    path: Path, named: bool = True, since: float = 0.0
+) -> tuple[dict[str, dict[str, Any]], dict[str, str]]:
     """``(commands by id, how each thing that ended did)``. The whole transcript is gone through,
-    but only the few lines that can say either are parsed."""
+    but only the few lines that can say either are parsed; ``named``: the calls too, which say
+    what each command is, and are most of a transcript's lines. Not named, only what was written
+    since ``since`` is read."""
     calls: dict[str, dict[str, Any]] = {}
     found: dict[str, dict[str, Any]] = {}
     ends: dict[str, str] = {}
@@ -54,10 +101,12 @@ def _commands(path: Path) -> tuple[dict[str, dict[str, Any]], dict[str, str]]:
     except OSError:
         return found, ends
     with handle:
-        for raw in handle:
+        marks = (b'"backgroundTaskId"', b"<task-notification>")
+        lines = handle if named else _marked(handle, marks, since)
+        for raw in lines:
             started = b'"backgroundTaskId"' in raw
             ended = b"<task-notification>" in raw
-            if not (started or ended or b'"tool_use"' in raw):
+            if not (started or ended or (named and b'"tool_use"' in raw)):
                 continue
             try:
                 record = json.loads(raw)
@@ -114,15 +163,16 @@ def _since(sid: str) -> float | None:
     return began / 1000 if isinstance(began, int | float) else 0.0
 
 
-def inside(sid: str) -> list[dict[str, Any]]:
+def inside(sid: str, named: bool = True) -> list[dict[str, Any]]:
     """``{id, kind, name, about, state, at}`` of each, the newest first. ``kind``: ``agent`` or
     ``command``; ``state``: ``running``, ``done``, ``failed`` or ``stopped``; ``at``: epoch
     seconds. What had not ended when its session's process did was stopped with it."""
     path = transcripts.find_session(sid)
     if path is None:
         return []
-    commands, ends = _commands(path)
     since = _since(path.stem)
+    # Unnamed, what was left before this process began is not read: it was stopped with it.
+    commands, ends = _commands(path, named, 0.0 if named or since is None else since)
 
     def state(key: str, at: float, finished: bool = False) -> str:
         if key in ends:
@@ -197,3 +247,12 @@ def look(sid: str, key: str) -> dict[str, Any] | None:
     output = Path(_commands(path)[0][key]["output"])
     own = output.name == f"{key}.output" and output.parent.name == "tasks"
     return {**row, "output": _end_of(output) if own and not output.is_symlink() else ""}
+
+
+def running(sid: str) -> dict[str, int] | None:
+    """``{agents, commands}``: how many of each go on in it; ``None`` when none does. What the
+    list says of a session whose turn may be over while they still run."""
+    # Counted, not named: a long session's calls took a second to read for ten of them.
+    rows = [row["kind"] for row in inside(sid, named=False) if row["state"] == "running"]
+    agents, commands = rows.count("agent"), rows.count("command")
+    return {"agents": agents, "commands": commands} if agents or commands else None

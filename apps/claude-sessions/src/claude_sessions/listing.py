@@ -31,6 +31,7 @@ def _row(
     held: noted.Held = noted.Held(),  # noqa: B008 - frozen
     needs: dict[str, Any] | None = None,
     opening: str = "",
+    running: dict[str, int] | None = None,
 ) -> dict[str, Any]:
     return {
         "engine": "claude",
@@ -42,6 +43,9 @@ def _row(
         "status": status,
         # What it needs of a person: `live.needs`. ``None``: nothing that is known.
         "needs": needs,
+        # Its subagents and background commands that go on: `inside.running`. Only a live one's
+        # are looked for; ``None``: none.
+        "running": running,
         "started": started,
         "title": shorten(title),
         "opening": opening[:OPENING],
@@ -116,6 +120,9 @@ def list_sessions(
     tell "open in a terminal, injectable" from "saved, resumable only". One whose process runs
     out of sight, in the background or parked, is among the latter with its own status.
     """
+    # Here: what it reads imports, through the activity, what imports this.
+    from claude_sessions import inside
+
     titles = transcripts.history_titles()
     archived = archive.archived_sessions()
     rows: list[dict[str, Any]] = []
@@ -165,6 +172,7 @@ def list_sessions(
                 else noted.Held(),
                 needs=asked.get(sid),
                 opening=transcripts.first_prompt(found) if found else "",
+                running=inside.running(sid) if agent.get("pid") else None,
             )
         )
 

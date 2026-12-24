@@ -239,6 +239,12 @@ export function insideLine(opened: { status: string; needs?: unknown }[], rows: 
   return parts.length ? `Running: ${parts.join(" · ")}` : "";
 }
 
+/** The same line for a row of the list, from the counts the list gives. */
+export function runningLine(opened: { status: string; needs?: unknown }[], running?: { agents: number; commands: number } | null): string {
+  const rows = (kind: string, n: number) => Array.from({ length: Math.max(0, n || 0) }, () => ({ kind, state: "running" }));
+  return insideLine(opened, [...rows("agent", running?.agents ?? 0), ...rows("command", running?.commands ?? 0)]);
+}
+
 /** What a session waits for, in words. */
 export function needWords(kind: string): string {
   return kind === "permission" ? "Needs your approval" : kind === "answer" ? "Asks you something" : kind === "inside" ? "A session it opened needs you" : "Waits for you";

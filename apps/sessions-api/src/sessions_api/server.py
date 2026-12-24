@@ -137,6 +137,7 @@ LISTED = (
     "status",
     "title",
     "project",
+    "running",
     "model",
     "effort",
     "context_tokens",

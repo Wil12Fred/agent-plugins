@@ -26,7 +26,8 @@ phone / browser ──token──► sessions-api ──► agent-sessions (a co
 - What **another agent** wrote to a session stands apart from the person's words and from the answers, under
   "From" and its name; a long one shows its beginning and "Show all". That a session it waited for is idle is
   one line. The reports of a session's own subagents are not in the chat: they are its work, and "Agents and
-  commands" lists them.
+  commands" lists them. Its row in the list says what of them still runs, as its screen does ("↳ Running: 4
+  subagents · 3 commands"), also when its turn is over and it is shown idle.
 - A message sent with pictures from somewhere else (pasted in a terminal, sent from the web) says how many, under
   its words; one that was only pictures is there too. They are not shown yet.
 - What is written and not sent waits in its session, with the files the server has, for as long as the app runs.

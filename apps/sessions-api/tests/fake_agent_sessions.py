@@ -173,6 +173,7 @@ elif args[:3] == ["--json", "sessions", "list"]:
                         "title": "fix the build",
                         "status": "busy",
                         "doing": "Run the checks",
+                        "running": {"agents": 2, "commands": 1},
                         "pid": 4242,
                         "project": "/p",
                         "model": "m",
