@@ -39,6 +39,7 @@ from bookkit.book import (
     SPOKEN,
     BlockType,
     Book,
+    Level,
     Meta,
     chapter_files,
     read_meta,
@@ -52,6 +53,8 @@ LABELS: dict[str, dict[str, str]] = {
         "contents": "Contents",
         "author": "Author",
         "built": "Built",
+        "levels": "Levels",
+        "objective": "Objective",
         "definition": "Definition",
         "theorem": "Theorem",
         "proof": "Proof",
@@ -84,6 +87,8 @@ LABELS: dict[str, dict[str, str]] = {
         "contents": "Contenido",
         "author": "Autor",
         "built": "Generado",
+        "levels": "Niveles",
+        "objective": "Objetivo",
         "definition": "Definición",
         "theorem": "Teorema",
         "proof": "Demostración",
@@ -480,6 +485,26 @@ class _Blocks:
         )
 
 
+def _levels(levels: tuple[Level, ...], labels: dict[str, str]) -> str:
+    """The levels ``book.toml`` describes, on the title page: each one's title (its id when
+    it has none), objective and description."""
+    shown = [v for v in levels if v.objective or v.description or v.title]
+    if not shown:
+        return ""
+    items = "".join(
+        f"<li><strong>{html.escape(v.title or v.id)}</strong>"
+        + (
+            f"<p><em>{labels['objective']}:</em> {html.escape(v.objective)}</p>"
+            if v.objective
+            else ""
+        )
+        + (f"<p>{html.escape(v.description)}</p>" if v.description else "")
+        + "</li>"
+        for v in shown
+    )
+    return f'<section class="levels"><h2>{labels["levels"]}</h2><ul>{items}</ul></section>'
+
+
 def build(book: Book, out: Path) -> Built:
     """Write the EPUB and the HTML copy of ``book`` under ``out``, then check the EPUB."""
     meta = book.meta
@@ -499,7 +524,7 @@ def build(book: Book, out: Path) -> Built:
     pages["titlepage.xhtml"] = xhtml_page(
         title,
         '<section class="titlepage" epub:type="titlepage">'
-        f"<h1>{html.escape(title)}</h1>{subtitle}{author}"
+        f"<h1>{html.escape(title)}</h1>{subtitle}{author}{_levels(meta.level_texts, labels)}"
         f"<p><small>{labels['built']} {now:%Y-%m-%d}</small></p></section>",
         lang,
     )

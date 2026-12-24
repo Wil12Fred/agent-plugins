@@ -50,6 +50,11 @@
             }
           }
         },
+        "level_texts": {
+          "description": "book.toml [[levels]] given as tables, in order: each level's id and the texts it has. levels lists every id.",
+          "type": "array",
+          "items": {"$ref": "#/definitions/level"}
+        },
         "retired": {
           "description": "book.toml retired: ids and locators the book removed, never to be used again.",
           "type": "array",
@@ -80,7 +85,8 @@
             "additionalProperties": false,
             "properties": {
               "id": {"$ref": "#/definitions/text"},
-              "answer": {"enum": ["text", "list", "any"]}
+              "answer": {"enum": ["text", "list", "any"]},
+              "hint": {"type": "boolean", "description": "false: its practice exercises need no hint (absent means true)."}
             }
           }
         },
@@ -149,7 +155,17 @@
               }
             }
           },
-          "blocks": {"type": "array", "items": {"$ref": "#/definitions/block"}}
+          "blocks": {"type": "array", "items": {"$ref": "#/definitions/block"}},
+          "concepts": {
+            "description": "The translation's concepts.json: the translated title of each concept the book titles; one left out takes its section's translated title.",
+            "type": "object",
+            "additionalProperties": {"$ref": "#/definitions/text"}
+          },
+          "levels": {
+            "description": "The translation's levels.toml: each level id the book describes, with its translated texts.",
+            "type": "object",
+            "additionalProperties": {"type": "object", "additionalProperties": {"$ref": "#/definitions/text"}}
+          }
         }
       }
     },
@@ -183,6 +199,17 @@
     }
   },
   "definitions": {
+    "level": {
+      "type": "object",
+      "required": ["id"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"$ref": "#/definitions/text"},
+        "title": {"$ref": "#/definitions/text"},
+        "objective": {"$ref": "#/definitions/text"},
+        "description": {"$ref": "#/definitions/text"}
+      }
+    },
     "locator": {"type": "string", "pattern": "^\\d\\d-[a-z0-9-]+\\.md#\\d+(\\.\\d+){0,3}$"},
     "text": {"type": "string", "minLength": 1},
     "audience": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$"},
@@ -353,7 +380,7 @@
           }
         }
       },
-      "required": ["type", "level", "concept", "prompt", "answer", "hint", "solution"],
+      "required": ["type", "level", "concept", "prompt", "answer", "solution"],
       "additionalProperties": false,
       "properties": {
         "type": {
@@ -375,7 +402,8 @@
           }
         },
         "answer": {"description": "For a built-in type, text or a list of text (see if/then); for a declared one, the shape it declares."},
-        "hint": {"$ref": "#/definitions/text"},
+        "hint": {"$ref": "#/definitions/text", "description": "Required unless use is exam or the type says hint = false (check enforces it)."},
+        "use": {"enum": ["practice", "exam"], "description": "Absent means practice; an exam item may have no hint."},
         "solution": {"$ref": "#/definitions/text"},
         "origin": {
           "enum": ["authored", "adapted", "exam-style"],

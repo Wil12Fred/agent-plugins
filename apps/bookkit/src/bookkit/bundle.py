@@ -128,7 +128,7 @@ class _Who:
 
 
 def _translation(text: Text, who: _Who, book: Book) -> dict[str, Any]:
-    return {
+    found: dict[str, Any] = {
         "chapters": [_chapter(c) for c in text.chapters],
         "outline": [
             who.node({"locator": n.locator, "title": n.title, "text": n.text}, n)
@@ -136,6 +136,11 @@ def _translation(text: Text, who: _Who, book: Book) -> dict[str, Any]:
         ],
         "blocks": [who.block(_block(b, book), b) for b in text.blocks],
     }
+    if text.levels is not None:
+        found["levels"] = text.levels
+    if text.concept_titles is not None:
+        found["concepts"] = text.concept_titles
+    return found
 
 
 def export(book: Book, *, spoken: bool = False, audience: str | None = None) -> dict[str, Any]:

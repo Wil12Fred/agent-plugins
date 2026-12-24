@@ -78,6 +78,13 @@ EXERCISE_TYPES = "exercise_types"
 ANSWERS = ("text", "list", "any")
 """What a declared exercise type's ``answer`` is: text, a list of text, or any data."""
 BUILT_IN_EXERCISES = ("choice", "multi-choice", "short-answer", "fill-blank")
+USES = ("practice", "exam")
+"""An exercise's ``use``: practice (the default; it needs a hint) or exam (it may have none)."""
+LEVELS_FILE = "levels.toml"
+"""A translation's texts of the book's levels: ``[<level id>]`` title, objective, description."""
+LEVEL_TEXTS = ("title", "objective", "description")
+CONCEPT_TITLES = "concepts.json"
+"""A translation's titles of the book's concepts: ``{concept id: title}``."""
 FIELD_NAME = re.compile(r"^[a-z][a-z0-9_]*$")
 FIELD_TYPES = ("text", "number", "list")
 """What a declared field may be, beside ``enum:a,b,c``: a date or a reference is an
@@ -241,9 +248,32 @@ class ExerciseType:
 
     id: str
     answer: str = "text"
+    hint: bool = True
+    """Whether its practice exercises need a hint (``hint = false``: none of them does)."""
 
     def as_dict(self) -> dict[str, Any]:
-        return {"id": self.id, "answer": self.answer}
+        found: dict[str, Any] = {"id": self.id, "answer": self.answer}
+        if not self.hint:
+            found["hint"] = False
+        return found
+
+
+@dataclass(frozen=True)
+class Level:
+    """A level that ``book.toml`` describes: ``[[levels]]`` id with its title, objective and
+    description (each may be empty), which a translation translates in ``levels.toml``."""
+
+    id: str
+    title: str = ""
+    objective: str = ""
+    description: str = ""
+
+    def texts(self) -> dict[str, str]:
+        """The texts it has, by name."""
+        return {k: getattr(self, k) for k in LEVEL_TEXTS if getattr(self, k)}
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"id": self.id, **self.texts()}
 
 
 @dataclass(frozen=True)
@@ -273,6 +303,8 @@ class Meta:
     """``book.toml`` ``[[block_types]]``: kinds of typed block the book adds."""
     exercise_types: tuple[ExerciseType, ...] = ()
     """``book.toml`` ``[[exercise_types]]``: types of exercise the book adds."""
+    level_texts: tuple[Level, ...] = ()
+    """The levels ``book.toml`` gives as tables, with their texts; ``levels`` has every id."""
     retired: tuple[str, ...] = ()
     """``book.toml`` ``retired``: ids and locators it removed, never to be used again."""
     require_sources: str = "off"
@@ -306,7 +338,13 @@ class Meta:
             found["exercise_types"] = [d.as_dict() for d in self.exercise_types]
         if self.retired:
             found["retired"] = list(self.retired)
+        if self.level_texts:
+            found["level_texts"] = [v.as_dict() for v in self.level_texts]
         return found
+
+    def level(self, ident: str) -> Level | None:
+        """The texts ``book.toml`` gives the level ``ident``, if it is given as a table."""
+        return next((v for v in self.level_texts if v.id == ident), None)
 
     @property
     def kinds(self) -> tuple[str, ...]:
@@ -411,6 +449,12 @@ class Text:
     blocks: list[Block] = field(default_factory=list)
     links: list[tuple[str, int, str]] = field(default_factory=list)
     """``(file, line, target)`` of every internal link outside fenced blocks."""
+    levels: dict[str, dict[str, str]] | None = None
+    """A translation's ``levels.toml``: each level id and its translated texts; ``None`` when
+    the file is absent (and for the book itself, whose texts are in ``book.toml``)."""
+    concept_titles: dict[str, str] | None = None
+    """A translation's ``concepts.json``: each concept's translated title; ``None`` when the
+    file is absent. A concept it leaves out is titled by its section's translated title."""
 
     def node(self, locator: str) -> Node | None:
         return next((n for n in self.nodes if n.locator == locator), None)
@@ -862,10 +906,7 @@ def read_meta(book: Path, problems: list[Problem]) -> Meta:
             )
         )
         values["id"] = ""  # reported, never used: the id names files under --out
-    levels = data.get("levels", [])
-    if not isinstance(levels, list) or not all(isinstance(v, str) and v for v in levels):
-        problems.append(Problem(META_FILE, "book-toml", "levels must be a list of text"))
-        levels = []
+    levels, level_texts = _declared_levels(data, problems)
     if len(set(levels)) != len(levels):
         problems.append(Problem(META_FILE, "book-toml", "levels repeats a level"))
     translations = _declared_translations(data, values["language"], problems)
@@ -895,9 +936,79 @@ def read_meta(book: Path, problems: list[Problem]) -> Meta:
         block_fields=block_fields,
         block_types=block_types,
         exercise_types=exercise_types,
+        level_texts=level_texts,
         retired=tuple(retired),
         require_sources=require_sources,
     )
+
+
+def _declared_levels(
+    data: dict[str, Any], problems: list[Problem]
+) -> tuple[list[str], tuple[Level, ...]]:
+    """``levels``: each a level id, or a ``[[levels]]`` table of ``id`` and optional
+    ``title``, ``objective`` and ``description``. Returns every id, and the tables."""
+    levels = data.get("levels", [])
+    if not isinstance(levels, list):
+        problems.append(Problem(META_FILE, "book-toml", "levels must be a list"))
+        return [], ()
+    ids: list[str] = []
+    found: list[Level] = []
+    for item in levels:
+        if isinstance(item, str) and item:
+            ids.append(item)
+            continue
+        if not isinstance(item, dict):
+            problems.append(
+                Problem(META_FILE, "book-toml", "a level is text or a table with an id")
+            )
+            continue
+        ident = item.get("id")
+        if not (isinstance(ident, str) and ident):
+            problems.append(Problem(META_FILE, "book-toml", "a [[levels]] table needs an id"))
+            continue
+        for key in sorted(set(item) - {"id", *LEVEL_TEXTS}):
+            problems.append(
+                Problem(META_FILE, "book-toml", f"levels {ident!r}: unknown key {key!r}")
+            )
+        texts: dict[str, str] = {}
+        for key in LEVEL_TEXTS:
+            value = item.get(key, "")
+            if not isinstance(value, str):
+                problems.append(
+                    Problem(META_FILE, "book-toml", f"levels {ident!r}: {key} must be text")
+                )
+                value = ""
+            texts[key] = value.strip()
+        ids.append(ident)
+        found.append(Level(ident, **texts))
+    return ids, tuple(found)
+
+
+def read_levels(
+    folder: Path, prefix: str, problems: list[Problem]
+) -> dict[str, dict[str, str]] | None:
+    """A translation's ``levels.toml``: ``{level id: {text name: text}}``, ``None`` when it is
+    absent. Its shape is checked here; whether it matches the book's levels, in ``check``."""
+    target = folder / LEVELS_FILE
+    if not target.is_file():
+        return None
+    where = prefix + LEVELS_FILE
+    try:
+        data = tomllib.loads(target.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
+        problems.append(Problem(where, "translation", f"not valid TOML: {exc}"))
+        return {}
+    found: dict[str, dict[str, str]] = {}
+    for ident, texts in data.items():
+        if not isinstance(texts, dict) or not all(
+            isinstance(v, str) and v.strip() for v in texts.values()
+        ):
+            problems.append(
+                Problem(where, "translation", f"[{ident}] must be a table of non-empty text")
+            )
+            continue
+        found[ident] = {k: v.strip() for k, v in texts.items()}
+    return found
 
 
 def _declared_require(data: dict[str, Any], problems: list[Problem]) -> str:
@@ -1019,8 +1130,9 @@ def _declared_exercise_types(
     found: list[ExerciseType] = []
     for item in table:
         ident, answer = item.get("id"), item.get("answer", "text")
+        hint = item.get("hint", True)
         where = f"{EXERCISE_TYPES} {ident!r}"
-        for key in sorted(set(item) - {"id", "answer"}):
+        for key in sorted(set(item) - {"id", "answer", "hint"}):
             bad(f"{where}: unknown key {key!r}")
         if not (isinstance(ident, str) and AUDIENCE_ID.match(ident)):
             bad(f"{where}: id must be lowercase letters, digits and -")
@@ -1034,7 +1146,10 @@ def _declared_exercise_types(
         if answer not in ANSWERS:
             bad(f"{where}: answer must be one of {', '.join(ANSWERS)}")
             continue
-        found.append(ExerciseType(ident, answer))
+        if not isinstance(hint, bool):
+            bad(f"{where}: hint must be true or false")
+            hint = True
+        found.append(ExerciseType(ident, answer, hint))
     return tuple(found)
 
 
@@ -1266,6 +1381,32 @@ def read_concepts(book: Path, problems: list[Problem]) -> list[Concept]:
     return found
 
 
+def read_concept_titles(
+    folder: Path, prefix: str, problems: list[Problem]
+) -> dict[str, str] | None:
+    """A translation's ``concepts.json``: ``{concept id: title}``, ``None`` when it is
+    absent. Its shape is checked here; whether each id is a titled concept, in ``check``."""
+    target = folder / CONCEPT_TITLES
+    if not target.is_file():
+        return None
+    where = prefix + CONCEPT_TITLES
+    try:
+        data = json.loads(target.read_text(encoding="utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        problems.append(Problem(where, "translation", f"invalid JSON: {exc}"))
+        return {}
+    if not isinstance(data, dict):
+        problems.append(Problem(where, "translation", "must be an object of concept titles"))
+        return {}
+    found: dict[str, str] = {}
+    for ident, title in data.items():
+        if not isinstance(title, str) or not title.strip():
+            problems.append(Problem(where, "translation", f"{ident}: title must be non-empty text"))
+            continue
+        found[ident] = title.strip()
+    return found
+
+
 def read_hints(book: Path, problems: list[Problem]) -> dict[str, dict[str, str]]:
     folder = book / "hints"
     found: dict[str, dict[str, str]] = {}
@@ -1297,6 +1438,20 @@ def read_contents(book: Path, problems: list[Problem] | None = None) -> list[str
     if front.error and problems is not None:
         problems.append(Problem(f"{CONTENTS}:1", "front-matter", front.error))
     return re.findall(r"\]\((\d\d-[a-z0-9-]+\.md#[\d.]+)\)", text[len(front.text) :])
+
+
+def _inherit(book: Text, translated: Text, meta: Meta) -> None:
+    """A translated block leaves out the fields the book declares and does not translate:
+    it has the book's (same locator, kind and id). One it writes anyway, ``check`` compares."""
+    known = {(b.locator, b.kind, b.id): b for b in book.blocks}
+    for block in translated.blocks:
+        source = known.get((block.locator, block.kind, block.id))
+        shape = meta.block_type(block.kind) or meta.fields_of(block.kind)
+        if source is None or shape is None:
+            continue
+        for name in shape.fields:
+            if name not in shape.translatable and name in source.data and name not in block.data:
+                block.data[name] = source.data[name]
 
 
 def read(book: Path) -> Book:
@@ -1332,7 +1487,11 @@ def read(book: Path) -> Book:
                 )
             )
             continue
-        translations[lang] = read_text(target, problems, prefix=f"{where}/", kinds=meta.kinds)
+        translated = read_text(target, problems, prefix=f"{where}/", kinds=meta.kinds)
+        translated.levels = read_levels(target, f"{where}/", problems)
+        translated.concept_titles = read_concept_titles(target, f"{where}/", problems)
+        _inherit(text, translated, meta)
+        translations[lang] = translated
         folders[lang] = where
     return Book(
         path=book,

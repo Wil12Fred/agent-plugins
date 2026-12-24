@@ -6,7 +6,8 @@
   each hints file covers every section and subsection;
 * typed blocks: the fields of their kind and no others; ids unique in the book; an
   exercise's ``concept`` in the concept map and its ``level`` among ``book.toml`` levels;
-  a choice answer among the options; every exercise with a solution; the fields a book
+  a choice answer among the options; every exercise with a solution, and with a hint
+  unless it is an exam item (``use: exam``) or of a type with ``hint = false``; the fields a book
   declares for a kind (``[[block_fields]]``) present and of their type;
 * a lesson is its section's first typed block, one per section, its items blocks of the book
   that are not lessons;
@@ -16,9 +17,11 @@
   code span, URL and link target of the book (it may add code spans), its code blocks byte
   for byte and its tables with as many rows. Its typed blocks are the book's (same id, kind
   and section), though it may still lack some, with the same fields; ``type``, ``level``,
-  ``concept``, ``answer``, ``origin``, ``source`` and the option ids unchanged, the
+  ``concept``, ``answer``, ``origin``, ``use``, ``source`` and the option ids unchanged, the
   ``figure`` too but for its captions and labels, and every code span of each text field
-  kept;
+  kept (a declared field it does not translate it may leave out, and has the book's); its
+  ``levels.toml`` translates every text the book gives a level, and nothing else; its
+  ``concepts.json`` titles only concepts the book titles;
 * audiences (:mod:`bookkit.audience`): every mark names a declared audience, nothing is
   more open than its parent, an exercise is shown only to audiences taught its concept, and
   no link leads an audience into a section it may not read;
@@ -40,13 +43,17 @@ from bookkit.book import (
     BLOCK_ID,
     CHAPTER_FILE,
     CONCEPT_MAP,
+    CONCEPT_TITLES,
     CONTENTS,
     FENCE_OPEN,
     INLINE_CODE,
     KINDS,
     KNOWLEDGE_KINDS,
+    LEVEL_TEXTS,
+    LEVELS_FILE,
     LINK,
     SPOKEN,
+    USES,
     Block,
     Book,
     Problem,
@@ -67,7 +74,7 @@ FIELDS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
     "example": (frozenset({"id", "problem", "solution"}), frozenset({"audience"})),
     "exercise": (
         frozenset({"id", "type", "level", "concept", "prompt", "answer", "hint", "solution"}),
-        frozenset({"options", "figure", "audience", "origin", "source"}),
+        frozenset({"options", "figure", "audience", "origin", "source", "use"}),
     ),
     "mistake": (
         frozenset({"id", "concept", "wrong", "right", "why"}),
@@ -98,6 +105,7 @@ FIXED_FIELDS = (
     "answer",
     "audience",
     "origin",
+    "use",
     "items",
     *knowledge.FIXED_FIELDS[1:],
 )
@@ -312,6 +320,8 @@ def block_problems(block: Block, book: Book) -> list[tuple[str, str]]:
         required, optional = FIELDS[kind]
     else:  # a kind the book declares: an id, an audience, and its fields
         required, optional = frozenset({"id"}), frozenset({"audience"})
+    if kind == "exercise" and not needs_hint(data, book):
+        required, optional = required - {"hint"}, optional | {"hint"}
     declared = shape(kind, book)
     if declared is not None:
         required = required | set(declared.required)
@@ -368,6 +378,17 @@ def block_problems(block: Block, book: Book) -> list[tuple[str, str]]:
                 if not fenced and unclosed_code_span(line) is not None:
                     bad(f"{name}: a code span is not closed on line {offset + 1}", "code-span")
     return found
+
+
+def needs_hint(data: Mapping[str, Any], book: Book) -> bool:
+    """Whether an exercise must have a hint: one for practice (``use`` absent or
+    ``practice``) of a type that asks for hints (every built-in one; a declared one unless it
+    says ``hint = false``). An exam item, or a Parsons-like type, may have none."""
+    if data.get("use") == "exam":
+        return False
+    kind = data.get("type")
+    own = book.meta.exercise_type(kind) if isinstance(kind, str) else None
+    return own is None or own.hint
 
 
 def shape(kind: str, book: Book) -> Any:
@@ -443,6 +464,8 @@ def _exercise(data: Mapping[str, Any], book: Book) -> list[tuple[str, str]]:
     if "type" in data and kind not in EXERCISE_TYPES and own is None:
         types = [*EXERCISE_TYPES, *(t.id for t in book.meta.exercise_types)]
         found.append((f"type {kind!r} is not one of {', '.join(types)}", "block-field"))
+    if "use" in data and data["use"] not in USES:
+        found.append((f"use {data['use']!r} is not one of {', '.join(USES)}", "block-field"))
     if "level" in data:
         level = data["level"]
         if not book.meta.levels:
@@ -732,6 +755,61 @@ def _translations(book: Book, problems: list[Problem]) -> None:
         for block in text.blocks:
             for message, rule in block_problems(block, book):
                 problems.append(Problem(prefix + block.where, rule, message))
+        _translated_levels(book, text.levels, prefix, problems)
+        _translated_concepts(book, text.concept_titles, prefix, problems)
+
+
+def _translated_concepts(
+    book: Book, titles: dict[str, str] | None, prefix: str, problems: list[Problem]
+) -> None:
+    """A translation's ``concepts.json`` titles only concepts the book titles: an unknown id,
+    or one the book leaves to its section's title, is an error. A concept it leaves out is
+    not: its section's translated title stands for it, as the book's does."""
+    where = prefix + CONCEPT_TITLES
+    titled = {c.id for c in book.concepts if c.title}
+    known = {c.id for c in book.concepts}
+    for ident in titles or {}:
+        if ident not in known:
+            problems.append(Problem(where, "translation", f"{ident} is not in {CONCEPT_MAP}"))
+        elif ident not in titled:
+            problems.append(
+                Problem(where, "translation", f"{ident} has no title in {CONCEPT_MAP} to translate")
+            )
+
+
+def _translated_levels(
+    book: Book, levels: dict[str, dict[str, str]] | None, prefix: str, problems: list[Problem]
+) -> None:
+    """A translation's ``levels.toml`` has each text the book gives a level, and nothing
+    else: a level the book does not describe, or a text it lacks, is an error."""
+    where = prefix + LEVELS_FILE
+    wanted = {v.id: v.texts() for v in book.meta.level_texts if v.texts()}
+    if levels is None:
+        if wanted:
+            problems.append(
+                Problem(
+                    where, "translation", f"missing: the book describes levels {sorted(wanted)}"
+                )
+            )
+        return
+    for ident, texts in levels.items():
+        if ident not in wanted:
+            problems.append(
+                Problem(where, "translation", f"[{ident}] is not a level the book describes")
+            )
+            continue
+        extra = sorted(set(texts) - set(wanted[ident]))
+        if extra:
+            known = [k for k in LEVEL_TEXTS if k in wanted[ident]]
+            problems.append(
+                Problem(where, "translation", f"[{ident}] has {extra}; the book's has {known}")
+            )
+    for ident, texts in wanted.items():
+        missing = [k for k in texts if k not in levels.get(ident, {})]
+        if missing:
+            problems.append(
+                Problem(where, "translation", f"[{ident}] does not translate {missing}")
+            )
 
 
 @dataclass

@@ -42,9 +42,11 @@ from bookkit.book import (
     AUDIENCES,
     CHAPTER_FILE,
     CONCEPT_MAP,
+    CONCEPT_TITLES,
     CONTENTS,
     FENCE_OPEN,
     INLINE_CODE,
+    LEVELS_FILE,
     LINK,
     META_FILE,
     SPOKEN,
@@ -430,8 +432,10 @@ def restrict(book: Book, audience: str, into: Path) -> Book:
     for lang, text in sorted(book.translations.items()):
         where = book.translation_folders[lang]
         folders.append((where, text, book.path / where, into / where, lang))
-    for _, text, source, target, _ in folders:
+    for where, text, source, target, _ in folders:
         target.mkdir(parents=True, exist_ok=True)
+        if where and (source / LEVELS_FILE).is_file():
+            shutil.copyfile(source / LEVELS_FILE, target / LEVELS_FILE)
         for path in chapter_files(source):
             kept = _chapter(path, text, seen, audience)
             if kept is not None:
@@ -452,6 +456,12 @@ def restrict(book: Book, audience: str, into: Path) -> Book:
                     entry["level"] = concept.level
                 concepts[concept.id] = {**entry, "sections": sections}
         _dump(into / CONCEPT_MAP, concepts)
+        for lang, text in book.translations.items():  # a hidden concept's title stays hidden
+            if text.concept_titles is not None:
+                _dump(
+                    into / book.translation_folders[lang] / CONCEPT_TITLES,
+                    {k: v for k, v in text.concept_titles.items() if k in concepts},
+                )
     for lang, hints in book.hints.items():
         _dump(into / "hints" / f"{lang}.json", {k: v for k, v in hints.items() if k in visible})
     for _, _, _, target, lang in folders:
@@ -480,8 +490,13 @@ def _meta(book: Book, knows: frozenset[str]) -> str:
     """``book.toml`` of a view: the book's, but for an audience it does not know only the id
     (a visible mark may still name it), never its title or description."""
     meta = book.meta
+    # a level's texts name no secret: they are the book's, for every reader
+    levels = [
+        {"id": v, **found.texts()} if (found := meta.level(v)) is not None else v
+        for v in meta.levels
+    ]
     lines = [
-        f"{key} = {_toml(getattr(meta, key))}"
+        f"{key} = {_toml(levels if key == 'levels' else getattr(meta, key))}"
         for key in ("id", "title", "language", "version", "levels", "description", "author")
         if getattr(meta, key)
     ]
@@ -516,6 +531,8 @@ def _meta(book: Book, knows: frozenset[str]) -> str:
     for exercise in meta.exercise_types:
         lines += ["", "[[exercise_types]]", f"id = {_toml(exercise.id)}"]
         lines.append(f"answer = {_toml(exercise.answer)}")
+        if not exercise.hint:
+            lines.append("hint = false")
     for shape in meta.block_fields:  # the shape of a block's fields names no secret either
         fields = {(n if n in shape.required else f"{n}?"): t for n, t in shape.fields.items()}
         lines += ["", "[[block_fields]]", f"kind = {_toml(shape.kind)}"]
