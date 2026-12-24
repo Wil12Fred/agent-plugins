@@ -153,9 +153,17 @@ def is_busy(full_sid: str) -> bool:
     return any(a.get("sessionId") == full_sid and a.get("status") == "busy" for a in agents())
 
 
+NEWLINE = "\x1b\r"
+"""Alt+Enter: a new line in the input box, where an Enter would submit. What is typed so comes as
+the person's message, with its lines; pasted, it comes as ``<pasted_content>``, which the session
+reads as text that may not be the person's. So does a message of 1518 characters typed at once,
+and not in the pieces of :data:`terminals.PIECE` (2.1.358, measured in tmux, Konsole and VS
+Code)."""
+
+
 def send_live(pid: int, message: str, *, dry_run: bool = False) -> tuple[bool, str]:
-    """Type ``message`` + Enter into the terminal running the session ``pid``."""
-    return terminals.send(pid, message, dry_run=dry_run)
+    """Type ``message`` + Enter into the terminal running the session ``pid``, with its lines."""
+    return terminals.send(pid, message, dry_run=dry_run, newline=NEWLINE)
 
 
 def interrupt_live(pid: int) -> tuple[bool, str]:

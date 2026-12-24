@@ -48,7 +48,13 @@ class TmuxPane:
         return f"tmux send-keys -t {target}"
 
     def send(self, target: str, message: str, unsent: Unsent | None) -> tuple[bool, str]:
-        for keys in (["-l", "--", message], ["Enter"]):
+        return self.send_pieces(target, [message], unsent)
+
+    def send_pieces(
+        self, target: str, typed: Sequence[str], unsent: Unsent | None
+    ) -> tuple[bool, str]:
+        message = "".join(typed)
+        for keys in [["-l", "--", piece] for piece in typed] + [["Enter"]]:
             if keys == ["Enter"]:
                 time.sleep(submit_settle(message))
             if problem := self._keys(target, *keys):

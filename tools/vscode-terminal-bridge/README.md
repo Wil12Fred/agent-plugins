@@ -14,7 +14,9 @@ looks like the agent answering a question nobody asked.
 ln -sfn "$PWD/tools/vscode-terminal-bridge" ~/.vscode/extensions/claude-terminal-bridge
 ```
 
-Then reload VS Code. It is a symlink on purpose, so editing the source is
+Then reload VS Code, and again after it changes: a running window keeps the version it loaded.
+Since 0.0.2 an inbox line may carry `pieces`, typed one by one a little apart, so that a long
+message is not taken as a paste; `text` is always the whole of it. It is a symlink on purpose, so editing the source is
 immediate.
 
 **A symlink into a repository is a pointer nothing checks.** This one sat broken

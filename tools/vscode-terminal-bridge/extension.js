@@ -69,7 +69,12 @@ function activate(context) {
         if (msg.interrupt) {
           term.sendText('\x1b', false);            // ESC -> stop current generation (no Enter)
         } else {
-          term.sendText(msg.text, false);          // text only (no newline)
+          // In pieces, a little apart: typed at once, a long message is taken as a paste.
+          const pieces = Array.isArray(msg.pieces) ? msg.pieces : [msg.text];
+          for (const piece of pieces) {
+            term.sendText(piece, false);           // text only (no newline)
+            await new Promise(r => setTimeout(r, 20));
+          }
           setTimeout(() => term.sendText('\r', false), 150);  // real Enter -> submit (TUI needs \r)
         }
       }

@@ -5,6 +5,7 @@ from __future__ import annotations
 import shutil
 import subprocess
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -77,9 +78,18 @@ class Konsole:
     def send(
         self, target: tuple[str, str, str], message: str, unsent: Unsent | None
     ) -> tuple[bool, str]:
+        return self.send_pieces(target, [message], unsent)
+
+    def send_pieces(
+        self, target: tuple[str, str, str], pieces: Sequence[str], unsent: Unsent | None
+    ) -> tuple[bool, str]:
         qbin, service, path = target
         send = [qbin, service, path, "org.kde.konsole.Session.sendText"]
-        typed = subprocess.run([*send, message], capture_output=True, text=True, check=False)
+        message = "".join(pieces)
+        for piece in pieces:
+            typed = subprocess.run([*send, piece], capture_output=True, text=True, check=False)
+            if typed.returncode != 0:
+                break
         if typed.returncode != 0:
             # Konsole refuses sendText unless "Enable the security sensitive parts of the
             # DBus API" is on (Settings → Configure Konsole → General). Unchecked, this

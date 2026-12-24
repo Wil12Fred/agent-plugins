@@ -6,6 +6,7 @@ tell whether its program took the text — an ``unsent`` check.
 
 from __future__ import annotations
 
+import unicodedata
 from pathlib import Path
 from typing import Any
 
@@ -28,6 +29,44 @@ def locate(pid: int, hosts: tuple[Host, ...] | None = None) -> tuple[Host, Any] 
     return None
 
 
+PIECE = 400
+"""The most characters typed at once. A TUI can take more in one burst as a paste, and hand its
+program a pasted text in place of what a person typed: 1518 characters typed at once came so,
+the same in pieces of 400 as typed (measured in tmux, Konsole and VS Code)."""
+
+
+def _plain(text: str) -> str:
+    """``text`` with no control character but the white space: an ESC in it would be a key."""
+    return "".join(c for c in text if c in "\t\n\r" or unicodedata.category(c) != "Cc")
+
+
+def pieces(message: str, newline: str = "") -> list[str]:
+    """What is typed for ``message``, in order, none longer than :data:`PIECE`.
+
+    With no ``newline`` the message is one line: a line break typed as one would submit what came
+    before it. ``newline`` is the key that starts a new line in the program's input box, which
+    only the program's own package knows; with it the lines stay, and so do their indents and the
+    blank lines between them.
+    """
+    text = _plain(message).expandtabs(4)
+    if not newline:
+        lines = [" ".join(text.split())]
+    else:
+        lines = [
+            line.rstrip() for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+        ]
+        while lines and not lines[0].strip():
+            lines.pop(0)
+        while lines and not lines[-1].strip():
+            lines.pop()
+    typed: list[str] = []
+    for number, line in enumerate(lines):
+        if number:
+            typed.append(newline)
+        typed += [line[at : at + PIECE] for at in range(0, len(line), PIECE)]
+    return typed or [""]
+
+
 def send(
     pid: int,
     message: str,
@@ -35,11 +74,12 @@ def send(
     unsent: Unsent | None = None,
     dry_run: bool = False,
     hosts: tuple[Host, ...] | None = None,
+    newline: str = "",
 ) -> tuple[bool, str]:
-    """Type ``message`` + Enter into the terminal running ``pid``.
+    """Type ``message`` + Enter into the terminal running ``pid``, as :func:`pieces` says.
 
-    The message is collapsed to a single line first: an embedded newline inserts a line in
-    the TUI instead of submitting the prompt.
+    A host with ``send_pieces(target, pieces, unsent)`` is given them one by one; any other is
+    given them joined, at once.
     """
     found = locate(pid, hosts)
     if found is None:
@@ -47,7 +87,12 @@ def send(
     host, target = found
     if dry_run:
         return True, host.describe(target)
-    return host.send(target, " ".join(message.split()), unsent)
+    typed = pieces(message, newline)
+    one_by_one = getattr(host, "send_pieces", None)
+    if callable(one_by_one):
+        sent: tuple[bool, str] = one_by_one(target, typed, unsent)
+        return sent
+    return host.send(target, "".join(typed), unsent)
 
 
 def interrupt(pid: int, hosts: tuple[Host, ...] | None = None) -> tuple[bool, str]:
@@ -146,7 +191,9 @@ __all__ = [
     "interrupt",
     "locate",
     "no_route",
+    "PIECE",
     "open_terminal",
+    "pieces",
     "press",
     "screen",
     "send",

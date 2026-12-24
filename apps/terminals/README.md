@@ -25,6 +25,7 @@ import terminals
 
 terminals.locate(pid)  # (host, target) or None
 terminals.send(pid, "hello", unsent=check)  # (ok, where or why not)
+terminals.send(pid, "one\ntwo", newline="\x1b\r")  # the lines kept, with that key between them
 terminals.interrupt(pid)
 terminals.press(pid, keys)  # no Enter after them; tmux and Konsole
 terminals.screen(pid)  # what it shows, or None: VS Code gives no way
@@ -33,6 +34,15 @@ terminals.open_terminal("command", cwd, name="tab")
 
 A caller that can recognise its own program's input box passes `unsent(screen, message)`, and
 a swallowed Enter is pressed again (Konsole only: the others do not read the screen back).
+
+A message is typed as `terminals.pieces(message, newline)` says. Without `newline` it is one
+line, since a line break typed would submit what came before it; with the key that starts a new
+line in its program's input box, its lines, indents and blank lines stay. Control characters are
+left out (an ESC would be a key), and no piece is longer than `PIECE` (400) characters: typed in
+one burst, a TUI can take a long message as a paste. A host with `send_pieces(target, pieces,
+unsent)` types them one by one; one with only `send` is given them joined. The VS Code
+[extension](../../tools/vscode-terminal-bridge) types them one by one from version 0.0.2; an
+older one types the whole text at once.
 
 ## Configuration
 

@@ -48,6 +48,83 @@ def test_the_first_host_that_finds_the_process_gets_the_text_on_one_line() -> No
     assert terminals.interrupt(1, hosts=hosts) == (True, "b ESC")
 
 
+ALT_ENTER = "\x1b\r"
+
+
+def test_with_its_new_line_key_a_message_keeps_its_lines_indents_and_blank_lines() -> None:
+    """Rule: the program's own key for a new line goes between the lines, which arrive as
+    written. Typed on one line, a list or a block of code a person wrote from the app reached
+    the session as one run-on line (2026-12-24)."""
+    typed = terminals.pieces("\n\nuno\r\n\n  - dos\t \n\ttres\n\n", ALT_ENTER)
+    assert typed == ["uno", ALT_ENTER, ALT_ENTER, "  - dos", ALT_ENTER, "    tres"]
+
+
+def test_without_one_the_message_is_one_line() -> None:
+    """Control: a program whose new-line key is not known gets what it got before."""
+    assert terminals.pieces("uno\n\n  dos\r\ntres") == ["uno dos tres"]
+
+
+def test_no_piece_is_longer_than_a_paste() -> None:
+    """Rule: a TUI can take a long burst as a paste, and give its program a pasted text in place
+    of the person's message: 1518 characters at once came so (2026-12-24)."""
+    line = "x" * (terminals.PIECE * 2 + 7)
+    for newline in ("", ALT_ENTER):
+        typed = terminals.pieces(f"{line}\nfin", newline)
+        assert max(map(len, typed)) == terminals.PIECE
+        assert "".join(typed).replace(ALT_ENTER, "\n") == (
+            f"{line}\nfin" if newline else f"{line} fin"
+        )
+
+
+def test_a_control_character_in_a_message_is_not_typed() -> None:
+    """Rule: an ESC in the text would be a key: it stops what the session is doing."""
+    assert terminals.pieces("a\x1bb\x07c\x7f", ALT_ENTER) == ["abc"]
+    assert terminals.pieces("a\x1b[Bb") == ["a[Bb"]
+
+
+class PieceHost(FakeHost):
+    def send_pieces(self, target: str, typed: list[str], unsent: Any) -> tuple[bool, str]:
+        self.sent.append(typed)
+        return True, self.name
+
+
+def test_a_host_that_takes_pieces_gets_them_and_any_other_gets_them_joined() -> None:
+    """Rule: a host of another package, which has only ``send``, still works."""
+    old, new = FakeHost("old", "t"), PieceHost("new", "t")
+    terminals.send(1, "uno\ndos", hosts=(old,), newline=ALT_ENTER)
+    terminals.send(1, "uno\ndos", hosts=(new,), newline=ALT_ENTER)
+    assert old.sent == [f"uno{ALT_ENTER}dos"] and new.sent == [["uno", ALT_ENTER, "dos"]]
+
+
+def test_tmux_types_each_piece_then_enter(monkeypatch: pytest.MonkeyPatch) -> None:
+    pressed: list[tuple[str, ...]] = []
+    monkeypatch.setattr(tmux.time, "sleep", lambda s: None)
+    monkeypatch.setattr(tmux.TmuxPane, "_keys", lambda self, t, *k: pressed.append(k) or "")
+    assert tmux.TmuxPane().send_pieces("s:0", ["uno", ALT_ENTER, "dos"], None)[0]
+    assert pressed == [
+        ("-l", "--", "uno"),
+        ("-l", "--", ALT_ENTER),
+        ("-l", "--", "dos"),
+        ("Enter",),
+    ]
+
+
+def test_konsole_types_each_piece_then_enter(monkeypatch: pytest.MonkeyPatch) -> None:
+    events, _ = fake_konsole(monkeypatch, [])
+    assert Konsole().send_pieces(TAB, ["uno", ALT_ENTER, "dos"], None)[0]
+    assert [e for e in events if not e.startswith("sleep")] == ["text", "text", "text", "enter"]
+
+
+def test_vscode_is_given_the_pieces_and_the_whole_for_an_older_extension(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    inbox = tmp_path / "inbox.jsonl"
+    monkeypatch.setenv("TERMINALS_VSCODE_INBOX", str(inbox))
+    vscode.VSCode().send_pieces(50, ["uno", ALT_ENTER, "dos"], None)
+    given = json.loads(inbox.read_text())
+    assert given["text"] == f"uno{ALT_ENTER}dos" and given["pieces"] == ["uno", ALT_ENTER, "dos"]
+
+
 def test_a_dry_run_names_the_route_and_types_nothing() -> None:
     host = FakeHost("b", "t")
     assert terminals.send(1, "x", dry_run=True, hosts=(host,)) == (True, "b:t")

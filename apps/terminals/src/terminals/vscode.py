@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -54,8 +55,17 @@ class VSCode:
         return f"vscode inbox {config.current().vscode_inbox} (the extension matches the tab)"
 
     def send(self, target: int, message: str, unsent: Unsent | None) -> tuple[bool, str]:
+        return self.send_pieces(target, [message], unsent)
+
+    def send_pieces(
+        self, target: int, pieces: Sequence[str], unsent: Unsent | None
+    ) -> tuple[bool, str]:
+        """``text`` is all of it, for an extension older than ``pieces``."""
+        given: dict[str, Any] = {"text": "".join(pieces)}
+        if len(pieces) > 1:
+            given["pieces"] = list(pieces)
         try:
-            write(_for(target, {"text": message}))
+            write(_for(target, given))
         except OSError as exc:
             return False, f"could not write the VS Code inbox: {exc}"
         return True, "vscode: queued (needs the terminal-bridge extension and a reloaded window)"
