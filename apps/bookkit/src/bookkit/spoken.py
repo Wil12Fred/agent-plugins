@@ -25,7 +25,7 @@ import re
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 from urllib.parse import urlparse
 
 import yaml  # type: ignore[import-untyped]
@@ -36,13 +36,13 @@ from bookkit.book import (
     KINDS,
     KNOWLEDGE_KINDS,
     LANG_SPAN,
-    LANG_TAG,
     SPOKEN,
     BlockType,
     Book,
     chapter_files,
     front_matter,
     plain,
+    span_of,
 )
 from bookkit.epub import indented_code
 from bookkit.knowledge import source_text
@@ -219,43 +219,80 @@ class Unsaid:
 
 
 OPEN, SEP, CLOSE = "\ue010", "\ue011", "\ue012"
+MOPEN, MCLOSE = "\ue013", "\ue014"
+"""A mention: a word talked about as a word (*use* "an" *before a vowel*), said in its
+strong form."""
 """How the spoken text marks a run read in another language: ``OPEN lang SEP text CLOSE``.
 Never in a written file: :func:`plain_text` removes them, :func:`segments` splits by them."""
-MARK = re.compile(f"{OPEN}([^{SEP}]*){SEP}|{CLOSE}")
+WORD_EMPHASIS = re.compile(r"(?<![\w*])\*([^\s*_]+)\*(?![\w*])|(?<![\w_])_([^\s*_]+)_(?![\w_])")
+"""One word in emphasis, ``*an*`` or ``_an_``: not ``**bold**``, not ``*two words*``."""
+MARK = re.compile(f"{OPEN}([^{SEP}]*){SEP}|{CLOSE}|{MOPEN}|{MCLOSE}")
 
 
 def plain_text(marked: str) -> str:
-    """Spoken text without its language marks."""
+    """Spoken text without its language and mention marks."""
     return MARK.sub("", marked)
 
 
-def segments(marked: str, lang: str) -> list[tuple[str, str]]:
-    """``marked`` as ``(language, text)`` runs, in order: the text outside every mark in
-    ``lang``, each marked run in its own, a run marked back inside another in that one. A
-    run of only spaces is dropped; consecutive runs of one language are joined."""
-    found: list[tuple[str, str]] = []
-    stack = [lang]
-    at = 0
-    for m in MARK.finditer(marked):
-        found.append((stack[-1], marked[at : m.start()]))
-        if m.group(0) == CLOSE:
+class Segment(NamedTuple):
+    """A run a voice reads at once: in one language, a mention or not, in one paragraph."""
+
+    lang: str
+    text: str
+    mention: bool = False
+    paragraph: int = 0
+    """Its paragraph within the text it is from, counted from 0: no pause inside one."""
+
+    def as_dict(self) -> dict[str, Any]:
+        found: dict[str, Any] = {"lang": self.lang, "text": self.text, "paragraph": self.paragraph}
+        if self.mention:
+            found["mention"] = True
+        return found
+
+
+_TOKEN = re.compile(f"{OPEN}([^{SEP}]*){SEP}|{CLOSE}|{MOPEN}|{MCLOSE}|\n{{2,}}")
+
+
+def segments(marked: str, lang: str) -> list[Segment]:
+    """``marked`` as the runs a voice reads, in order: the text outside every mark in
+    ``lang``, each marked run in its own (a run marked back inside another in that one), a
+    mention on its own, and a new paragraph after each blank line. A run of only spaces is
+    no segment; neighbours of one language and paragraph, neither a mention, are joined."""
+    raw: list[Segment] = []
+    stack, mention, paragraph, at = [lang], 0, 0, 0
+    for m in _TOKEN.finditer(marked):
+        raw.append(Segment(stack[-1], marked[at : m.start()], mention > 0, paragraph))
+        token = m.group(0)
+        if token == CLOSE:
             if len(stack) > 1:
                 stack.pop()
+        elif token == MOPEN:
+            mention += 1
+        elif token == MCLOSE:
+            mention = max(0, mention - 1)
+        elif token.startswith("\n"):
+            paragraph += 1
         else:
             stack.append(m.group(1))
         at = m.end()
-    found.append((stack[-1], marked[at:]))
-    joined: list[tuple[str, str]] = []
-    for language, text in found:
-        if not text.strip():
-            if joined and text:
-                joined[-1] = (joined[-1][0], joined[-1][1] + text)
+    raw.append(Segment(stack[-1], marked[at:], mention > 0, paragraph))
+    joined: list[Segment] = []
+    for piece in raw:
+        if not piece.text.strip():
             continue
-        if joined and joined[-1][0] == language:
-            joined[-1] = (language, joined[-1][1] + text)
+        last = joined[-1] if joined else None
+        if (
+            last is not None
+            and (last.lang, last.paragraph) == (piece.lang, piece.paragraph)
+            and not last.mention
+            and not piece.mention
+        ):
+            joined[-1] = last._replace(text=last.text + " " + piece.text)
         else:
-            joined.append((language, text))
-    return [(language, " ".join(text.split())) for language, text in joined]
+            joined.append(piece)
+    found = [s._replace(text=" ".join(s.text.split())) for s in joined]
+    first = {p: k for k, p in enumerate(dict.fromkeys(s.paragraph for s in found))}
+    return [s._replace(paragraph=first[s.paragraph]) for s in found]
 
 
 # Words only one of the two languages uses often: enough of them in a short run, and none
@@ -482,6 +519,8 @@ class _Reader:
         kind_lang: dict[str, str] | None = None,
     ) -> None:
         self.kind_lang = kind_lang or {}
+        self.mention_emphasis = False
+        """``[spoken] mention = "emphasis"``: a single emphasised word is a mention."""
         """``[spoken] lang``: the language a kind's text fields are read in."""
         self.field_lang: str | None = None
         """The language of the typed block being read, when the book gives its kind one."""
@@ -590,9 +629,11 @@ class _Reader:
                 )
 
         def other(m: re.Match[str]) -> str:
-            if not LANG_TAG.match(m.group(1)):  # check refuses it; read as the text it is
+            lang, mention, problem = span_of(m)
+            if problem:  # check refuses it; read as the text it is
                 return m.group(2)
-            return keep(self.in_lang(m.group(1), lambda: self.inline(m.group(2), line)))
+            said = self.in_lang(lang or self.lang, lambda: self.inline(m.group(2), line))
+            return keep(f"{MOPEN}{said}{MCLOSE}" if mention and said.strip() else said)
 
         text = LANG_SPAN.sub(other, text)
         text = CODE_SPAN.sub(span, text)
@@ -624,6 +665,10 @@ class _Reader:
 
         text = re.sub(r"~~(?=\S)(.+?)(?<=\S)~~(\s*(?:→|->)\s*)?", struck, text)
         text = re.sub(r"_{3,}", self.label("blank"), text)
+        if self.mention_emphasis:  # [spoken] mention = "emphasis": *an* is the word "an"
+            text = WORD_EMPHASIS.sub(
+                lambda m: keep(f"{MOPEN}{m.group(1) or m.group(2)}{MCLOSE}"), text
+            )
         text = _emphasis(text)
         text, found = say_prose(text, self.lang, self.words)
         for formula, said in found:
@@ -1187,6 +1232,7 @@ def speak(book: Book, lang: str | None = None) -> Spoken:
             types,
             dict(book.meta.spoken_lang),
         )
+        reader.mention_emphasis = book.meta.spoken_mention == "emphasis"
         whole = path.read_text(encoding="utf-8")
         front = front_matter(whole)  # never read aloud
         lines = whole[len(front.text) :].splitlines()
@@ -1219,7 +1265,7 @@ class SpokenSection:
     marked: str
 
     @property
-    def segments(self) -> list[tuple[str, str]]:
+    def segments(self) -> list[Segment]:
         return segments(self.marked, self.lang)
 
     @property
@@ -1233,7 +1279,7 @@ class SpokenSection:
             "locator": self.locator,
             "title": self.title,
             "text_sha256": self.text_sha256,
-            "segments": [{"lang": g, "text": s} for g, s in self.segments],
+            "segments": [s.as_dict() for s in self.segments],
         }
 
 

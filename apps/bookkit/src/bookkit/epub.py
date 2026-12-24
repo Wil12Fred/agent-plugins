@@ -144,6 +144,7 @@ nav ol { list-style: none; padding-left: 1em; }
 .titlepage { text-align: center; margin-top: 25%; }
 .titlepage h1 { font-size: 2em; border: 0; }
 .titlepage .subtitle { font-style: italic; margin: 1em 0 2em; }
+.mention { font-style: italic; }
 """  # noqa: E501 - the style sheet is shipped as written
 BLOCK_CSS = """\
 .block { margin: 1em 0; padding: 0.4em 0.8em; border: 1px solid #bbb; border-radius: 4px; }

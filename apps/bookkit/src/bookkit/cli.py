@@ -32,6 +32,7 @@ from bookkit import (
     search,
     spoken,
 )
+from bookkit import audio as bookkit_audio
 from bookkit.book import Book, chapter_files, read, read_meta
 from bookkit.library import Library, is_book
 
@@ -290,6 +291,60 @@ def spoken_check(
     if failed:
         total = sum(len(r.unsaid) for r in results)
         raise ValidationError(f"{total} item(s) not said confidently in {', '.join(failed)}")
+
+
+@app.command("audio")
+def audio_command(
+    book: BookArg,
+    out: Annotated[
+        Path, typer.Option("--out", help="Where the .ogg files and manifest.json go (not in git).")
+    ],
+    lang: Annotated[
+        str | None,
+        typer.Option("--lang", help="The book's language (default) or a translation's."),
+    ] = None,
+    per: Annotated[
+        str, typer.Option("--per", help="One file per section (default), chapter or book.")
+    ] = "section",
+    voice: Annotated[
+        str, typer.Option("--voice", help="Passed to the command as --voice; none by default.")
+    ] = "",
+    tts_command: Annotated[
+        str | None,
+        typer.Option(
+            "--tts-command",
+            help=f"Called per segment as CMD --lang L --out F.wav [--voice V] [--mention], "
+            f"the text on stdin; default ${bookkit_audio.TTS_ENV}.",
+        ),
+    ] = None,
+    for_audience: AudienceOpt = None,
+) -> None:
+    """The audiobook: the spoken text said by a local voice, one Ogg Opus file per section
+    (or chapter, or book), and manifest.json with each file's length, hashes and segments.
+    Only what changed is said and encoded again. With --audience, only what it may hear."""
+    with audience.view(_book(book), for_audience) as shown:
+        try:
+            built = bookkit_audio.build(
+                shown,
+                out,
+                lang=lang,
+                per=per,
+                voice=voice,
+                tts=tts_command,
+                audience=for_audience,
+            )
+        except ValueError as exc:  # a language the book is not in
+            raise NotFoundError(str(exc)) from None
+    items = built.manifest["items"]
+    seconds = sum(i["seconds"] for i in items)
+    get_output().result(
+        {**built.manifest, "said": built.said, "encoded": built.encoded, "removed": built.removed},
+        human=(
+            f"{len(items)} file(s) of {built.manifest['book']} ({built.manifest['lang']}) in "
+            f"{out}, {seconds / 60:.1f} min; {built.said} segment(s) said, "
+            f"{built.encoded} file(s) encoded"
+        ),
+    )
 
 
 @app.command("audiences")

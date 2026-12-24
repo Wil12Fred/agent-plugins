@@ -22,7 +22,7 @@ import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from bookkit.book import AUDIENCE_MARK, LANG_SPAN, LANG_TAG
+from bookkit.book import AUDIENCE_MARK, LANG_SPAN, MENTION, span_of
 
 ANCHOR = re.compile(r'<a id="([^"]+)"></a>')
 HEADING = re.compile(r"^(#{1,6})\s+(.*)$")
@@ -72,13 +72,12 @@ def inline(text: str) -> str:
 
     # A language span is a real one: a reader (and a screen reader's voice) knows its language.
     def lang(m: re.Match[str]) -> str:
-        if not LANG_TAG.match(m.group(1)):
+        lang, mention, problem = span_of(m)
+        if problem or (lang is None and not mention):
             return m.group(2)
-        return (
-            protect(f'<span lang="{m.group(1)}" xml:lang="{m.group(1)}">')
-            + m.group(2)
-            + protect("</span>")
-        )
+        attrs = f' lang="{lang}" xml:lang="{lang}"' if lang else ""
+        attrs += f' class="{MENTION}"' if mention else ""
+        return protect(f"<span{attrs}>") + m.group(2) + protect("</span>")
 
     text = LANG_SPAN.sub(lang, text)
     text = re.sub(

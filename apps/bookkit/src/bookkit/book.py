@@ -100,9 +100,12 @@ An HTML comment, so no Markdown viewer shows it; the EPUB and the spoken text sk
 AUDIENCE_START = re.compile(r"<!--\s*audience\b", re.IGNORECASE)
 LANG_TAG = re.compile(r"^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$")
 """A language tag (BCP 47, as a book writes one): ``en``, ``es``, ``en-GB``."""
-LANG_SPAN = re.compile(r'<span lang="([^"]*)">(.*?)</span>')
-"""Text read in another language than its section's: ``<span lang="en">She has lived
-here</span>``, on one line, never nested."""
+LANG_SPAN = re.compile(r'<span((?:\s+[a-z-]+="[^"]*")+)>(.*?)</span>')
+"""A span the spoken text reads: ``<span lang="en">She has lived here</span>`` (in another
+language than its section's), ``<span class="mention">an</span>`` (a word talked about as
+a word, said in its strong form), or both; on one line, never nested."""
+SPAN_ATTR = re.compile(r'([a-z-]+)="([^"]*)"')
+MENTION = "mention"
 SPAN_TAG = re.compile(r"</?span\b[^>]*>", re.IGNORECASE)
 SPOKEN_TABLE = "spoken"
 """``book.toml`` ``[spoken]``: ``lang = { example = "en" }``, the language each kind's text
@@ -325,6 +328,9 @@ class Meta:
     spoken_lang: tuple[tuple[str, str], ...] = ()
     """``book.toml`` ``[spoken] lang``: ``(kind, language)`` pairs, the language a kind's
     text fields are read in, in every language of the book."""
+    spoken_mention: str = ""
+    """``book.toml`` ``[spoken] mention``: ``emphasis`` makes a single emphasised word a
+    mention (a word talked about as a word); ``""``, only ``<span class="mention">`` is."""
 
     @property
     def public(self) -> bool:
@@ -355,6 +361,8 @@ class Meta:
             found["retired"] = list(self.retired)
         if self.spoken_lang:
             found["spoken_lang"] = dict(self.spoken_lang)
+        if self.spoken_mention:
+            found["spoken_mention"] = self.spoken_mention
         if self.level_texts:
             found["level_texts"] = [v.as_dict() for v in self.level_texts]
         return found
@@ -949,7 +957,9 @@ def read_meta(book: Path, problems: list[Problem]) -> Meta:
         problems.append(Problem(META_FILE, "book-toml", f"{RETIRED} must be a list of ids"))
         retired = []
     require_sources = _declared_require(data, problems)
-    spoken_lang = _declared_spoken(data, KINDS + tuple(t.id for t in block_types), problems)
+    spoken_lang, spoken_mention = _declared_spoken(
+        data, KINDS + tuple(t.id for t in block_types), problems
+    )
     return Meta(
         values["id"] or fallback.id,
         values["title"] or fallback.title,
@@ -971,6 +981,7 @@ def read_meta(book: Path, problems: list[Problem]) -> Meta:
         require_sources=require_sources,
         require_spoken=_required_spoken(data),
         spoken_lang=spoken_lang,
+        spoken_mention=spoken_mention,
     )
 
 
@@ -1045,9 +1056,9 @@ def read_levels(
 
 def _declared_spoken(
     data: dict[str, Any], kinds: tuple[str, ...], problems: list[Problem]
-) -> tuple[tuple[str, str], ...]:
-    """``[spoken]``: ``lang``, a table of kind = language tag. A kind the book cannot hold,
-    or a tag that is not one, is refused."""
+) -> tuple[tuple[tuple[str, str], ...], str]:
+    """``[spoken]``: ``lang``, a table of kind = language tag (a kind the book cannot hold,
+    or a tag that is not one, is refused), and ``mention``, ``emphasis`` or absent."""
     table = data.get(SPOKEN_TABLE, {})
 
     def bad(message: str) -> None:
@@ -1055,13 +1066,17 @@ def _declared_spoken(
 
     if not isinstance(table, dict):
         bad(f"{SPOKEN_TABLE} must be a [{SPOKEN_TABLE}] table")
-        return ()
-    for key in sorted(set(table) - {"lang"}):
+        return (), ""
+    for key in sorted(set(table) - {"lang", MENTION}):
         bad(f"unknown key {SPOKEN_TABLE}.{key!r}")
+    mention = table.get(MENTION, "")
+    if mention not in ("", "emphasis"):
+        bad(f'{SPOKEN_TABLE}.{MENTION} must be "emphasis", not {mention!r}')
+        mention = ""
     langs = table.get("lang", {})
     if not isinstance(langs, dict):
         bad(f"{SPOKEN_TABLE}.lang must be a table of kind = language")
-        return ()
+        return (), str(mention)
     found: list[tuple[str, str]] = []
     for kind, lang in langs.items():
         if kind not in kinds:
@@ -1070,30 +1085,50 @@ def _declared_spoken(
             bad(f"{SPOKEN_TABLE}.lang.{kind}: {lang!r} is not a language tag (en, es, en-GB)")
         else:
             found.append((kind, lang))
-    return tuple(found)
+    return tuple(found), str(mention)
+
+
+def span_of(m: re.Match[str]) -> tuple[str | None, bool, str]:
+    """A span's language (``None``: the text's own), whether it is a mention, and what is
+    wrong with it (``""``: nothing)."""
+    attrs = dict(SPAN_ATTR.findall(m.group(1)))
+    lang, kind = attrs.get("lang"), attrs.get("class")
+    if set(attrs) - {"lang", "class"} or (kind is not None and kind != MENTION):
+        return (
+            lang,
+            False,
+            ('a span other than <span lang="xx">, <span class="mention"> or both, on one line'),
+        )
+    if lang is not None and not LANG_TAG.match(lang):
+        return None, kind == MENTION, f"span lang {lang!r} is not a language tag (en, es, en-GB)"
+    return lang, kind == MENTION, ""
 
 
 def lang_span_problems(line: str) -> list[str]:
-    """How a line of prose misuses language spans: a tag that is not a language, a span not
-    closed on its line, one inside another, or a ``<span>`` that marks no language."""
+    """How a line of prose misuses spans: a tag that is not a language, a span not closed on
+    its line, one inside another, or a ``<span>`` that is neither a language nor a mention."""
     found: list[str] = []
     for m in LANG_SPAN.finditer(line):
-        if not LANG_TAG.match(m.group(1)):
-            found.append(f"span lang {m.group(1)!r} is not a language tag (en, es, en-GB)")
+        problem = span_of(m)[2]
+        if problem:
+            found.append(problem)
         if SPAN_TAG.search(m.group(2)):
-            found.append("a language span inside another")
+            found.append("a span inside another")
     if SPAN_TAG.search(LANG_SPAN.sub("", line)) and not found:
-        found.append('a span that is not <span lang="xx">...</span> on one line')
+        found.append(
+            'a span other than <span lang="xx">, <span class="mention"> or both, on one line'
+        )
     return found
 
 
 def span_langs(text: str) -> list[str]:
     """The language of each span in ``text``, in order, outside code."""
     return [
-        m.group(1)
+        lang
         for line, fenced in fenced_lines(text)
         if not fenced
         for m in LANG_SPAN.finditer(INLINE_CODE.sub("", line))
+        if (lang := span_of(m)[0]) is not None
     ]
 
 

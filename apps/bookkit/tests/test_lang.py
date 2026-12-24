@@ -42,6 +42,10 @@ def with_spans(book: Path) -> Path:
     return book
 
 
+def pairs(found: list[spoken.Segment]) -> list[tuple[str, str]]:
+    return [(s.lang, s.text) for s in found]
+
+
 def chapter(book: Path, lang: str | None = None) -> spoken.SpokenChapter:
     return spoken.speak(read(book), lang).chapters[0]
 
@@ -59,7 +63,7 @@ def test_a_span_is_read_in_its_language_and_marked(copy_book: Callable[[str], Pa
     said = chapter(book)
     assert "A digit is una cifra in Spanish." in said.text
     assert spoken.OPEN not in said.text and spoken.CLOSE not in said.text
-    parts = spoken.segments(said.marked, "en")
+    parts = pairs(spoken.segments(said.marked, "en"))
     assert ("es", "una cifra") in parts
     assert parts[parts.index(("es", "una cifra")) + 1][1].startswith("in Spanish.")
 
@@ -81,7 +85,7 @@ def test_a_formula_in_a_span_is_said_in_the_span_s_language(
     book = copy_book("good")
     edit(book / ES1, ES_LINE, f'{ES_LINE}\n<span lang="en">It runs in `O(n)` time</span>.')
     edit(book / N1, EN_LINE, f'{EN_LINE}\n<span lang="en">It runs in `O(n)` time</span>.')
-    parts = dict(spoken.segments(chapter(book, "es").marked, "es"))
+    parts = dict(pairs(spoken.segments(chapter(book, "es").marked, "es")))
     assert "big O of n" in parts["en"]
 
 
@@ -89,9 +93,9 @@ def test_a_formula_in_a_span_is_said_in_the_span_s_language(
     ("line", "said"),
     [
         ('<span lang="english">a digit</span>', "'english' is not a language tag"),
-        ('<span lang="en">a digit', "is not <span lang="),
-        ('<span lang="en">a <span lang="es">b</span></span>', "a language span inside another"),
-        ('<span class="x">a digit</span>', "is not <span lang="),
+        ('<span lang="en">a digit', "a span other than <span lang="),
+        ('<span lang="en">a <span lang="es">b</span></span>', "a span inside another"),
+        ('<span class="x">a digit</span>', "a span other than <span lang="),
     ],
 )
 def test_a_span_out_of_shape_is_refused(
@@ -156,7 +160,7 @@ def test_a_kind_the_book_reads_in_english_is_english_in_the_translation(
         'solution: <span lang="es">Primero la multiplicación</span>',
     )
     assert rules(book) == []
-    parts = spoken.segments(chapter(book, "es").marked, "es")
+    parts = pairs(spoken.segments(chapter(book, "es").marked, "es"))
     assert ("en", "Calcula 2 plus 3 x 4.") in parts  # its formula in English too
     ejemplo = next(k for k, (_, text) in enumerate(parts) if text.endswith("Ejemplo."))
     assert parts[ejemplo][0] == "es" and parts[ejemplo + 1][0] == "en"
@@ -183,20 +187,32 @@ def test_a_spoken_table_out_of_shape_is_refused(
 # --- the marks ---------------------------------------------------------------------------
 
 
-def test_segments_split_by_language_and_join_neighbours() -> None:
-    """A run marked back inside another is in that language; runs of one language join;
-    a run of only spaces is no segment."""
-    o, s, c = spoken.OPEN, spoken.SEP, spoken.CLOSE
-    marked = f"Uno {o}en{s}two {o}es{s}tres{c} four{c} cinco{o}en{s} {c} seis"
+def test_segments_split_by_language_mention_and_paragraph() -> None:
+    """A run marked back inside another is in that language; a mention is a segment of its
+    own; a blank line starts a paragraph; runs of one language in one paragraph join; a run
+    of only spaces is no segment."""
+    o, s, c, mo, mc = spoken.OPEN, spoken.SEP, spoken.CLOSE, spoken.MOPEN, spoken.MCLOSE
+    marked = (
+        f"Uno {o}en{s}two {o}es{s}tres{c} four{c} cinco{o}en{s} {c} seis\n\nUsa {mo}an{mc} antes"
+    )
     assert spoken.segments(marked, "es") == [
-        ("es", "Uno"),
-        ("en", "two"),
-        ("es", "tres"),
-        ("en", "four"),
-        ("es", "cinco seis"),
+        spoken.Segment("es", "Uno"),
+        spoken.Segment("en", "two"),
+        spoken.Segment("es", "tres"),
+        spoken.Segment("en", "four"),
+        spoken.Segment("es", "cinco seis"),
+        spoken.Segment("es", "Usa", paragraph=1),
+        spoken.Segment("es", "an", mention=True, paragraph=1),
+        spoken.Segment("es", "antes", paragraph=1),
     ]
-    assert spoken.plain_text(marked) == "Uno two tres four cinco  seis"
-    assert spoken.segments("solo texto", "es") == [("es", "solo texto")]
+    assert spoken.plain_text(marked) == "Uno two tres four cinco  seis\n\nUsa an antes"
+    assert spoken.segments("solo texto", "es") == [spoken.Segment("es", "solo texto")]
+    assert spoken.Segment("en", "an", True, 2).as_dict() == {
+        "lang": "en",
+        "text": "an",
+        "paragraph": 2,
+        "mention": True,
+    }
 
 
 # --- runs that look like another language --------------------------------------------------
@@ -253,3 +269,65 @@ def test_a_paragraph_a_spoken_block_speaks_for_is_not_guessed(
         "```spoken\nPor ejemplo: vive aquí desde hace años.\n```\n",
     )
     assert spoken.speak(read(book), "es").maybe == []
+
+
+# --- a word talked about as a word ----------------------------------------------------------
+
+
+def mentions(book: Path, lang: str | None = None) -> list[tuple[str, str]]:
+    return [
+        (s.lang, s.text)
+        for s in spoken.segments(chapter(book, lang).marked, lang or "en")
+        if s.mention
+    ]
+
+
+def test_a_mention_is_a_segment_of_its_own(copy_book: Callable[[str], Path]) -> None:
+    """``<span class="mention">``, with or without a ``lang``, is said on its own so a voice
+    gives the word its strong form; the text a voice reads is unchanged around it, and the
+    EPUB shows it as a mention."""
+    book = copy_book("good")
+    line = 'Write <span class="mention">an</span> before a vowel.'
+    edit(book / N1, EN_LINE, f"{EN_LINE}\n{line}")
+    edit(
+        book / ES1,
+        ES_LINE,
+        f'{ES_LINE}\nSe escribe <span lang="en" class="mention">an</span> antes de vocal.',
+    )
+    assert rules(book) == []
+    assert mentions(book) == [("en", "an")]
+    assert mentions(book, "es") == [("en", "an")]
+    assert "Write an before a vowel." in chapter(book).text
+    built = epub.build(read(book), book.parent / "dist")
+    with zipfile.ZipFile(built.epub) as z:
+        page = z.read("OEBPS/01-numbers.xhtml").decode()
+    assert '<span class="mention">an</span>' in page
+
+
+def test_emphasis_is_a_mention_only_when_the_book_says_so(copy_book: Callable[[str], Path]) -> None:
+    """``[spoken] mention = "emphasis"``: one emphasised word is a mention; two words, bold,
+    and any emphasis in a book without the line (the control) are not."""
+    book = copy_book("good")
+    line = "Write *an* before a vowel, **never** _a_ there, *not this one*."
+    edit(book / N1, EN_LINE, f"{EN_LINE}\n{line}")
+    edit(book / ES1, ES_LINE, f"{ES_LINE}\nSe escribe *an* antes de vocal.")
+    assert mentions(book) == []
+    with (book / "book.toml").open("a", encoding="utf-8") as toml:
+        toml.write('\n[spoken]\nmention = "emphasis"\n')
+    assert rules(book) == []
+    assert mentions(book) == [("en", "an"), ("en", "a")]
+    assert "Write an before a vowel, never a there, not this one." in chapter(book).text
+
+
+def test_a_mention_option_other_than_emphasis_is_refused(copy_book: Callable[[str], Path]) -> None:
+    book = copy_book("good")
+    with (book / "book.toml").open("a", encoding="utf-8") as toml:
+        toml.write('\n[spoken]\nmention = "code"\n')
+    assert 'spoken.mention must be "emphasis"' in messages(book)
+
+
+def test_a_span_of_another_class_is_refused(copy_book: Callable[[str], Path]) -> None:
+    """``lang-span``: only a language and a mention are spans the spoken text reads."""
+    book = copy_book("good")
+    edit(book / N1, EN_LINE, f'{EN_LINE}\nA <span class="mention" title="x">word</span>.')
+    assert "lang-span" in rules(book)

@@ -65,7 +65,7 @@ def test_a_section_s_hash_follows_what_a_voice_reads(copy_book: Callable[[str], 
     edit(book / N1, "A digit is una cifra.", 'A digit is <span lang="es">una cifra</span>.')
     marked = {s.locator: s for s in sections(book)}
     assert marked[f"{N1}#1.1"].text_sha256 != words[f"{N1}#1.1"]
-    assert ("es", "una cifra") in marked[f"{N1}#1.1"].segments
+    assert ("es", "una cifra") in [(s.lang, s.text) for s in marked[f"{N1}#1.1"].segments]
 
 
 def test_spoken_json_gives_each_section_its_segments(

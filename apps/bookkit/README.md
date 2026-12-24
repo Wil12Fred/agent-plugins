@@ -3,7 +3,7 @@
 A teaching book written in Markdown, read by people as an EPUB, by programs as data and by a
 voice as plain text. `bookkit` is the one documented format for such a book and the toolkit
 for it: it checks a book, builds its EPUB, exports it as a versioned JSON bundle, writes the
-text an audiobook is read from, scaffolds it with correct numbering, and serves it to an
+text an audiobook is read from and has a local voice say it, scaffolds it with correct numbering, and serves it to an
 agent over MCP. A book is then the single source of its theory, exercises and solutions; a
 knowledge book (*A knowledge base*) is the single source of a product's facts, procedures
 and where to look for what is live.
@@ -16,6 +16,8 @@ bookkit export books/<book> --json out.json   # the bundle (--json - prints it)
 bookkit schema                                # bundle-v1.schema.json, as shipped
 bookkit spoken books/<book> --out dir [--lang es]  # dir/NN-slug.txt, the text a voice reads
 bookkit spoken-check books/<book> [--lang es] # what the spoken text cannot say, by locator
+bookkit audio books/<book> --out dir [--lang es] [--per section|chapter|book] [--voice V]
+                                              # the audiobook: Ogg Opus files and manifest.json
 bookkit audiences books/<book> [--topic T]   # who may know what (a topic: who may know it)
 bookkit new-book books/<id> --title T --language en --chapter "First chapter" --level beginner
 bookkit add-section books/<book> --title T [--parent 03-x.md#3.2] [--hint es=...]
@@ -638,10 +640,42 @@ a `[spoken] lang` naming a kind the book cannot hold or no language tag, and a t
 that loses a span of the book (it keeps the book's other-language runs: a Spanish
 translation of an English course keeps its examples `en`).
 
+A word talked about as a word (*write* an *before a vowel*) is a **mention**:
+`<span class="mention">an</span>`, or `<span lang="en" class="mention">an</span>` for one
+in another language. A voice reads a lone "an" in its weak form, which a listener hears as
+another word; a mention is its own segment, said in its strong form. With `book.toml`
+`[spoken] mention = "emphasis"`, one emphasised word (`*an*`, `_an_`) is a mention too;
+not two words, not bold, and never a code span (the map and the rules say code). The EPUB
+shows a mention in italics; the written text files are unchanged.
+
 Which runs are in another language is said by these marks, never guessed. `spoken-check`
 does list, as `MAYBE` and without failing, a run in English or Spanish text that looks
 written in the other and is not marked: three words or more between punctuation, quotes or
 emphasis, two of them words only the other language uses often and none of the section's.
+
+## Audio
+
+`bookkit audio` says the spoken text with a voice on this machine and writes one Ogg Opus
+file per section (`--per chapter` or `book` for longer ones) and `manifest.json`. bookkit
+ships no model and names no voice. A **text-to-speech command** (`--tts-command`, else
+`BOOKKIT_TTS`; unset, it refuses, naming the variable) is called without a shell, once per
+segment, as `CMD --lang L --out FILE.wav [--voice V] [--mention]` with the text on stdin,
+and exits 0 having written a WAV. The segments of one paragraph are joined without a pause
+and paragraphs 0.4 s apart; `ffmpeg` encodes (without it, it refuses before saying anything).
+
+```
+format "bookkit.audio", version 1, book, lang, audience, per, voice, command
+items  locator, title, file, seconds, sha256 (of the file), text_sha256 (of the segments,
+       as `spoken --json` gives it), unsaid (what was read without confidence),
+       segments: [{lang, start, end, paragraph, mention?}]
+```
+
+Every segment's audio is kept in `OUT/.cache` under the hash of its text, language,
+mention, voice and command: a rebuild says only what changed, and an item whose text did
+not change is not encoded again (another voice or command is another build). A file the
+book no longer makes is removed. **Audio never goes into a repository**: `OUT` inside a git
+work tree is refused unless git ignores it. A reader app syncs by the manifest: an item
+whose `text_sha256` changed is stale, and one with `unsaid` 0 is ready.
 
 ## EPUB
 
@@ -807,7 +841,7 @@ read with `safe_load` only).
 
 ## Tests
 
-581 offline tests: every rule refused on a mutation of the good fixture book
+598 offline tests: every rule refused on a mutation of the good fixture book
 (`tests/fixtures/books/good` has every block kind and a figure spec; `bad-exercise` breaks
 four rules at once), the EPUB checks each shown to fail, the bundle against its schema,
 scaffolding and the MCP round trip, the spoken rules on the owner's examples in both
