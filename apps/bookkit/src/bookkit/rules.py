@@ -69,7 +69,10 @@ FIELDS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
         frozenset({"id", "type", "level", "concept", "prompt", "answer", "hint", "solution"}),
         frozenset({"options", "figure", "audience", "origin", "source"}),
     ),
-    "mistake": (frozenset({"id", "concept", "wrong", "right", "why"}), frozenset({"audience"})),
+    "mistake": (
+        frozenset({"id", "concept", "wrong", "right", "why"}),
+        frozenset({"more", "audience"}),
+    ),
     "lesson": (frozenset({"id", "objective"}), frozenset({"items", "audience"})),
     "figure": (frozenset({"id", "figure"}), frozenset({"audience"})),
 }
@@ -202,7 +205,7 @@ def _links(
                     continue
                 links += [(CONTENTS, number, t) for t in LINK.findall(INLINE_CODE.sub("", line))]
         for block in text.blocks:
-            for _, value in block_texts(block):
+            for _, value in block_texts(block, book):
                 found = LINK.findall(INLINE_CODE.sub("", value))
                 links += [(block.file, block.line, t) for t in found]
     for file, number, target in links:
@@ -305,8 +308,11 @@ def block_problems(block: Block, book: Book) -> list[tuple[str, str]]:
     def bad(message: str, rule: str = "block-field") -> None:
         found.append((f"{kind} {block.id or '(no id)'}: {message}", rule))
 
-    required, optional = FIELDS[kind]
-    declared = book.meta.fields_of(kind)
+    if kind in FIELDS:
+        required, optional = FIELDS[kind]
+    else:  # a kind the book declares: an id, an audience, and its fields
+        required, optional = frozenset({"id"}), frozenset({"audience"})
+    declared = shape(kind, book)
     if declared is not None:
         required = required | set(declared.required)
         optional = optional | set(declared.fields)
@@ -317,7 +323,7 @@ def block_problems(block: Block, book: Book) -> list[tuple[str, str]]:
     ident = data.get("id")
     if "id" in data and not (isinstance(ident, str) and BLOCK_ID.match(ident)):
         bad("id must be text starting with a letter (letters, digits, '.', '_', '-')", "block-id")
-    for name in TEXT_FIELDS[kind]:
+    for name in TEXT_FIELDS.get(kind, ()):
         if name not in data:
             continue
         value = data[name]
@@ -340,6 +346,8 @@ def block_problems(block: Block, book: Book) -> list[tuple[str, str]]:
                 for offset, (line, fenced) in enumerate(fenced_lines(data[name])):
                     if not fenced and unclosed_code_span(line) is not None:
                         bad(f"{name}: a code span is not closed on line {offset + 1}", "code-span")
+    if kind == "mistake" and "more" in data:
+        found += [(f"{kind} {block.id or '(no id)'}: {m}", r) for m, r in _more(data["more"])]
     if kind == "lesson" and "items" in data:
         found += [(f"{kind} {block.id or '(no id)'}: {m}", r) for m, r in _lesson(data, book)]
     if kind in ("exercise", "mistake") and "concept" in data:
@@ -362,11 +370,25 @@ def block_problems(block: Block, book: Book) -> list[tuple[str, str]]:
     return found
 
 
-def block_texts(block: Block) -> list[tuple[str, str]]:
+def shape(kind: str, book: Book) -> Any:
+    """What ``book`` declares of ``kind``: the kind itself (``[[block_types]]``), the fields
+    it adds to a built-in one (``[[block_fields]]``), or ``None``. Both have ``fields``,
+    ``required`` and ``translatable``."""
+    return book.meta.block_type(kind) or book.meta.fields_of(kind)
+
+
+def block_texts(block: Block, book: Book | None = None) -> list[tuple[str, str]]:
     """``(field, text)`` of every Markdown text of a typed block, its kind's text fields
-    first, then a procedure's steps and preconditions and a matrix's notes."""
+    first, then a procedure's steps and preconditions, a matrix's notes and a mistake's
+    other pairs; with ``book``, the text fields it declares for the kind too."""
     data = block.data
-    found = [(n, data[n]) for n in TEXT_FIELDS[block.kind] if isinstance(data.get(n), str)]
+    found = [(n, data[n]) for n in TEXT_FIELDS.get(block.kind, ()) if isinstance(data.get(n), str)]
+    if block.kind == "mistake" and isinstance(data.get("more"), list):
+        for k, pair in enumerate(data["more"]):
+            if isinstance(pair, dict):
+                for key in ("wrong", "right", "note"):
+                    if isinstance(pair.get(key), str):
+                        found.append((f"more[{k}].{key}", pair[key]))
     if block.kind == "procedure":
         for name in ("preconditions", "steps"):
             for item in data.get(name) or []:
@@ -376,14 +398,51 @@ def block_texts(block: Block) -> list[tuple[str, str]]:
                             found.append((f"{name}.{item.get('id')}.{key}", item[key]))
     if block.kind == "matrix" and isinstance(data.get("notes"), dict):
         found += [(f"notes.{k}", v) for k, v in data["notes"].items() if isinstance(v, str)]
+    declared = shape(block.kind, book) if book is not None else None
+    if declared is not None:
+        found += [
+            (n, data[n])
+            for n, spec in declared.fields.items()
+            if spec == "text" and isinstance(data.get(n), str)
+        ]
+    return found
+
+
+def _more(more: Any) -> list[tuple[str, str]]:
+    """A mistake's ``more``: other pairs of the same mistake, each ``{wrong, right}`` text
+    and maybe a ``note``."""
+    if not isinstance(more, list) or not more:
+        return [("more must be a list of {wrong, right, note?}", "block-field")]
+    found: list[tuple[str, str]] = []
+    for k, pair in enumerate(more):
+        if not (
+            isinstance(pair, dict)
+            and {"wrong", "right"} <= set(pair) <= {"wrong", "right", "note"}
+            and all(isinstance(v, str) and v.strip() for v in pair.values())
+        ):
+            found.append(
+                (f"more[{k}] must be {{wrong, right, note?}}, each non-empty text", "block-field")
+            )
+            continue
+        for key, value in pair.items():
+            for offset, (line, fenced) in enumerate(fenced_lines(value)):
+                if not fenced and unclosed_code_span(line) is not None:
+                    found.append(
+                        (
+                            f"more[{k}].{key}: a code span is not closed on line {offset + 1}",
+                            "code-span",
+                        )
+                    )
     return found
 
 
 def _exercise(data: Mapping[str, Any], book: Book) -> list[tuple[str, str]]:
     found: list[tuple[str, str]] = []
     kind = data.get("type")
-    if "type" in data and kind not in EXERCISE_TYPES:
-        found.append((f"type {kind!r} is not one of {', '.join(EXERCISE_TYPES)}", "block-field"))
+    own = book.meta.exercise_type(kind) if isinstance(kind, str) else None
+    if "type" in data and kind not in EXERCISE_TYPES and own is None:
+        types = [*EXERCISE_TYPES, *(t.id for t in book.meta.exercise_types)]
+        found.append((f"type {kind!r} is not one of {', '.join(types)}", "block-field"))
     if "level" in data:
         level = data["level"]
         if not book.meta.levels:
@@ -410,6 +469,19 @@ def _exercise(data: Mapping[str, Any], book: Book) -> list[tuple[str, str]]:
             if len(set(ids)) != len(ids):
                 found.append(("option ids repeat", "block-field"))
     answer = data.get("answer")
+    if own is not None and "answer" in data:
+        if own.answer == "text" and not (isinstance(answer, str) and answer.strip()):
+            found.append((f"a {kind} answer is non-empty text (quote numbers)", "block-answer"))
+        elif own.answer == "list" and not (
+            isinstance(answer, list)
+            and answer
+            and all(isinstance(a, str) and a.strip() for a in answer)
+        ):
+            found.append((f"a {kind} answer is a list of non-empty text", "block-answer"))
+        elif own.answer == "any" and not (answer not in (None, "", [], {}) and _plain_json(answer)):
+            found.append(
+                (f"a {kind} answer is data: text, numbers, lists and mappings", "block-answer")
+            )
     if kind in ("choice", "multi-choice"):
         if len(ids) < 2:
             found.append((f"a {kind} exercise needs at least two options", "block-answer"))
@@ -637,7 +709,7 @@ def _translations(book: Book, problems: list[Problem]) -> None:
             if other is None:
                 continue
             where = f"{prefix}{other.file}:{other.line}"
-            for message in _section_differences(node.text, other.text):
+            for message in _section_differences(node.text, other.text, book.meta.kinds):
                 problems.append(Problem(where, "translation", f"{node.locator}: {message}"))
         known = {(b.locator, b.kind, b.id): b for b in book.blocks}
         for block in text.blocks:
@@ -675,7 +747,7 @@ class _Layout:
     """The number of rows of each table, in order."""
 
 
-def _layout(text: str) -> _Layout:
+def _layout(text: str, kinds: tuple[str, ...] = KINDS) -> _Layout:
     found = _Layout(code_spans(text), [], [], [])
     ticks = ""
     block: list[str] = []
@@ -697,7 +769,7 @@ def _layout(text: str) -> _Layout:
         if opened:
             ticks = opened.group(1)
             info = opened.group(2).strip().split()
-            typed = bool(info) and info[0] in (*KINDS, SPOKEN)
+            typed = bool(info) and info[0] in (*kinds, SPOKEN)
             block = [line]
             continue
         if is_row:
@@ -718,8 +790,8 @@ def _lost(source: list[str], translated: list[str]) -> list[str]:
     return sorted((Counter(source) - Counter(translated)).elements())
 
 
-def _section_differences(source: str, translated: str) -> list[str]:
-    mine, theirs = _layout(source), _layout(translated)
+def _section_differences(source: str, translated: str, kinds: tuple[str, ...] = KINDS) -> list[str]:
+    mine, theirs = _layout(source, kinds), _layout(translated, kinds)
     found: list[str] = []
     lost = _lost(mine.spans, theirs.spans)
     if lost:
@@ -747,7 +819,7 @@ def _block_differences(source: Block, translated: Block, book: Book) -> list[str
     copy (a declared field it does not translate too), and the code spans of each text
     field."""
     a, b = source.data, translated.data
-    declared = book.meta.fields_of(source.kind)
+    declared = shape(source.kind, book)
     own = declared.fields if declared is not None else {}
     kept = [n for n in own if n not in (declared.translatable if declared else ())]
     found: list[str] = []
@@ -760,7 +832,7 @@ def _block_differences(source: Block, translated: Block, book: Book) -> list[str
     if "figure" in a and "figure" in b:
         found += [f"figure{m}" for m in _figure_differences(a["figure"], b["figure"], False)]
     texts: list[tuple[str, Any, Any]] = [
-        (name, a.get(name), b.get(name)) for name in TEXT_FIELDS[source.kind]
+        (name, a.get(name), b.get(name)) for name in TEXT_FIELDS.get(source.kind, ())
     ]
     for name in declared.translatable if declared is not None else ():
         x, y = a.get(name), b.get(name)
@@ -779,6 +851,15 @@ def _block_differences(source: Block, translated: Block, book: Book) -> list[str
                 found.append(f"{name} ids {ids_b}, the book has {ids_a}")
         mine, theirs = dict(block_texts(source)), dict(block_texts(translated))
         texts += [(n, mine[n], theirs.get(n)) for n in mine if n not in TEXT_FIELDS[source.kind]]
+    if source.kind == "mistake":
+        more_a, more_b = a.get("more"), b.get("more")
+        size_a = len(more_a) if isinstance(more_a, list) else 0
+        size_b = len(more_b) if isinstance(more_b, list) else 0
+        if size_a != size_b:
+            found.append(f"more has {size_b} pairs, the book's {size_a}")
+        else:
+            mine, theirs = dict(block_texts(source)), dict(block_texts(translated))
+            texts += [(n, mine[n], theirs.get(n)) for n in mine if n.startswith("more[")]
     options_a, options_b = a.get("options"), b.get("options")
     if isinstance(options_a, list) and isinstance(options_b, list):
         ids_a = [o.get("id") if isinstance(o, dict) else None for o in options_a]

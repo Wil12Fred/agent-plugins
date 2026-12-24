@@ -73,6 +73,11 @@ TRANSLATIONS = "translations"
 AUDIENCES = "audiences"
 ENTITY_TYPES = "entity_types"
 BLOCK_FIELDS = "block_fields"
+BLOCK_TYPES = "block_types"
+EXERCISE_TYPES = "exercise_types"
+ANSWERS = ("text", "list", "any")
+"""What a declared exercise type's ``answer`` is: text, a list of text, or any data."""
+BUILT_IN_EXERCISES = ("choice", "multi-choice", "short-answer", "fill-blank")
 FIELD_NAME = re.compile(r"^[a-z][a-z0-9_]*$")
 FIELD_TYPES = ("text", "number", "list")
 """What a declared field may be, beside ``enum:a,b,c``: a date or a reference is an
@@ -209,6 +214,39 @@ class DeclaredFields:
 
 
 @dataclass(frozen=True)
+class BlockType:
+    """A kind of typed block a book adds: ``book.toml`` ``[[block_types]]``. bookkit checks
+    its fields' types and shows its text; what it means is the consumer's."""
+
+    id: str
+    title: str = ""
+    fields: dict[str, str] = field(default_factory=dict)
+    required: tuple[str, ...] = ()
+    translatable: tuple[str, ...] = ()
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "title": self.title,
+            "fields": dict(self.fields),
+            "required": list(self.required),
+            "translatable": list(self.translatable),
+        }
+
+
+@dataclass(frozen=True)
+class ExerciseType:
+    """A type of exercise a book adds: ``book.toml`` ``[[exercise_types]]``, with the shape
+    of its ``answer``. The built-in types keep their own, stricter checks."""
+
+    id: str
+    answer: str = "text"
+
+    def as_dict(self) -> dict[str, Any]:
+        return {"id": self.id, "answer": self.answer}
+
+
+@dataclass(frozen=True)
 class Meta:
     id: str
     title: str
@@ -231,6 +269,10 @@ class Meta:
     """``book.toml`` ``[[entity_types]]``: what its ``entity`` blocks may be."""
     block_fields: tuple[DeclaredFields, ...] = ()
     """``book.toml`` ``[[block_fields]]``: fields the book adds to its kinds of blocks."""
+    block_types: tuple[BlockType, ...] = ()
+    """``book.toml`` ``[[block_types]]``: kinds of typed block the book adds."""
+    exercise_types: tuple[ExerciseType, ...] = ()
+    """``book.toml`` ``[[exercise_types]]``: types of exercise the book adds."""
     retired: tuple[str, ...] = ()
     """``book.toml`` ``retired``: ids and locators it removed, never to be used again."""
     require_sources: str = "off"
@@ -258,9 +300,25 @@ class Meta:
             found["entity_types"] = [t.as_dict() for t in self.entity_types]
         if self.block_fields:
             found["block_fields"] = [d.as_dict() for d in self.block_fields]
+        if self.block_types:
+            found["block_types"] = [d.as_dict() for d in self.block_types]
+        if self.exercise_types:
+            found["exercise_types"] = [d.as_dict() for d in self.exercise_types]
         if self.retired:
             found["retired"] = list(self.retired)
         return found
+
+    @property
+    def kinds(self) -> tuple[str, ...]:
+        """Every kind of typed block this book may hold: the built-in ones and its own."""
+        return KINDS + tuple(t.id for t in self.block_types)
+
+    def block_type(self, kind: str) -> BlockType | None:
+        """The kind of block this book declares as ``kind``, if it declares it."""
+        return next((t for t in self.block_types if t.id == kind), None)
+
+    def exercise_type(self, kind: str) -> ExerciseType | None:
+        return next((t for t in self.exercise_types if t.id == kind), None)
 
     def fields_of(self, kind: str) -> DeclaredFields | None:
         """The fields this book adds to ``kind``, if it adds any."""
@@ -495,17 +553,25 @@ def fenced_lines(text: str) -> list[tuple[str, bool]]:
     return out
 
 
-def read_text(folder: Path, problems: list[Problem], *, prefix: str = "") -> Text:
-    """Read the chapters of ``folder``; ``prefix`` names a translation's folder in problems."""
+def read_text(
+    folder: Path, problems: list[Problem], *, prefix: str = "", kinds: tuple[str, ...] = KINDS
+) -> Text:
+    """Read the chapters of ``folder``; ``prefix`` names a translation's folder in problems,
+    and ``kinds`` are the typed blocks it may hold (its book's own too)."""
     found = Text()
     seen: dict[str, str] = {}
     for path in chapter_files(folder):
-        _read_chapter(path, found, seen, problems, prefix)
+        _read_chapter(path, found, seen, problems, prefix, kinds)
     return found
 
 
 def _read_chapter(
-    path: Path, found: Text, seen: dict[str, str], problems: list[Problem], prefix: str
+    path: Path,
+    found: Text,
+    seen: dict[str, str],
+    problems: list[Problem],
+    prefix: str,
+    kinds: tuple[str, ...] = KINDS,
 ) -> None:
     name = path.name
     shown = prefix + name
@@ -566,7 +632,7 @@ def _read_chapter(
             awaiting_mark = False
             ticks = opened.group(1)
             info = opened.group(2).strip().split()
-            fence_kind = info[0] if info and info[0] in KINDS else ""
+            fence_kind = info[0] if info and info[0] in kinds else ""
             fence_line = number
             fence_body = []
             (own if current else preamble).append(raw)
@@ -771,6 +837,8 @@ def read_meta(book: Path, problems: list[Problem]) -> Meta:
         AUDIENCES,
         ENTITY_TYPES,
         BLOCK_FIELDS,
+        BLOCK_TYPES,
+        EXERCISE_TYPES,
         RETIRED,
         REQUIRE,
     }
@@ -804,6 +872,8 @@ def read_meta(book: Path, problems: list[Problem]) -> Meta:
     audiences = _declared_audiences(data, problems)
     entity_types = _declared_entity_types(data, problems)
     block_fields = _declared_block_fields(data, problems)
+    block_types = _declared_block_types(data, problems)
+    exercise_types = _declared_exercise_types(data, problems)
     retired = data.get(RETIRED, [])
     if not isinstance(retired, list) or not all(isinstance(r, str) and r for r in retired):
         problems.append(Problem(META_FILE, "book-toml", f"{RETIRED} must be a list of ids"))
@@ -823,6 +893,8 @@ def read_meta(book: Path, problems: list[Problem]) -> Meta:
         audience_table=AUDIENCES in data,
         entity_types=entity_types,
         block_fields=block_fields,
+        block_types=block_types,
+        exercise_types=exercise_types,
         retired=tuple(retired),
         require_sources=require_sources,
     )
@@ -850,12 +922,127 @@ def _declared_require(data: dict[str, Any], problems: list[Problem]) -> str:
     return str(mode)
 
 
+def _typed_fields(
+    where: str, fields: dict[str, Any], translatable: Any, own: set[str] | frozenset[str], bad: Any
+) -> tuple[dict[str, str], tuple[str, ...], tuple[str, ...]]:
+    """A declaration's ``fields`` (``name = type``, ``"name?"`` when optional) and its
+    ``translatable``: the types kept, the required names and the translated ones."""
+    from bookkit.knowledge import attr_type_problem
+
+    kept: dict[str, str] = {}
+    required: list[str] = []
+    for key, spec in fields.items():
+        name = key[:-1] if key.endswith("?") else key
+        if not FIELD_NAME.match(name):
+            bad(f"{where}: field {key!r} is not lowercase letters, digits and _")
+            continue
+        if name in own:
+            bad(f"{where}: field {name!r} is already one of the kind's own")
+            continue
+        if name in kept:
+            bad(f"{where}: field {name!r} is declared twice")
+            continue
+        problem = (
+            ""
+            if spec in FIELD_TYPES or (isinstance(spec, str) and spec.startswith("enum:"))
+            else f"is not one of {', '.join(FIELD_TYPES)}, enum:..."
+        ) or attr_type_problem(spec)
+        if problem:
+            bad(f"{where}: fields.{name} {problem}")
+            continue
+        kept[name] = spec
+        if not key.endswith("?"):
+            required.append(name)
+    if not isinstance(translatable, list) or not all(isinstance(n, str) for n in translatable):
+        bad(f"{where}: translatable must be a list of field names")
+        translatable = []
+    for name in translatable:
+        if kept.get(name) not in ("text", "list"):
+            bad(f"{where}: translatable {name!r} is not a declared text or list field")
+    shown = tuple(n for n in translatable if kept.get(n) in ("text", "list"))
+    return kept, tuple(required), shown
+
+
+def _declared_block_types(data: dict[str, Any], problems: list[Problem]) -> tuple[BlockType, ...]:
+    """``[[block_types]]``: ``id`` (a kind no built-in one is), ``title``, ``fields`` and
+    ``translatable``, as in ``[[block_fields]]``; every block of it has an ``id`` and may
+    have an ``audience``."""
+
+    def bad(message: str) -> None:
+        problems.append(Problem(META_FILE, "book-toml", message))
+
+    table = data.get(BLOCK_TYPES, [])
+    if not isinstance(table, list) or not all(isinstance(t, dict) for t in table):
+        bad(f"{BLOCK_TYPES} must be [[{BLOCK_TYPES}]] tables")
+        return ()
+    found: list[BlockType] = []
+    for item in table:
+        ident, title, fields = item.get("id"), item.get("title", ""), item.get("fields", {})
+        where = f"{BLOCK_TYPES} {ident!r}"
+        for key in sorted(set(item) - {"id", "title", "fields", "translatable"}):
+            bad(f"{where}: unknown key {key!r}")
+        if not (isinstance(ident, str) and AUDIENCE_ID.match(ident)):
+            bad(f"{where}: id must be lowercase letters, digits and -")
+            continue
+        if ident in (*KINDS, SPOKEN):
+            bad(f"{where}: {ident} is a kind of its own already")
+            continue
+        if any(t.id == ident for t in found):
+            bad(f"{where}: declared twice")
+            continue
+        if not isinstance(title, str):
+            bad(f"{where}: title must be text")
+            title = ""
+        if not isinstance(fields, dict) or not fields:
+            bad(f"{where}: fields must be a table of name = type")
+            continue
+        kept, required, shown = _typed_fields(
+            where, fields, item.get("translatable", []), {"id", "audience"}, bad
+        )
+        found.append(BlockType(ident, title.strip(), kept, required, shown))
+    return tuple(found)
+
+
+def _declared_exercise_types(
+    data: dict[str, Any], problems: list[Problem]
+) -> tuple[ExerciseType, ...]:
+    """``[[exercise_types]]``: ``id`` (not a built-in type) and ``answer`` (``text``, the
+    default, ``list`` or ``any``)."""
+
+    def bad(message: str) -> None:
+        problems.append(Problem(META_FILE, "book-toml", message))
+
+    table = data.get(EXERCISE_TYPES, [])
+    if not isinstance(table, list) or not all(isinstance(t, dict) for t in table):
+        bad(f"{EXERCISE_TYPES} must be [[{EXERCISE_TYPES}]] tables")
+        return ()
+    found: list[ExerciseType] = []
+    for item in table:
+        ident, answer = item.get("id"), item.get("answer", "text")
+        where = f"{EXERCISE_TYPES} {ident!r}"
+        for key in sorted(set(item) - {"id", "answer"}):
+            bad(f"{where}: unknown key {key!r}")
+        if not (isinstance(ident, str) and AUDIENCE_ID.match(ident)):
+            bad(f"{where}: id must be lowercase letters, digits and -")
+            continue
+        if ident in BUILT_IN_EXERCISES:
+            bad(f"{where}: {ident} is a built-in type")
+            continue
+        if any(t.id == ident for t in found):
+            bad(f"{where}: declared twice")
+            continue
+        if answer not in ANSWERS:
+            bad(f"{where}: answer must be one of {', '.join(ANSWERS)}")
+            continue
+        found.append(ExerciseType(ident, answer))
+    return tuple(found)
+
+
 def _declared_block_fields(
     data: dict[str, Any], problems: list[Problem]
 ) -> tuple[DeclaredFields, ...]:
     """``[[block_fields]]``: ``kind``, ``fields`` (``name = type``, ``"name?" = type`` when
     optional) and ``translatable``. A field may not be one the kind already has."""
-    from bookkit.knowledge import attr_type_problem
     from bookkit.rules import FIELDS
 
     def bad(message: str) -> None:
@@ -886,44 +1073,8 @@ def _declared_block_fields(
             bad(f"{where}: fields must be a table of name = type")
             continue
         own = FIELDS[kind][0] | FIELDS[kind][1] | {"id"}
-        kept: dict[str, str] = {}
-        required: list[str] = []
-        for key, spec in fields.items():
-            name = key[:-1] if key.endswith("?") else key
-            if not FIELD_NAME.match(name):
-                bad(f"{where}: field {key!r} is not lowercase letters, digits and _")
-                continue
-            if name in own:
-                bad(f"{where}: field {name!r} is already one of the kind's own")
-                continue
-            if name in kept:
-                bad(f"{where}: field {name!r} is declared twice")
-                continue
-            problem = (
-                ""
-                if spec in FIELD_TYPES or (isinstance(spec, str) and spec.startswith("enum:"))
-                else f"is not one of {', '.join(FIELD_TYPES)}, enum:..."
-            ) or attr_type_problem(spec)
-            if problem:
-                bad(f"{where}: fields.{name} {problem}")
-                continue
-            kept[name] = spec
-            if not key.endswith("?"):
-                required.append(name)
-        if not isinstance(translatable, list) or not all(isinstance(n, str) for n in translatable):
-            bad(f"{where}: translatable must be a list of field names")
-            translatable = []
-        for name in translatable:
-            if kept.get(name) not in ("text", "list"):
-                bad(f"{where}: translatable {name!r} is not a declared text or list field")
-        found.append(
-            DeclaredFields(
-                kind,
-                kept,
-                tuple(required),
-                tuple(n for n in translatable if kept.get(n) in ("text", "list")),
-            )
-        )
+        kept, required, shown = _typed_fields(where, fields, translatable, own, bad)
+        found.append(DeclaredFields(kind, kept, required, shown))
     return tuple(found)
 
 
@@ -1152,7 +1303,7 @@ def read(book: Path) -> Book:
     """Everything in ``book``, and every problem met while reading it."""
     problems: list[Problem] = []
     meta = read_meta(book, problems)
-    text = read_text(book, problems)
+    text = read_text(book, problems, kinds=meta.kinds)
     translations: dict[str, Text] = {}
     folder = book / TRANSLATIONS
     present = sorted(p.name for p in folder.iterdir() if p.is_dir()) if folder.is_dir() else []
@@ -1181,7 +1332,7 @@ def read(book: Path) -> Book:
                 )
             )
             continue
-        translations[lang] = read_text(target, problems, prefix=f"{where}/")
+        translations[lang] = read_text(target, problems, prefix=f"{where}/", kinds=meta.kinds)
         folders[lang] = where
     return Book(
         path=book,

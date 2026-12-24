@@ -303,14 +303,31 @@ def block_problems(block: Block, book: Book) -> list[tuple[str, str]]:
 
 def _provenance(data: Mapping[str, Any], bad: Any, where: str, *, required: bool = True) -> None:
     source, checked, commit = data.get("source"), data.get("checked"), data.get("commit")
-    if (required or "source" in data) and not (isinstance(source, str) and source.strip()):
-        bad(f"{where}source must be non-empty text: where the facts come from", "provenance")
+    if (required or "source" in data) and not sources(source):
+        bad(
+            f"{where}source must be non-empty text, or a list of it: where the facts come from",
+            "provenance",
+        )
     if (required or "checked" in data) and not (
         isinstance(checked, str) and DATE.match(checked) and _date(checked)
     ):
         bad(f"{where}checked must be a date, YYYY-MM-DD: when they were measured", "provenance")
     if "commit" in data and not (isinstance(commit, str) and commit.strip()):
         bad(f"{where}commit must be non-empty text", "provenance")
+
+
+def sources(value: Any) -> list[str]:
+    """A ``source``: text, or a list of text (a fact read in several places); empty when it
+    is neither."""
+    found = value if isinstance(value, list) else [value]
+    if found and all(isinstance(s, str) and s.strip() for s in found):
+        return [s.strip() for s in found]
+    return []
+
+
+def source_text(value: Any) -> str:
+    """A ``source`` as one line: several are joined by ``; ``."""
+    return "; ".join(sources(value)) or str(value or "")
 
 
 def _date(text: str) -> dt.date | None:
@@ -507,7 +524,7 @@ def facts(book: Book) -> list[Fact]:
                 block.locator,
                 block.where,
                 str(data.get("checked", "")),
-                str(data.get("source", "")),
+                source_text(data.get("source")),
             )
         )
         if block.kind == "matrix" and isinstance(data.get("cells"), dict):
@@ -520,7 +537,7 @@ def facts(book: Book) -> list[Fact]:
                                 block.locator,
                                 block.where,
                                 str(cell["checked"]),
-                                str(cell.get("source", data.get("source", ""))),
+                                source_text(cell.get("source", data.get("source"))),
                             )
                         )
     return found

@@ -35,12 +35,14 @@ from bookkit.book import (
     KINDS,
     KNOWLEDGE_KINDS,
     SPOKEN,
+    BlockType,
     Book,
     chapter_files,
     front_matter,
     plain,
 )
 from bookkit.epub import indented_code
+from bookkit.knowledge import source_text
 from bookkit.markdown import LIST_ITEM, TABLE_SEP, split_row
 from bookkit.speech import LANGS, Said, say, say_prose
 
@@ -85,6 +87,7 @@ LABELS: dict[str, dict[str, str]] = {
         "mistake": "Common mistake.",
         "lesson": "Lesson.",
         "wrong": "Wrong: {text}",
+        "pair-note": "Note: {text}",
         "right": "Right: {text}",
         "why": "Why: {text}",
         "blank": "blank",
@@ -141,6 +144,7 @@ LABELS: dict[str, dict[str, str]] = {
         "mistake": "Error frecuente.",
         "lesson": "Lección.",
         "wrong": "Incorrecto: {text}",
+        "pair-note": "Nota: {text}",
         "right": "Correcto: {text}",
         "why": "Por qué: {text}",
         "blank": "espacio en blanco",
@@ -286,7 +290,7 @@ class _Unit:
     info: str = ""
 
 
-def _units(lines: list[str], first: int) -> Iterator[_Unit]:
+def _units(lines: list[str], first: int, kinds: tuple[str, ...] = KINDS) -> Iterator[_Unit]:
     """The block-level parts of some Markdown, ``first`` the number of its first line. A
     quote is read as what it quotes; a rule is a pause and says nothing."""
     i, n = 0, len(lines)
@@ -309,7 +313,7 @@ def _units(lines: list[str], first: int) -> Iterator[_Unit]:
             while j < n and not close.match(lines[j]):
                 j += 1
             body = lines[i + 1 : j]
-            kind = "spoken" if info == SPOKEN else "typed" if info in KINDS else "code"
+            kind = "spoken" if info == SPOKEN else "typed" if info in kinds else "code"
             yield _Unit(kind, first + i, body, info)
             i = j + 1
             continue
@@ -323,7 +327,7 @@ def _units(lines: list[str], first: int) -> Iterator[_Unit]:
             while j < n and lines[j].strip().startswith(">"):
                 quoted.append(re.sub(r"^\s*>\s?", "", lines[j]))
                 j += 1
-            yield from _units(quoted, first + i)
+            yield from _units(quoted, first + i, kinds)
             i = j
             continue
         if stripped.startswith("|") and i + 1 < n and TABLE_SEP.match(lines[i + 1]):
@@ -378,7 +382,10 @@ class _Reader:
         file: str,
         chapter: int,
         names: dict[str, str] | None = None,
+        types: dict[str, BlockType] | None = None,
     ) -> None:
+        self.types = types or {}
+        """The kinds of block the book declares, by id: read by their text fields."""
         self.names = names or {}
         """An entity's name by its id: a matrix is read by names, not ids."""
         self.lang = lang
@@ -494,7 +501,7 @@ class _Reader:
         """Markdown as paragraphs of spoken text. A ``spoken`` block gives the unit right
         before it its words: that unit is still read (for its locator, its exercise number
         and its answer), but what it could not say is not unsaid."""
-        units = list(_units(lines, first))
+        units = list(_units(lines, first, KINDS + tuple(self.types)))
         out: list[str] = []
         for k, unit in enumerate(units):
             if unit.kind == "spoken":
@@ -679,16 +686,32 @@ class _Reader:
             )
         if unit.info in KNOWLEDGE_KINDS:
             return self.knowledge(unit.info, data, line)
+        if unit.info in self.types:
+            kind = self.types[unit.info]
+            parts = [f"{self.sentence(kind.title or kind.id, line)}"]
+            parts += [
+                f(data[name], line)
+                for name, spec in kind.fields.items()
+                if spec == "text" and isinstance(data.get(name), str)
+            ]
+            return " ".join(s for s in parts if s)
         if unit.info == "lesson":
             return f"{self.label('lesson')} {f(data.get('objective'), line)}"
         if unit.info == "figure":
             figure = data.get("figure")
             return self.figure(figure if isinstance(figure, dict) else {}, line, theory=True)
         if unit.info == "mistake":
-            return " ".join(
-                [self.label("mistake")]
-                + [self.label(k, text=f(data.get(k), line)) for k in ("wrong", "right", "why")]
-            )
+            parts = [self.label("mistake")]
+            parts += [self.label(k, text=f(data.get(k), line)) for k in ("wrong", "right", "why")]
+            more = data.get("more")
+            for pair in more if isinstance(more, list) else []:
+                if isinstance(pair, dict):
+                    parts += [
+                        self.label("pair-note" if k == "note" else k, text=f(pair[k], line))
+                        for k in ("wrong", "right", "note")
+                        if isinstance(pair.get(k), str)
+                    ]
+            return " ".join(parts)
         return self.exercise(data, line)
 
     def figure(self, figure: dict[str, Any], line: int, theory: bool = False) -> str:
@@ -784,7 +807,7 @@ class _Reader:
         said.append(
             self.label(
                 "given",
-                source=s(str(data.get("source", "")), line),
+                source=s(source_text(data.get("source")), line),
                 date=self._date(str(data.get("checked", ""))),
             )
         )
@@ -835,13 +858,15 @@ class _Reader:
             ids = [_option(a) for a in accepted]
             key = "answer-option" if len(ids) == 1 else "answer-options"
             shown = self.label(key, ids=_series(ids, self.label("and")))
-        else:
-            spoken = [self.formula(str(a), line, "answer") for a in accepted if a is not None]
+        elif all(isinstance(a, str) for a in accepted):
+            spoken = [self.formula(str(a), line, "answer") for a in accepted]
             shown = f" {self.label('or')} ".join(spoken)
+        else:  # a declared type's data: its solution says it in words
+            shown = ""
         return " ".join(
             [
                 self.label("exercise", n=number),
-                self.label("answer", text=shown.rstrip(".")),
+                self.label("answer", text=shown.rstrip(".")) if shown else "",
                 self.field(data.get("solution"), line),
             ]
         ).strip()
@@ -978,7 +1003,8 @@ def speak(book: Book, lang: str | None = None) -> Spoken:
             for b in text_of.blocks
             if b.kind == "entity" and isinstance(b.data.get("name"), str)
         }
-        reader = _Reader(lang, words, prefix + path.name, path.name, number, names)
+        types = {t.id: t for t in book.meta.block_types}
+        reader = _Reader(lang, words, prefix + path.name, path.name, number, names, types)
         whole = path.read_text(encoding="utf-8")
         front = front_matter(whole)  # never read aloud
         lines = whole[len(front.text) :].splitlines()

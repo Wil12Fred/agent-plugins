@@ -16,6 +16,7 @@ against the book, every heading anchor present and as many code blocks and table
 from __future__ import annotations
 
 import html
+import json
 import os
 import posixpath
 import re
@@ -36,11 +37,14 @@ from bookkit.book import (
     BOOK_ID,
     KINDS,
     SPOKEN,
+    BlockType,
     Book,
     Meta,
     chapter_files,
+    read_meta,
     without_front_matter,
 )
+from bookkit.knowledge import source_text
 from bookkit.markdown import inline, render_blocks, xhtml_name
 
 LABELS: dict[str, dict[str, str]] = {
@@ -55,6 +59,7 @@ LABELS: dict[str, dict[str, str]] = {
         "exercise": "Exercise",
         "mistake": "Common mistake",
         "lesson": "Lesson",
+        "note": "Note",
         "solution": "Solution",
         "solutions": "Solutions",
         "answer": "Answer",
@@ -86,6 +91,7 @@ LABELS: dict[str, dict[str, str]] = {
         "exercise": "Ejercicio",
         "mistake": "Error común",
         "lesson": "Lección",
+        "note": "Nota",
         "solution": "Solución",
         "solutions": "Soluciones",
         "answer": "Respuesta",
@@ -217,6 +223,11 @@ def _unspoken(kind: str, body: list[str]) -> str | None:
     return "" if kind == SPOKEN else None
 
 
+def _literal(value: Any) -> str:
+    """An accepted answer as written: text as it is, data (a declared type's) as JSON."""
+    return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+
+
 def _shown(value: Any) -> str:
     return ", ".join(str(v) for v in value) if isinstance(value, list) else str(value)
 
@@ -228,16 +239,19 @@ def _cell(cell: Any) -> Any:
 class _Blocks:
     """Renders the typed blocks of one chapter and keeps its solutions for the end."""
 
-    def __init__(self, chapter: int, labels: dict[str, str]) -> None:
+    def __init__(
+        self, chapter: int, labels: dict[str, str], types: dict[str, BlockType] | None = None
+    ) -> None:
         self.chapter = chapter
         self.labels = labels
+        self.types = types or {}
         self.exercises = 0
         self.solutions: list[str] = []
 
     def __call__(self, kind: str, body: list[str]) -> str | None:
         if kind == SPOKEN:
             return ""  # for the voice only
-        if kind not in KINDS:
+        if kind not in KINDS and kind not in self.types:
             return None
         try:
             data = yaml.safe_load("\n".join(body))
@@ -245,6 +259,8 @@ class _Blocks:
             return None
         if not isinstance(data, dict):
             return None
+        if kind in self.types:
+            return self._declared(self.types[kind], data, f"b-{data.get('id', '')}")
         render: Callable[[dict[str, Any], str], str] = getattr(self, f"_{kind}")
         return render(data, f"b-{data.get('id', '')}")
 
@@ -293,7 +309,7 @@ class _Blocks:
         """Where a knowledge block's facts come from, and when they were measured."""
         return (
             f'\n<p class="source"><em>{self.labels["source"]}:</em> '
-            f"{inline(str(data.get('source', '')))} ({self.labels['checked']} "
+            f"{inline(source_text(data.get('source')))} ({self.labels['checked']} "
             f"{html.escape(str(data.get('checked', '')))})</p>"
         )
 
@@ -383,6 +399,15 @@ class _Blocks:
             body += f'\n<p class="label">{self.labels["how"]}</p>\n{self._md(data["how"])}'
         return self._box("pointer", ident, self.labels["pointer"], body + self._given(data))
 
+    def _declared(self, kind: BlockType, data: dict[str, Any], ident: str) -> str:
+        """A kind the book declares: its title, then each text field under its name."""
+        body = "\n".join(
+            f'<p class="label">{html.escape(name)}</p>\n{self._md(data[name])}'
+            for name, spec in kind.fields.items()
+            if spec == "text" and isinstance(data.get(name), str)
+        )
+        return self._box(html.escape(kind.id), ident, html.escape(kind.title or kind.id), body)
+
     def _lesson(self, data: dict[str, Any], ident: str) -> str:
         """What the section teaches; the blocks it names follow in the section."""
         return self._box("lesson", ident, self.labels["lesson"], self._md(data.get("objective")))
@@ -391,6 +416,12 @@ class _Blocks:
         parts = []
         for name in ("wrong", "right", "why"):
             parts.append(f'<p class="label">{self.labels[name]}</p>\n{self._md(data.get(name))}')
+        more = data.get("more")
+        for pair in more if isinstance(more, list) else []:
+            for name in ("wrong", "right", "note") if isinstance(pair, dict) else ():
+                if pair.get(name):
+                    label = self.labels[name]
+                    parts.append(f'<p class="label">{label}</p>\n{self._md(pair[name])}')
         return self._box("mistake", ident, self.labels["mistake"], "\n".join(parts))
 
     def _exercise(self, data: dict[str, Any], ident: str) -> str:
@@ -420,7 +451,9 @@ class _Blocks:
         if data.get("type") in ("choice", "multi-choice"):
             shown = ", ".join(f"({html.escape(str(a))})" for a in accepted)
         else:  # accepted text is literal: shown as written, never read as Markdown
-            shown = " / ".join(f"<code>{html.escape(str(a), quote=False)}</code>" for a in accepted)
+            shown = " / ".join(
+                f"<code>{html.escape(_literal(a), quote=False)}</code>" for a in accepted
+            )
         self.solutions.append(
             f'<div class="solution" id="{html.escape(solution)}">'
             f'<p class="label"><a href="#{html.escape(ident)}">{label}</a></p>\n'
@@ -474,7 +507,7 @@ def build(book: Book, out: Path) -> Built:
     toc: list[tuple[str, str, list[tuple[str, str]]]] = []
     for path in chapters:
         headings: list[tuple[int, str, str]] = []
-        blocks = _Blocks(int(path.name[:2]), labels)
+        blocks = _Blocks(int(path.name[:2]), labels, {t.id: t for t in book.meta.block_types})
         shown = without_front_matter(path.read_text(encoding="utf-8"))
         body = render_blocks(shown.splitlines(), headings, blocks)
         body += blocks.tail()
@@ -686,6 +719,7 @@ def source_counts(book: Path) -> tuple[set[str], int, int]:
     chapters."""
     anchors: set[str] = set()
     fences = tables = 0
+    kinds = read_meta(book, []).kinds
     sep = re.compile(r"^\s*\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?\s*$")
     for path in chapter_files(book):
         ticks = ""
@@ -698,7 +732,7 @@ def source_counts(book: Path) -> tuple[set[str], int, int]:
             opened = re.match(r"^\s*(`{3,})\s*([\w+-]*)", line)
             if opened:
                 ticks = opened.group(1)
-                fences += opened.group(2) not in (*KINDS, SPOKEN)
+                fences += opened.group(2) not in (*kinds, SPOKEN)
                 continue
             anchors.update("s" + a for a in re.findall(r'<a id="([^"]+)"></a>', line))
             if line.strip().startswith("|") and k + 1 < len(lines) and sep.match(lines[k + 1]):

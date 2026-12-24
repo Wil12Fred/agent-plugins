@@ -91,7 +91,7 @@ belongs to the heading above it:
 | `theorem` | `id`, `name?`, `statement`, `proof?` |
 | `example` | `id`, `problem`, `solution` |
 | `exercise` | `id`, `type` (`choice`, `multi-choice`, `short-answer`, `fill-blank`), `level`, `concept`, `prompt`, `options?` (`[{id, text}]`), `answer`, `hint`, `solution`, `figure?`, `origin?` (`authored`, `adapted`, `exam-style`), `source?` |
-| `mistake` | `id`, `concept`, `wrong`, `right`, `why` |
+| `mistake` | `id`, `concept`, `wrong`, `right`, `why`, `more?` (`[{wrong, right, note?}]`: other pairs of the same mistake) |
 | `lesson` | `id`, `objective`, `items?` (block ids) |
 | `figure` | `id`, `figure` (a spec with `alt`, and `caption?`) |
 | `entity` | `id`, `type`, `name`, `aliases?`, `text?`, `attrs?`, `source`, `checked`, `commit?` |
@@ -130,6 +130,38 @@ an exercise's `answer`. A declared field may not be one the kind has, nor be a d
 reference (an entity's attributes are its type's, `[[entity_types]]`). bookkit carries them
 and gives them no meaning: the bundle holds them apart, in the block's `declared`, and
 neither the EPUB nor the spoken text shows them.
+
+### Declared kinds and exercise types
+
+A book may add its own kinds of block and its own types of exercise:
+
+```toml
+[[block_types]]
+id = "rule"
+title = "Grammar rule"
+fields = { statement = "text", "patterns?" = "list", level = "enum:a1,a2" }
+translatable = ["statement"]
+
+[[exercise_types]]
+id = "match"
+answer = "any"     # text (the default), list (of text) or any (data)
+```
+
+A fence whose info string is a declared kind is a typed block; without the declaration it is
+code. Its fields are typed as declared fields are, beside `id` and `audience`, which every
+block has; a declared kind may not take a built-in kind's name, nor `spoken`. `check` holds
+its id, its fields, its audience, the links in its text and its translation (the fields
+named `translatable` translated, the rest copied). The EPUB boxes it under its title with
+each text field under its name, the spoken text reads its title and its text fields, and
+search indexes its text fields. The bundle carries its fields in `fields`, like a built-in
+kind's, and the book's `block_types`.
+
+An exercise of a declared type has an exercise's fields and checks (level, concept, hint,
+solution, options when it has them), and an `answer` of the declared shape; what the answer
+means is its reader's. The EPUB shows a data answer as JSON; the spoken text does not read
+one aloud, and reads the solution. The schema takes any kind's and type's name, so
+`bundle.validate` also holds each block's kind and each exercise's type to the book's
+declarations.
 
 `figure` is a spec for the application that renders it: a mapping with a text `kind`, the
 rest its own (the EPUB shows its `caption`, else `alt`, else `kind`). A `figure` block is a
@@ -390,7 +422,8 @@ and an opaque `resolver` key the private extension maps to real access. It names
 never its data: in a public book the name is the only thing given.
 
 **Provenance.** Each block of these four kinds says where its facts come from (`source`: a
-URL, a locator or words) and when they were measured (`checked`, `YYYY-MM-DD`), and may name
+URL, a locator or words, or a list of them when the fact was read in several places, which a
+report joins with `; `) and when they were measured (`checked`, `YYYY-MM-DD`), and may name
 the `commit` they were read at; a matrix cell may carry its own (`{value, source, checked}`).
 `check` refuses a block without them, never one that is old: **freshness is a report**,
 `bookkit stale --days N`, oldest first (a gate of its own: it exits non-zero while one is
@@ -620,7 +653,8 @@ them unless `language` names one). Ties keep the order of the books and of the b
   concept map or the hints. Other code blocks are searched as text.
 - **Kinds** are a registry, `bookkit.search.KINDS`: kind -> `Fields(title, body)`, the
   fields indexed (`options.text` names a field of each item). A kind registers its own with
-  `search.register`; one not there is not searched.
+  `search.register`; a kind the book declares is searched by its text fields; any other is
+  not searched.
 
   | kind | title | body |
   |---|---|---|
@@ -628,7 +662,8 @@ them unless `language` names one). Ties keep the order of the books and of the b
   | `theorem` | `name` | `statement`, `proof` |
   | `example` | | `problem`, `solution` |
   | `exercise` | | `prompt`, `options.text`, `hint`, `solution`, `figure.caption`, `figure.alt` |
-  | `mistake` | | `wrong`, `right`, `why` |
+  | `mistake` | | `wrong`, `right`, `why`, `more.wrong`, `more.right`, `more.note` |
+  | `lesson` | | `objective` |
   | `figure` | | `figure.caption`, `figure.alt` |
 
 - **Ranking**: BM25 (k1 1.2, b 0.75) per language, a section's heading and a block's title
@@ -651,10 +686,6 @@ description move from the old builder's table into its `book.toml`.
 
 ## Not done
 
-A `mistake` block holds exactly one wrong/right pair, in the format and in bundle v1. A consumer
-that wants two examples of each mistake needs an optional list of extra pairs
-(`more: [{wrong, right}]`).
-
 Audiences guard structure, not meaning: prose an audience sees that *mentions* what it may
 not know, without a link, is the writer's to keep out, and `who_may_know` matches titles,
 terms and ids, not the text of sections. On a server for one audience, a call naming an
@@ -676,7 +707,7 @@ read with `safe_load` only).
 
 ## Tests
 
-481 offline tests: every rule refused on a mutation of the good fixture book
+518 offline tests: every rule refused on a mutation of the good fixture book
 (`tests/fixtures/books/good` has every block kind and a figure spec; `bad-exercise` breaks
 four rules at once), the EPUB checks each shown to fail, the bundle against its schema,
 scaffolding and the MCP round trip, the spoken rules on the owner's examples in both
@@ -703,4 +734,8 @@ source, and its `origin` and `source` kept by a translation, in the bundle and i
 and lessons and declared fields (`tests/test_lessons.py`): each placement, item and field
 rule refused beside its control, an item across books, a lesson for one audience, what a
 translation keeps and translates, the bundle's `declared` against the schema, and an
-audience's view that still declares them.
+audience's view that still declares them; and declared kinds and exercise types, a
+mistake's other pairs and a list of sources (`tests/test_kinds.py`): each rule refused beside
+its control, a fence that is only code without its declaration, the bundle held to the
+book's declarations, a data answer shown as JSON and not read aloud, and a view that keeps
+the declarations.

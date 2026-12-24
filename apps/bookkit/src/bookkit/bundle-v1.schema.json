@@ -55,6 +55,35 @@
           "type": "array",
           "items": {"$ref": "#/definitions/text"}
         },
+        "block_types": {
+          "description": "book.toml [[block_types]], in order: kinds of typed block the book adds, each field with its type (text, number, list, enum:a,b,c). A block of one carries them in its fields.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "title", "fields", "required", "translatable"],
+            "additionalProperties": false,
+            "properties": {
+              "id": {"$ref": "#/definitions/text"},
+              "title": {"type": "string"},
+              "fields": {"type": "object", "minProperties": 1, "additionalProperties": {"$ref": "#/definitions/text"}},
+              "required": {"type": "array", "items": {"$ref": "#/definitions/text"}, "uniqueItems": true},
+              "translatable": {"type": "array", "items": {"$ref": "#/definitions/text"}, "uniqueItems": true}
+            }
+          }
+        },
+        "exercise_types": {
+          "description": "book.toml [[exercise_types]], in order: types of exercise the book adds, with the shape of their answer.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "answer"],
+            "additionalProperties": false,
+            "properties": {
+              "id": {"$ref": "#/definitions/text"},
+              "answer": {"enum": ["text", "list", "any"]}
+            }
+          }
+        },
         "block_fields": {
           "description": "book.toml [[block_fields]], in order: fields the book adds to a kind of typed block, each with its type (text, number, list, enum:a,b,c). A block carries them in its declared.",
           "type": "array",
@@ -202,7 +231,7 @@
       "required": ["kind", "id", "locator", "fields"],
       "additionalProperties": false,
       "properties": {
-        "kind": {"enum": ["definition", "theorem", "example", "exercise", "mistake", "lesson", "figure", "entity", "matrix", "procedure", "pointer"]},
+        "kind": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$", "description": "A built-in kind below, or one of book.block_types."},
         "id": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_.-]*$"},
         "locator": {"$ref": "#/definitions/locator"},
         "fields": {"type": "object"},
@@ -220,7 +249,8 @@
         {"properties": {"kind": {"const": "entity"}, "fields": {"$ref": "#/definitions/entity"}}},
         {"properties": {"kind": {"const": "matrix"}, "fields": {"$ref": "#/definitions/matrix"}}},
         {"properties": {"kind": {"const": "procedure"}, "fields": {"$ref": "#/definitions/procedure"}}},
-        {"properties": {"kind": {"const": "pointer"}, "fields": {"$ref": "#/definitions/pointer"}}}
+        {"properties": {"kind": {"const": "pointer"}, "fields": {"$ref": "#/definitions/pointer"}}},
+        {"properties": {"kind": {"not": {"enum": ["definition", "theorem", "example", "exercise", "mistake", "lesson", "figure", "entity", "matrix", "procedure", "pointer"]}}, "fields": {"type": "object"}}}
       ]
     },
     "definition": {
@@ -274,6 +304,21 @@
         "wrong": {"$ref": "#/definitions/text"},
         "right": {"$ref": "#/definitions/text"},
         "why": {"$ref": "#/definitions/text"},
+        "more": {
+          "description": "Other pairs of the same mistake.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["wrong", "right"],
+            "additionalProperties": false,
+            "properties": {
+              "wrong": {"$ref": "#/definitions/text"},
+              "right": {"$ref": "#/definitions/text"},
+              "note": {"$ref": "#/definitions/text"}
+            }
+          }
+        },
         "audience": {"$ref": "#/definitions/marked"}
       }
     },
@@ -297,10 +342,24 @@
     },
     "exercise": {
       "type": "object",
+      "if": {"properties": {"type": {"enum": ["choice", "multi-choice", "short-answer", "fill-blank"]}}},
+      "then": {
+        "properties": {
+          "answer": {
+            "anyOf": [
+              {"$ref": "#/definitions/text"},
+              {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/definitions/text"}}
+            ]
+          }
+        }
+      },
       "required": ["type", "level", "concept", "prompt", "answer", "hint", "solution"],
       "additionalProperties": false,
       "properties": {
-        "type": {"enum": ["choice", "multi-choice", "short-answer", "fill-blank"]},
+        "type": {
+          "anyOf": [{"enum": ["choice", "multi-choice", "short-answer", "fill-blank"]}, {"type": "string", "pattern": "^[a-z][a-z0-9-]*$"}],
+          "description": "A built-in type, or one of book.exercise_types."
+        },
         "audience": {"$ref": "#/definitions/marked"},
         "level": {"$ref": "#/definitions/text"},
         "concept": {"$ref": "#/definitions/text"},
@@ -315,12 +374,7 @@
             "properties": {"id": {"$ref": "#/definitions/text"}, "text": {"$ref": "#/definitions/text"}}
           }
         },
-        "answer": {
-          "anyOf": [
-            {"$ref": "#/definitions/text"},
-            {"type": "array", "minItems": 1, "uniqueItems": true, "items": {"$ref": "#/definitions/text"}}
-          ]
-        },
+        "answer": {"description": "For a built-in type, text or a list of text (see if/then); for a declared one, the shape it declares."},
         "hint": {"$ref": "#/definitions/text"},
         "solution": {"$ref": "#/definitions/text"},
         "origin": {
@@ -335,6 +389,10 @@
           "description": "A figure spec. Its keys beyond kind belong to the application that renders it."
         }
       }
+    },
+    "sources": {
+      "description": "Where a fact comes from: text, or a list of text when it was read in several places.",
+      "anyOf": [{"$ref": "#/definitions/text"}, {"type": "array", "minItems": 1, "items": {"$ref": "#/definitions/text"}}]
     },
     "date": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}$"},
     "ids": {"type": "array", "items": {"$ref": "#/definitions/text"}},
@@ -359,7 +417,7 @@
         "aliases": {"$ref": "#/definitions/ids"},
         "text": {"$ref": "#/definitions/text"},
         "attrs": {"type": "object"},
-        "source": {"$ref": "#/definitions/text"},
+        "source": {"$ref": "#/definitions/sources"},
         "checked": {"$ref": "#/definitions/date"},
         "commit": {"$ref": "#/definitions/text"},
         "audience": {"$ref": "#/definitions/marked"}
@@ -388,7 +446,7 @@
                   "additionalProperties": false,
                   "properties": {
                     "value": {"$ref": "#/definitions/text"},
-                    "source": {"$ref": "#/definitions/text"},
+                    "source": {"$ref": "#/definitions/sources"},
                     "checked": {"$ref": "#/definitions/date"},
                     "commit": {"$ref": "#/definitions/text"}
                   }
@@ -398,7 +456,7 @@
           }
         },
         "notes": {"type": "object", "additionalProperties": {"$ref": "#/definitions/text"}},
-        "source": {"$ref": "#/definitions/text"},
+        "source": {"$ref": "#/definitions/sources"},
         "checked": {"$ref": "#/definitions/date"},
         "commit": {"$ref": "#/definitions/text"},
         "audience": {"$ref": "#/definitions/marked"}
@@ -415,7 +473,7 @@
         "preconditions": {"type": "array", "items": {"$ref": "#/definitions/step"}},
         "steps": {"type": "array", "minItems": 1, "items": {"$ref": "#/definitions/step"}},
         "result": {"$ref": "#/definitions/text"},
-        "source": {"$ref": "#/definitions/text"},
+        "source": {"$ref": "#/definitions/sources"},
         "checked": {"$ref": "#/definitions/date"},
         "commit": {"$ref": "#/definitions/text"},
         "audience": {"$ref": "#/definitions/marked"}
@@ -440,7 +498,7 @@
         "how": {"$ref": "#/definitions/text"},
         "resolver": {"$ref": "#/definitions/text"},
         "applies_to": {"$ref": "#/definitions/ids"},
-        "source": {"$ref": "#/definitions/text"},
+        "source": {"$ref": "#/definitions/sources"},
         "checked": {"$ref": "#/definitions/date"},
         "commit": {"$ref": "#/definitions/text"},
         "audience": {"$ref": "#/definitions/marked"}

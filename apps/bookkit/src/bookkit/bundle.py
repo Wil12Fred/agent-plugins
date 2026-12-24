@@ -21,7 +21,7 @@ from typing import Any
 from opscore import jsonschema
 
 from bookkit.audience import Visibility, view
-from bookkit.book import Block, Book, Chapter, Node, Text
+from bookkit.book import BUILT_IN_EXERCISES, KINDS, Block, Book, Chapter, Node, Text
 from bookkit.errors import BookProblems
 from bookkit.rules import check
 from bookkit.spoken import languages, speak
@@ -41,8 +41,27 @@ def schema() -> dict[str, Any]:
 
 
 def validate(bundle: Any) -> list[str]:
-    """Every way ``bundle`` departs from the schema; empty when it conforms."""
-    return jsonschema.validate(bundle, schema())
+    """Every way ``bundle`` departs from the schema; empty when it conforms. Beyond what a
+    schema can say: a block's kind and an exercise's type are built-in or the book's."""
+    found = jsonschema.validate(bundle, schema())
+    if found or not isinstance(bundle, dict):
+        return found
+    book = bundle.get("book") or {}
+    kinds = set(KINDS) | {t.get("id") for t in book.get("block_types") or []}
+    types = set(BUILT_IN_EXERCISES) | {t.get("id") for t in book.get("exercise_types") or []}
+    places = [("", bundle.get("blocks") or [])]
+    places += [
+        (f"translations/{lang}/", t.get("blocks") or [])
+        for lang, t in (bundle.get("translations") or {}).items()
+    ]
+    for where, blocks in places:
+        for k, block in enumerate(blocks):
+            if block.get("kind") not in kinds:
+                found.append(f"{where}blocks/{k}: kind {block.get('kind')!r} is not declared")
+            elif block.get("kind") == "exercise" and block["fields"].get("type") not in types:
+                kind = block["fields"].get("type")
+                found.append(f"{where}blocks/{k}: exercise type {kind!r} is not declared")
+    return found
 
 
 def _chapter(chapter: Chapter) -> dict[str, Any]:

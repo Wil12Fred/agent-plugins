@@ -35,7 +35,6 @@ from opscore.errors import ValidationError
 
 from bookkit import audience
 from bookkit.book import FENCE_OPEN, SPOKEN, Block, Book, Text, read
-from bookkit.book import KINDS as BLOCK_KINDS
 from bookkit.errors import BookProblems, Restricted, UnknownAudience
 
 K1 = 1.2
@@ -65,7 +64,7 @@ KINDS: dict[str, Fields] = {
     "exercise": Fields(
         (), ("prompt", "options.text", "hint", "solution", "figure.caption", "figure.alt")
     ),
-    "mistake": Fields((), ("wrong", "right", "why")),
+    "mistake": Fields((), ("wrong", "right", "why", "more.wrong", "more.right", "more.note")),
     "lesson": Fields((), ("objective",)),
     "figure": Fields((), ("figure.caption", "figure.alt")),
 }
@@ -314,12 +313,16 @@ def index(book: Book, *, operator: bool = False) -> Index:
                     "section",
                     None,
                     node.title,
-                    plain(body, skip=BLOCK_KINDS),
+                    plain(body, skip=book.meta.kinds),
                     who,
                 )
             )
+        own = {
+            t.id: Fields((), tuple(n for n, s in t.fields.items() if s == "text"))
+            for t in book.meta.block_types
+        }  # a kind the book declares is searched by its text fields
         for block in text.blocks:
-            fields = KINDS.get(block.kind)
+            fields = KINDS.get(block.kind) or own.get(block.kind)
             if fields is None:
                 continue
             who = tuple(seen.listed(seen.block(block))) if seen else None
