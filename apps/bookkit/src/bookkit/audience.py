@@ -533,6 +533,13 @@ def _meta(book: Book, knows: frozenset[str]) -> str:
         lines.append(f"answer = {_toml(exercise.answer)}")
         if not exercise.hint:
             lines.append("hint = false")
+        if exercise.fields:
+            fields = {
+                (n if n in exercise.required else f"{n}?"): s for n, s in exercise.fields.items()
+            }
+            lines.append(f"fields = {_toml(fields)}")
+            if exercise.translatable:
+                lines.append(f"translatable = {_toml(exercise.translatable)}")
     for shape in meta.block_fields:  # the shape of a block's fields names no secret either
         fields = {(n if n in shape.required else f"{n}?"): t for n, t in shape.fields.items()}
         lines += ["", "[[block_fields]]", f"kind = {_toml(shape.kind)}"]

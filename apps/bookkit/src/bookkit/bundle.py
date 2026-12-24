@@ -92,7 +92,7 @@ def _node(node: Node) -> dict[str, Any]:
 def _block(block: Block, book: Book) -> dict[str, Any]:
     """A typed block: its kind's own fields in ``fields``, and the fields the book declares
     for the kind (``[[block_fields]]``) apart in ``declared``, so ``fields`` keeps v1's shape."""
-    shape = book.meta.fields_of(block.kind)
+    shape = None if book.meta.block_type(block.kind) else book.meta.shape_of(block.kind, block.data)
     mine = shape.fields if shape is not None else {}
     found: dict[str, Any] = {
         "kind": block.kind,

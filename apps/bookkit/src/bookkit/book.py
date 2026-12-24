@@ -262,11 +262,19 @@ class ExerciseType:
     answer: str = "text"
     hint: bool = True
     """Whether its practice exercises need a hint (``hint = false``: none of them does)."""
+    fields: dict[str, str] = field(default_factory=dict)
+    """Fields only its exercises have, typed as ``[[block_fields]]`` types them."""
+    required: tuple[str, ...] = ()
+    translatable: tuple[str, ...] = ()
 
     def as_dict(self) -> dict[str, Any]:
         found: dict[str, Any] = {"id": self.id, "answer": self.answer}
         if not self.hint:
             found["hint"] = False
+        if self.fields:
+            found["fields"] = dict(self.fields)
+            found["required"] = list(self.required)
+            found["translatable"] = list(self.translatable)
         return found
 
 
@@ -386,6 +394,28 @@ class Meta:
     def fields_of(self, kind: str) -> DeclaredFields | None:
         """The fields this book adds to ``kind``, if it adds any."""
         return next((d for d in self.block_fields if d.kind == kind), None)
+
+    def shape_of(self, kind: str, data: Any) -> BlockType | DeclaredFields | None:
+        """What this book declares of one block of ``kind`` holding ``data``: the kind
+        itself (``[[block_types]]``), else the fields it adds to the kind
+        (``[[block_fields]]``) and, for an exercise, those of its type
+        (``[[exercise_types]]`` ``fields``). ``None``: nothing."""
+        own = self.block_type(kind)
+        if own is not None:
+            return own
+        base = self.fields_of(kind)
+        kind_of = data.get("type") if kind == "exercise" and isinstance(data, dict) else None
+        typed = self.exercise_type(kind_of) if isinstance(kind_of, str) else None
+        if typed is None or not typed.fields:
+            return base
+        if base is None:
+            return DeclaredFields(kind, typed.fields, typed.required, typed.translatable)
+        return DeclaredFields(
+            kind,
+            {**base.fields, **typed.fields},
+            base.required + typed.required,
+            base.translatable + typed.translatable,
+        )
 
 
 @dataclass
@@ -952,6 +982,17 @@ def read_meta(book: Path, problems: list[Problem]) -> Meta:
     block_fields = _declared_block_fields(data, problems)
     block_types = _declared_block_types(data, problems)
     exercise_types = _declared_exercise_types(data, problems)
+    every = {n for d in block_fields if d.kind == "exercise" for n in d.fields}
+    for typed in exercise_types:
+        for name in sorted(every & set(typed.fields)):
+            problems.append(
+                Problem(
+                    META_FILE,
+                    "book-toml",
+                    f"{EXERCISE_TYPES} {typed.id!r}: field {name!r} is already one "
+                    "[[block_fields]] gives every exercise",
+                )
+            )
     retired = data.get(RETIRED, [])
     if not isinstance(retired, list) or not all(isinstance(r, str) and r for r in retired):
         problems.append(Problem(META_FILE, "book-toml", f"{RETIRED} must be a list of ids"))
@@ -1245,22 +1286,26 @@ def _declared_block_types(data: dict[str, Any], problems: list[Problem]) -> tupl
 def _declared_exercise_types(
     data: dict[str, Any], problems: list[Problem]
 ) -> tuple[ExerciseType, ...]:
-    """``[[exercise_types]]``: ``id`` (not a built-in type) and ``answer`` (``text``, the
-    default, ``list`` or ``any``)."""
+    """``[[exercise_types]]``: ``id`` (not a built-in type), ``answer`` (``text``, the
+    default, ``list`` or ``any``), ``hint`` and ``fields`` and ``translatable``, as in
+    ``[[block_fields]]``, which only its exercises have."""
 
     def bad(message: str) -> None:
         problems.append(Problem(META_FILE, "book-toml", message))
+
+    from bookkit.rules import FIELDS
 
     table = data.get(EXERCISE_TYPES, [])
     if not isinstance(table, list) or not all(isinstance(t, dict) for t in table):
         bad(f"{EXERCISE_TYPES} must be [[{EXERCISE_TYPES}]] tables")
         return ()
+    exercise_own = FIELDS["exercise"][0] | FIELDS["exercise"][1]
     found: list[ExerciseType] = []
     for item in table:
         ident, answer = item.get("id"), item.get("answer", "text")
         hint = item.get("hint", True)
         where = f"{EXERCISE_TYPES} {ident!r}"
-        for key in sorted(set(item) - {"id", "answer", "hint"}):
+        for key in sorted(set(item) - {"id", "answer", "hint", "fields", "translatable"}):
             bad(f"{where}: unknown key {key!r}")
         if not (isinstance(ident, str) and AUDIENCE_ID.match(ident)):
             bad(f"{where}: id must be lowercase letters, digits and -")
@@ -1277,7 +1322,16 @@ def _declared_exercise_types(
         if not isinstance(hint, bool):
             bad(f"{where}: hint must be true or false")
             hint = True
-        found.append(ExerciseType(ident, answer, hint))
+        fields = item.get("fields", {})
+        if not isinstance(fields, dict):
+            bad(f"{where}: fields must be a table of name = type")
+            fields = {}
+        kept, required, shown = (
+            _typed_fields(where, fields, item.get("translatable", []), exercise_own, bad)
+            if fields or "translatable" in item
+            else ({}, (), ())
+        )
+        found.append(ExerciseType(ident, answer, hint, kept, required, shown))
     return tuple(found)
 
 
@@ -1574,7 +1628,7 @@ def _inherit(book: Text, translated: Text, meta: Meta) -> None:
     known = {(b.locator, b.kind, b.id): b for b in book.blocks}
     for block in translated.blocks:
         source = known.get((block.locator, block.kind, block.id))
-        shape = meta.block_type(block.kind) or meta.fields_of(block.kind)
+        shape = meta.shape_of(block.kind, source.data if source is not None else {})
         if source is None or shape is None:
             continue
         for name in shape.fields:

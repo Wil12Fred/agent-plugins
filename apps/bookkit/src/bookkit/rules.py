@@ -328,7 +328,7 @@ def block_problems(block: Block, book: Book) -> list[tuple[str, str]]:
         required, optional = frozenset({"id"}), frozenset({"audience"})
     if kind == "exercise" and not needs_hint(data, book):
         required, optional = required - {"hint"}, optional | {"hint"}
-    declared = shape(kind, book)
+    declared = shape(kind, book, data)
     if declared is not None:
         required = required | set(declared.required)
         optional = optional | set(declared.fields)
@@ -397,11 +397,12 @@ def needs_hint(data: Mapping[str, Any], book: Book) -> bool:
     return own is None or own.hint
 
 
-def shape(kind: str, book: Book) -> Any:
-    """What ``book`` declares of ``kind``: the kind itself (``[[block_types]]``), the fields
-    it adds to a built-in one (``[[block_fields]]``), or ``None``. Both have ``fields``,
-    ``required`` and ``translatable``."""
-    return book.meta.block_type(kind) or book.meta.fields_of(kind)
+def shape(kind: str, book: Book, data: Any = None) -> Any:
+    """What ``book`` declares of a block of ``kind`` holding ``data``: the kind itself
+    (``[[block_types]]``), the fields it adds to a built-in one (``[[block_fields]]``, and
+    an exercise type's own), or ``None``. Each has ``fields``, ``required`` and
+    ``translatable``."""
+    return book.meta.shape_of(kind, data or {})
 
 
 def block_texts(block: Block, book: Book | None = None) -> list[tuple[str, str]]:
@@ -425,7 +426,7 @@ def block_texts(block: Block, book: Book | None = None) -> list[tuple[str, str]]
                             found.append((f"{name}.{item.get('id')}.{key}", item[key]))
     if block.kind == "matrix" and isinstance(data.get("notes"), dict):
         found += [(f"notes.{k}", v) for k, v in data["notes"].items() if isinstance(v, str)]
-    declared = shape(block.kind, book) if book is not None else None
+    declared = shape(block.kind, book, data) if book is not None else None
     if declared is not None:
         found += [
             (n, data[n])
@@ -959,7 +960,7 @@ def _block_differences(source: Block, translated: Block, book: Book) -> list[str
     copy (a declared field it does not translate too), and the code spans of each text
     field."""
     a, b = source.data, translated.data
-    declared = shape(source.kind, book)
+    declared = shape(source.kind, book, source.data)
     own = declared.fields if declared is not None else {}
     kept = [n for n in own if n not in (declared.translatable if declared else ())]
     found: list[str] = []

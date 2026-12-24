@@ -86,7 +86,10 @@
             "properties": {
               "id": {"$ref": "#/definitions/text"},
               "answer": {"enum": ["text", "list", "any"]},
-              "hint": {"type": "boolean", "description": "false: its practice exercises need no hint (absent means true)."}
+              "hint": {"type": "boolean", "description": "false: its practice exercises need no hint (absent means true)."},
+              "fields": {"type": "object", "minProperties": 1, "additionalProperties": {"$ref": "#/definitions/text"}, "description": "Fields only its exercises have, each with its type; a block carries them in its declared."},
+              "required": {"type": "array", "items": {"$ref": "#/definitions/text"}, "uniqueItems": true},
+              "translatable": {"type": "array", "items": {"$ref": "#/definitions/text"}, "uniqueItems": true}
             }
           }
         },

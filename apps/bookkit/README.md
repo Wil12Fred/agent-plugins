@@ -151,6 +151,8 @@ translatable = ["statement"]
 id = "match"
 answer = "any"     # text (the default), list (of text) or any (data)
 hint = false       # optional: its practice exercises need no hint either
+fields = { instruction = "text", "context?" = "text", "meanings?" = "list" }
+translatable = ["instruction", "meanings"]   # optional, as in [[block_fields]]
 ```
 
 A fence whose info string is a declared kind is a typed block; without the declaration it is
@@ -161,6 +163,13 @@ named `translatable` translated, the rest copied). The EPUB boxes it under its t
 each text field under its name, the spoken text reads its title and its text fields, and
 search indexes its text fields. The bundle carries its fields in `fields`, like a built-in
 kind's, and the book's `block_types`.
+
+A declared exercise type may have **fields of its own**, typed and translated as
+`[[block_fields]]` fields are, which only its exercises have (a `choice` with an
+`instruction` has a field it does not have). They add to the fields `[[block_fields]]`
+gives every exercise, and may not repeat one, nor be one an exercise has; the bundle
+carries them in the block's `declared`, and a translation may leave out those it does not
+translate (it has the book's).
 
 An exercise of a declared type has an exercise's fields and checks (level, concept, hint,
 solution, options when it has them), and an `answer` of the declared shape; what the answer
@@ -841,7 +850,7 @@ read with `safe_load` only).
 
 ## Tests
 
-598 offline tests: every rule refused on a mutation of the good fixture book
+608 offline tests: every rule refused on a mutation of the good fixture book
 (`tests/fixtures/books/good` has every block kind and a figure spec; `bad-exercise` breaks
 four rules at once), the EPUB checks each shown to fail, the bundle against its schema,
 scaffolding and the MCP round trip, the spoken rules on the owner's examples in both
