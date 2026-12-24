@@ -348,6 +348,12 @@ test.describe.serial("a chat from start to forgotten", () => {
     await expect(page.getByLabel("190,000 of 200,000 tokens of context used, 95 percent", { exact: true })).toHaveText("190k / 200k");
     expect((await page.getByPlaceholder("Reply (queued)").boundingBox())!.height).toBe(54);
     await expect(page.getByLabel("Edit: /p/app.py, running")).toBeInViewport();
+    // Its line folds the steps as a curtain, leaving the newest, and brings them back.
+    await page.getByRole("button", { name: /^Fold the \d+ steps$/ }).click();
+    await expect(page.getByLabel("Bash: Run the checks, done")).toHaveCount(0);
+    await expect(page.getByLabel("Edit: /p/app.py, running")).toBeVisible();
+    await page.getByRole("button", { name: /^Show the \d+ steps$/ }).click();
+    await expect(page.getByLabel("Bash: Run the checks, done")).toBeVisible();
     await settle(page);
     await page.goBack();
     // The control: an idle one shows no work.
@@ -363,6 +369,13 @@ test.describe.serial("a chat from start to forgotten", () => {
     await settle(page);
     await page.getByRole("button", { name: "fix the build, claude, busy" }).click();
     await expect(page.getByRole("heading", { name: "What changed" })).toBeVisible();
+    // An answer is no bubble: nothing behind it, no edge, and the whole width; what the person
+    // wrote still is one.
+    const answer = page.getByTestId("answer").filter({ has: page.getByRole("heading", { name: "What changed" }) });
+    await expect(answer).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+    await expect(answer).toHaveCSS("border-top-width", "0px");
+    const [wide, screen] = [(await answer.boundingBox())!.width, page.viewportSize()!.width];
+    expect(wide).toBeGreaterThan(screen - 48);
     await expect(page.getByText("passes", { exact: true })).toHaveCSS("font-weight", "700");
     await expect(page.getByRole("link", { name: "the docs" })).toBeVisible();
     await expect(page.getByText("Parser", { exact: true })).toBeVisible();

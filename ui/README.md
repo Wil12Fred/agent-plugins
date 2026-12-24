@@ -66,8 +66,8 @@ with what key, is the app's (`FileDoor`); `apps/chat-files` is the server's side
 
 ### When it was said
 
-`<Theirs time={saidAt(at, "theirs")} />` and `<Mine time={saidAt(at, "mine")} />` put the time as the bubble's last
-line; `<Conversation before={(item, index) => beginsDay(items.slice(0, index), item.at) ? <Day at={item.at} /> : null} />`
+`<Theirs time={saidAt(at, "theirs")} />` and `<Mine time={saidAt(at, "mine")} />` put the time as the last line of
+the answer, at its start, and of the person's bubble; `<Conversation before={(item, index) => beginsDay(items.slice(0, index), item.at) ? <Day at={item.at} /> : null} />`
 the day over its first message. Both are optional: without them nothing is drawn. Give a message on its way
 the device's time, so that its height does not change when the server's comes.
 
@@ -126,3 +126,9 @@ reason of each). The parts are `Pulse` and `Dots` in `chat-ui`.
 | A screen reader hears "Working" and "Finished", and no tick | The intent of WCAG 4.1.3: not to interrupt without need |
 
 Not checked: what TalkBack says, and iOS. This is no claim of conformance.
+
+An answer (`Theirs`) is no bubble: it takes the whole width, with nothing behind it, and only what the
+person wrote is held in one, on their side; a message from another session keeps its bubble, which says
+whose it is. The owner's wish (2026-12-24), as the vendor's own app draws it. `Working` has its line
+fold its steps away and bring them back, as a curtain: folded, it shows the newest step and how many
+there are. It opens unfolded.

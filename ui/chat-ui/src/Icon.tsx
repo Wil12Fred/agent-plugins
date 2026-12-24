@@ -15,6 +15,7 @@ const STROKES = {
   permission: '<path d="M3.5 6v12l8-6z"/><path d="M12.5 6v12l8-6z"/>',
   back: '<path d="M15 5l-7 7 7 7"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',
+  down: '<path d="M6 9.5l6 6 6-6"/>',
   more: '<circle cx="12" cy="5" r="0.9"/><circle cx="12" cy="12" r="0.9"/><circle cx="12" cy="19" r="0.9"/>',
 };
 

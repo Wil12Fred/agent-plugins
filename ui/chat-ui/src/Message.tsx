@@ -1,16 +1,17 @@
 /* One message: what the person wrote, on their side, or an answer, with its formatting; and the
  * steps of an answer that is still being worked on. */
 
-import { type ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { Pressable, StyleSheet, Text, View, type StyleProp, type ViewProps, type ViewStyle } from "react-native";
 
 import { folded } from "./fold";
+import { Icon } from "./Icon";
 import { useHold } from "./hold";
 import { Markdown } from "./Markdown";
 import { Dots } from "./Pulse";
 import { MediaList } from "./Media";
 import { type Media } from "./media-types";
-import { useChatStyles, type ChatColors } from "./theme";
+import { useChatColors, useChatStyles, type ChatColors } from "./theme";
 import { type SaidAt } from "./times";
 
 export function Bubble({ mine = false, wide = false, style, children, ...rest }: { mine?: boolean; wide?: boolean; style?: StyleProp<ViewStyle>; children: ReactNode } & ViewProps) {
@@ -22,11 +23,12 @@ export function Bubble({ mine = false, wide = false, style, children, ...rest }:
   );
 }
 
-/** When it was said: the last line of a bubble, after what went with it. */
+/** When it was said: the last line of a bubble, after what went with it; under an answer, at its
+ * start, where the eye ends reading it. */
 function Time({ time, mine = false }: { time: SaidAt; mine?: boolean }) {
   const styles = useChatStyles(makeStyles);
   return (
-    <Text style={[styles.time, mine && styles.mineTime]} accessibilityLabel={time.label} testID="time">
+    <Text style={[styles.time, mine ? styles.mineTime : styles.theirTime]} accessibilityLabel={time.label} testID="time">
       {time.text}
     </Text>
   );
@@ -48,15 +50,17 @@ export function Mine({ text, label, time, children }: { text: string; label?: st
   );
 }
 
-/** An answer, and under its words the pictures and recordings that are part of it. One of several
- * lines takes the whole width: lists, code and tables need it, and so does a picture. */
+/** An answer, and under its words the pictures and recordings that are part of it. It is no
+ * bubble: it takes the whole width, as a page does, and only what the person wrote is held in
+ * one. Lists, code, tables and pictures have room so, and a long answer reads as text. */
 export function Theirs({ text, media = [], time }: { text: string; media?: Media[]; time?: SaidAt }) {
+  const styles = useChatStyles(makeStyles);
   return (
-    <Bubble wide={media.length > 0 || text.includes("\n") || text.trimStart().startsWith("![")}>
+    <View style={styles.answer} testID="answer">
       {text ? <Markdown text={text} /> : null}
       <MediaList media={media} under={text !== ""} />
       {time ? <Time time={time} /> : null}
-    </Bubble>
+    </View>
   );
 }
 
@@ -130,16 +134,39 @@ function Line({ line }: { line: string }) {
   );
 }
 
-/** The answer being worked on: a line that says so and its newest steps. */
+/** The answer being worked on: a line that says so and its newest steps. With steps, the line
+ * folds them away and brings them back, as a curtain: folded, only the newest is shown. */
 export function Working({ line, steps = [], earlier = 0 }: { line: string; steps?: StepView[]; earlier?: number }) {
   const styles = useChatStyles(makeStyles);
+  const colors = useChatColors();
+  const [open, setOpen] = useState(true);
+  const count = earlier + steps.length;
+  const shown = open ? steps : steps.slice(-1);
   return (
     // Full width: a step's text takes what is left of its row, and a bubble as wide as its
     // content leaves it none on Android.
     <Bubble wide={steps.length > 0}>
-      <Line line={line} />
-      {earlier ? <Text style={styles.muted}>{`${earlier} earlier steps`}</Text> : null}
-      {steps.map((step) => (
+      {steps.length ? (
+        <Pressable
+          style={styles.curtain}
+          onPress={() => setOpen(!open)}
+          accessibilityRole="button"
+          accessibilityState={{ expanded: open }}
+          accessibilityLabel={open ? `Fold the ${count} steps` : `Show the ${count} steps`}
+        >
+          <View style={styles.rest}>
+            <Line line={line} />
+          </View>
+          <Text style={styles.muted}>{count === 1 ? "1 step" : `${count} steps`}</Text>
+          <View style={!open && styles.turned}>
+            <Icon name="down" size={18} color={colors.muted} />
+          </View>
+        </Pressable>
+      ) : (
+        <Line line={line} />
+      )}
+      {open && earlier ? <Text style={styles.muted}>{`${earlier} earlier steps`}</Text> : null}
+      {shown.map((step) => (
         <View key={step.key} style={styles.step} accessible accessibilityLabel={`${step.text}, ${step.state}`}>
           <Text style={[styles.mark, step.state === "failed" && styles.failed]}>{MARK[step.state]}</Text>
           {step.words ? (
@@ -162,6 +189,9 @@ const makeStyles = (c: ChatColors) =>
     bubble: { maxWidth: "88%", borderRadius: 14, paddingHorizontal: 14, paddingVertical: 10 },
     mine: { alignSelf: "flex-end", backgroundColor: c.mine },
     theirs: { alignSelf: "flex-start", backgroundColor: c.card, borderWidth: 1, borderColor: c.border },
+    answer: { alignSelf: "stretch", paddingHorizontal: 4 },
+    curtain: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 32 },
+    turned: { transform: [{ rotate: "-90deg" }] },
     wide: { alignSelf: "stretch", maxWidth: "100%" },
     // Towards the person's side, for it is told to the session too, and wide: it may hold code.
     from: { alignSelf: "stretch", maxWidth: "100%", marginLeft: 24, borderColor: c.accent },
@@ -172,6 +202,7 @@ const makeStyles = (c: ChatColors) =>
     mineText: { color: c.onMine, fontSize: 16, lineHeight: 22 },
     time: { alignSelf: "flex-end", color: c.muted, fontSize: 12, lineHeight: 16, marginTop: 4 },
     mineTime: { color: c.onMine },
+    theirTime: { alignSelf: "flex-start" },
     muted: { color: c.muted, fontSize: 14 },
     line: { flexDirection: "row" },
     word: { flexShrink: 1 },
