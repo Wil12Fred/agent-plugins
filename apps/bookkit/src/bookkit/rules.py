@@ -22,6 +22,8 @@
   kept (a declared field it does not translate it may leave out, and has the book's); its
   ``levels.toml`` translates every text the book gives a level, and nothing else; its
   ``concepts.json`` titles only concepts the book titles;
+* language spans (``<span lang>``): a language tag, closed on their line, never nested;
+  a translation keeps the book's;
 * audiences (:mod:`bookkit.audience`): every mark names a declared audience, nothing is
   more open than its parent, an exercise is shown only to audiences taught its concept, and
   no link leads an audience into a section it may not read;
@@ -61,6 +63,8 @@ from bookkit.book import (
     code_spans,
     fenced_lines,
     front_matter,
+    lang_span_problems,
+    span_langs,
     unclosed_code_span,
 )
 
@@ -178,6 +182,7 @@ def check(book: Book) -> Report:
     _lesson_places(book, problems)
     _translations(book, problems)
     _sources(book, problems)
+    _lang_spans(book, problems)
     problems += knowledge.book_problems(book)
     problems += audience_problems(book)
     problems += knowledge.audience_problems(book)
@@ -868,9 +873,42 @@ def _lost(source: list[str], translated: list[str]) -> list[str]:
     return sorted((Counter(source) - Counter(translated)).elements())
 
 
+def _lang_spans(book: Book, problems: list[Problem]) -> None:
+    """``lang-span``: every ``<span lang>`` in prose and in a typed block's text is a
+    language tag, closed on its line and not inside another (code is code: not looked at)."""
+    texts = [
+        ("", book.text),
+        *((book.translation_prefix(g), t) for g, t in book.translations.items()),
+    ]
+    for prefix, text in texts:
+        for node in text.nodes:
+            for offset, (line, fenced) in enumerate(fenced_lines(node.text)):
+                if fenced:
+                    continue
+                for message in lang_span_problems(INLINE_CODE.sub("", line)):
+                    where = f"{prefix}{node.file}:{node.line + offset}"
+                    problems.append(Problem(where, "lang-span", f"{node.locator}: {message}"))
+        for block in text.blocks:
+            for name, value in block_texts(block, book):
+                for line, fenced in fenced_lines(value):
+                    if fenced:
+                        continue
+                    for message in lang_span_problems(INLINE_CODE.sub("", line)):
+                        problems.append(
+                            Problem(
+                                prefix + block.where,
+                                "lang-span",
+                                f"{block.kind} {block.id or '(no id)'}: {name}: {message}",
+                            )
+                        )
+
+
 def _section_differences(source: str, translated: str, kinds: tuple[str, ...] = KINDS) -> list[str]:
     mine, theirs = _layout(source, kinds), _layout(translated, kinds)
     found: list[str] = []
+    lost = _lost(span_langs(source), span_langs(translated))
+    if lost:
+        found.append(f"language spans of the book missing: {', '.join(lost[:5])}")
     lost = _lost(mine.spans, theirs.spans)
     if lost:
         found.append(f"code spans of the book missing: {', '.join(lost[:5])}")
@@ -955,6 +993,9 @@ def _block_differences(source: Block, translated: Block, book: Book) -> list[str
             lost = _lost(code_spans(x), code_spans(y))
             if lost:
                 found.append(f"{name}: code spans of the book missing: {', '.join(lost[:5])}")
+            lost = _lost(span_langs(x), span_langs(y))
+            if lost:
+                found.append(f"{name}: language spans of the book missing: {', '.join(lost)}")
     return found
 
 

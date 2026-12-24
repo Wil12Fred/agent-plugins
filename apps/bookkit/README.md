@@ -593,6 +593,41 @@ exits non-zero while there is one: a writer clears it with a map entry, a `spoke
 a figure's caption. It is **not part of `check`**: every existing book still passes its
 check.
 
+### Text in another language
+
+A course may teach in one language and keep its examples in another. A run read in another
+language than its section's is a span, on one line and never inside another:
+
+```markdown
+Una cifra es <span lang="en">a digit</span> en inglés.
+```
+
+and a kind of block read in one language wherever it stands is declared in `book.toml`:
+
+```toml
+[spoken]
+lang = { example = "en", mistake = "en" }
+```
+
+Its text fields are read in that language, its label (*Ejemplo.*) in the section's, and a
+`<span lang="es">` inside it marks a run back. The spoken text reads each run with that
+language's rules and labels (`O(n)` in an English run is *big O of n*) and keeps where each
+run starts and ends, so an audiobook gives it to the voice of its language: the text files
+of `bookkit spoken` have no marks, and the spoken chapter's `marked` text splits into
+`(language, text)` segments (`spoken.segments`). The EPUB gives the span a real `lang` (a
+screen reader switches voice).
+
+`check` refuses a span whose `lang` is not a language tag, one not closed on its line, one
+inside another and a `<span>` that marks no language (`lang-span`; a span in code is code),
+a `[spoken] lang` naming a kind the book cannot hold or no language tag, and a translation
+that loses a span of the book (it keeps the book's other-language runs: a Spanish
+translation of an English course keeps its examples `en`).
+
+Which runs are in another language is said by these marks, never guessed. `spoken-check`
+does list, as `MAYBE` and without failing, a run in English or Spanish text that looks
+written in the other and is not marked: three words or more between punctuation, quotes or
+emphasis, two of them words only the other language uses often and none of the section's.
+
 ## EPUB
 
 `bookkit epub` replaces the knowledge base's `build_epub.py` and `check_epub.py`. A book
@@ -757,7 +792,7 @@ read with `safe_load` only).
 
 ## Tests
 
-551 offline tests: every rule refused on a mutation of the good fixture book
+576 offline tests: every rule refused on a mutation of the good fixture book
 (`tests/fixtures/books/good` has every block kind and a figure spec; `bad-exercise` breaks
 four rules at once), the EPUB checks each shown to fail, the bundle against its schema,
 scaffolding and the MCP round trip, the spoken rules on the owner's examples in both

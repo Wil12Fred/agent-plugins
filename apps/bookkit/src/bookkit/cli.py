@@ -277,6 +277,7 @@ def spoken_check(
     lines = []
     for result in results:
         lines += [f"UNSAID {u.render()}" for u in result.unsaid]
+        lines += [f"MAYBE {u.render()} ({u.reason})" for u in result.maybe]
         distinct = result.as_dict()["distinct"]
         lines.append(
             f"{result.book} ({result.lang}): {len(result.chapters)} chapters, "

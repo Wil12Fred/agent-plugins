@@ -22,7 +22,7 @@ import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
-from bookkit.book import AUDIENCE_MARK
+from bookkit.book import AUDIENCE_MARK, LANG_SPAN, LANG_TAG
 
 ANCHOR = re.compile(r'<a id="([^"]+)"></a>')
 HEADING = re.compile(r"^(#{1,6})\s+(.*)$")
@@ -69,6 +69,18 @@ def inline(text: str) -> str:
         return protect(f"<code>{html.escape(body, quote=False)}</code>")
 
     text = re.sub(r"(?<!`)(`+)(?!`)(.+?)(?<!`)\1(?!`)", code, text)
+
+    # A language span is a real one: a reader (and a screen reader's voice) knows its language.
+    def lang(m: re.Match[str]) -> str:
+        if not LANG_TAG.match(m.group(1)):
+            return m.group(2)
+        return (
+            protect(f'<span lang="{m.group(1)}" xml:lang="{m.group(1)}">')
+            + m.group(2)
+            + protect("</span>")
+        )
+
+    text = LANG_SPAN.sub(lang, text)
     text = re.sub(
         r"\\([!-/:-@\[-`{-~])", lambda m: protect(html.escape(m.group(1), quote=False)), text
     )

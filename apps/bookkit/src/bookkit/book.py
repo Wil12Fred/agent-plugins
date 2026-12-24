@@ -98,6 +98,15 @@ AUDIENCE_MARK = re.compile(r"^\s*<!--\s*audience\s*:\s*(.*?)\s*-->\s*$", re.IGNO
 """A section's audience: the first line under its heading, ``<!-- audience: staff, cs -->``.
 An HTML comment, so no Markdown viewer shows it; the EPUB and the spoken text skip it."""
 AUDIENCE_START = re.compile(r"<!--\s*audience\b", re.IGNORECASE)
+LANG_TAG = re.compile(r"^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$")
+"""A language tag (BCP 47, as a book writes one): ``en``, ``es``, ``en-GB``."""
+LANG_SPAN = re.compile(r'<span lang="([^"]*)">(.*?)</span>')
+"""Text read in another language than its section's: ``<span lang="en">She has lived
+here</span>``, on one line, never nested."""
+SPAN_TAG = re.compile(r"</?span\b[^>]*>", re.IGNORECASE)
+SPOKEN_TABLE = "spoken"
+"""``book.toml`` ``[spoken]``: ``lang = { example = "en" }``, the language each kind's text
+fields are read in when it is not the section's."""
 """Any attempt at a mark, anywhere in a line and over as many lines as its comment takes: one
 that does not parse, or stands anywhere but under its heading, is a problem, never silently
 ignored (it would leave the section open)."""
@@ -310,6 +319,9 @@ class Meta:
     require_sources: str = "off"
     """``book.toml`` ``[require] sources``: ``off``, ``chapter`` (every chapter file has a
     sources list) or ``section`` (every section does). Not carried in the bundle."""
+    spoken_lang: tuple[tuple[str, str], ...] = ()
+    """``book.toml`` ``[spoken] lang``: ``(kind, language)`` pairs, the language a kind's
+    text fields are read in, in every language of the book."""
 
     @property
     def public(self) -> bool:
@@ -338,6 +350,8 @@ class Meta:
             found["exercise_types"] = [d.as_dict() for d in self.exercise_types]
         if self.retired:
             found["retired"] = list(self.retired)
+        if self.spoken_lang:
+            found["spoken_lang"] = dict(self.spoken_lang)
         if self.level_texts:
             found["level_texts"] = [v.as_dict() for v in self.level_texts]
         return found
@@ -896,6 +910,7 @@ def read_meta(book: Path, problems: list[Problem]) -> Meta:
         EXERCISE_TYPES,
         RETIRED,
         REQUIRE,
+        SPOKEN_TABLE,
     }
     for key in sorted(set(data) - known):
         problems.append(Problem(META_FILE, "book-toml", f"unknown key {key!r}"))
@@ -931,6 +946,7 @@ def read_meta(book: Path, problems: list[Problem]) -> Meta:
         problems.append(Problem(META_FILE, "book-toml", f"{RETIRED} must be a list of ids"))
         retired = []
     require_sources = _declared_require(data, problems)
+    spoken_lang = _declared_spoken(data, KINDS + tuple(t.id for t in block_types), problems)
     return Meta(
         values["id"] or fallback.id,
         values["title"] or fallback.title,
@@ -950,6 +966,7 @@ def read_meta(book: Path, problems: list[Problem]) -> Meta:
         level_texts=level_texts,
         retired=tuple(retired),
         require_sources=require_sources,
+        spoken_lang=spoken_lang,
     )
 
 
@@ -1020,6 +1037,60 @@ def read_levels(
             continue
         found[ident] = {k: v.strip() for k, v in texts.items()}
     return found
+
+
+def _declared_spoken(
+    data: dict[str, Any], kinds: tuple[str, ...], problems: list[Problem]
+) -> tuple[tuple[str, str], ...]:
+    """``[spoken]``: ``lang``, a table of kind = language tag. A kind the book cannot hold,
+    or a tag that is not one, is refused."""
+    table = data.get(SPOKEN_TABLE, {})
+
+    def bad(message: str) -> None:
+        problems.append(Problem(META_FILE, "book-toml", message))
+
+    if not isinstance(table, dict):
+        bad(f"{SPOKEN_TABLE} must be a [{SPOKEN_TABLE}] table")
+        return ()
+    for key in sorted(set(table) - {"lang"}):
+        bad(f"unknown key {SPOKEN_TABLE}.{key!r}")
+    langs = table.get("lang", {})
+    if not isinstance(langs, dict):
+        bad(f"{SPOKEN_TABLE}.lang must be a table of kind = language")
+        return ()
+    found: list[tuple[str, str]] = []
+    for kind, lang in langs.items():
+        if kind not in kinds:
+            bad(f"{SPOKEN_TABLE}.lang: {kind!r} is not a kind of block this book may hold")
+        elif not (isinstance(lang, str) and LANG_TAG.match(lang)):
+            bad(f"{SPOKEN_TABLE}.lang.{kind}: {lang!r} is not a language tag (en, es, en-GB)")
+        else:
+            found.append((kind, lang))
+    return tuple(found)
+
+
+def lang_span_problems(line: str) -> list[str]:
+    """How a line of prose misuses language spans: a tag that is not a language, a span not
+    closed on its line, one inside another, or a ``<span>`` that marks no language."""
+    found: list[str] = []
+    for m in LANG_SPAN.finditer(line):
+        if not LANG_TAG.match(m.group(1)):
+            found.append(f"span lang {m.group(1)!r} is not a language tag (en, es, en-GB)")
+        if SPAN_TAG.search(m.group(2)):
+            found.append("a language span inside another")
+    if SPAN_TAG.search(LANG_SPAN.sub("", line)) and not found:
+        found.append('a span that is not <span lang="xx">...</span> on one line')
+    return found
+
+
+def span_langs(text: str) -> list[str]:
+    """The language of each span in ``text``, in order, outside code."""
+    return [
+        m.group(1)
+        for line, fenced in fenced_lines(text)
+        if not fenced
+        for m in LANG_SPAN.finditer(INLINE_CODE.sub("", line))
+    ]
 
 
 def _declared_require(data: dict[str, Any], problems: list[Problem]) -> str:

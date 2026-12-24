@@ -21,7 +21,7 @@ from __future__ import annotations
 import html
 import json
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -34,6 +34,8 @@ from bookkit.book import (
     CODE_SPAN,
     KINDS,
     KNOWLEDGE_KINDS,
+    LANG_SPAN,
+    LANG_TAG,
     SPOKEN,
     BlockType,
     Book,
@@ -215,11 +217,93 @@ class Unsaid:
         return f"{self.where} ({self.locator}) {self.kind}: {text}"
 
 
+OPEN, SEP, CLOSE = "\ue010", "\ue011", "\ue012"
+"""How the spoken text marks a run read in another language: ``OPEN lang SEP text CLOSE``.
+Never in a written file: :func:`plain_text` removes them, :func:`segments` splits by them."""
+MARK = re.compile(f"{OPEN}([^{SEP}]*){SEP}|{CLOSE}")
+
+
+def plain_text(marked: str) -> str:
+    """Spoken text without its language marks."""
+    return MARK.sub("", marked)
+
+
+def segments(marked: str, lang: str) -> list[tuple[str, str]]:
+    """``marked`` as ``(language, text)`` runs, in order: the text outside every mark in
+    ``lang``, each marked run in its own, a run marked back inside another in that one. A
+    run of only spaces is dropped; consecutive runs of one language are joined."""
+    found: list[tuple[str, str]] = []
+    stack = [lang]
+    at = 0
+    for m in MARK.finditer(marked):
+        found.append((stack[-1], marked[at : m.start()]))
+        if m.group(0) == CLOSE:
+            if len(stack) > 1:
+                stack.pop()
+        else:
+            stack.append(m.group(1))
+        at = m.end()
+    found.append((stack[-1], marked[at:]))
+    joined: list[tuple[str, str]] = []
+    for language, text in found:
+        if not text.strip():
+            if joined and text:
+                joined[-1] = (joined[-1][0], joined[-1][1] + text)
+            continue
+        if joined and joined[-1][0] == language:
+            joined[-1] = (language, joined[-1][1] + text)
+        else:
+            joined.append((language, text))
+    return [(language, " ".join(text.split())) for language, text in joined]
+
+
+# Words only one of the two languages uses often: enough of them in a short run, and none
+# of the other's, and the run is likely in the other language.
+def _words(text: str) -> frozenset[str]:
+    return frozenset(text.split())
+
+
+_ONLY = {
+    "en": _words(
+        "the an is are was were have had you she it we they of to in on at for with and but "
+        "not do does did this that my your his her our their been will would can there what "
+        "where when how here from by"
+    ),
+    "es": _words(
+        "el la los las un una unos unas de del que en y es son por para con se lo su sus al "
+        "como pero más este esta eso muy ya también porque cuando donde hay está están ser fue "
+        "tiene mi tu nos les"
+    ),
+}
+_CHUNK = re.compile(r"[^.!?:;\"“”«»()*_\n]+")
+
+
+def other_language(text: str, lang: str) -> list[tuple[str, str]]:
+    """The runs of ``text`` (between punctuation, quotes and emphasis) that look written in
+    the other of English and Spanish: three words or more, two of them the other's and none
+    ``lang``'s. A guess for a writer to look at, never a reading."""
+    if lang not in _ONLY:
+        return []
+    other = "es" if lang == "en" else "en"
+    found: list[tuple[str, str]] = []
+    for m in _CHUNK.finditer(text):
+        words = [w.lower() for w in re.findall(r"[A-Za-zÀ-ÿ']+", m.group(0))]
+        if len(words) < 3:
+            continue
+        theirs = sum(w in _ONLY[other] for w in words)
+        if theirs >= 2 and not any(w in _ONLY[lang] for w in words):
+            found.append((other, " ".join(m.group(0).split())))
+    return found
+
+
 @dataclass
 class SpokenChapter:
     file: str
     number: int
     text: str
+    marked: str = ""
+    """The text with its language marks (:func:`segments`); the same as ``text`` when it
+    has none."""
 
     @property
     def name(self) -> str:
@@ -233,6 +317,9 @@ class Spoken:
     lang: str
     chapters: list[SpokenChapter] = field(default_factory=list)
     unsaid: list[Unsaid] = field(default_factory=list)
+    maybe: list[Unsaid] = field(default_factory=list)
+    """Runs that look written in another language and are not marked as such: a warning
+    (kind ``lang``, ``reading`` the language guessed), never counted as unsaid."""
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -241,6 +328,7 @@ class Spoken:
             "unsaid": [u.as_dict() for u in self.unsaid],
             "count": len(self.unsaid),
             "distinct": len({(u.kind, u.text) for u in self.unsaid}),
+            "maybe": [u.as_dict() for u in self.maybe],
         }
 
 
@@ -383,7 +471,13 @@ class _Reader:
         chapter: int,
         names: dict[str, str] | None = None,
         types: dict[str, BlockType] | None = None,
+        kind_lang: dict[str, str] | None = None,
     ) -> None:
+        self.kind_lang = kind_lang or {}
+        """``[spoken] lang``: the language a kind's text fields are read in."""
+        self.field_lang: str | None = None
+        """The language of the typed block being read, when the book gives its kind one."""
+        self.maybe: list[Unsaid] = []
         self.types = types or {}
         """The kinds of block the book declares, by id: read by their text fields."""
         self.names = names or {}
@@ -408,6 +502,19 @@ class _Reader:
 
     def label(self, key: str, **values: str) -> str:
         return self.labels[key].format(**values)
+
+    def in_lang(self, lang: str, read: Callable[[], str]) -> str:
+        """``read()`` in ``lang``: its formulas and labels in that language, and the words
+        marked so a voice reads them in it. In the language already read, only ``read()``."""
+        if lang == self.lang:
+            return read()
+        saved = self.lang, self.labels
+        self.lang, self.labels = lang, LABELS.get(lang, LABELS["en"])
+        try:
+            said = read()
+        finally:
+            self.lang, self.labels = saved
+        return f"{OPEN}{lang}{SEP}{said}{CLOSE}" if said.strip() else said
 
     def _line_of(self, text: str, line: int) -> int:
         """The line ``text`` is on, when it is in the paragraph being read: a span in its
@@ -453,6 +560,27 @@ class _Reader:
                 body = body[1:-1]
             return keep(self.formula(body, line))
 
+        if not self.silenced > self.floor:
+            for guess, run in other_language(
+                CODE_SPAN.sub(" ", LANG_SPAN.sub(" ", text)), self.lang
+            ):
+                self.maybe.append(
+                    Unsaid(
+                        f"{self.shown}:{self._line_of(run.split()[0], line)}",
+                        self.locator,
+                        "lang",
+                        run,
+                        guess,
+                        f'looks {guess}: mark it <span lang="{guess}">...</span>',
+                    )
+                )
+
+        def other(m: re.Match[str]) -> str:
+            if not LANG_TAG.match(m.group(1)):  # check refuses it; read as the text it is
+                return m.group(2)
+            return keep(self.in_lang(m.group(1), lambda: self.inline(m.group(2), line)))
+
+        text = LANG_SPAN.sub(other, text)
         text = CODE_SPAN.sub(span, text)
         text = re.sub(r"\\([!-/:-@\[-`{-~])", lambda m: keep(m.group(1)), text)
         text = re.sub(r'<a id="[^"]*"></a>', "", text)
@@ -653,9 +781,19 @@ class _Reader:
         """A typed block's text field: Markdown, maybe with code indented by four spaces."""
         if not isinstance(value, str) or not value.strip():
             return ""
-        return " ".join(self.markdown(indented_code(value.splitlines(), INDENTED), line))
+        lines = indented_code(value.splitlines(), INDENTED)
+        if self.field_lang:
+            return self.in_lang(self.field_lang, lambda: " ".join(self.markdown(lines, line)))
+        return " ".join(self.markdown(lines, line))
 
     def typed(self, unit: _Unit) -> str:
+        saved, self.field_lang = self.field_lang, self.kind_lang.get(unit.info)
+        try:
+            return self._typed(unit)
+        finally:
+            self.field_lang = saved
+
+    def _typed(self, unit: _Unit) -> str:
         try:
             data = yaml.safe_load("\n".join(unit.lines))
         except (yaml.YAMLError, ValueError):  # ValueError: an impossible date
@@ -859,7 +997,7 @@ class _Reader:
             key = "answer-option" if len(ids) == 1 else "answer-options"
             shown = self.label(key, ids=_series(ids, self.label("and")))
         elif all(isinstance(a, str) for a in accepted):
-            spoken = [self.formula(str(a), line, "answer") for a in accepted]
+            spoken = [self._answer_text(str(a), line) for a in accepted]
             shown = f" {self.label('or')} ".join(spoken)
         else:  # a declared type's data: its solution says it in words
             shown = ""
@@ -870,6 +1008,12 @@ class _Reader:
                 self.field(data.get("solution"), line),
             ]
         ).strip()
+
+    def _answer_text(self, text: str, line: int) -> str:
+        """An accepted answer, in the language of its block's kind when the book gives one."""
+        return self.in_lang(
+            self.field_lang or self.lang, lambda: self.formula(text, line, "answer")
+        )
 
     def tail(self) -> list[str]:
         return [self.label("answers"), *self.answers] if self.answers else []
@@ -1004,14 +1148,24 @@ def speak(book: Book, lang: str | None = None) -> Spoken:
             if b.kind == "entity" and isinstance(b.data.get("name"), str)
         }
         types = {t.id: t for t in book.meta.block_types}
-        reader = _Reader(lang, words, prefix + path.name, path.name, number, names, types)
+        reader = _Reader(
+            lang,
+            words,
+            prefix + path.name,
+            path.name,
+            number,
+            names,
+            types,
+            dict(book.meta.spoken_lang),
+        )
         whole = path.read_text(encoding="utf-8")
         front = front_matter(whole)  # never read aloud
         lines = whole[len(front.text) :].splitlines()
         paragraphs = reader.markdown(lines, front.lines + 1) + reader.tail()
-        text = "\n\n".join(p.strip() for p in paragraphs if p.strip()) + "\n"
-        found.chapters.append(SpokenChapter(path.name, number, text))
+        marked = "\n\n".join(p.strip() for p in paragraphs if p.strip()) + "\n"
+        found.chapters.append(SpokenChapter(path.name, number, plain_text(marked), marked))
         found.unsaid += reader.unsaid
+        found.maybe += reader.maybe
     return found
 
 
