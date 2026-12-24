@@ -1008,6 +1008,8 @@ function MenuItem({ styles, label, danger = false, onPress }: { styles: Styles; 
 
 /** Files taken off the box with a queued message, given back to it if the message is taken back. */
 const givenBackFiles = new Map<string, () => void>();
+/** Where the session's history stood when each was put in line: what came after is looked in. */
+const queuedStood = new Map<string, Stood>();
 const queuedIdOfLast = (sid: string) => queuedOfSid(sid).at(-1)?.id;
 const queuedCount = (sid: string) => queuedOfSid(sid).length;
 
@@ -1081,6 +1083,10 @@ function MachineSessionView({
   const [activity, setActivity] = useState<Activity | null>(null);
   const files = useAttachments(filesOf(connection), session.sid);
   const queue = useQueue(session.sid);
+  /** In line, less those the session has already taken: a message given to it is in its history
+   * before the server says the send is over (an open one says so with the answer), and was drawn
+   * twice meanwhile, once sent and once "Sending…". */
+  const waiting = queue.items.filter((item) => !(item.state === "sending" && arrived(messages || [], queuedStood.get(item.id) ?? { count: 0, at: "" }, item.text)));
   /** The model the next messages go on with; "": its own. */
   const [model, setModel] = useState("");
   const offer = useSessionModels(connection, session.engine, session.project || "");
@@ -1302,7 +1308,10 @@ function MachineSessionView({
     const giveBack = files.take();
     enqueue(session.sid, item);
     const id = queuedIdOfLast(session.sid);
-    if (id) givenBackFiles.set(id, giveBack);
+    if (id) {
+      givenBackFiles.set(id, giveBack);
+      queuedStood.set(id, standing(messages || []));
+    }
     setTyped("");
     setSent((now) => now + 1);
     const waiting = queuedCount(session.sid);
@@ -1547,12 +1556,12 @@ function MachineSessionView({
                 />
               ) : null}
               {/* After the work: they go when it is done, in this order. */}
-              {queue.items.map((item, index) => (
+              {waiting.map((item, index) => (
                 <QueuedBubble
                   key={item.id}
                   styles={styles}
                   item={item}
-                  place={queue.items.length > 1 ? `${index + 1} of ${queue.items.length}` : ""}
+                  place={waiting.length > 1 ? `${index + 1} of ${waiting.length}` : ""}
                   now={index === 0 ? (item.state === "failed" ? "Retry" : running || pending !== null ? (stopping ? "Stopping…" : "Stop & send") : queue.paused ? "Send now" : "") : ""}
                   onNow={() => void sendNow(item)}
                   onRemove={() => takeBack(item)}
@@ -1625,7 +1634,7 @@ function MachineSessionView({
           roomy={queue.items.length > 0}
           label="Reply"
           // One line at any letter size: a longer one wrapped, and the field cut its second line.
-          placeholder={queue.items.length ? `Add to queue (${queue.items.length})` : working ? "Reply (queued)" : "Reply"}
+          placeholder={waiting.length ? `Add to queue (${waiting.length})` : working ? "Reply (queued)" : "Reply"}
           editable={!(one.busy && pending === null)}
           blocked={(one.busy && pending === null) || Boolean(needs?.open)}
           attached={files.attached}

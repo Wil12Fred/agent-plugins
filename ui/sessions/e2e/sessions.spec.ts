@@ -1327,4 +1327,34 @@ test.describe.serial("a chat from start to forgotten", () => {
     // The real stream again: it starts with resync, and the list is read again as it is.
     await expect(page.getByRole("button", { name: "write tests, codex, idle" })).toBeVisible({ timeout: 40_000 });
   });
+
+  test("zk. a queued message the session has taken is drawn once, though the server still says it is on its way", async () => {
+    // Measured on a phone: given to an open session, it was in its history at once, and the send was
+    // over only with the answer; meanwhile it was there twice, sent and "Sending…".
+    const cors = { "Access-Control-Allow-Origin": "*" };
+    const text = "and then the next thing";
+    let busy = true;
+    let taken = false;
+    await page.route("**/v1/sessions/bbbb2222-y/activity", (route) => route.fulfill({ contentType: "text/event-stream", headers: cors, body: `event: activity\ndata: ${JSON.stringify({ running: busy || taken, since: taken ? "t2" : "t1", steps: [], needs: null })}\n\n` }));
+    await page.route("**/v1/sessions/bbbb2222-y/history", (route) => route.fulfill({ headers: cors, json: { engine: "codex", sid: "bbbb2222-y", messages: [{ role: "assistant", content: "Ready.", at: "2026-01-01T00:00:00Z" }, ...(taken ? [{ role: "user", content: text, at: "2026-01-01T00:01:00Z" }] : [])] } }));
+    await page.route("**/v1/sessions/bbbb2222-y/messages", (route) => {
+      const method = route.request().method();
+      if (method === "OPTIONS") return route.fallback();
+      if (method === "POST") taken = true;
+      return route.fulfill({ status: method === "POST" ? 202 : 200, headers: cors, json: { state: method === "POST" ? "sending" : taken ? "sending" : "none", result: "" } });
+    });
+    await settle(page);
+    await page.getByRole("button", { name: /^write tests, codex, / }).click();
+    await page.getByLabel("Reply").fill(text);
+    await page.getByRole("button", { name: "Queue message" }).click();
+    await expect(page.getByTestId("queued")).toContainText("Queued");
+    // Idle now: it goes, the session has it, and the server says it is still on its way.
+    busy = false;
+    await expect.poll(() => taken, { timeout: 20_000 }).toBe(true);
+    await expect(page.getByText(text, { exact: true })).toHaveCount(1, { timeout: 15_000 });
+    await expect(page.getByTestId("queued")).toHaveCount(0);
+    for (const path of ["activity", "history", "messages"]) await page.unroute(`**/v1/sessions/bbbb2222-y/${path}`);
+    await settle(page);
+    await page.goBack();
+  });
 });
