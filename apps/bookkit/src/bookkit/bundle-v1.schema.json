@@ -50,6 +50,21 @@
             }
           }
         },
+        "shapes": {
+          "description": "book.toml [[shapes]], in order: the objects a declared field may hold (shape:<id> one, list:<id> a list), each field with its type, one level deep.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["id", "fields", "required", "translatable"],
+            "additionalProperties": false,
+            "properties": {
+              "id": {"$ref": "#/definitions/text"},
+              "fields": {"type": "object", "minProperties": 1, "additionalProperties": {"$ref": "#/definitions/text"}},
+              "required": {"type": "array", "items": {"$ref": "#/definitions/text"}, "uniqueItems": true},
+              "translatable": {"type": "array", "items": {"$ref": "#/definitions/text"}, "uniqueItems": true}
+            }
+          }
+        },
         "level_texts": {
           "description": "book.toml [[levels]] given as tables, in order: each level's id and the texts it has. levels lists every id.",
           "type": "array",

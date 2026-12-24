@@ -86,7 +86,10 @@ LEVEL_TEXTS = ("title", "objective", "description")
 CONCEPT_TITLES = "concepts.json"
 """A translation's titles of the book's concepts: ``{concept id: title}``."""
 FIELD_NAME = re.compile(r"^[a-z][a-z0-9_]*$")
-FIELD_TYPES = ("text", "number", "list")
+FIELD_TYPES = ("text", "number", "list", "bool")
+SHAPES = "shapes"
+"""``book.toml`` ``[[shapes]]``: the objects a declared field may hold (``shape:<id>``, one,
+or ``list:<id>``, a list of them), one level deep."""
 """What a declared field may be, beside ``enum:a,b,c``: a date or a reference is an
 entity's (``[[entity_types]]``), not a teaching block's."""
 RETIRED = "retired"
@@ -323,6 +326,8 @@ class Meta:
     """``book.toml`` ``[[block_types]]``: kinds of typed block the book adds."""
     exercise_types: tuple[ExerciseType, ...] = ()
     """``book.toml`` ``[[exercise_types]]``: types of exercise the book adds."""
+    shapes: tuple[Shape, ...] = ()
+    """``book.toml`` ``[[shapes]]``: the objects its declared fields may hold."""
     level_texts: tuple[Level, ...] = ()
     """The levels ``book.toml`` gives as tables, with their texts; ``levels`` has every id."""
     retired: tuple[str, ...] = ()
@@ -370,6 +375,8 @@ class Meta:
             found["exercise_types"] = [d.as_dict() for d in self.exercise_types]
         if self.retired:
             found["retired"] = list(self.retired)
+        if self.shapes:
+            found["shapes"] = [s.as_dict() for s in self.shapes]
         if self.spoken_lang:
             found["spoken_lang"] = dict(self.spoken_lang)
         if self.spoken_mention:
@@ -377,6 +384,9 @@ class Meta:
         if self.level_texts:
             found["level_texts"] = [v.as_dict() for v in self.level_texts]
         return found
+
+    def shape(self, ident: str) -> Shape | None:
+        return next((s for s in self.shapes if s.id == ident), None)
 
     def level(self, ident: str) -> Level | None:
         """The texts ``book.toml`` gives the level ``ident``, if it is given as a table."""
@@ -955,6 +965,7 @@ def read_meta(book: Path, problems: list[Problem]) -> Meta:
         RETIRED,
         REQUIRE,
         SPOKEN_TABLE,
+        SHAPES,
     }
     for key in sorted(set(data) - known):
         problems.append(Problem(META_FILE, "book-toml", f"unknown key {key!r}"))
@@ -982,9 +993,11 @@ def read_meta(book: Path, problems: list[Problem]) -> Meta:
     translations = _declared_translations(data, values["language"], problems)
     audiences = _declared_audiences(data, problems)
     entity_types = _declared_entity_types(data, problems)
-    block_fields = _declared_block_fields(data, problems)
-    block_types = _declared_block_types(data, problems)
-    exercise_types = _declared_exercise_types(data, problems)
+    shapes = _declared_shapes(data, problems)
+    shape_ids = frozenset(s.id for s in shapes)
+    block_fields = _declared_block_fields(data, problems, shape_ids)
+    block_types = _declared_block_types(data, problems, shape_ids)
+    exercise_types = _declared_exercise_types(data, problems, shape_ids)
     every = {n for d in block_fields if d.kind == "exercise" for n in d.fields}
     for typed in exercise_types:
         for name in sorted(every & set(typed.fields)):
@@ -1020,6 +1033,7 @@ def read_meta(book: Path, problems: list[Problem]) -> Meta:
         block_fields=block_fields,
         block_types=block_types,
         exercise_types=exercise_types,
+        shapes=shapes,
         level_texts=level_texts,
         retired=tuple(retired),
         require_sources=require_sources,
@@ -1214,12 +1228,42 @@ def _declared_require(data: dict[str, Any], problems: list[Problem]) -> str:
     return str(mode)
 
 
+def shaped(spec: str) -> str | None:
+    """The shape a field type names (``shape:x`` or ``list:x``), else ``None``."""
+    kind, _, name = spec.partition(":")
+    return name if kind in ("shape", "list") and name else None
+
+
+def _field_type_problem(spec: Any, shapes: frozenset[str] | None) -> str:
+    """Why ``spec`` is not a declared field's type; ``shapes`` the ids a field may name,
+    ``None`` inside a shape (which holds no shape)."""
+    from bookkit.knowledge import attr_type_problem
+
+    if not isinstance(spec, str):
+        return "must be text"
+    if spec in FIELD_TYPES:
+        return ""
+    if spec.startswith("enum:"):
+        return attr_type_problem(spec)
+    name = shaped(spec)
+    if name is not None:
+        if shapes is None:
+            return "is a shape: a shape holds no shape (one level deep)"
+        return "" if name in shapes else f"names no declared shape {name!r} ([[{SHAPES}]])"
+    return f"is not one of {', '.join(FIELD_TYPES)}, enum:..., shape:<id>, list:<id>"
+
+
 def _typed_fields(
-    where: str, fields: dict[str, Any], translatable: Any, own: set[str] | frozenset[str], bad: Any
+    where: str,
+    fields: dict[str, Any],
+    translatable: Any,
+    own: set[str] | frozenset[str],
+    bad: Any,
+    shapes: frozenset[str] | None = frozenset(),
 ) -> tuple[dict[str, str], tuple[str, ...], tuple[str, ...]]:
     """A declaration's ``fields`` (``name = type``, ``"name?"`` when optional) and its
-    ``translatable``: the types kept, the required names and the translated ones."""
-    from bookkit.knowledge import attr_type_problem
+    ``translatable``: the types kept, the required names and the translated ones. A field
+    may hold a declared shape (``shapes``), but not inside a shape (``None``)."""
 
     kept: dict[str, str] = {}
     required: list[str] = []
@@ -1234,11 +1278,7 @@ def _typed_fields(
         if name in kept:
             bad(f"{where}: field {name!r} is declared twice")
             continue
-        problem = (
-            ""
-            if spec in FIELD_TYPES or (isinstance(spec, str) and spec.startswith("enum:"))
-            else f"is not one of {', '.join(FIELD_TYPES)}, enum:..."
-        ) or attr_type_problem(spec)
+        problem = _field_type_problem(spec, shapes)
         if problem:
             bad(f"{where}: fields.{name} {problem}")
             continue
@@ -1248,14 +1288,72 @@ def _typed_fields(
     if not isinstance(translatable, list) or not all(isinstance(n, str) for n in translatable):
         bad(f"{where}: translatable must be a list of field names")
         translatable = []
+
+    def translated(name: str) -> bool:
+        spec = kept.get(name, "")
+        return spec in ("text", "list") or shaped(spec) is not None
+
     for name in translatable:
-        if kept.get(name) not in ("text", "list"):
-            bad(f"{where}: translatable {name!r} is not a declared text or list field")
-    shown = tuple(n for n in translatable if kept.get(n) in ("text", "list"))
-    return kept, tuple(required), shown
+        if not translated(name):
+            bad(f"{where}: translatable {name!r} is not a declared text, list or shape field")
+    return kept, tuple(required), tuple(n for n in translatable if translated(n))
 
 
-def _declared_block_types(data: dict[str, Any], problems: list[Problem]) -> tuple[BlockType, ...]:
+@dataclass(frozen=True)
+class Shape:
+    """An object a declared field may hold: ``[[shapes]]`` id, its fields (text, number,
+    bool, list or enum, never another shape) and those a translation translates."""
+
+    id: str
+    fields: dict[str, str] = field(default_factory=dict)
+    required: tuple[str, ...] = ()
+    translatable: tuple[str, ...] = ()
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.id,
+            "fields": dict(self.fields),
+            "required": list(self.required),
+            "translatable": list(self.translatable),
+        }
+
+
+def _declared_shapes(data: dict[str, Any], problems: list[Problem]) -> tuple[Shape, ...]:
+    """``[[shapes]]``: ``id``, ``fields`` and ``translatable``, as in ``[[block_fields]]``,
+    one level deep."""
+
+    def bad(message: str) -> None:
+        problems.append(Problem(META_FILE, "book-toml", message))
+
+    table = data.get(SHAPES, [])
+    if not isinstance(table, list) or not all(isinstance(t, dict) for t in table):
+        bad(f"{SHAPES} must be [[{SHAPES}]] tables")
+        return ()
+    found: list[Shape] = []
+    for item in table:
+        ident, fields = item.get("id"), item.get("fields", {})
+        where = f"{SHAPES} {ident!r}"
+        for key in sorted(set(item) - {"id", "fields", "translatable"}):
+            bad(f"{where}: unknown key {key!r}")
+        if not (isinstance(ident, str) and AUDIENCE_ID.match(ident)):
+            bad(f"{where}: id must be lowercase letters, digits and -")
+            continue
+        if any(s.id == ident for s in found):
+            bad(f"{where}: declared twice")
+            continue
+        if not isinstance(fields, dict) or not fields:
+            bad(f"{where}: fields must be a table of name = type")
+            continue
+        kept, required, shown = _typed_fields(
+            where, fields, item.get("translatable", []), frozenset(), bad, None
+        )
+        found.append(Shape(ident, kept, required, shown))
+    return tuple(found)
+
+
+def _declared_block_types(
+    data: dict[str, Any], problems: list[Problem], shapes: frozenset[str] = frozenset()
+) -> tuple[BlockType, ...]:
     """``[[block_types]]``: ``id`` (a kind no built-in one is), ``title``, ``fields`` and
     ``translatable``, as in ``[[block_fields]]``; every block of it has an ``id`` and may
     have an ``audience``."""
@@ -1289,14 +1387,14 @@ def _declared_block_types(data: dict[str, Any], problems: list[Problem]) -> tupl
             bad(f"{where}: fields must be a table of name = type")
             continue
         kept, required, shown = _typed_fields(
-            where, fields, item.get("translatable", []), {"id", "audience"}, bad
+            where, fields, item.get("translatable", []), {"id", "audience"}, bad, shapes
         )
         found.append(BlockType(ident, title.strip(), kept, required, shown))
     return tuple(found)
 
 
 def _declared_exercise_types(
-    data: dict[str, Any], problems: list[Problem]
+    data: dict[str, Any], problems: list[Problem], shapes: frozenset[str] = frozenset()
 ) -> tuple[ExerciseType, ...]:
     """``[[exercise_types]]``: ``id`` (not a built-in type), ``answer`` (``text``, the
     default, ``list`` or ``any``), ``hint`` and ``fields`` and ``translatable``, as in
@@ -1339,7 +1437,7 @@ def _declared_exercise_types(
             bad(f"{where}: fields must be a table of name = type")
             fields = {}
         kept, required, shown = (
-            _typed_fields(where, fields, item.get("translatable", []), exercise_own, bad)
+            _typed_fields(where, fields, item.get("translatable", []), exercise_own, bad, shapes)
             if fields or "translatable" in item
             else ({}, (), ())
         )
@@ -1348,7 +1446,7 @@ def _declared_exercise_types(
 
 
 def _declared_block_fields(
-    data: dict[str, Any], problems: list[Problem]
+    data: dict[str, Any], problems: list[Problem], shapes: frozenset[str] = frozenset()
 ) -> tuple[DeclaredFields, ...]:
     """``[[block_fields]]``: ``kind``, ``fields`` (``name = type``, ``"name?" = type`` when
     optional) and ``translatable``. A field may not be one the kind already has."""
@@ -1382,7 +1480,7 @@ def _declared_block_fields(
             bad(f"{where}: fields must be a table of name = type")
             continue
         own = FIELDS[kind][0] | FIELDS[kind][1] | {"id"}
-        kept, required, shown = _typed_fields(where, fields, translatable, own, bad)
+        kept, required, shown = _typed_fields(where, fields, translatable, own, bad, shapes)
         found.append(DeclaredFields(kind, kept, required, shown))
     return tuple(found)
 

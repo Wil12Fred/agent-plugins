@@ -292,14 +292,14 @@ def test_a_declared_field_of_the_wrong_shape_is_refused(
         ),
         (
             'kind = "exercise"\nfields = { due = "date" }',
-            "fields.due is not one of text, number, list, enum:...",
+            "fields.due is not one of text, number, list, bool, enum:...",
         ),
         ('kind = "exercise"\nfields = { due = "ref:word" }', "fields.due is not one of"),
         ('kind = "chapter"\nfields = { x = "text" }', "kind must be one of"),
         ('kind = "entity"\nfields = { x = "text" }', "an entity's are its type's attrs"),
         (
             'kind = "exercise"\nfields = { x = "number" }\ntranslatable = ["x"]',
-            "translatable 'x' is not a declared text or list field",
+            "translatable 'x' is not a declared text, list or shape field",
         ),
         ('kind = "exercise"\nfields = { Bad = "text" }', "is not lowercase letters, digits and _"),
         ('kind = "exercise"\nfields = {}', "fields must be a table of name = type"),

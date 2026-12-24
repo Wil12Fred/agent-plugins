@@ -41,8 +41,10 @@ from bookkit.book import (
     Book,
     Level,
     Meta,
+    Shape,
     chapter_files,
     read_meta,
+    shaped,
     without_front_matter,
 )
 from bookkit.knowledge import source_text
@@ -246,11 +248,17 @@ class _Blocks:
     """Renders the typed blocks of one chapter and keeps its solutions for the end."""
 
     def __init__(
-        self, chapter: int, labels: dict[str, str], types: dict[str, BlockType] | None = None
+        self,
+        chapter: int,
+        labels: dict[str, str],
+        types: dict[str, BlockType] | None = None,
+        shapes: dict[str, Shape] | None = None,
     ) -> None:
         self.chapter = chapter
         self.labels = labels
         self.types = types or {}
+        self.shapes = shapes or {}
+        """The book's ``[[shapes]]``: a declared kind's objects are listed by their fields."""
         self.exercises = 0
         self.solutions: list[str] = []
 
@@ -407,12 +415,40 @@ class _Blocks:
 
     def _declared(self, kind: BlockType, data: dict[str, Any], ident: str) -> str:
         """A kind the book declares: its title, then each text field under its name."""
-        body = "\n".join(
-            f'<p class="label">{html.escape(name)}</p>\n{self._md(data[name])}'
-            for name, spec in kind.fields.items()
-            if spec == "text" and isinstance(data.get(name), str)
-        )
+        shown: list[str] = []
+        for name, spec in kind.fields.items():
+            value = data.get(name)
+            if spec == "text" and isinstance(value, str):
+                shown.append(f'<p class="label">{html.escape(name)}</p>\n{self._md(value)}')
+            elif shaped(spec) in self.shapes and value is not None:
+                shown.append(
+                    f'<p class="label">{html.escape(name)}</p>\n{self._objects(spec, value)}'
+                )
+        body = "\n".join(shown)
         return self._box(html.escape(kind.id), ident, html.escape(kind.title or kind.id), body)
+
+    def _objects(self, spec: str, value: Any) -> str:
+        """A shaped field's objects, one list item each: every field it has, by name."""
+        form = self.shapes[shaped(spec) or ""]
+        items = value if spec.startswith("list:") and isinstance(value, list) else [value]
+        rows = []
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            cells = [
+                f"<em>{html.escape(n)}</em>: "
+                + (
+                    inline(item[n])
+                    if form.fields[n] == "text"
+                    else ("true" if item[n] else "false")
+                    if isinstance(item[n], bool)
+                    else html.escape(_shown(item[n]))
+                )
+                for n in form.fields
+                if n in item
+            ]
+            rows.append(f"<li>{'; '.join(cells)}</li>")
+        return f"<ul>{''.join(rows)}</ul>"
 
     def _lesson(self, data: dict[str, Any], ident: str) -> str:
         """What the section teaches, and its parts in order, each under its title; the
@@ -541,7 +577,12 @@ def build(book: Book, out: Path) -> Built:
     toc: list[tuple[str, str, list[tuple[str, str]]]] = []
     for path in chapters:
         headings: list[tuple[int, str, str]] = []
-        blocks = _Blocks(int(path.name[:2]), labels, {t.id: t for t in book.meta.block_types})
+        blocks = _Blocks(
+            int(path.name[:2]),
+            labels,
+            {t.id: t for t in book.meta.block_types},
+            {s.id: s for s in book.meta.shapes},
+        )
         shown = without_front_matter(path.read_text(encoding="utf-8"))
         body = render_blocks(shown.splitlines(), headings, blocks)
         body += blocks.tail()

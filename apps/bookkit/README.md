@@ -130,7 +130,8 @@ parts:
 ### Declared fields
 
 A book may add fields to a kind of block: `book.toml` `[[block_fields]]`, one table per kind,
-each field with its type (`text`, `number`, `list`, `enum:a,b,c`), optional when its name
+each field with its type (`text`, `number`, `list`, `bool`, `enum:a,b,c`, or an object,
+*Shapes* below), optional when its name
 ends in `?`:
 
 ```toml
@@ -149,6 +150,26 @@ translatable field is never inherited, so a translation without it is refused. A
 reference (an entity's attributes are its type's, `[[entity_types]]`). bookkit carries them
 and gives them no meaning: the bundle holds them apart, in the block's `declared`, and
 neither the EPUB nor the spoken text shows them.
+
+### Shapes
+
+A declared field may hold objects, one level deep: a shape names the fields each has,
+
+```toml
+[[shapes]]
+id = "meaning"
+fields = { word = "text", gloss = "text", "example?" = "text", common = "bool" }
+translatable = ["gloss", "example"]
+```
+
+and a field's type is `shape:meaning` (one) or `list:meaning` (a non-empty list of them).
+A shape's fields are text, number, bool, list or enum, never another shape. `check` holds
+each object to its shape (its required fields, their types, no other field), and its text
+as a block's text (code spans, language spans). A shaped field named `translatable` is
+translated object by object: as many objects, the fields its shape does not translate the
+book's, and every code span of the text it does; one not named is copied whole. A declared
+kind's objects are listed in the EPUB by their fields and their text is read aloud; the
+bundle carries the shapes in `book.shapes` and each value as written.
 
 ### Declared kinds and exercise types
 
@@ -867,7 +888,7 @@ read with `safe_load` only).
 
 ## Tests
 
-623 offline tests: every rule refused on a mutation of the good fixture book
+640 offline tests: every rule refused on a mutation of the good fixture book
 (`tests/fixtures/books/good` has every block kind and a figure spec; `bad-exercise` breaks
 four rules at once), the EPUB checks each shown to fail, the bundle against its schema,
 scaffolding and the MCP round trip, the spoken rules on the owner's examples in both

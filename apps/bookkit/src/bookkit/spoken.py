@@ -39,9 +39,11 @@ from bookkit.book import (
     SPOKEN,
     BlockType,
     Book,
+    Shape,
     chapter_files,
     front_matter,
     plain,
+    shaped,
     span_of,
 )
 from bookkit.epub import indented_code
@@ -532,6 +534,8 @@ class _Reader:
         self.answered: list[tuple[str, str]] = []
         """Each answer read at the chapter's end, and the locator of its exercise."""
         self.types = types or {}
+        self.shapes: dict[str, Shape] = {}
+        """The book's ``[[shapes]]``: a declared kind's objects are read by their text."""
         """The kinds of block the book declares, by id: read by their text fields."""
         self.names = names or {}
         """An entity's name by its id: a matrix is read by names, not ids."""
@@ -900,11 +904,20 @@ class _Reader:
         if unit.info in self.types:
             kind = self.types[unit.info]
             parts = [f"{self.sentence(kind.title or kind.id, line)}"]
-            parts += [
-                f(data[name], line)
-                for name, spec in kind.fields.items()
-                if spec == "text" and isinstance(data.get(name), str)
-            ]
+            for name, spec in kind.fields.items():
+                value = data.get(name)
+                if spec == "text" and isinstance(value, str):
+                    parts.append(f(value, line))
+                elif shaped(spec) in self.shapes and value is not None:
+                    form = self.shapes[shaped(spec) or ""]
+                    many = spec.startswith("list:") and isinstance(value, list)
+                    for item in value if many else [value]:
+                        if isinstance(item, dict):
+                            parts += [
+                                f(item[n], line)
+                                for n, kind_of in form.fields.items()
+                                if kind_of == "text" and isinstance(item.get(n), str)
+                            ]
             return " ".join(s for s in parts if s)
         if unit.info == "lesson":
             lesson = [self.label("lesson"), f(data.get("objective"), line)]
@@ -1238,6 +1251,7 @@ def speak(book: Book, lang: str | None = None) -> Spoken:
             dict(book.meta.spoken_lang),
         )
         reader.mention_emphasis = book.meta.spoken_mention == "emphasis"
+        reader.shapes = {s.id: s for s in book.meta.shapes}
         whole = path.read_text(encoding="utf-8")
         front = front_matter(whole)  # never read aloud
         lines = whole[len(front.text) :].splitlines()

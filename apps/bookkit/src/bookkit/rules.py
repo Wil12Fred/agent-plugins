@@ -64,6 +64,7 @@ from bookkit.book import (
     fenced_lines,
     front_matter,
     lang_span_problems,
+    shaped,
     span_langs,
     unclosed_code_span,
 )
@@ -355,13 +356,20 @@ def block_problems(block: Block, book: Book) -> list[tuple[str, str]]:
                 bad(f"{name}: a code span is not closed on line {offset + 1}", "code-span")
     for name, spec in declared.fields.items() if declared is not None else ():
         if name in data:
-            problem = knowledge.attr_value_problem(spec, data[name])
-            if problem:
-                bad(f"{name} {problem}" + (" (quote it in YAML)" if spec == "text" else ""))
-            elif spec == "text":
-                for offset, (line, fenced) in enumerate(fenced_lines(data[name])):
+            problems = field_value_problems(spec, data[name], book)
+            for problem in problems:
+                bad(f"{name}{problem}" + (" (quote it in YAML)" if spec == "text" else ""))
+            if problems:
+                continue
+            texts = (
+                [(name, data[name])]
+                if spec == "text"
+                else shape_texts(name, spec, data[name], book)
+            )
+            for label, value in texts:
+                for offset, (line, fenced) in enumerate(fenced_lines(value)):
                     if not fenced and unclosed_code_span(line) is not None:
-                        bad(f"{name}: a code span is not closed on line {offset + 1}", "code-span")
+                        bad(f"{label}: a code span is not closed on line {offset + 1}", "code-span")
     if kind == "mistake" and "more" in data:
         found += [(f"{kind} {block.id or '(no id)'}: {m}", r) for m, r in _more(data["more"])]
     if kind == "lesson" and ("items" in data or "parts" in data):
@@ -395,6 +403,58 @@ def needs_hint(data: Mapping[str, Any], book: Book) -> bool:
     kind = data.get("type")
     own = book.meta.exercise_type(kind) if isinstance(kind, str) else None
     return own is None or own.hint
+
+
+def _value_problem(spec: str, value: Any) -> str:
+    if spec == "bool":
+        return "" if isinstance(value, bool) else "must be true or false"
+    return knowledge.attr_value_problem(spec, value)
+
+
+def field_value_problems(spec: str, value: Any, book: Book) -> list[str]:
+    """How ``value`` breaks a declared field's type, each as `` must be ...`` after the
+    field's name (``.sub`` or ``[k].sub`` before it for an object's field)."""
+    name = shaped(spec)
+    if name is None:
+        problem = _value_problem(spec, value)
+        return [f" {problem}"] if problem else []
+    form = book.meta.shape(name)
+    if form is None:  # book.toml reports it
+        return []
+    many = spec.startswith("list:")
+    if many and not (isinstance(value, list) and value):
+        return [f" must be a list of {name}"]
+    found: list[str] = []
+    for k, item in enumerate(value if many else [value]):
+        at = f"[{k}]" if many else ""
+        if not isinstance(item, dict):
+            found.append(f"{at} must be a {name}: a mapping of {', '.join(form.fields)}")
+            continue
+        found += [f"{at}.{n} is required by {name}" for n in form.required if n not in item]
+        found += [f"{at}: unknown field {n!r} of {name}" for n in item if n not in form.fields]
+        for sub, kind in form.fields.items():
+            if sub in item:
+                problem = _value_problem(kind, item[sub])
+                if problem:
+                    found.append(f"{at}.{sub} {problem}")
+    return found
+
+
+def shape_texts(name: str, spec: str, value: Any, book: Book) -> list[tuple[str, str]]:
+    """The text fields of the objects a shaped field holds, ``name[k].sub`` (``name.sub``
+    for one): Markdown, held as a block's text is."""
+    form = book.meta.shape(shaped(spec) or "")
+    if form is None:
+        return []
+    many = spec.startswith("list:")
+    items = value if many and isinstance(value, list) else [value]
+    return [
+        (f"{name}[{k}].{sub}" if many else f"{name}.{sub}", item[sub])
+        for k, item in enumerate(items)
+        if isinstance(item, dict)
+        for sub, kind in form.fields.items()
+        if kind == "text" and isinstance(item.get(sub), str)
+    ]
 
 
 def shape(kind: str, book: Book, data: Any = None) -> Any:
@@ -433,12 +493,15 @@ def block_texts(block: Block, book: Book | None = None) -> list[tuple[str, str]]
     if block.kind == "matrix" and isinstance(data.get("notes"), dict):
         found += [(f"notes.{k}", v) for k, v in data["notes"].items() if isinstance(v, str)]
     declared = shape(block.kind, book, data) if book is not None else None
-    if declared is not None:
+    if declared is not None and book is not None:
         found += [
             (n, data[n])
             for n, spec in declared.fields.items()
             if spec == "text" and isinstance(data.get(n), str)
         ]
+        for n, spec in declared.fields.items():
+            if shaped(spec) is not None and n in data:
+                found += shape_texts(n, spec, data[n], book)
     return found
 
 
@@ -1010,7 +1073,16 @@ def _block_differences(source: Block, translated: Block, book: Book) -> list[str
     ]
     for name in declared.translatable if declared is not None else ():
         x, y = a.get(name), b.get(name)
-        if own[name] == "list" and isinstance(x, list) and isinstance(y, list):
+        if shaped(own[name]) is not None:
+            found += _shape_differences(name, own[name], x, y, book)
+            mine = dict(shape_texts(name, own[name], x, book))
+            theirs = dict(shape_texts(name, own[name], y, book))
+            form = book.meta.shape(shaped(own[name]) or "")
+            translated_subs = form.translatable if form is not None else ()
+            texts += [
+                (n, mine[n], theirs.get(n)) for n in mine if n.rsplit(".", 1)[-1] in translated_subs
+            ]
+        elif own[name] == "list" and isinstance(x, list) and isinstance(y, list):
             if len(x) != len(y):
                 found.append(f"{name} has {len(y)} items, the book's {len(x)}")
             else:
@@ -1066,6 +1138,34 @@ def _block_differences(source: Block, translated: Block, book: Book) -> list[str
             lost = _lost(span_langs(x), span_langs(y))
             if lost:
                 found.append(f"{name}: language spans of the book missing: {', '.join(lost)}")
+    return found
+
+
+def _shape_differences(name: str, spec: str, a: Any, b: Any, book: Book) -> list[str]:
+    """How a translated shaped field departs from the book's: as many objects, each with
+    the book's fields and, but for those its shape translates, the book's values."""
+    form = book.meta.shape(shaped(spec) or "")
+    if form is None:
+        return []
+    many = spec.startswith("list:")
+    xs = a if many and isinstance(a, list) else [a]
+    ys = b if many and isinstance(b, list) else [b]
+    if len(xs) != len(ys):
+        return [f"{name} has {len(ys)} items, the book's {len(xs)}"]
+    found: list[str] = []
+    for k, (x, y) in enumerate(zip(xs, ys, strict=True)):
+        if not (isinstance(x, dict) and isinstance(y, dict)):
+            continue
+        at = f"{name}[{k}]" if many else name
+        if set(x) != set(y):
+            found.append(f"{at}: fields differ from the book's: {sorted(x)} -> {sorted(y)}")
+            continue
+        for sub in x:
+            kept = sub not in form.translatable
+            if kept and x[sub] != y[sub]:
+                found.append(f"{at}.{sub} changed from the book's: {x[sub]!r} -> {y[sub]!r}")
+            elif not kept and isinstance(x[sub], list) and len(x[sub]) != len(y[sub] or []):
+                found.append(f"{at}.{sub} has {len(y[sub] or [])} items, the book's {len(x[sub])}")
     return found
 
 
