@@ -200,7 +200,9 @@ Markdown; a field may hold code indented by four spaces.
 
 An exercise needs a `hint` when it is for practice. `use: exam` marks an item of a mock
 exam, which may have none (and may still have one), and a declared exercise type with
-`hint = false` (a Parsons exercise: the order is the exercise) asks none of its exercises.
+`hint = false` (a Parsons exercise: the order is the exercise) asks none of its exercises;
+a book whose exercises have no hints says so once, `[require] hint = false`, and none
+needs one (a hint written is still held as text).
 A translation copies `use` unchanged.
 
 An exercise's `origin` says where it comes from: `authored` (written for the book, the
@@ -263,6 +265,7 @@ Typed blocks and the rest of v1:
   [require]
   sources = "chapter"   # "off" (the default), "chapter" or "section"
   spoken = true         # false (the default): every language's spoken text said confidently
+  hint = false          # true (the default): a practice exercise has a hint
   ```
 
   with `spoken = true`, every item `spoken-check` lists, in every language, fails the check
@@ -864,7 +867,7 @@ read with `safe_load` only).
 
 ## Tests
 
-620 offline tests: every rule refused on a mutation of the good fixture book
+623 offline tests: every rule refused on a mutation of the good fixture book
 (`tests/fixtures/books/good` has every block kind and a figure spec; `bad-exercise` breaks
 four rules at once), the EPUB checks each shown to fail, the bundle against its schema,
 scaffolding and the MCP round trip, the spoken rules on the owner's examples in both

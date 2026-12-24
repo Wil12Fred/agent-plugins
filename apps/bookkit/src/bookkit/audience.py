@@ -501,6 +501,8 @@ def _meta(book: Book, knows: frozenset[str]) -> str:
         if getattr(meta, key)
     ]
     # no ``retired``: it may name what the audience does not see, and a view is never edited
+    if not meta.require_hint:  # its exercises without a hint are the book's, and pass
+        lines += ["", "[require]", "hint = false"]
     if meta.translations is not None:
         lines += ["", "[translations]"]
         lines += [f"{lang} = {_toml(folder)}" for lang, folder in meta.translations]

@@ -417,3 +417,41 @@ def test_a_view_keeps_only_the_titles_of_the_concepts_it_shows(
     assert bundle.validate(found) == []
     assert found["translations"]["es"]["concepts"] == {"sign-in": "Iniciar sesión"}
     assert "Tablas" not in bundle.dumps(found)
+
+
+# --- a book whose exercises need no hint -------------------------------------------------
+
+
+def test_a_book_may_say_no_exercise_needs_a_hint(copy_book: Callable[[str], Path]) -> None:
+    """``[require] hint = false``: a practice exercise without a hint passes; the same book
+    without the line refuses it (the control, above). A hint written is still checked."""
+    book = without_hint(copy_book("good"))
+    declare(book, "\n[require]\nhint = false\n")
+    assert rules(book) == []
+    found = bundle.export(read(book))
+    assert bundle.validate(found) == []
+    edit(book / N1, "hint: Count the places from the right.", "hint: ''")
+    assert "hint must be non-empty text" in messages(book)
+
+
+def test_a_view_of_a_book_without_hints_is_one_too(copy_book: Callable[[str], Path]) -> None:
+    """A view rewrites ``book.toml`` and checks itself again: without the line, it would
+    refuse the exercises its book passed."""
+    book = copy_book("support")
+    for file in ("01-basics.md", "translations/es/01-basics.md"):
+        path = book / file
+        path.write_text(
+            "\n".join(
+                x for x in path.read_text(encoding="utf-8").split("\n") if not x.startswith("hint:")
+            ),
+            encoding="utf-8",
+        )
+    assert "hint is required" in messages(book)
+    declare(book, "\n[require]\nhint = false\n")
+    assert rules(book) == []
+    assert bundle.validate(bundle.export(read(book), audience="client")) == []
+
+
+def test_require_hint_is_true_or_false(copy_book: Callable[[str], Path]) -> None:
+    book = declare(copy_book("good"), '\n[require]\nhint = "no"\n')
+    assert "require.hint must be true or false" in messages(book)

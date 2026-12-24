@@ -390,7 +390,7 @@ def needs_hint(data: Mapping[str, Any], book: Book) -> bool:
     """Whether an exercise must have a hint: one for practice (``use`` absent or
     ``practice``) of a type that asks for hints (every built-in one; a declared one unless it
     says ``hint = false``). An exam item, or a Parsons-like type, may have none."""
-    if data.get("use") == "exam":
+    if data.get("use") == "exam" or not book.meta.require_hint:
         return False
     kind = data.get("type")
     own = book.meta.exercise_type(kind) if isinstance(kind, str) else None
