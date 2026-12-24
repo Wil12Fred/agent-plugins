@@ -95,7 +95,7 @@ belongs to the heading above it:
 | `example` | `id`, `problem`, `solution` |
 | `exercise` | `id`, `type` (`choice`, `multi-choice`, `short-answer`, `fill-blank`), `level`, `concept`, `prompt`, `options?` (`[{id, text}]`), `answer`, `hint` (optional on an exam item or a type with `hint = false`), `solution`, `figure?`, `origin?` (`authored`, `adapted`, `exam-style`), `source?`, `use?` (`practice`, the default, or `exam`) |
 | `mistake` | `id`, `concept`, `wrong`, `right`, `why`, `more?` (`[{wrong, right, note?}]`: other pairs of the same mistake) |
-| `lesson` | `id`, `objective`, `items?` (block ids) |
+| `lesson` | `id`, `objective`, `items?` (block ids), `parts?` (`[{title, text, items?}]`, in order) |
 | `figure` | `id`, `figure` (a spec with `alt`, and `caption?`) |
 | `entity` | `id`, `type`, `name`, `aliases?`, `text?`, `attrs?`, `source`, `checked`, `commit?` |
 | `matrix` | `id`, `title?`, `rows`, `columns`, `values`, `cells`, `notes?`, `source`, `checked`, `commit?` |
@@ -112,6 +112,20 @@ most one (`lesson-place`); an item is a block that is not a lesson, named once
 (`lesson-item`), and in a book with audiences every reader of the lesson may see it
 (`audience-ref`). The EPUB boxes its objective and the spoken text reads it in place. A book
 without lessons is read as before: what a lesson is, for it, is its reader's choice.
+
+A lesson may have **parts**, in order: an explanation, a contrast, a check, each a `title` and
+a `text` (Markdown, translated) and the blocks it places (`items`, held as the lesson's
+are). A part places blocks, it never copies them: a wrong/right contrast is a `mistake`
+block, a check an `exercise`. The EPUB shows each part under its title in the lesson's
+box, the spoken text reads each title and text, search finds their words, and a
+translation keeps the number of parts, each part's blocks and each code span of its text.
+
+```yaml
+parts:
+  - title: The usual mistake
+    text: Reading left to right.
+    items: [mis-left-to-right]
+```
 
 ### Declared fields
 
@@ -806,7 +820,7 @@ them unless `language` names one). Ties keep the order of the books and of the b
   | `example` | | `problem`, `solution` |
   | `exercise` | | `prompt`, `options.text`, `hint`, `solution`, `figure.caption`, `figure.alt` |
   | `mistake` | | `wrong`, `right`, `why`, `more.wrong`, `more.right`, `more.note` |
-  | `lesson` | | `objective` |
+  | `lesson` | | `objective`, `parts.title`, `parts.text` |
   | `figure` | | `figure.caption`, `figure.alt` |
 
 - **Ranking**: BM25 (k1 1.2, b 0.75) per language, a section's heading and a block's title
@@ -850,7 +864,7 @@ read with `safe_load` only).
 
 ## Tests
 
-608 offline tests: every rule refused on a mutation of the good fixture book
+620 offline tests: every rule refused on a mutation of the good fixture book
 (`tests/fixtures/books/good` has every block kind and a figure spec; `bad-exercise` breaks
 four rules at once), the EPUB checks each shown to fail, the bundle against its schema,
 scaffolding and the MCP round trip, the spoken rules on the owner's examples in both

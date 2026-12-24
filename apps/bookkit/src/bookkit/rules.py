@@ -84,7 +84,7 @@ FIELDS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
         frozenset({"id", "concept", "wrong", "right", "why"}),
         frozenset({"more", "audience"}),
     ),
-    "lesson": (frozenset({"id", "objective"}), frozenset({"items", "audience"})),
+    "lesson": (frozenset({"id", "objective"}), frozenset({"items", "parts", "audience"})),
     "figure": (frozenset({"id", "figure"}), frozenset({"audience"})),
 }
 """Required and optional fields of each kind (``audience``: :mod:`bookkit.audience`)."""
@@ -364,7 +364,7 @@ def block_problems(block: Block, book: Book) -> list[tuple[str, str]]:
                         bad(f"{name}: a code span is not closed on line {offset + 1}", "code-span")
     if kind == "mistake" and "more" in data:
         found += [(f"{kind} {block.id or '(no id)'}: {m}", r) for m, r in _more(data["more"])]
-    if kind == "lesson" and "items" in data:
+    if kind == "lesson" and ("items" in data or "parts" in data):
         found += [(f"{kind} {block.id or '(no id)'}: {m}", r) for m, r in _lesson(data, book)]
     if kind in ("exercise", "mistake") and "concept" in data:
         concept = data["concept"]
@@ -417,6 +417,12 @@ def block_texts(block: Block, book: Book | None = None) -> list[tuple[str, str]]
                 for key in ("wrong", "right", "note"):
                     if isinstance(pair.get(key), str):
                         found.append((f"more[{k}].{key}", pair[key]))
+    if block.kind == "lesson" and isinstance(data.get("parts"), list):
+        for k, part in enumerate(data["parts"]):
+            if isinstance(part, dict):
+                for key in ("title", "text"):
+                    if isinstance(part.get(key), str):
+                        found.append((f"parts[{k}].{key}", part[key]))
     if block.kind == "procedure":
         for name in ("preconditions", "steps"):
             for item in data.get(name) or []:
@@ -574,25 +580,52 @@ def _figure(data: Mapping[str, Any], theory: bool) -> list[tuple[str, str]]:
 
 
 def _lesson(data: Mapping[str, Any], book: Book) -> list[tuple[str, str]]:
-    """A lesson's ``items``: distinct block ids, each a block of this book that is not a
-    lesson (``book:id`` names another book's, checked with its library)."""
-    items = data["items"]
+    """A lesson's ``items`` and its ``parts``: each part ``{title, text, items?}`` in order,
+    ``title`` and ``text`` non-empty text; each list of items distinct block ids, each a
+    block of this book that is not a lesson (``book:id`` names another book's, checked with
+    its library)."""
+    found: list[tuple[str, str]] = []
+    if "items" in data:
+        found += _lesson_items(data["items"], "items", book)
+    parts = data.get("parts")
+    if "parts" in data and not (isinstance(parts, list) and parts):
+        return [*found, ("parts must be a list of {title, text, items?}", "block-field")]
+    for k, part in enumerate(parts or []):
+        where = f"parts[{k}]"
+        if not isinstance(part, dict) or not {"title", "text"} <= set(part):
+            found.append((f"{where} must be {{title, text, items?}}", "block-field"))
+            continue
+        for key in sorted(set(part) - {"title", "text", "items"}):
+            found.append((f"{where}: unknown field {key!r}", "block-field"))
+        for key in ("title", "text"):
+            if not isinstance(part[key], str) or not part[key].strip():
+                found.append((f"{where}.{key} must be non-empty text", "block-field"))
+        if "items" in part:
+            found += _lesson_items(part["items"], f"{where}.items", book)
+    return found
+
+
+def _lesson_items(items: Any, where: str, book: Book) -> list[tuple[str, str]]:
     if not isinstance(items, list) or not all(isinstance(i, str) and i.strip() for i in items):
-        return [("items must be a list of block ids", "block-field")]
+        return [(f"{where} must be a list of block ids", "block-field")]
     found: list[tuple[str, str]] = []
     if len(set(items)) != len(items):
-        found.append(("items repeat an id", "block-field"))
+        found.append((f"{where} repeat an id", "block-field"))
     kinds = {b.id: b.kind for b in book.blocks if b.id}
+    named = "" if where == "items" else f"{where}: "
     for item in dict.fromkeys(items):
         if not knowledge.local(item):
             continue
         if item not in kinds:
             state = knowledge.resolve(book, item)
             what = "a section, not a block" if state == knowledge.OK else f"{state} in the book"
-            found.append((f"item {item} is {what}", "lesson-item"))
+            found.append((f"{named}item {item} is {what}", "lesson-item"))
         elif kinds[item] == "lesson":
             found.append(
-                (f"item {item} is a lesson: a lesson holds blocks, not lessons", "lesson-item")
+                (
+                    f"{named}item {item} is a lesson: a lesson holds blocks, not lessons",
+                    "lesson-item",
+                )
             )
     return found
 
@@ -992,6 +1025,18 @@ def _block_differences(source: Block, translated: Block, book: Book) -> list[str
                 found.append(f"{name} ids {ids_b}, the book has {ids_a}")
         mine, theirs = dict(block_texts(source)), dict(block_texts(translated))
         texts += [(n, mine[n], theirs.get(n)) for n in mine if n not in TEXT_FIELDS[source.kind]]
+    if source.kind == "lesson":
+        parts_a, parts_b = a.get("parts"), b.get("parts")
+        size_a = len(parts_a) if isinstance(parts_a, list) else 0
+        size_b = len(parts_b) if isinstance(parts_b, list) else 0
+        if size_a != size_b:
+            found.append(f"parts has {size_b} parts, the book's {size_a}")
+        else:
+            for k, (x, y) in enumerate(zip(parts_a or [], parts_b or [], strict=True)):
+                if isinstance(x, dict) and isinstance(y, dict) and x.get("items") != y.get("items"):
+                    found.append(f"parts[{k}].items changed from the book's")
+            mine, theirs = dict(block_texts(source)), dict(block_texts(translated))
+            texts += [(n, mine[n], theirs.get(n)) for n in mine if n.startswith("parts[")]
     if source.kind == "mistake":
         more_a, more_b = a.get("more"), b.get("more")
         size_a = len(more_a) if isinstance(more_a, list) else 0

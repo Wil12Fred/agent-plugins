@@ -145,6 +145,9 @@ def references(block: Block, types: Mapping[str, EntityType]) -> list[str]:
         found += _ids(data.get("applies_to"))
     elif block.kind == "lesson":
         found += _ids(data.get("items"))
+        for part in data.get("parts") or []:
+            if isinstance(part, dict):
+                found += _ids(part.get("items"))
     return [f for f in dict.fromkeys(found) if isinstance(f, str)]
 
 

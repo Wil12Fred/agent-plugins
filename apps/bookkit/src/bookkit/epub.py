@@ -415,8 +415,16 @@ class _Blocks:
         return self._box(html.escape(kind.id), ident, html.escape(kind.title or kind.id), body)
 
     def _lesson(self, data: dict[str, Any], ident: str) -> str:
-        """What the section teaches; the blocks it names follow in the section."""
-        return self._box("lesson", ident, self.labels["lesson"], self._md(data.get("objective")))
+        """What the section teaches, and its parts in order, each under its title; the
+        blocks it names follow in the section."""
+        body = self._md(data.get("objective"))
+        parts = data.get("parts")
+        for part in parts if isinstance(parts, list) else []:
+            if isinstance(part, dict) and isinstance(part.get("title"), str):
+                body += (
+                    f'\n<p class="label">{inline(part["title"])}</p>\n{self._md(part.get("text"))}'
+                )
+        return self._box("lesson", ident, self.labels["lesson"], body)
 
     def _mistake(self, data: dict[str, Any], ident: str) -> str:
         parts = []

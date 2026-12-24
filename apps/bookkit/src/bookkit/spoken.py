@@ -907,7 +907,12 @@ class _Reader:
             ]
             return " ".join(s for s in parts if s)
         if unit.info == "lesson":
-            return f"{self.label('lesson')} {f(data.get('objective'), line)}"
+            lesson = [self.label("lesson"), f(data.get("objective"), line)]
+            pieces = data.get("parts")
+            for piece in pieces if isinstance(pieces, list) else []:
+                if isinstance(piece, dict) and isinstance(piece.get("title"), str):
+                    lesson += [self.sentence(piece["title"], line), f(piece.get("text"), line)]
+            return " ".join(s for s in lesson if s)
         if unit.info == "figure":
             figure = data.get("figure")
             return self.figure(figure if isinstance(figure, dict) else {}, line, theory=True)
