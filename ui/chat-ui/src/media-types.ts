@@ -32,6 +32,25 @@ export function frameOf({ width, height }: Pick<Media, "width" | "height">): { a
   return { aspectRatio, maxWidth: Math.min(WIDEST, Math.round(TALLEST * aspectRatio)) };
 }
 
+/** The most a picture grows with the font size: as much as the enlarged view's "Larger". */
+export const MOST_GROWN = 2.5;
+
+/** A picture's width at a font scale above 1 (STUDY-0208): its place times the scale, so the words
+ * drawn in it grow as the words around it do, and it scrolls across inside its place. Null at 1.0,
+ * or before the place is known: it takes its place, as before. */
+export function grownWidth(place: number, fontScale: number): number | null {
+  const scale = Math.min(MOST_GROWN, fontScale || 1);
+  if (!(place > 0) || scale < 1.05) return null;
+  return Math.round(place * scale);
+}
+
+/** The enlarged view's two sizes, times the picture fitted to the screen: it opens no smaller than
+ * the grown picture was, and "Larger" is always larger than that. */
+export function wholeSizes(fontScale: number): { open: number; larger: number } {
+  const scale = Math.max(1, fontScale || 1);
+  return { open: scale, larger: Math.max(MOST_GROWN, scale + 1) };
+}
+
 /** `1:05`. Empty when the length is not known. */
 export function clock(seconds: number | undefined): string {
   if (seconds === undefined || !Number.isFinite(seconds) || seconds < 0) return "";

@@ -681,12 +681,36 @@ class _Reader:
             return self.knowledge(unit.info, data, line)
         if unit.info == "lesson":
             return f"{self.label('lesson')} {f(data.get('objective'), line)}"
+        if unit.info == "figure":
+            figure = data.get("figure")
+            return self.figure(figure if isinstance(figure, dict) else {}, line, theory=True)
         if unit.info == "mistake":
             return " ".join(
                 [self.label("mistake")]
                 + [self.label(k, text=f(data.get(k), line)) for k in ("wrong", "right", "why")]
             )
         return self.exercise(data, line)
+
+    def figure(self, figure: dict[str, Any], line: int, theory: bool = False) -> str:
+        """A figure by its words: an exercise's by its caption, else its alt; one in the theory,
+        which stands alone, by its alt and then its caption."""
+        keys = ("alt", "caption") if theory else ("caption", "alt")
+        said = [
+            self.sentence(figure[k], line)
+            for k in keys
+            if isinstance(figure.get(k), str) and figure[k].strip()
+        ]
+        if said:
+            return self.label("figure", text=" ".join(said if theory else said[:1]))
+        kind = str(figure.get("kind", "")).replace("-", " ").replace("_", " ")
+        self.miss(
+            line,
+            "figure",
+            json.dumps(figure, ensure_ascii=False),
+            kind,
+            "a figure without a caption or alt text",
+        )
+        return self.label("figure", text=f"{kind}.")
 
     def knowledge(self, kind: str, data: dict[str, Any], line: int) -> str:
         """An entity, a matrix, a procedure or a pointer, and where its facts come from."""
@@ -796,19 +820,7 @@ class _Reader:
                 out.append(self.label("option", id=_option(option.get("id")), text=text))
         figure = data.get("figure")
         if isinstance(figure, dict):
-            shown = figure.get("caption") or figure.get("alt")
-            if isinstance(shown, str) and shown.strip():
-                out.append(self.label("figure", text=self.sentence(shown, line)))
-            else:
-                kind = str(figure.get("kind", "")).replace("-", " ").replace("_", " ")
-                out.append(self.label("figure", text=f"{kind}."))
-                self.miss(
-                    line,
-                    "figure",
-                    json.dumps(figure, ensure_ascii=False),
-                    kind,
-                    "a figure without a caption or alt text",
-                )
+            out.append(self.figure(figure, line))
         if isinstance(data.get("hint"), str):
             out.append(self.label("hint", text=self.field(data["hint"], line)))
         saved, self.floor = self.floor, self.silenced  # the answer is read at the end

@@ -93,6 +93,7 @@ belongs to the heading above it:
 | `exercise` | `id`, `type` (`choice`, `multi-choice`, `short-answer`, `fill-blank`), `level`, `concept`, `prompt`, `options?` (`[{id, text}]`), `answer`, `hint`, `solution`, `figure?`, `origin?` (`authored`, `adapted`, `exam-style`), `source?` |
 | `mistake` | `id`, `concept`, `wrong`, `right`, `why` |
 | `lesson` | `id`, `objective`, `items?` (block ids) |
+| `figure` | `id`, `figure` (a spec with `alt`, and `caption?`) |
 | `entity` | `id`, `type`, `name`, `aliases?`, `text?`, `attrs?`, `source`, `checked`, `commit?` |
 | `matrix` | `id`, `title?`, `rows`, `columns`, `values`, `cells`, `notes?`, `source`, `checked`, `commit?` |
 | `procedure` | `id`, `title`, `applies_to?`, `preconditions?` (`[{id, text}]`), `steps` (`[{id, text, check?}]`), `result?`, `source`, `checked`, `commit?` |
@@ -131,7 +132,9 @@ and gives them no meaning: the bundle holds them apart, in the block's `declared
 neither the EPUB nor the spoken text shows them.
 
 `figure` is a spec for the application that renders it: a mapping with a text `kind`, the
-rest its own (the EPUB shows its `caption`, else `alt`, else `kind`). Text fields are
+rest its own (the EPUB shows its `caption`, else `alt`, else `kind`). A `figure` block is a
+drawing in the theory, outside any exercise: the same spec, which must say what it draws in
+`alt` (its `caption`, if any, is non-empty text); the spoken text reads its alt, then its caption. Text fields are
 Markdown; a field may hold code indented by four spaces.
 
 An exercise's `origin` says where it comes from: `authored` (written for the book, the
@@ -626,6 +629,7 @@ them unless `language` names one). Ties keep the order of the books and of the b
   | `example` | | `problem`, `solution` |
   | `exercise` | | `prompt`, `options.text`, `hint`, `solution`, `figure.caption`, `figure.alt` |
   | `mistake` | | `wrong`, `right`, `why` |
+  | `figure` | | `figure.caption`, `figure.alt` |
 
 - **Ranking**: BM25 (k1 1.2, b 0.75) per language, a section's heading and a block's title
   fields counted 3 times; words are letters and digits (`_` splits), case and accents folded,
@@ -672,7 +676,7 @@ read with `safe_load` only).
 
 ## Tests
 
-475 offline tests: every rule refused on a mutation of the good fixture book
+481 offline tests: every rule refused on a mutation of the good fixture book
 (`tests/fixtures/books/good` has every block kind and a figure spec; `bad-exercise` breaks
 four rules at once), the EPUB checks each shown to fail, the bundle against its schema,
 scaffolding and the MCP round trip, the spoken rules on the owner's examples in both

@@ -71,6 +71,7 @@ FIELDS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
     ),
     "mistake": (frozenset({"id", "concept", "wrong", "right", "why"}), frozenset({"audience"})),
     "lesson": (frozenset({"id", "objective"}), frozenset({"items", "audience"})),
+    "figure": (frozenset({"id", "figure"}), frozenset({"audience"})),
 }
 """Required and optional fields of each kind (``audience``: :mod:`bookkit.audience`)."""
 FIELDS.update(knowledge.FIELDS)
@@ -82,8 +83,9 @@ TEXT_FIELDS: dict[str, tuple[str, ...]] = {
     "exercise": ("prompt", "hint", "solution"),
     "mistake": ("wrong", "right", "why"),
     "lesson": ("objective",),
+    "figure": (),
 }
-"""The fields that are Markdown, shown to a reader."""
+"""The fields that are Markdown, shown to a reader (a figure's caption is in its spec)."""
 TEXT_FIELDS.update(knowledge.TEXT_FIELDS)
 
 FIXED_FIELDS = (
@@ -349,6 +351,8 @@ def block_problems(block: Block, book: Book) -> list[tuple[str, str]]:
             (f"{kind} {block.id or '(no id)'}: {m}", r)
             for m, r in _exercise(data, book) + _origin(data)
         ]
+    if kind == "figure":
+        found += [(f"{kind} {block.id or '(no id)'}: {m}", r) for m, r in _figure(data, True)]
     if kind in KNOWLEDGE_KINDS:
         found += knowledge.block_problems(block, book)
         for name, value in block_texts(block)[len([n for n in TEXT_FIELDS[kind] if n in data]) :]:
@@ -433,20 +437,37 @@ def _exercise(data: Mapping[str, Any], book: Book) -> list[tuple[str, str]]:
         prompt = data.get("prompt")
         if kind == "fill-blank" and isinstance(prompt, str) and BLANK not in prompt:
             found.append((f"a fill-blank prompt marks its gap with {BLANK}", "block-field"))
-    figure = data.get("figure")
-    if "figure" in data and not (
+    return found + _figure(data, False)
+
+
+def _figure(data: Mapping[str, Any], theory: bool) -> list[tuple[str, str]]:
+    """An exercise's ``figure`` or a ``figure`` block's: a spec with a text ``kind``. A figure
+    in the theory stands alone, so it also says in words what it draws (``alt``)."""
+    if "figure" not in data:
+        return []
+    figure = data["figure"]
+    if not (
         isinstance(figure, dict)
         and isinstance(figure.get("kind"), str)
         and figure["kind"].strip()
         and _plain_json(figure)
     ):
-        found.append(
+        return [
             (
                 "figure must be a mapping with a text `kind`, made of text, numbers, "
                 "booleans, lists and mappings",
                 "block-field",
             )
-        )
+        ]
+    found: list[tuple[str, str]] = []
+    if theory and not (isinstance(figure.get("alt"), str) and figure["alt"].strip()):
+        found.append(("figure.alt must say in words what the figure draws", "block-field"))
+    if (
+        theory
+        and "caption" in figure
+        and not (isinstance(figure["caption"], str) and figure["caption"].strip())
+    ):
+        found.append(("figure.caption must be non-empty text", "block-field"))
     return found
 
 

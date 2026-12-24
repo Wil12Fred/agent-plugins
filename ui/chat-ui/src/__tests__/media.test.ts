@@ -1,7 +1,26 @@
 /* The pictures and recordings of an answer: what is a picture in a text, and the sums. */
 
 import { parseBlocks, parseInline, plainText } from "../markdown";
-import { clock, frameOf, oneAtATime } from "../media-types";
+import { clock, frameOf, grownWidth, oneAtATime, wholeSizes } from "../media-types";
+
+test("a picture grows with the font size above 1, at most 2.5 times its place", () => {
+  expect(grownWidth(330, 1)).toBeNull();
+  expect(grownWidth(330, 1.03)).toBeNull();
+  expect(grownWidth(0, 2)).toBeNull();
+  expect(grownWidth(330, 1.3)).toBe(429);
+  expect(grownWidth(330, 2)).toBe(660);
+  expect(grownWidth(330, 4)).toBe(825);
+});
+
+test("enlarging never makes a grown picture smaller", () => {
+  expect(wholeSizes(1)).toEqual({ open: 1, larger: 2.5 });
+  expect(wholeSizes(2)).toEqual({ open: 2, larger: 3 });
+  for (const scale of [1, 1.15, 1.3, 2]) {
+    const { open, larger } = wholeSizes(scale);
+    expect(open).toBeGreaterThanOrEqual(scale);
+    expect(larger).toBeGreaterThan(open);
+  }
+});
 
 test("a picture alone on its line is a picture, also right under a paragraph", () => {
   expect(parseBlocks('Look:\n![A cell](/m/cell.svg "Fig. 1")\nand on.')).toEqual([

@@ -10,14 +10,28 @@ import { ActivityIndicator, Modal, Platform, Pressable, ScrollView, StyleSheet, 
 import { SafeAreaInsetsContext } from "react-native-safe-area-context";
 
 import { useFetched } from "./fetched";
-import { clock, frameOf, oneAtATime, type Media, type MediaSource, type ResolveMedia } from "./media-types";
+import { clock, frameOf, grownWidth, oneAtATime, wholeSizes, type Media, type MediaSource, type ResolveMedia } from "./media-types";
 import { useChatColors, useChatStyles, type ChatColors } from "./theme";
 
 const Resolve = createContext<ResolveMedia>(() => null);
+const FontScale = createContext<number | undefined>(undefined);
 
-/** Once, at the app's root. `resolve` must be the same function from one render to the next. */
-export function ChatMedia({ resolve, children }: { resolve: ResolveMedia; children: ReactNode }) {
-  return <Resolve.Provider value={resolve}>{children}</Resolve.Provider>;
+/** Once, at the app's root. `resolve` must be the same function from one render to the next.
+ * `fontScale`: the scale the app's text is drawn at, when it knows it better than the window does
+ * (Android reports a change made while the app runs only when it comes back to the front). */
+export function ChatMedia({ resolve, fontScale, children }: { resolve: ResolveMedia; fontScale?: number; children: ReactNode }) {
+  return (
+    <Resolve.Provider value={resolve}>
+      <FontScale.Provider value={fontScale}>{children}</FontScale.Provider>
+    </Resolve.Provider>
+  );
+}
+
+/** The font scale pictures grow by (STUDY-0208): the app's, else the window's. */
+function useFontScale(): number {
+  const given = useContext(FontScale);
+  const { fontScale } = useWindowDimensions();
+  return given ?? (fontScale || 1);
 }
 
 export function MediaList({ media, under }: { media: Media[]; under: boolean }) {
@@ -60,6 +74,10 @@ function Picture({ media, name, source }: { media: Media; name: string; source: 
   const [found, setFound] = useState(0);
   const fetched = useFetched(source, "image", attempt);
   const frame = frameOf(media);
+  const fontScale = useFontScale();
+  const [place, setPlace] = useState(0);
+  // Above 1.0 the picture is wider than its place, and scrolls across inside it (STUDY-0208).
+  const grown = grownWidth(place, fontScale);
   const failed = fetched.failed || state === "failed";
   const shown = state === "shown" && !failed;
   const press = () => {
@@ -68,13 +86,11 @@ function Picture({ media, name, source }: { media: Media; name: string; source: 
     setState("loading");
     setAttempt(attempt + 1);
   };
-  return (
-    // Its greatest width is set out here: beside the proportions, Android reckons the height without it.
-    <View style={{ maxWidth: frame.maxWidth }}>
-      {/* One button through every state: whoever pressed it with a keyboard stays on it. */}
+  const button = (
+      // One button through every state: whoever pressed it with a keyboard stays on it.
       <Pressable
         // Failed, it is as tall as the picture's place was; taller only if its words need it.
-        style={[styles.frame, failed ? { minHeight: tall } : { aspectRatio: frame.aspectRatio }, !shown && styles.box]}
+        style={[styles.frame, Platform.OS === "web" && styles.ring, failed ? { minHeight: tall } : { aspectRatio: frame.aspectRatio }, grown && !failed ? { width: grown } : null, !shown && styles.box]}
         onLayout={(event) => !failed && setTall(event.nativeEvent.layout.height)}
         onPress={press}
         accessibilityRole="button"
@@ -98,6 +114,8 @@ function Picture({ media, name, source }: { media: Media; name: string; source: 
             cachePolicy="memory"
             accessible={false}
             alt=""
+            // The web drops an empty alt; the button around it already says what it shows.
+            {...(Platform.OS === "web" ? { "aria-hidden": true } : null)}
             onLoad={(event) => {
               setFound(event.source.height > 0 ? event.source.width / event.source.height : 0);
               setState("shown");
@@ -107,20 +125,31 @@ function Picture({ media, name, source }: { media: Media; name: string; source: 
         ) : null}
         {shown || failed ? null : <ActivityIndicator color={colors.muted} />}
       </Pressable>
+  );
+  return (
+    // Its greatest width is set out here: beside the proportions, Android reckons the height without it.
+    <View style={{ maxWidth: frame.maxWidth }} onLayout={(event) => setPlace(event.nativeEvent.layout.width)}>
+      {grown && !failed ? (
+        // The frame holds the button, never the other way round; it is no stop of its own: the
+        // enlarged view shows all of it. It starts at the left edge, where the y axis is.
+        <ScrollView horizontal style={styles.scroller} focusable={false} accessible={false}>
+          {button}
+        </ScrollView>
+      ) : (
+        button
+      )}
       {/* Its line is there from the start, so that nothing moves when the picture arrives. */}
       <Text style={[styles.hint, !shown && styles.hidden]} onPress={shown ? press : undefined} accessible={false} importantForAccessibility="no" aria-hidden>
-        Tap to enlarge
+        {grown && !failed ? "Scroll across · Tap to enlarge" : "Tap to enlarge"}
       </Text>
-      {whole && shown && fetched.source ? <Whole name={name} credit={media.credit} source={fetched.source} ratio={media.width && media.height ? media.width / media.height : found} onClose={() => setWhole(false)} /> : null}
+      {whole && shown && fetched.source ? <Whole name={name} credit={media.credit} source={fetched.source} ratio={media.width && media.height ? media.width / media.height : found} fontScale={fontScale} onClose={() => setWhole(false)} /> : null}
     </View>
   );
 }
 
-const LARGER = 2.5;
-
 /** A picture on the whole screen; larger, it is moved with the finger. It is the one already in
  * memory: nothing is asked of the server. */
-function Whole({ name, credit, source, ratio, onClose }: { name: string; credit?: string; source: MediaSource; ratio: number; onClose: () => void }) {
+function Whole({ name, credit, source, ratio, fontScale, onClose }: { name: string; credit?: string; source: MediaSource; ratio: number; fontScale: number; onClose: () => void }) {
   const styles = useChatStyles(makeStyles);
   const window = useWindowDimensions();
   // Null in an app without the provider; then the status bar's usual height is kept free.
@@ -132,16 +161,18 @@ function Whole({ name, credit, source, ratio, onClose }: { name: string; credit?
   // The picture's own size in the room there is, so that no empty margin is scrolled over.
   const width = ratio ? Math.min(room.width, room.height * ratio) : room.width;
   const height = ratio ? width / ratio : room.height;
-  const times = large ? LARGER : 1;
+  // It opens no smaller than the picture was in the chat, and "Larger" is larger than that.
+  const sizes = wholeSizes(fontScale);
+  const times = large ? sizes.larger : sizes.open;
   // What was in the middle stays there.
   useEffect(() => {
-    if (!large) return undefined;
+    if (times <= 1) return undefined;
     const frame = requestAnimationFrame(() => {
-      across.current?.scrollTo({ x: Math.max(0, (width * LARGER - room.width) / 2), animated: false });
-      down.current?.scrollTo({ y: Math.max(0, (height * LARGER - room.height) / 2), animated: false });
+      across.current?.scrollTo({ x: Math.max(0, (width * times - room.width) / 2), animated: false });
+      down.current?.scrollTo({ y: Math.max(0, (height * times - room.height) / 2), animated: false });
     });
     return () => cancelAnimationFrame(frame);
-  }, [large, width, height, room.width, room.height]);
+  }, [times, width, height, room.width, room.height]);
   return (
     <Modal visible animationType="none" onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent aria-label={`Image: ${name}`}>
       <View style={[styles.whole, { paddingTop: insets.top, paddingBottom: insets.bottom, paddingLeft: insets.left, paddingRight: insets.right }]} accessibilityViewIsModal>
@@ -150,14 +181,22 @@ function Whole({ name, credit, source, ratio, onClose }: { name: string; credit?
             <Text style={styles.buttonText}>✕ Close</Text>
           </Pressable>
           <Pressable style={styles.button} onPress={() => setLarge(!large)} accessibilityRole="button">
-            <Text style={styles.buttonText}>{large ? "Whole" : "Larger"}</Text>
+            <Text style={styles.buttonText}>{large ? (sizes.open > 1 ? "Smaller" : "Whole") : "Larger"}</Text>
           </Pressable>
         </View>
         <View style={styles.room} onLayout={(event) => setRoom({ width: event.nativeEvent.layout.width, height: event.nativeEvent.layout.height })}>
           <ScrollView ref={down} contentContainerStyle={styles.middle}>
             {/* As wide as the room and no wider: otherwise it has nothing to scroll. */}
-            <ScrollView ref={across} horizontal style={{ width: room.width }} contentContainerStyle={styles.middle} focusable={Platform.OS === "web"}>
-              <Image source={source} style={{ width: width * times, height: height * times }} contentFit="contain" cachePolicy="memory" accessible accessibilityLabel={name} alt={name} />
+            <ScrollView
+              ref={across}
+              horizontal
+              style={{ width: room.width }}
+              contentContainerStyle={styles.middle}
+              // A keyboard stop only when there is something to scroll across, and named.
+              focusable={Platform.OS === "web" && width * times > room.width + 1}
+              {...(Platform.OS === "web" ? { role: "region", "aria-label": `${name}, scroll across` } : null)}
+            >
+              <Image source={source} style={{ width: width * times, height: height * times }} contentFit="contain" cachePolicy="memory" accessible accessibilityLabel={name} alt={name} {...(Platform.OS === "web" ? { "aria-label": name } : null)} />
             </ScrollView>
           </ScrollView>
         </View>
@@ -329,6 +368,9 @@ const makeStyles = (c: ChatColors) =>
     list: { gap: 12 },
     under: { marginTop: 10 },
     item: { gap: 4 },
+    scroller: { width: "100%", borderRadius: 8 },
+    // On the web the focus ring is drawn inside: a frame that scrolls across clips what is outside it.
+    ring: { outlineOffset: -3 } as object,
     frame: { width: "100%", justifyContent: "center", alignItems: "center", overflow: "hidden", borderRadius: 8 },
     // Only while there is no picture: one that paints its own card gets no other behind it.
     box: { backgroundColor: c.sunken, borderColor: c.border, borderWidth: 1, borderRadius: 8 },

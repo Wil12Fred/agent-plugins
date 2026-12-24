@@ -366,6 +366,7 @@ def add_block(
             "theorem": "thm",
             "example": "eg",
             "mistake": "mis",
+            "figure": "fig",
         }[kind]
         k = 1
         while f"{prefix}-{node.anchor.replace('.', '-')}-{k}" in taken:

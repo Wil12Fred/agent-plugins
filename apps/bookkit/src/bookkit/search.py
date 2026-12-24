@@ -67,6 +67,7 @@ KINDS: dict[str, Fields] = {
     ),
     "mistake": Fields((), ("wrong", "right", "why")),
     "lesson": Fields((), ("objective",)),
+    "figure": Fields((), ("figure.caption", "figure.alt")),
 }
 """Each searched kind of typed block and its fields. A kind not here is not searched."""
 

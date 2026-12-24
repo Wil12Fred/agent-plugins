@@ -259,6 +259,16 @@ class _Blocks:
             f'<p class="label">{label}</p>\n{body}</div>'
         )
 
+    def _figure_line(self, figure: dict[str, Any]) -> str:
+        """A figure the EPUB cannot draw, by its words: its caption, else its alt, else its kind."""
+        shown = figure.get("caption") or figure.get("alt") or figure.get("kind", "")
+        return f'<p class="figure"><em>{self.labels["figure"]}:</em> {inline(str(shown))}</p>'
+
+    def _figure(self, data: dict[str, Any], ident: str) -> str:
+        figure = data.get("figure")
+        line = self._figure_line(figure if isinstance(figure, dict) else {})
+        return line.replace("<p ", f'<p id="{html.escape(ident)}" ', 1)
+
     def _definition(self, data: dict[str, Any], ident: str) -> str:
         label = f"{self.labels['definition']}: {inline(str(data.get('term', '')))}"
         return self._box("definition", ident, label, self._md(data.get("text")))
@@ -398,10 +408,7 @@ class _Blocks:
             body += f'\n<ul class="options">\n{items}\n</ul>'
         figure = data.get("figure")
         if isinstance(figure, dict):
-            shown = figure.get("caption") or figure.get("alt") or figure.get("kind", "")
-            body += (
-                f'\n<p class="figure"><em>{self.labels["figure"]}:</em> {inline(str(shown))}</p>'
-            )
+            body += "\n" + self._figure_line(figure)
         if data.get("hint"):
             body += (
                 f'\n<p class="label"><em>{self.labels["hint"]}</em></p>\n{self._md(data["hint"])}'

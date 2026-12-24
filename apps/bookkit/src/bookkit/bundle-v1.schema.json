@@ -202,7 +202,7 @@
       "required": ["kind", "id", "locator", "fields"],
       "additionalProperties": false,
       "properties": {
-        "kind": {"enum": ["definition", "theorem", "example", "exercise", "mistake", "lesson", "entity", "matrix", "procedure", "pointer"]},
+        "kind": {"enum": ["definition", "theorem", "example", "exercise", "mistake", "lesson", "figure", "entity", "matrix", "procedure", "pointer"]},
         "id": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9_.-]*$"},
         "locator": {"$ref": "#/definitions/locator"},
         "fields": {"type": "object"},
@@ -216,6 +216,7 @@
         {"properties": {"kind": {"const": "exercise"}, "fields": {"$ref": "#/definitions/exercise"}}},
         {"properties": {"kind": {"const": "mistake"}, "fields": {"$ref": "#/definitions/mistake"}}},
         {"properties": {"kind": {"const": "lesson"}, "fields": {"$ref": "#/definitions/lesson"}}},
+        {"properties": {"kind": {"const": "figure"}, "fields": {"$ref": "#/definitions/figure-block"}}},
         {"properties": {"kind": {"const": "entity"}, "fields": {"$ref": "#/definitions/entity"}}},
         {"properties": {"kind": {"const": "matrix"}, "fields": {"$ref": "#/definitions/matrix"}}},
         {"properties": {"kind": {"const": "procedure"}, "fields": {"$ref": "#/definitions/procedure"}}},
@@ -274,6 +275,24 @@
         "right": {"$ref": "#/definitions/text"},
         "why": {"$ref": "#/definitions/text"},
         "audience": {"$ref": "#/definitions/marked"}
+      }
+    },
+    "figure-block": {
+      "type": "object",
+      "required": ["figure"],
+      "additionalProperties": false,
+      "properties": {
+        "audience": {"$ref": "#/definitions/marked"},
+        "figure": {
+          "type": "object",
+          "required": ["kind", "alt"],
+          "properties": {
+            "kind": {"$ref": "#/definitions/text"},
+            "alt": {"$ref": "#/definitions/text"},
+            "caption": {"$ref": "#/definitions/text"}
+          },
+          "description": "A drawing in the theory: a figure spec, with what it draws in words (alt)."
+        }
       }
     },
     "exercise": {

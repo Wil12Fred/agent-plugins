@@ -47,7 +47,8 @@ from typing import Any
 
 import yaml  # type: ignore[import-untyped]
 
-TEACHING_KINDS = ("definition", "theorem", "example", "exercise", "mistake", "lesson")
+TEACHING_KINDS = ("definition", "theorem", "example", "exercise", "mistake", "lesson", "figure")
+"""``figure``: a drawing in the theory, its spec as an exercise's ``figure``, with its ``alt``."""
 KNOWLEDGE_KINDS = ("entity", "matrix", "procedure", "pointer")
 """A knowledge base's kinds (:mod:`bookkit.knowledge`): facts by entity, where to look."""
 KINDS = TEACHING_KINDS + KNOWLEDGE_KINDS
