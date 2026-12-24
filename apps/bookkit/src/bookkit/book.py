@@ -1297,8 +1297,8 @@ def _field_lists(
             bad(f"{where}: free_code {name!r} is not one of its translatable fields")
     only = []
     for name in names("translation_only"):
-        if kept.get(name) not in ("text", "list"):
-            bad(f"{where}: translation_only {name!r} is not a declared text or list field")
+        if kept.get(name) not in ("text", "list") and shaped(kept.get(name, "")) is None:
+            bad(f"{where}: translation_only {name!r} is not a declared text, list or shaped field")
         elif name in required:
             bad(f'{where}: translation_only {name!r} must be optional ("{name}?")')
         else:

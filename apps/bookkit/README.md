@@ -156,7 +156,7 @@ Two lists say more of a declaration's fields, on `[[block_fields]]`, `[[block_ty
 
 ```toml
 free_code = ["gloss", "feedback"]   # translated fields that may drop or add code spans
-translation_only = ["note"]         # optional text or list fields only a translation has
+translation_only = ["note"]         # optional text, list or shaped fields only a translation has
 ```
 
 A translation keeps every code span of the book's text, as a lost span is a lost
@@ -914,7 +914,7 @@ read with `safe_load` only).
 
 ## Tests
 
-667 offline tests: every rule refused on a mutation of the good fixture book
+668 offline tests: every rule refused on a mutation of the good fixture book
 (`tests/fixtures/books/good` has every block kind and a figure spec; `bad-exercise` breaks
 four rules at once), the EPUB checks each shown to fail, the bundle against its schema,
 scaffolding and the MCP round trip, the spoken rules on the owner's examples in both

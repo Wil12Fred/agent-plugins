@@ -181,3 +181,34 @@ def test_a_view_keeps_what_is_free_and_what_is_only_translated(
     assert meta["exercise_types"][0]["translation_only"] == ["note"]
     assert meta["shapes"][0]["free_code"] == ["gloss"]
     assert meta["shapes"][0]["translation_only"] == ["note"]
+
+
+def test_a_translation_only_field_may_hold_objects(copy_book: Callable[[str], Path]) -> None:
+    """A template's Spanish slots, ``{path, text?}`` rows: a ``list:slot`` only the
+    translation has, each row of its shape; a row without text stands for none."""
+    toml = """
+[[shapes]]
+id = "meaning"
+fields = { word = "text", gloss = "text" }
+translatable = ["gloss"]
+free_code = ["gloss"]
+
+[[shapes]]
+id = "slot"
+fields = { path = "text", "text?" = "text" }
+
+[[exercise_types]]
+id = "match"
+answer = "any"
+fields = { context = "text", "meanings?" = "list:meaning", "slots?" = "list:slot" }
+translatable = ["context", "meanings"]
+free_code = ["context"]
+translation_only = ["slots"]
+"""
+    theirs = MATCH_ES.replace(
+        "context: Ella", "slots:\n  - {path: a.b, text: tener}\n  - {path: a.c}\ncontext: Ella"
+    )
+    book = with_match(copy_book("good"), theirs=theirs, toml=toml)
+    assert rules(book) == []
+    edit(book / ES1, "  - {path: a.c}", "  - {text: x}")
+    assert "slots[1].path is required by slot" in messages(book)
