@@ -301,6 +301,14 @@ def _concepts(book: Book, problems: list[Problem]) -> None:
 def _blocks(book: Book, problems: list[Problem]) -> None:
     seen: dict[str, str] = {}
     for block in book.blocks:
+        for name in _translation_only(block, book):
+            problems.append(
+                Problem(
+                    block.where,
+                    "block-field",
+                    f"{block.kind} {block.id or '(no id)'}: {name} is only in a translation",
+                )
+            )
         for message, rule in block_problems(block, book):
             problems.append(Problem(block.where, rule, message))
         if block.id:
@@ -1060,7 +1068,8 @@ def _block_differences(source: Block, translated: Block, book: Book) -> list[str
     own = declared.fields if declared is not None else {}
     kept = [n for n in own if n not in (declared.translatable if declared else ())]
     found: list[str] = []
-    missing, extra = sorted(set(a) - set(b)), sorted(set(b) - set(a))
+    only = set(declared.translation_only) if declared is not None else set()
+    missing, extra = sorted(set(a) - set(b)), sorted(set(b) - set(a) - only)
     if missing or extra:
         found.append(f"fields differ from the book: missing {missing}, extra {extra}")
     for name in (*FIXED_FIELDS, *kept):
@@ -1132,13 +1141,46 @@ def _block_differences(source: Block, translated: Block, book: Book) -> list[str
             ]
     for name, x, y in texts:
         if isinstance(x, str) and isinstance(y, str):
-            lost = _lost(code_spans(x), code_spans(y))
+            lost = [] if _free(name, declared, book) else _lost(code_spans(x), code_spans(y))
             if lost:
                 found.append(f"{name}: code spans of the book missing: {', '.join(lost[:5])}")
             lost = _lost(span_langs(x), span_langs(y))
             if lost:
                 found.append(f"{name}: language spans of the book missing: {', '.join(lost)}")
     return found
+
+
+def _translation_only(block: Block, book: Book) -> list[str]:
+    """The fields (``name``, ``name[k].sub``) of a block of the book that its declaration
+    gives only a translation."""
+    declared = shape(block.kind, book, block.data)
+    if declared is None:
+        return []
+    found = [n for n in declared.translation_only if n in block.data]
+    for name, spec in declared.fields.items():
+        form = book.meta.shape(shaped(spec) or "") if shaped(spec) else None
+        value = block.data.get(name)
+        if form is None or not form.translation_only or value is None:
+            continue
+        many = spec.startswith("list:") and isinstance(value, list)
+        for k, item in enumerate(value if many else [value]):
+            if isinstance(item, dict):
+                at = f"{name}[{k}]" if many else name
+                found += [f"{at}.{s}" for s in form.translation_only if s in item]
+    return found
+
+
+def _free(label: str, declared: Any, book: Book) -> bool:
+    """Whether a translated text (``name``, ``name[k]``, ``name.sub``, ``name[k].sub``) is
+    one its declaration frees of the book's code spans (``free_code``)."""
+    if declared is None:
+        return False
+    name = re.split(r"[.\[]", label, maxsplit=1)[0]
+    if name in declared.free_code:
+        return True
+    spec = declared.fields.get(name, "")
+    form = book.meta.shape(shaped(spec) or "") if shaped(spec) else None
+    return form is not None and "." in label and label.rsplit(".", 1)[-1] in form.free_code
 
 
 def _shape_differences(name: str, spec: str, a: Any, b: Any, book: Book) -> list[str]:
@@ -1157,7 +1199,7 @@ def _shape_differences(name: str, spec: str, a: Any, b: Any, book: Book) -> list
         if not (isinstance(x, dict) and isinstance(y, dict)):
             continue
         at = f"{name}[{k}]" if many else name
-        if set(x) != set(y):
+        if set(x) != set(y) - set(form.translation_only):
             found.append(f"{at}: fields differ from the book's: {sorted(x)} -> {sorted(y)}")
             continue
         for sub in x:

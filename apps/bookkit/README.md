@@ -151,6 +151,22 @@ reference (an entity's attributes are its type's, `[[entity_types]]`). bookkit c
 and gives them no meaning: the bundle holds them apart, in the block's `declared`, and
 neither the EPUB nor the spoken text shows them.
 
+Two lists say more of a declaration's fields, on `[[block_fields]]`, `[[block_types]]`,
+`[[exercise_types]]` and `[[shapes]]` alike:
+
+```toml
+free_code = ["gloss", "feedback"]   # translated fields that may drop or add code spans
+translation_only = ["note"]         # optional text or list fields only a translation has
+```
+
+A translation keeps every code span of the book's text, as a lost span is a lost
+formula; a gloss or feedback that would give the answer away leaves one out on purpose,
+and only a field named in `free_code` (one of the declaration's translatable fields, never
+a built-in one) may: it still keeps its language spans. A field in `translation_only` is
+refused in the book, allowed in any translation though the book's block lacks it, and
+compared with nothing but its type; the bundle carries it in that translation's
+`declared`.
+
 ### Shapes
 
 A declared field may hold objects, one level deep: a shape names the fields each has,
@@ -888,7 +904,7 @@ read with `safe_load` only).
 
 ## Tests
 
-640 offline tests: every rule refused on a mutation of the good fixture book
+650 offline tests: every rule refused on a mutation of the good fixture book
 (`tests/fixtures/books/good` has every block kind and a figure spec; `bad-exercise` breaks
 four rules at once), the EPUB checks each shown to fail, the bundle against its schema,
 scaffolding and the MCP round trip, the spoken rules on the owner's examples in both

@@ -87,6 +87,8 @@ CONCEPT_TITLES = "concepts.json"
 """A translation's titles of the book's concepts: ``{concept id: title}``."""
 FIELD_NAME = re.compile(r"^[a-z][a-z0-9_]*$")
 FIELD_TYPES = ("text", "number", "list", "bool")
+FIELD_LISTS = ("free_code", "translation_only")
+"""What a declaration may say of its fields beyond their types and ``translatable``."""
 SHAPES = "shapes"
 """``book.toml`` ``[[shapes]]``: the objects a declared field may hold (``shape:<id>``, one,
 or ``list:<id>``, a list of them), one level deep."""
@@ -225,6 +227,11 @@ class DeclaredFields:
     """The fields every block of the kind must have (declared without ``?``)."""
     translatable: tuple[str, ...] = ()
     """The text and list fields a translation translates; every other one it copies."""
+    free_code: tuple[str, ...] = ()
+    """Translated fields whose code spans a translation may drop or add (a gloss that must
+    not give the answer away); in every other one it keeps the book's."""
+    translation_only: tuple[str, ...] = ()
+    """Fields only a translation has (a note the book's language needs not)."""
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -232,6 +239,7 @@ class DeclaredFields:
             "fields": dict(self.fields),
             "required": list(self.required),
             "translatable": list(self.translatable),
+            **_extras(self.free_code, self.translation_only),
         }
 
 
@@ -245,6 +253,11 @@ class BlockType:
     fields: dict[str, str] = field(default_factory=dict)
     required: tuple[str, ...] = ()
     translatable: tuple[str, ...] = ()
+    free_code: tuple[str, ...] = ()
+    """Translated fields whose code spans a translation may drop or add (a gloss that must
+    not give the answer away); in every other one it keeps the book's."""
+    translation_only: tuple[str, ...] = ()
+    """Fields only a translation has (a note the book's language needs not)."""
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -253,6 +266,7 @@ class BlockType:
             "fields": dict(self.fields),
             "required": list(self.required),
             "translatable": list(self.translatable),
+            **_extras(self.free_code, self.translation_only),
         }
 
 
@@ -269,6 +283,8 @@ class ExerciseType:
     """Fields only its exercises have, typed as ``[[block_fields]]`` types them."""
     required: tuple[str, ...] = ()
     translatable: tuple[str, ...] = ()
+    free_code: tuple[str, ...] = ()
+    translation_only: tuple[str, ...] = ()
 
     def as_dict(self) -> dict[str, Any]:
         found: dict[str, Any] = {"id": self.id, "answer": self.answer}
@@ -278,6 +294,7 @@ class ExerciseType:
             found["fields"] = dict(self.fields)
             found["required"] = list(self.required)
             found["translatable"] = list(self.translatable)
+            found.update(_extras(self.free_code, self.translation_only))
         return found
 
 
@@ -422,12 +439,21 @@ class Meta:
         if typed is None or not typed.fields:
             return base
         if base is None:
-            return DeclaredFields(kind, typed.fields, typed.required, typed.translatable)
+            return DeclaredFields(
+                kind,
+                typed.fields,
+                typed.required,
+                typed.translatable,
+                typed.free_code,
+                typed.translation_only,
+            )
         return DeclaredFields(
             kind,
             {**base.fields, **typed.fields},
             base.required + typed.required,
             base.translatable + typed.translatable,
+            base.free_code + typed.free_code,
+            base.translation_only + typed.translation_only,
         )
 
 
@@ -1228,6 +1254,50 @@ def _declared_require(data: dict[str, Any], problems: list[Problem]) -> str:
     return str(mode)
 
 
+def _extras(free: tuple[str, ...], only: tuple[str, ...]) -> dict[str, list[str]]:
+    found: dict[str, list[str]] = {}
+    if free:
+        found["free_code"] = list(free)
+    if only:
+        found["translation_only"] = list(only)
+    return found
+
+
+def _field_lists(
+    where: str,
+    item: dict[str, Any],
+    kept: dict[str, str],
+    required: tuple[str, ...],
+    shown: tuple[str, ...],
+    bad: Any,
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """A declaration's ``free_code`` (of its translated fields) and ``translation_only``
+    (optional text or list fields), each checked."""
+
+    def names(key: str) -> list[str]:
+        value = item.get(key, [])
+        if not isinstance(value, list) or not all(isinstance(n, str) for n in value):
+            bad(f"{where}: {key} must be a list of field names")
+            return []
+        return value
+
+    free = []
+    for name in names("free_code"):
+        if name in shown:
+            free.append(name)
+        else:
+            bad(f"{where}: free_code {name!r} is not one of its translatable fields")
+    only = []
+    for name in names("translation_only"):
+        if kept.get(name) not in ("text", "list"):
+            bad(f"{where}: translation_only {name!r} is not a declared text or list field")
+        elif name in required:
+            bad(f'{where}: translation_only {name!r} must be optional ("{name}?")')
+        else:
+            only.append(name)
+    return tuple(free), tuple(only)
+
+
 def shaped(spec: str) -> str | None:
     """The shape a field type names (``shape:x`` or ``list:x``), else ``None``."""
     kind, _, name = spec.partition(":")
@@ -1308,6 +1378,11 @@ class Shape:
     fields: dict[str, str] = field(default_factory=dict)
     required: tuple[str, ...] = ()
     translatable: tuple[str, ...] = ()
+    free_code: tuple[str, ...] = ()
+    """Translated fields whose code spans a translation may drop or add (a gloss that must
+    not give the answer away); in every other one it keeps the book's."""
+    translation_only: tuple[str, ...] = ()
+    """Fields only a translation has (a note the book's language needs not)."""
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -1315,6 +1390,7 @@ class Shape:
             "fields": dict(self.fields),
             "required": list(self.required),
             "translatable": list(self.translatable),
+            **_extras(self.free_code, self.translation_only),
         }
 
 
@@ -1333,7 +1409,7 @@ def _declared_shapes(data: dict[str, Any], problems: list[Problem]) -> tuple[Sha
     for item in table:
         ident, fields = item.get("id"), item.get("fields", {})
         where = f"{SHAPES} {ident!r}"
-        for key in sorted(set(item) - {"id", "fields", "translatable"}):
+        for key in sorted(set(item) - {"id", "fields", "translatable", *FIELD_LISTS}):
             bad(f"{where}: unknown key {key!r}")
         if not (isinstance(ident, str) and AUDIENCE_ID.match(ident)):
             bad(f"{where}: id must be lowercase letters, digits and -")
@@ -1347,7 +1423,11 @@ def _declared_shapes(data: dict[str, Any], problems: list[Problem]) -> tuple[Sha
         kept, required, shown = _typed_fields(
             where, fields, item.get("translatable", []), frozenset(), bad, None
         )
-        found.append(Shape(ident, kept, required, shown))
+        found.append(
+            Shape(
+                ident, kept, required, shown, *_field_lists(where, item, kept, required, shown, bad)
+            )
+        )
     return tuple(found)
 
 
@@ -1369,7 +1449,7 @@ def _declared_block_types(
     for item in table:
         ident, title, fields = item.get("id"), item.get("title", ""), item.get("fields", {})
         where = f"{BLOCK_TYPES} {ident!r}"
-        for key in sorted(set(item) - {"id", "title", "fields", "translatable"}):
+        for key in sorted(set(item) - {"id", "title", "fields", "translatable", *FIELD_LISTS}):
             bad(f"{where}: unknown key {key!r}")
         if not (isinstance(ident, str) and AUDIENCE_ID.match(ident)):
             bad(f"{where}: id must be lowercase letters, digits and -")
@@ -1389,7 +1469,16 @@ def _declared_block_types(
         kept, required, shown = _typed_fields(
             where, fields, item.get("translatable", []), {"id", "audience"}, bad, shapes
         )
-        found.append(BlockType(ident, title.strip(), kept, required, shown))
+        found.append(
+            BlockType(
+                ident,
+                title.strip(),
+                kept,
+                required,
+                shown,
+                *_field_lists(where, item, kept, required, shown, bad),
+            )
+        )
     return tuple(found)
 
 
@@ -1415,7 +1504,9 @@ def _declared_exercise_types(
         ident, answer = item.get("id"), item.get("answer", "text")
         hint = item.get("hint", True)
         where = f"{EXERCISE_TYPES} {ident!r}"
-        for key in sorted(set(item) - {"id", "answer", "hint", "fields", "translatable"}):
+        for key in sorted(
+            set(item) - {"id", "answer", "hint", "fields", "translatable", *FIELD_LISTS}
+        ):
             bad(f"{where}: unknown key {key!r}")
         if not (isinstance(ident, str) and AUDIENCE_ID.match(ident)):
             bad(f"{where}: id must be lowercase letters, digits and -")
@@ -1441,7 +1532,17 @@ def _declared_exercise_types(
             if fields or "translatable" in item
             else ({}, (), ())
         )
-        found.append(ExerciseType(ident, answer, hint, kept, required, shown))
+        found.append(
+            ExerciseType(
+                ident,
+                answer,
+                hint,
+                kept,
+                required,
+                shown,
+                *_field_lists(where, item, kept, required, shown, bad),
+            )
+        )
     return tuple(found)
 
 
@@ -1467,7 +1568,7 @@ def _declared_block_fields(
             item.get("translatable", []),
         )
         where = f"{BLOCK_FIELDS} {kind!r}"
-        for key in sorted(set(item) - {"kind", "fields", "translatable"}):
+        for key in sorted(set(item) - {"kind", "fields", "translatable", *FIELD_LISTS}):
             bad(f"{where}: unknown key {key!r}")
         if kind not in FIELDS or kind == "entity":
             choices = ", ".join(k for k in FIELDS if k != "entity")
@@ -1481,7 +1582,11 @@ def _declared_block_fields(
             continue
         own = FIELDS[kind][0] | FIELDS[kind][1] | {"id"}
         kept, required, shown = _typed_fields(where, fields, translatable, own, bad, shapes)
-        found.append(DeclaredFields(kind, kept, required, shown))
+        found.append(
+            DeclaredFields(
+                kind, kept, required, shown, *_field_lists(where, item, kept, required, shown, bad)
+            )
+        )
     return tuple(found)
 
 

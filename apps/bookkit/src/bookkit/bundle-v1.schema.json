@@ -61,7 +61,9 @@
               "id": {"$ref": "#/definitions/text"},
               "fields": {"type": "object", "minProperties": 1, "additionalProperties": {"$ref": "#/definitions/text"}},
               "required": {"type": "array", "items": {"$ref": "#/definitions/text"}, "uniqueItems": true},
-              "translatable": {"type": "array", "items": {"$ref": "#/definitions/text"}, "uniqueItems": true}
+              "translatable": {"type": "array", "items": {"$ref": "#/definitions/text"}, "uniqueItems": true},
+              "free_code": {"type": "array", "items": {"$ref": "#/definitions/text"}, "uniqueItems": true, "description": "Translated fields whose code spans a translation may drop or add."},
+              "translation_only": {"type": "array", "items": {"$ref": "#/definitions/text"}, "uniqueItems": true, "description": "Fields only a translation has."}
             }
           }
         },
@@ -87,7 +89,9 @@
               "title": {"type": "string"},
               "fields": {"type": "object", "minProperties": 1, "additionalProperties": {"$ref": "#/definitions/text"}},
               "required": {"type": "array", "items": {"$ref": "#/definitions/text"}, "uniqueItems": true},
-              "translatable": {"type": "array", "items": {"$ref": "#/definitions/text"}, "uniqueItems": true}
+              "translatable": {"type": "array", "items": {"$ref": "#/definitions/text"}, "uniqueItems": true},
+              "free_code": {"type": "array", "items": {"$ref": "#/definitions/text"}, "uniqueItems": true, "description": "Translated fields whose code spans a translation may drop or add."},
+              "translation_only": {"type": "array", "items": {"$ref": "#/definitions/text"}, "uniqueItems": true, "description": "Fields only a translation has."}
             }
           }
         },
@@ -104,7 +108,9 @@
               "hint": {"type": "boolean", "description": "false: its practice exercises need no hint (absent means true)."},
               "fields": {"type": "object", "minProperties": 1, "additionalProperties": {"$ref": "#/definitions/text"}, "description": "Fields only its exercises have, each with its type; a block carries them in its declared."},
               "required": {"type": "array", "items": {"$ref": "#/definitions/text"}, "uniqueItems": true},
-              "translatable": {"type": "array", "items": {"$ref": "#/definitions/text"}, "uniqueItems": true}
+              "translatable": {"type": "array", "items": {"$ref": "#/definitions/text"}, "uniqueItems": true},
+              "free_code": {"type": "array", "items": {"$ref": "#/definitions/text"}, "uniqueItems": true, "description": "Translated fields whose code spans a translation may drop or add."},
+              "translation_only": {"type": "array", "items": {"$ref": "#/definitions/text"}, "uniqueItems": true, "description": "Fields only a translation has."}
             }
           }
         },
@@ -119,7 +125,9 @@
               "kind": {"$ref": "#/definitions/text"},
               "fields": {"type": "object", "minProperties": 1, "additionalProperties": {"$ref": "#/definitions/text"}},
               "required": {"type": "array", "items": {"$ref": "#/definitions/text"}, "uniqueItems": true},
-              "translatable": {"type": "array", "items": {"$ref": "#/definitions/text"}, "uniqueItems": true}
+              "translatable": {"type": "array", "items": {"$ref": "#/definitions/text"}, "uniqueItems": true},
+              "free_code": {"type": "array", "items": {"$ref": "#/definitions/text"}, "uniqueItems": true, "description": "Translated fields whose code spans a translation may drop or add."},
+              "translation_only": {"type": "array", "items": {"$ref": "#/definitions/text"}, "uniqueItems": true, "description": "Fields only a translation has."}
             }
           }
         }

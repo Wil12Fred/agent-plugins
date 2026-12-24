@@ -527,6 +527,9 @@ def _meta(book: Book, knows: frozenset[str]) -> str:
         lines += ["", "[[shapes]]", f"id = {_toml(form.id)}", f"fields = {_toml(fields)}"]
         if form.translatable:
             lines.append(f"translatable = {_toml(form.translatable)}")
+        for key in ("free_code", "translation_only"):
+            if getattr(form, key):
+                lines.append(f"{key} = {_toml(getattr(form, key))}")
     for own in meta.block_types:  # a kind of block names no secret
         fields = {(n if n in own.required else f"{n}?"): s for n, s in own.fields.items()}
         lines += ["", "[[block_types]]", f"id = {_toml(own.id)}"]
@@ -535,6 +538,9 @@ def _meta(book: Book, knows: frozenset[str]) -> str:
         lines.append(f"fields = {_toml(fields)}")
         if own.translatable:
             lines.append(f"translatable = {_toml(own.translatable)}")
+        for key in ("free_code", "translation_only"):
+            if getattr(own, key):
+                lines.append(f"{key} = {_toml(getattr(own, key))}")
     for exercise in meta.exercise_types:
         lines += ["", "[[exercise_types]]", f"id = {_toml(exercise.id)}"]
         lines.append(f"answer = {_toml(exercise.answer)}")
@@ -547,12 +553,18 @@ def _meta(book: Book, knows: frozenset[str]) -> str:
             lines.append(f"fields = {_toml(fields)}")
             if exercise.translatable:
                 lines.append(f"translatable = {_toml(exercise.translatable)}")
+            for key in ("free_code", "translation_only"):
+                if getattr(exercise, key):
+                    lines.append(f"{key} = {_toml(getattr(exercise, key))}")
     for shape in meta.block_fields:  # the shape of a block's fields names no secret either
         fields = {(n if n in shape.required else f"{n}?"): t for n, t in shape.fields.items()}
         lines += ["", "[[block_fields]]", f"kind = {_toml(shape.kind)}"]
         lines.append(f"fields = {_toml(fields)}")
         if shape.translatable:
             lines.append(f"translatable = {_toml(shape.translatable)}")
+        for key in ("free_code", "translation_only"):
+            if getattr(shape, key):
+                lines.append(f"{key} = {_toml(getattr(shape, key))}")
     return "\n".join(lines) + "\n"
 
 
