@@ -18,6 +18,7 @@ spoken-check`` lists, for a writer to fill the map.
 
 from __future__ import annotations
 
+import hashlib
 import html
 import json
 import re
@@ -304,6 +305,13 @@ class SpokenChapter:
     marked: str = ""
     """The text with its language marks (:func:`segments`); the same as ``text`` when it
     has none."""
+    parts: list[tuple[str, str]] = field(default_factory=list)
+    """Each paragraph, marked, with the locator it is read under (the chapter's file before
+    its first heading)."""
+    answered: list[tuple[str, str]] = field(default_factory=list)
+    """Each answer read at its end, marked, with the locator of its exercise."""
+    answers_label: str = ""
+    """How the chapter announces its answers (*Answers and solutions.*)."""
 
     @property
     def name(self) -> str:
@@ -478,6 +486,12 @@ class _Reader:
         self.field_lang: str | None = None
         """The language of the typed block being read, when the book gives its kind one."""
         self.maybe: list[Unsaid] = []
+        self.depth = 0
+        """How deep in :meth:`markdown`: 1 is the chapter's own text, more a block's field."""
+        self.parts: list[tuple[str, str]] = []
+        """Each paragraph of the chapter's text and the locator it is read under."""
+        self.answered: list[tuple[str, str]] = []
+        """Each answer read at the chapter's end, and the locator of its exercise."""
         self.types = types or {}
         """The kinds of block the book declares, by id: read by their text fields."""
         self.names = names or {}
@@ -629,6 +643,20 @@ class _Reader:
         """Markdown as paragraphs of spoken text. A ``spoken`` block gives the unit right
         before it its words: that unit is still read (for its locator, its exercise number
         and its answer), but what it could not say is not unsaid."""
+        self.depth += 1
+        try:
+            return self._markdown(lines, first)
+        finally:
+            self.depth -= 1
+
+    def _put(self, out: list[str], said: str) -> None:
+        """A paragraph of the text, and, for the chapter's own (not a block's field), the
+        section it is read in: what :func:`sections` groups."""
+        out.append(said)
+        if self.depth == 1 and said:
+            self.parts.append((self.locator, said))
+
+    def _markdown(self, lines: list[str], first: int) -> list[str]:
         units = list(_units(lines, first, KINDS + tuple(self.types)))
         out: list[str] = []
         for k, unit in enumerate(units):
@@ -642,15 +670,15 @@ class _Reader:
                         said,
                         "a spoken block follows nothing it could speak for",
                     )
-                    out.append(said)
+                    self._put(out, said)
                 continue
             if k + 1 < len(units) and units[k + 1].kind == "spoken":
                 self.silenced += 1
                 self._unit(unit)
                 self.silenced -= 1
-                out.append(_spoken_block(units[k + 1].lines))
+                self._put(out, _spoken_block(units[k + 1].lines))
             else:
-                out.append(self._unit(unit))
+                self._put(out, self._unit(unit))
         return [p for p in out if p]
 
     def _unit(self, unit: _Unit) -> str:
@@ -986,6 +1014,7 @@ class _Reader:
             out.append(self.label("hint", text=self.field(data["hint"], line)))
         saved, self.floor = self.floor, self.silenced  # the answer is read at the end
         self.answers.append(self.answer(data, number, line))
+        self.answered.append((self.locator, self.answers[-1]))
         self.floor = saved
         return " ".join(p for p in out if p)
 
@@ -1163,10 +1192,84 @@ def speak(book: Book, lang: str | None = None) -> Spoken:
         lines = whole[len(front.text) :].splitlines()
         paragraphs = reader.markdown(lines, front.lines + 1) + reader.tail()
         marked = "\n\n".join(p.strip() for p in paragraphs if p.strip()) + "\n"
-        found.chapters.append(SpokenChapter(path.name, number, plain_text(marked), marked))
+        found.chapters.append(
+            SpokenChapter(
+                path.name,
+                number,
+                plain_text(marked),
+                marked,
+                reader.parts,
+                reader.answered,
+                reader.label("answers"),
+            )
+        )
         found.unsaid += reader.unsaid
         found.maybe += reader.maybe
     return found
+
+
+@dataclass
+class SpokenSection:
+    """What one section of the book says aloud: its text and its subsections', then the
+    answers of its exercises; the unit an audiobook makes one file of."""
+
+    locator: str
+    title: str
+    lang: str
+    marked: str
+
+    @property
+    def segments(self) -> list[tuple[str, str]]:
+        return segments(self.marked, self.lang)
+
+    @property
+    def text_sha256(self) -> str:
+        """What a voice reads, and in which language: a file made from other text is stale."""
+        shown = json.dumps(self.segments, ensure_ascii=False, separators=(",", ":"))
+        return hashlib.sha256(shown.encode("utf-8")).hexdigest()
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "locator": self.locator,
+            "title": self.title,
+            "text_sha256": self.text_sha256,
+            "segments": [{"lang": g, "text": s} for g, s in self.segments],
+        }
+
+
+def section_of(locator: str) -> str:
+    """The section a locator is read in: ``01-x.md#1.2.3`` is in ``01-x.md#1.2``; a
+    chapter's heading and its text before the first section are the chapter's own."""
+    file, _, anchor = locator.partition("#")
+    return f"{file}#{'.'.join(anchor.split('.')[:2])}" if anchor else locator
+
+
+def sections(found: Spoken, book: Book) -> list[SpokenSection]:
+    """The spoken text of ``found`` section by section, in its order: each chapter's own text
+    (its heading, its preamble) and each section with its subsections, the answers of its
+    exercises at its end under the chapter's label."""
+    text = book.text if found.lang == book.meta.language else book.translations[found.lang]
+    titles = {n.locator: n.title for n in text.nodes}
+    out: list[SpokenSection] = []
+    for chapter in found.chapters:
+        first = next((n.locator for n in text.nodes if n.file == chapter.file), chapter.file)
+
+        def key(locator: str, first: str = first) -> str:
+            return section_of(locator if "#" in locator else first)
+
+        said: dict[str, list[str]] = {}
+        answers: dict[str, list[str]] = {}
+        for locator, part in chapter.parts:
+            said.setdefault(key(locator), []).append(part)
+        for locator, part in chapter.answered:
+            answers.setdefault(key(locator), []).append(part)
+            said.setdefault(key(locator), [])
+        for locator, parts in said.items():
+            if locator in answers:
+                parts = [*parts, chapter.answers_label, *answers[locator]]
+            marked = "\n\n".join(p.strip() for p in parts if p.strip()) + "\n"
+            out.append(SpokenSection(locator, titles.get(locator, ""), found.lang, marked))
+    return out
 
 
 def write(spoken: Spoken, out: Path) -> list[Path]:

@@ -240,6 +240,7 @@ def spoken_command(
     it with `spoken-check`. With --audience, only what that audience may hear."""
     with audience.view(_book(book), for_audience) as shown:
         found = _speak(shown, lang)
+        shown_book = shown
     written = spoken.write(found, out)
     unsaid = len(found.unsaid)
     get_output().result(
@@ -248,6 +249,7 @@ def spoken_command(
             "lang": found.lang,
             "written": [str(p) for p in written],
             "unsaid": unsaid,
+            "sections": [s.as_dict() for s in spoken.sections(found, shown_book)],
         },
         human=(
             f"wrote {len(written)} chapters of {found.book} ({found.lang}) to {out}"

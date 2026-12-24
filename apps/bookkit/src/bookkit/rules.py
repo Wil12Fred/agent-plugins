@@ -183,6 +183,7 @@ def check(book: Book) -> Report:
     _translations(book, problems)
     _sources(book, problems)
     _lang_spans(book, problems)
+    _spoken(book, problems)
     problems += knowledge.book_problems(book)
     problems += audience_problems(book)
     problems += knowledge.audience_problems(book)
@@ -871,6 +872,29 @@ def _layout(text: str, kinds: tuple[str, ...] = KINDS) -> _Layout:
 def _lost(source: list[str], translated: list[str]) -> list[str]:
     """What ``source`` has more times than ``translated``, in a stable order."""
     return sorted((Counter(source) - Counter(translated)).elements())
+
+
+def _spoken(book: Book, problems: list[Problem]) -> None:
+    """``spoken``, in a book whose ``book.toml`` asks for it (``[require] spoken = true``):
+    every language's spoken text says everything confidently, what ``spoken-check`` lists
+    being what a voice would read wrong."""
+    if not book.meta.require_spoken:
+        return
+    from bookkit.spoken import languages, map_path, speak
+
+    for lang in languages(book):
+        mapped = map_path(book.path, lang).relative_to(book.path)
+        for item in speak(book, lang).unsaid:
+            text = " ".join(item.text.split())
+            text = text if len(text) <= 60 else text[:57] + "..."
+            problems.append(
+                Problem(
+                    item.where,
+                    "spoken",
+                    f"{item.locator or lang} {item.kind} {text!r} is not said confidently: "
+                    f"give it words in {mapped} or a spoken block",
+                )
+            )
 
 
 def _lang_spans(book: Book, problems: list[Problem]) -> None:

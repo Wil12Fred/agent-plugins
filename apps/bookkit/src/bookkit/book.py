@@ -319,6 +319,9 @@ class Meta:
     require_sources: str = "off"
     """``book.toml`` ``[require] sources``: ``off``, ``chapter`` (every chapter file has a
     sources list) or ``section`` (every section does). Not carried in the bundle."""
+    require_spoken: bool = False
+    """``book.toml`` ``[require] spoken = true``: ``check`` holds every language's spoken text
+    to say everything confidently, as ``spoken-check`` does. Not carried in the bundle."""
     spoken_lang: tuple[tuple[str, str], ...] = ()
     """``book.toml`` ``[spoken] lang``: ``(kind, language)`` pairs, the language a kind's
     text fields are read in, in every language of the book."""
@@ -966,6 +969,7 @@ def read_meta(book: Path, problems: list[Problem]) -> Meta:
         level_texts=level_texts,
         retired=tuple(retired),
         require_sources=require_sources,
+        require_spoken=_required_spoken(data),
         spoken_lang=spoken_lang,
     )
 
@@ -1093,6 +1097,11 @@ def span_langs(text: str) -> list[str]:
     ]
 
 
+def _required_spoken(data: dict[str, Any]) -> bool:
+    table = data.get(REQUIRE, {})
+    return isinstance(table, dict) and table.get("spoken") is True
+
+
 def _declared_require(data: dict[str, Any], problems: list[Problem]) -> str:
     """``[require]``: what a book asks ``check`` to demand of it beyond v1. Today only
     ``sources``; absent, everything is ``off``."""
@@ -1100,8 +1109,10 @@ def _declared_require(data: dict[str, Any], problems: list[Problem]) -> str:
     if not isinstance(table, dict):
         problems.append(Problem(META_FILE, "book-toml", f"{REQUIRE} must be a [{REQUIRE}] table"))
         return "off"
-    for key in sorted(set(table) - {"sources"}):
+    for key in sorted(set(table) - {"sources", "spoken"}):
         problems.append(Problem(META_FILE, "book-toml", f"unknown key {REQUIRE}.{key!r}"))
+    if not isinstance(table.get("spoken", False), bool):
+        problems.append(Problem(META_FILE, "book-toml", f"{REQUIRE}.spoken must be true or false"))
     mode = table.get("sources", "off")
     if mode not in SOURCES_MODES:
         problems.append(

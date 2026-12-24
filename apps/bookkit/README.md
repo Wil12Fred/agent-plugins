@@ -237,7 +237,12 @@ Typed blocks and the rest of v1:
   ```toml
   [require]
   sources = "chapter"   # "off" (the default), "chapter" or "section"
+  spoken = true         # false (the default): every language's spoken text said confidently
   ```
+
+  with `spoken = true`, every item `spoken-check` lists, in every language, fails the check
+  (rule `spoken`, naming the map that gives it words); every course then has its audiobook
+  text before it has its audio;
 
   every chapter file (`chapter`), or every section with its subsections (`section`), holds a
   sources list in one of three forms: a `**Sources.** ...` paragraph, a `**Sources**` line
@@ -593,6 +598,16 @@ exits non-zero while there is one: a writer clears it with a map entry, a `spoke
 a figure's caption. It is **not part of `check`**: every existing book still passes its
 check.
 
+### Section by section
+
+An audiobook is made section by section (a lesson is one per section): `bookkit --json
+spoken` gives, beside the files, each section of the language read: its `locator`, `title`,
+`segments` (`[{lang, text}]`, each run in its language) and `text_sha256`, the hash of the
+segments, so a file made from other text is known stale without the audio. A section is its
+heading and text with its subsections', then the answers of its own exercises under the
+chapter's label; a chapter's heading and preamble are the chapter's own section
+(`01-x.md#1`). Together they are the chapter's text, in order (`spoken.sections`).
+
 ### Text in another language
 
 A course may teach in one language and keep its examples in another. A run read in another
@@ -792,7 +807,7 @@ read with `safe_load` only).
 
 ## Tests
 
-576 offline tests: every rule refused on a mutation of the good fixture book
+581 offline tests: every rule refused on a mutation of the good fixture book
 (`tests/fixtures/books/good` has every block kind and a figure spec; `bad-exercise` breaks
 four rules at once), the EPUB checks each shown to fail, the bundle against its schema,
 scaffolding and the MCP round trip, the spoken rules on the owner's examples in both
