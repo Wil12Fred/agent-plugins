@@ -72,6 +72,9 @@ TRANSLATIONS = "translations"
 AUDIENCES = "audiences"
 ENTITY_TYPES = "entity_types"
 RETIRED = "retired"
+REQUIRE = "require"
+SOURCES_MODES = ("off", "chapter", "section")
+"""``book.toml`` ``[require] sources``: where a sources list is required (:mod:`bookkit.rules`)."""
 AUDIENCE_ID = re.compile(r"^[a-z][a-z0-9-]*$")
 AUDIENCE_MARK = re.compile(r"^\s*<!--\s*audience\s*:\s*(.*?)\s*-->\s*$", re.IGNORECASE)
 """A section's audience: the first line under its heading, ``<!-- audience: staff, cs -->``.
@@ -200,6 +203,9 @@ class Meta:
     """``book.toml`` ``[[entity_types]]``: what its ``entity`` blocks may be."""
     retired: tuple[str, ...] = ()
     """``book.toml`` ``retired``: ids and locators it removed, never to be used again."""
+    require_sources: str = "off"
+    """``book.toml`` ``[require] sources``: ``off``, ``chapter`` (every chapter file has a
+    sources list) or ``section`` (every section does). Not carried in the bundle."""
 
     @property
     def public(self) -> bool:
@@ -729,6 +735,7 @@ def read_meta(book: Path, problems: list[Problem]) -> Meta:
         AUDIENCES,
         ENTITY_TYPES,
         RETIRED,
+        REQUIRE,
     }
     for key in sorted(set(data) - known):
         problems.append(Problem(META_FILE, "book-toml", f"unknown key {key!r}"))
@@ -763,6 +770,7 @@ def read_meta(book: Path, problems: list[Problem]) -> Meta:
     if not isinstance(retired, list) or not all(isinstance(r, str) and r for r in retired):
         problems.append(Problem(META_FILE, "book-toml", f"{RETIRED} must be a list of ids"))
         retired = []
+    require_sources = _declared_require(data, problems)
     return Meta(
         values["id"] or fallback.id,
         values["title"] or fallback.title,
@@ -777,7 +785,30 @@ def read_meta(book: Path, problems: list[Problem]) -> Meta:
         audience_table=AUDIENCES in data,
         entity_types=entity_types,
         retired=tuple(retired),
+        require_sources=require_sources,
     )
+
+
+def _declared_require(data: dict[str, Any], problems: list[Problem]) -> str:
+    """``[require]``: what a book asks ``check`` to demand of it beyond v1. Today only
+    ``sources``; absent, everything is ``off``."""
+    table = data.get(REQUIRE, {})
+    if not isinstance(table, dict):
+        problems.append(Problem(META_FILE, "book-toml", f"{REQUIRE} must be a [{REQUIRE}] table"))
+        return "off"
+    for key in sorted(set(table) - {"sources"}):
+        problems.append(Problem(META_FILE, "book-toml", f"unknown key {REQUIRE}.{key!r}"))
+    mode = table.get("sources", "off")
+    if mode not in SOURCES_MODES:
+        problems.append(
+            Problem(
+                META_FILE,
+                "book-toml",
+                f"{REQUIRE}.sources must be one of {', '.join(SOURCES_MODES)}, not {mode!r}",
+            )
+        )
+        return "off"
+    return str(mode)
 
 
 def _declared_entity_types(data: dict[str, Any], problems: list[Problem]) -> tuple[EntityType, ...]:

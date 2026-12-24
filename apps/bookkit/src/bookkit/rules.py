@@ -13,11 +13,15 @@
   code span, URL and link target of the book (it may add code spans), its code blocks byte
   for byte and its tables with as many rows. Its typed blocks are the book's (same id, kind
   and section), though it may still lack some, with the same fields; ``type``, ``level``,
-  ``concept``, ``answer`` and the option ids unchanged, the ``figure`` too but for its
-  captions and labels, and every code span of each text field kept;
+  ``concept``, ``answer``, ``origin``, ``source`` and the option ids unchanged, the
+  ``figure`` too but for its captions and labels, and every code span of each text field
+  kept;
 * audiences (:mod:`bookkit.audience`): every mark names a declared audience, nothing is
   more open than its parent, an exercise is shown only to audiences taught its concept, and
-  no link leads an audience into a section it may not read.
+  no link leads an audience into a section it may not read;
+* sources: an exercise whose ``origin`` is ``adapted`` or ``exam-style`` names its ``source``;
+  with ``book.toml`` ``[require] sources``, every chapter file (``chapter``) or every section
+  (``section``) holds a sources list with at least one entry (:func:`sources_list`).
 """
 
 from __future__ import annotations
@@ -60,7 +64,7 @@ FIELDS: dict[str, tuple[frozenset[str], frozenset[str]]] = {
     "example": (frozenset({"id", "problem", "solution"}), frozenset({"audience"})),
     "exercise": (
         frozenset({"id", "type", "level", "concept", "prompt", "answer", "hint", "solution"}),
-        frozenset({"options", "figure", "audience"}),
+        frozenset({"options", "figure", "audience", "origin", "source"}),
     ),
     "mistake": (frozenset({"id", "concept", "wrong", "right", "why"}), frozenset({"audience"})),
 }
@@ -77,7 +81,15 @@ TEXT_FIELDS: dict[str, tuple[str, ...]] = {
 """The fields that are Markdown, shown to a reader."""
 TEXT_FIELDS.update(knowledge.TEXT_FIELDS)
 
-FIXED_FIELDS = ("type", "level", "concept", "answer", "audience", *knowledge.FIXED_FIELDS[1:])
+FIXED_FIELDS = (
+    "type",
+    "level",
+    "concept",
+    "answer",
+    "audience",
+    "origin",
+    *knowledge.FIXED_FIELDS[1:],
+)
 """The fields of a typed block a translation copies unchanged (with its id, its option ids
 and its figure's data)."""
 
@@ -85,6 +97,19 @@ FIGURE_TEXT = frozenset({"caption", "alt", "title", "label", "labels", "x_label"
 """The keys of a figure spec whose text a translation may translate; the rest is data."""
 
 URL = re.compile(r"\bhttps?://[^\s<>()\[\]`\"']+")
+
+ORIGINS = ("authored", "adapted", "exam-style")
+"""An exercise's ``origin``: written for the book (the default), adapted from an outside
+exercise, or written to an exam's published format. The last two name their ``source``."""
+
+SOURCES_PARAGRAPH = re.compile(r"^\*\*Sources\.\*\*(.*)$")
+"""``**Sources.** ...``: a paragraph of sources."""
+SOURCES_LINE = re.compile(
+    r"^(?:\*\*Sources\*\*|#{1,6}\s+(?:<a id=\"[^\"]+\"></a>)?\s*(?:[\d.]+\s+)?Sources)\s*$"
+)
+"""``**Sources**`` on its own line, or a heading titled exactly ``Sources``: a list follows."""
+LIST_ENTRY = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+\S")
+HEADING_LINE = re.compile(r"^#{1,6}\s")
 
 
 @dataclass(frozen=True)
@@ -132,6 +157,7 @@ def check(book: Book) -> Report:
     _concepts(book, problems)
     _blocks(book, problems)
     _translations(book, problems)
+    _sources(book, problems)
     problems += knowledge.book_problems(book)
     problems += audience_problems(book)
     problems += knowledge.audience_problems(book)
@@ -297,7 +323,10 @@ def block_problems(block: Block, book: Book) -> list[tuple[str, str]]:
         if not isinstance(concept, str) or concept not in book.concept_ids:
             bad(f"concept {concept!r} is not in {CONCEPT_MAP}", "block-concept")
     if kind == "exercise":
-        found += [(f"{kind} {block.id or '(no id)'}: {m}", r) for m, r in _exercise(data, book)]
+        found += [
+            (f"{kind} {block.id or '(no id)'}: {m}", r)
+            for m, r in _exercise(data, book) + _origin(data)
+        ]
     if kind in KNOWLEDGE_KINDS:
         found += knowledge.block_problems(block, book)
         for name, value in block_texts(block)[len([n for n in TEXT_FIELDS[kind] if n in data]) :]:
@@ -397,6 +426,82 @@ def _exercise(data: Mapping[str, Any], book: Book) -> list[tuple[str, str]]:
             )
         )
     return found
+
+
+def _origin(data: Mapping[str, Any]) -> list[tuple[str, str]]:
+    """``origin`` and ``source``: an exercise taken from elsewhere says where from."""
+    found: list[tuple[str, str]] = []
+    origin = data.get("origin", "authored")
+    if origin not in ORIGINS:
+        found.append((f"origin {origin!r} is not one of {', '.join(ORIGINS)}", "block-field"))
+    source = data.get("source")
+    if "source" in data and not (isinstance(source, str) and source.strip()):
+        found.append(("source must be non-empty text (quote it in YAML)", "block-field"))
+    elif origin in ORIGINS[1:] and "source" not in data:
+        found.append((f"origin {origin!r}: the exercise must name its source", "sources"))
+    return found
+
+
+def sources_list(text: str) -> bool | None:
+    """Whether ``text`` holds a sources list with an entry: ``True``; one without any
+    entry: ``False``; none at all: ``None``. Fenced blocks are not read.
+
+    The three forms: a ``**Sources.** ...`` paragraph (its entry the text after the marker,
+    on its line or the paragraph's next), a ``**Sources**`` line or a heading titled exactly
+    ``Sources`` (its entries the list items under it, up to the next heading). A heading that
+    only starts with the word (``Sources of error``) is not one."""
+    lines = [line for line, fenced in fenced_lines(text) if not fenced]
+    found: bool | None = None
+    for index, line in enumerate(lines):
+        paragraph = SOURCES_PARAGRAPH.match(line)
+        if not paragraph and not SOURCES_LINE.match(line):
+            continue
+        if paragraph and paragraph.group(1).strip():
+            return True
+        rest = lines[index + 1 :]
+        if paragraph and rest and rest[0].strip() and not HEADING_LINE.match(rest[0]):
+            return True
+        for after in rest:
+            if HEADING_LINE.match(after):
+                break
+            if LIST_ENTRY.match(after):
+                return True
+        found = False
+    return found
+
+
+def _sources(book: Book, problems: list[Problem]) -> None:
+    """``[require] sources``: each chapter file, or each section with its subsections, holds
+    a sources list with at least one entry."""
+    mode = book.meta.require_sources
+    if mode == "off":
+        return
+    depth = 1 if mode == "chapter" else 2
+    for node in book.nodes:
+        if node.depth != depth:
+            continue
+        inner = f"{node.anchor}."
+        text = "".join(
+            n.text
+            for n in book.nodes
+            if n.file == node.file and (n is node or n.anchor.startswith(inner))
+        )
+        if depth == 1:
+            chapter = next((c for c in book.chapters if c.file == node.file), None)
+            text = (chapter.preamble if chapter else "") + text
+        found = sources_list(text)
+        if found:
+            continue
+        what = "chapter" if depth == 1 else "section"
+        problems.append(
+            Problem(
+                f"{node.file}:{node.line}",
+                "sources",
+                f"{what} {node.anchor} has "
+                + ("an empty sources list" if found is False else "no sources list")
+                + f" (book.toml [require] sources = {mode!r})",
+            )
+        )
 
 
 def _plain_json(value: Any) -> bool:

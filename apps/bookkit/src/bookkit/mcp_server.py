@@ -133,7 +133,9 @@ TOOLS: tuple[dict[str, Any], ...] = (
             "concept map), prompt, options ([{id, text}], for choice kinds), answer (an "
             "option id, a list of them, or accepted text), hint, solution, figure (a spec "
             "with a `kind`, optional), audience (an audience id or a list, optional: else "
-            "the section's), id (optional: generated). Checked before writing."
+            "the section's), origin (authored, adapted or exam-style, optional: authored), "
+            "source (where an adapted or exam-style exercise was taken from: required for "
+            "those), id (optional: generated). Checked before writing."
         ),
         "schema": {
             "type": "object",

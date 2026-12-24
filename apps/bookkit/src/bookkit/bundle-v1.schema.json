@@ -276,6 +276,11 @@
         },
         "hint": {"$ref": "#/definitions/text"},
         "solution": {"$ref": "#/definitions/text"},
+        "origin": {
+          "enum": ["authored", "adapted", "exam-style"],
+          "description": "Where the exercise comes from; absent means authored. An adapted or exam-style exercise has a source."
+        },
+        "source": {"$ref": "#/definitions/text", "description": "The outside work the exercise was taken from, and where in it."},
         "figure": {
           "type": "object",
           "required": ["kind"],

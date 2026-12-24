@@ -412,9 +412,16 @@ class _Blocks:
             f'<div class="solution" id="{html.escape(solution)}">'
             f'<p class="label"><a href="#{html.escape(ident)}">{label}</a></p>\n'
             f"<p><em>{self.labels['answer']}:</em> {shown}</p>\n"
-            f"{self._md(data.get('solution'))}</div>"
+            f"{self._md(data.get('solution'))}{self._exercise_source(data)}</div>"
         )
         return self._box("exercise", ident, label, body)
+
+    def _exercise_source(self, data: dict[str, Any]) -> str:
+        """An exercise's ``source``, under its solution; nothing for one written for the book."""
+        source = data.get("source")
+        if not isinstance(source, str) or not source.strip():
+            return ""
+        return f'\n<p class="source"><em>{self.labels["source"]}:</em> {inline(source.strip())}</p>'
 
     def tail(self) -> str:
         if not self.solutions:
