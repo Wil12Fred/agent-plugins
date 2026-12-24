@@ -2043,7 +2043,9 @@ function makeStyles(c: Palette) {
     asked: { color: c.text, backgroundColor: c.sunken, borderRadius: 8, padding: 10, fontSize: 13, fontFamily: Platform.select({ ios: "Menlo", default: "monospace" }) },
     queued: { alignSelf: "flex-end", maxWidth: "85%", gap: 4, backgroundColor: c.card, borderColor: c.accent, borderWidth: 1, borderStyle: "dashed", borderRadius: 16, paddingHorizontal: 14, paddingVertical: 10 },
     queuedFailed: { borderColor: c.danger },
-    queuedActions: { flexDirection: "row", justifyContent: "flex-end", gap: 20, marginTop: 4 },
+    // Three may not fit beside each other in the bubble of a phone: they go on to the next line, and
+    // never out of it (2026-12-24: Send now stood half outside on a phone).
+    queuedActions: { flexDirection: "row", flexWrap: "wrap", justifyContent: "flex-end", columnGap: 20, rowGap: 8, marginTop: 4 },
     paused: { flexDirection: "row", alignItems: "center", gap: 8 },
   });
 }

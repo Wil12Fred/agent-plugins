@@ -1515,6 +1515,17 @@ test.describe.serial("a chat from start to forgotten", () => {
     await page.getByRole("button", { name: "Queue message" }).click();
     await expect(page.getByTestId("queued")).toHaveCount(1);
     expect(sent("into the work please")).toBe(false);
+    // On a phone's width all three are inside the bubble: they go on to the next line rather than
+    // out of it (2026-12-24: Send now stood half outside).
+    const wide = page.viewportSize()!;
+    await page.setViewportSize({ width: 360, height: wide.height });
+    const bubble = (await page.getByTestId("queued").boundingBox())!;
+    for (const name of ["Send this message now, into the work under way, which goes on", "Stop the current work and send this message now", "Remove queued message, return it to the input"]) {
+      const box = (await page.getByTestId("queued").getByRole("button", { name }).boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(bubble.x);
+      expect(box.x + box.width).toBeLessThanOrEqual(bubble.x + bubble.width);
+    }
+    await page.setViewportSize(wide);
     await page.getByRole("button", { name: "Send this message now, into the work under way, which goes on" }).click();
     await expect.poll(() => sent("into the work please"), { timeout: 20_000 }).toBe(true);
     expect(stops()).toBe(before);
