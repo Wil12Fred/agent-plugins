@@ -721,6 +721,12 @@ shows a mention in italics; the written text files are unchanged. A `spoken` blo
 voice says, so its spans are read too (and held by `check`, as in prose); nothing else in
 it is Markdown.
 
+An IPA transcription between slashes (`/aɪ dəʊnt nəʊ/`, or an exercise's `/kɑː{{1}}/`) is not
+read: a voice would say it letter by letter. The word it transcribes stays; a parenthesis
+holding one goes whole, and so do the places it leaves in a list (`forms: /a/, /b/ and /c/.`
+is read *forms.*). A span is a transcription when it holds a letter only IPA uses, so `/t/`,
+`and/or` and a path are read as before; one the spoken map has a key for is read the map's way.
+
 Which runs are in another language is said by these marks, never guessed. `spoken-check`
 does list, as `MAYBE` and without failing, a run in English or Spanish text that looks
 written in the other and is not marked: three words or more between punctuation, quotes or

@@ -1664,13 +1664,67 @@ def _wordish(c: str) -> bool:
     return c.isalnum() or c == "_"
 
 
+IPA_ONLY = (
+    "ɐɑɒæɓʙβɔɕçɗɖðʤəɘɚɛɜɝɞɟʄɡɠɢʛɦɧħɥʜɨɪʝɭɬɫɮʟɱɯɰŋɳɲɴøɵɸ"
+    "θœɶʘɹɺɾɻʀʁɽʂʃʈʧʉʊʋⱱʌɣɤʍχʎʏʑʐʒʔʡʕʢǀǁǂǃˈˌːˑʼʴʰʱʲʷˠˤ˞‿"
+)
+"""Letters and marks only the International Phonetic Alphabet uses: one of them makes a
+``/…/`` span a transcription."""
+IPA_SPAN = re.compile(
+    rf"\s?/(?=[^/\n]*[{IPA_ONLY}])[a-zA-Z0-9.{{}}\s{IPA_ONLY}\u0300-\u036f]{{1,80}}/(?![\w/])"
+)
+"""A pronunciation between slashes (``/aɪ dəʊnt nəʊ/``, or an exercise's with its gaps
+numbered, ``/kɑː{{1}}/``), with the space before it. One of plain letters only (``/t/``,
+``and/or``, a path) is not one."""
+
+
+def without_ipa(prose: str, words: Mapping[str, str] | None = None) -> str:
+    """``prose`` without its IPA transcriptions, which a voice would read letter by letter;
+    the word they transcribe stays. One the spoken map has a key for is kept, for the map to
+    read. A parenthesis that holds one goes whole (``(American /oʊ/ for /əʊ/)``), and the
+    places a removed one leaves in a list (``forms: /a/, /b/ and /c/.``) go with it."""
+    words = words or {}
+
+    def gone(m: re.Match[str]) -> str:
+        return m.group(0) if m.group(0).strip() in words else ""
+
+    if not IPA_SPAN.search(prose):
+        return prose
+    out = re.sub(
+        r"\s?\([^()\n]*\)",
+        lambda m: (
+            ""
+            if IPA_SPAN.search(m.group(0)) and not any(k in m.group(0) for k in words)
+            else m.group(0)
+        ),
+        prose,
+    )
+    out = IPA_SPAN.sub(gone, out)
+    tidy = (
+        (r"\s*,(?=\s*[,.;:!?)])", ""),  # a comma before other punctuation
+        (r"\s+(?:and|or|y|o)(?=\s*[,.;:!?)])", ""),  # a conjunction left with nothing after it
+        (r"\s*[:;,](?=\s*[.!?])", ""),  # "forms:." is "forms."
+        (r"\(\s*\)", ""),
+        (r"\s+([,.;:!?)])", r"\1"),
+        (r"[ \t]{2,}", " "),
+    )
+    while True:
+        before = out
+        for pattern, by in tidy:
+            out = re.sub(pattern, by, out)
+        if out == before:
+            return out
+
+
 def say_prose(
     prose: str, lang: str, words: Mapping[str, str] | None = None
 ) -> tuple[str, list[tuple[str, Said]]]:
     """``prose`` with each formula in words, and every formula read with its reading. Text
     the book's spoken map (``words``) has a key for is read its way, wherever it is in the
-    prose; a symbol left once the formulas are read is listed as not said with confidence."""
+    prose; a symbol left once the formulas are read is listed as not said with confidence.
+    An IPA transcription between slashes is not read (:func:`without_ipa`)."""
     words = words or {}
+    prose = without_ipa(prose, words)
     known = _known(prose, words)
     runs = [
         (a, b)

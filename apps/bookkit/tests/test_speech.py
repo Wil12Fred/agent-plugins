@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import pytest
 
-from bookkit.speech import formulas, say, say_prose
+from bookkit.speech import formulas, say, say_prose, without_ipa
 
 READINGS = [
     # The owner's examples: a function by what it is, a power by its name.
@@ -289,3 +289,45 @@ def test_a_map_key_is_found_anywhere_in_prose() -> None:
     text, found = say_prose("Here y = mx + b holds and n log n grows.", "en", words)
     assert text == "Here the line's equation holds and n log n, the sorting cost grows."
     assert all(s.confident for _, s in found)
+
+
+@pytest.mark.parametrize(
+    ("prose", "said"),
+    [
+        # A transcription is not read; the word it transcribes stays.
+        ("Say cat /kæt/ with a short vowel.", "Say cat with a short vowel."),
+        # A list of them leaves no empty places, and a parenthesis holding one goes whole.
+        (
+            "I don't know has three common forms: /aɪ dəʊnt nəʊ/, /aɪ dəʊn nəʊ/ and /aɪdənəʊ/ "
+            "(American /oʊ/ for /əʊ/).",
+            "I don't know has three common forms.",
+        ),
+        # An exercise's transcription with its gaps.
+        ("cars /kɑː{{1}}/ - lamps /læmp{{2}}/", "cars - lamps"),
+        ("Water /ˈwɔːtə/ (UK) differs.", "Water (UK) differs."),
+    ],
+)
+def test_an_ipa_transcription_is_not_read(prose: str, said: str) -> None:
+    """Rule: a voice reads IPA letter by letter, which no listener can follow (and the
+    audiobook's duration guard refuses): a /…/ span with an IPA letter is left out."""
+    assert without_ipa(prose) == said
+    assert say_prose(prose, "en")[0] == said
+
+
+@pytest.mark.parametrize(
+    "prose",
+    [
+        "The -ed ending sounds /t/ here.",
+        "Use and/or here.",
+        "See /usr/bin/ and 3/4.",
+        "No (slashes), really.",
+    ],
+)
+def test_slashes_without_ipa_are_left_as_they_are(prose: str) -> None:
+    assert without_ipa(prose) == prose
+
+
+def test_a_transcription_the_map_knows_is_read_the_maps_way() -> None:
+    words = {"/kæt/": "cat, with the vowel of trap"}
+    assert without_ipa("Say /kæt/ now.", words) == "Say /kæt/ now."
+    assert say_prose("Say /kæt/ now.", "en", words)[0] == "Say cat, with the vowel of trap now."
