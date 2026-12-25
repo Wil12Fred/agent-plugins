@@ -189,7 +189,7 @@ def answer(sid: str, form_id: str, answers: Any) -> tuple[bool, bool, str]:
                 break
             if now is None or now["id"] != form_id:
                 return False, True, _half()
-        ok, why = live.send_live(pid, text)
+        ok, why = live.send_keys(pid, text)
         if not ok:
             if done:
                 return False, True, _half()

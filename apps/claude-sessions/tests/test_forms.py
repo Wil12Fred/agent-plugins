@@ -7,9 +7,12 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import terminals
 
 from claude_sessions import activity, forms, live, paths, transcripts
 
+SEND_KEYS = live.send_keys
+"""The real one: the fixture stands in for it."""
 SID = "aaaaaaaa-1111-2222-3333-444444444444"
 J = forms.STILL
 D = forms.DOWN
@@ -74,7 +77,7 @@ def screen(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Screen:
     monkeypatch.setattr(transcripts, "find_session", lambda sid: made.path)
     monkeypatch.setattr(live, "session_files", made.files)
     monkeypatch.setattr(live, "live_pid", lambda sid: 7)
-    monkeypatch.setattr(live, "send_live", made.send)
+    monkeypatch.setattr(live, "send_keys", made.send)
     for name, value in (("PAUSE", 0.0), ("PATIENCE", 0.05), ("STEP", 0.01)):
         monkeypatch.setattr(forms, name, value)
     return made
@@ -169,7 +172,7 @@ def test_a_form_that_is_gone_gets_no_key(screen: Screen, monkeypatch: pytest.Mon
         screen.state = {"status": "idle"}
         return True, ""
 
-    monkeypatch.setattr(live, "send_live", send)
+    monkeypatch.setattr(live, "send_keys", send)
     assert forms.answer(SID, "t1", BOTH)[:2] == (False, True)
     assert len(screen.typed) == 1
 
@@ -212,3 +215,30 @@ def test_one_recorded_otherwise_is_said(screen: Screen) -> None:
         False,
         "claude.form_otherwise",
     )
+
+
+def test_the_keys_reach_the_terminal_as_keys(
+    screen: Screen, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule: an arrow is pressed, not written. Measured: typed as a message, every ESC was taken
+    out and the session wrote down ``[D[D[D[B[A`` as the person's answer (2026-12-25). Through the
+    terminals package itself, which the other tests stand in for."""
+    given: list[str] = []
+
+    class Host:
+        name = "fake"
+
+        def send_pieces(
+            self, target: object, pieces: list[str], unsent: object
+        ) -> tuple[bool, str]:
+            given.append("".join(pieces))
+            return screen.send(7, "".join(pieces))
+
+    monkeypatch.setattr(terminals, "locate", lambda pid, hosts=None: (Host(), "t"))
+    monkeypatch.setattr(live, "send_keys", SEND_KEYS)
+    screen.show(call(ONE, MANY))
+    assert forms.answer(SID, "t1", BOTH)[0] is True
+    assert given[0] == forms.LEFT + J + D and given[-1] == J
+    # Control: a message, typed as such, still has no ESC in it: there it would be a key.
+    live.send_live(7, "uno \x1b[D dos")
+    assert given[-1] == "uno [D dos"
