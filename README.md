@@ -72,6 +72,7 @@ apps/                      services and CLIs, sharing `opscore`
 ├── notifiers/             where a short message to a person goes: KDE Connect, any command, nowhere
 ├── session-alerts/        tells a person, once, that a session waits for them
 ├── device-watch/          the physical device an agent needs: adb state, asking its owner, one-app screenshots
+├── otp/                   one-time codes (TOTP) from accounts in the OS keyring, an authenticator's export imported
 └── tests/                 what reads the whole stack as text (`make layers`): no package of its own
 ```
 
@@ -101,6 +102,7 @@ apps/                      services and CLIs, sharing `opscore`
 | `apps/session-alerts` | 9 |
 | `apps/sessions-api` | 47 |
 | `apps/chat-files` | 15 |
+| `apps/otp` | 23 |
 | `ui` (`make ui-check`) | 57 |
 
 ---

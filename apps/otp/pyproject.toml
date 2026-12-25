@@ -1,0 +1,38 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "otp"
+version = "0.1.0"
+description = "One-time codes (TOTP) on this machine: accounts kept in the OS keyring, imported from an authenticator's export, a code given without the secret."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+dependencies = ["opscore", "typer>=0.15"]
+
+[project.scripts]
+otp = "otp.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=8", "ruff>=0.9", "mypy>=1.14"]
+
+[tool.uv.sources]
+opscore = { workspace = true }
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/otp"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM"]
+
+[tool.mypy]
+strict = true
+python_version = "3.11"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
