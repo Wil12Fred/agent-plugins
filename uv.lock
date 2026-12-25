@@ -18,6 +18,7 @@ members = [
     "chat-files",
     "claude-sessions",
     "cloudprobe",
+    "codemap",
     "codex-sessions",
     "device-watch",
     "gateway-chat",
@@ -530,6 +531,35 @@ requires-dist = [
     { name = "opscore", editable = "apps/opscore" },
     { name = "pyyaml", specifier = ">=6.0" },
     { name = "rich", specifier = ">=13.9" },
+    { name = "typer", specifier = ">=0.15" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "mypy", specifier = ">=1.14" },
+    { name = "pytest", specifier = ">=8" },
+    { name = "ruff", specifier = ">=0.9" },
+]
+
+[[package]]
+name = "codemap"
+version = "0.1.0"
+source = { editable = "apps/codemap" }
+dependencies = [
+    { name = "opscore" },
+    { name = "typer" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "mypy" },
+    { name = "pytest" },
+    { name = "ruff" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "opscore", editable = "apps/opscore" },
     { name = "typer", specifier = ">=0.15" },
 ]
 

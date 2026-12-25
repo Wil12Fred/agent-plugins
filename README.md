@@ -75,6 +75,7 @@ apps/                      services and CLIs, sharing `opscore`
 ├── device-watch/          the physical device an agent needs: adb state, asking its owner, one-app screenshots
 ├── otp/                   one-time codes (TOTP) from accounts in the OS keyring, an authenticator's export imported
 ├── plan-limits/           how much of each plan limit Claude Code and Codex used, each window a sensor
+├── codemap/               a JS/TS app's service map and flows, read offline from its source: JSON, Mermaid, figures, e2e cases
 └── tests/                 what reads the whole stack as text (`make layers`): no package of its own
 ```
 
@@ -107,6 +108,7 @@ apps/                      services and CLIs, sharing `opscore`
 | `apps/otp` | 23 |
 | `apps/plan-limits` | 5 |
 | `apps/mathspeech` | 117 |
+| `apps/codemap` | 46 |
 | `ui` (`make ui-check`) | 425 |
 
 ---
