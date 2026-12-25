@@ -48,8 +48,8 @@ KEY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 CHAT = re.compile(r"^/v1/chats/([^/]+)$")
 MESSAGES = re.compile(r"^/v1/chats/([^/]+)/messages$")
 MAX_BODY = 1_000_000
-LIMITS_TIMEOUT = 10
-"""Seconds ``plan-limits`` may take: it reads the end of a few files."""
+LIMITS_TIMEOUT = 40
+"""Seconds ``plan-limits`` may take: it asks Claude Code, about 3.5 s, which it lets take 30."""
 """The most a request body may be: a long history fits; a mistake does not."""
 SID = re.compile(r"^[0-9A-Za-z][0-9A-Za-z-]{3,63}$")
 """A machine session's id or a unique prefix of it; never an option."""

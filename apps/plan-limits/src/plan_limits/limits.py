@@ -1,32 +1,50 @@
-"""The limits of a plan, as each program last saw them.
+"""The limits of a plan, asked of each program when they are asked for. Nothing is kept here.
 
-Neither program has a command that says so; each writes it somewhere as it works (measured on
-Claude Code 2.1.357 and Codex 0.13x, 2026-12-25):
+Measured on Claude Code 2.1.357 and Codex 0.13x, 2026-12-25:
 
-- **Claude Code** gives its status line command ``rate_limits.five_hour`` and ``.seven_day``,
-  each ``{used_percentage, resets_at}``, on a plan that has them and once a session has answered.
-  The status line keeps it in ``$XDG_STATE_HOME/plan-limits/claude.json`` as
-  ``{rate_limits, at}``: nothing else writes it.
+- **Claude Code** answers ``claude -p /usage --output-format json --no-session-persistence``
+  without a request to the model (``num_turns: 0``, cost 0) and without saving a session, in
+  about 3.5 s. Its ``result`` is text: ``Current week (all models): 1% used · day 3 of 7 ·
+  resets Dec 30, 1am (America/Lima)``. It is read now, so ``at`` is now. ``--bare`` is not
+  used: it does not sign in, and the text then has no limits.
 - **Codex** writes ``rate_limits`` in each ``token_count`` event of a session's rollout,
-  ``primary`` and ``secondary`` with ``used_percent``, ``window_minutes`` and ``resets_at``.
+  ``primary`` and ``secondary`` with ``used_percent``, ``window_minutes`` and ``resets_at``;
+  a reading is as old as that answer.
 
-A reading is as old as the last answer. A window whose ``resets_at`` has passed has started
-again, at a use not known: its percent is not given (``state: reset``) rather than an old one.
+A window whose ``resets_at`` has passed has started again, at a use not known: its percent is
+not given (``state: reset``) rather than an old one.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import re
+import subprocess
+import tempfile
 import time
 from dataclasses import asdict, dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 WINDOWS = {300: "5h", 10080: "week"}
 """Codex's window, in minutes, by its name here."""
-CLAUDE_WINDOWS = {"five_hour": "5h", "seven_day": "week"}
+CLAUDE_ASK = ("-p", "/usage", "--output-format", "json", "--no-session-persistence")
+CLAUDE_TIMEOUT = 30
+CLAUDE_LINES = {
+    "Current session": "5h",
+    "Current week (all models)": "week",
+}
+"""The lines of ``/usage`` by their window here. The week's is measured; the session's is how
+Claude Code names the 5 h window, not yet seen in this text: a line not found is not given."""
+_LINE = re.compile(r"^(?P<name>[^:]+): (?P<percent>\d+(?:\.\d+)?)% used(?P<rest>.*)$")
+_RESETS = re.compile(
+    r"resets (?:(?P<month>[A-Z][a-z]{2}) (?P<day>\d{1,2}), )?"
+    r"(?P<hour>\d{1,2})(?::(?P<minute>\d{2}))?(?P<half>am|pm) \((?P<zone>[^)]+)\)"
+)
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 TAIL = 512 * 1024
 """Bytes of a rollout's end that are read: its last events."""
 ROLLOUTS = 5
@@ -54,9 +72,9 @@ class Limit:
         return {"sensor": self.sensor, **asdict(self)}
 
 
-def state_home(environ: dict[str, str] | None = None) -> Path:
+def claude_program(environ: dict[str, str] | None = None) -> str:
     env = os.environ if environ is None else environ
-    return Path(env.get("XDG_STATE_HOME") or Path.home() / ".local" / "state")
+    return env.get("PLAN_LIMITS_CLAUDE") or "claude"
 
 
 def codex_home(environ: dict[str, str] | None = None) -> Path:
@@ -71,25 +89,83 @@ def _limit(engine: str, window: str, percent: Any, resets: Any, at: float, now: 
     return Limit(engine, window, used, resets_at, at, "reset" if gone else "ok")
 
 
-def claude(path: Path, now: float | None = None) -> list[Limit]:
-    """What the status line kept; nothing when it never did."""
-    now = time.time() if now is None else now
-    try:
-        kept = json.loads(path.read_text("utf-8"))
-    except (OSError, ValueError):
-        return []
-    limits = kept.get("rate_limits") if isinstance(kept, dict) else None
-    at = kept.get("at") if isinstance(kept, dict) else None
-    if not isinstance(limits, dict) or not isinstance(at, int | float):
-        return []
-    found = []
-    for key, window in CLAUDE_WINDOWS.items():
-        one = limits.get(key)
-        if isinstance(one, dict):
-            found.append(
-                _limit("claude", window, one.get("used_percentage"), one.get("resets_at"), at, now)
+def ask_claude(program: str) -> str | None:
+    """The text of ``/usage``; ``None`` when Claude Code is not there or does not answer. It runs
+    in a folder of its own, made and removed here, so that no project's settings are read."""
+    with tempfile.TemporaryDirectory(prefix="plan-limits-") as folder:
+        try:
+            done = subprocess.run(
+                [program, *CLAUDE_ASK],
+                cwd=folder,
+                capture_output=True,
+                text=True,
+                timeout=CLAUDE_TIMEOUT,
+                check=False,
             )
-    return found
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+    try:
+        answer = json.loads(done.stdout)
+    except ValueError:
+        return None
+    result = answer.get("result") if isinstance(answer, dict) else None
+    return result if isinstance(result, str) and not answer.get("is_error") else None
+
+
+def resets_at(text: str, now: float) -> float | None:
+    """``resets Dec 30, 1am (America/Lima)`` as epoch seconds: the next such moment. Without a
+    date it is the next such hour; a zone not known is no time rather than a wrong one."""
+    found = _RESETS.search(text)
+    if found is None:
+        return None
+    try:
+        zone = ZoneInfo(found["zone"])
+    except (ZoneInfoNotFoundError, ValueError):
+        return None
+    hour = int(found["hour"]) % 12 + (12 if found["half"] == "pm" else 0)
+    minute = int(found["minute"] or 0)
+    here = datetime.fromtimestamp(now, zone)
+    try:
+        if found["month"]:
+            month = _MONTHS.index(found["month"]) + 1
+            when = here.replace(
+                month=month,
+                day=int(found["day"]),
+                hour=hour,
+                minute=minute,
+                second=0,
+                microsecond=0,
+            )
+            if when.timestamp() < now - 86400:
+                when = when.replace(year=when.year + 1)
+        else:
+            when = here.replace(hour=hour, minute=minute, second=0, microsecond=0)
+            if when.timestamp() < now:
+                when += timedelta(days=1)
+    except ValueError:
+        return None
+    return when.timestamp()
+
+
+def claude(text: str | None, now: float | None = None) -> list[Limit]:
+    """The windows of ``/usage``'s text; nothing when there is none."""
+    now = time.time() if now is None else now
+    found = []
+    for line in (text or "").splitlines():
+        match = _LINE.match(line.strip())
+        window = CLAUDE_LINES.get(match["name"]) if match else None
+        if match and window:
+            found.append(
+                _limit(
+                    "claude",
+                    window,
+                    float(match["percent"]),
+                    resets_at(match["rest"], now),
+                    now,
+                    now,
+                )
+            )
+    return sorted(found, key=lambda one: one.window != "5h")
 
 
 def codex(home: Path, now: float | None = None) -> list[Limit]:
@@ -148,6 +224,6 @@ def _last_limits(rollout: Path) -> tuple[float, dict[str, Any]] | None:
 def everything(environ: dict[str, str] | None = None, now: float | None = None) -> list[Limit]:
     """Every limit known, Claude's first; one never read is not there."""
     return [
-        *claude(state_home(environ) / "plan-limits" / "claude.json", now),
+        *claude(ask_claude(claude_program(environ)), now),
         *codex(codex_home(environ), now),
     ]

@@ -104,7 +104,7 @@ apps/                      services and CLIs, sharing `opscore`
 | `apps/sessions-api` | 65 |
 | `apps/chat-files` | 15 |
 | `apps/otp` | 23 |
-| `apps/plan-limits` | 4 |
+| `apps/plan-limits` | 5 |
 | `ui` (`make ui-check`) | 421 |
 
 ---

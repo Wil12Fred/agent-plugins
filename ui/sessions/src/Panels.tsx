@@ -322,7 +322,7 @@ export function LimitsPanel({ limits, now, engine, problem = "", warn, onClose }
   const styles = useChatStyles(makeStyles);
   const rows = ordered(limits, engine);
   return (
-    <Panel title="Plan limits" note={problem || (rows.length ? "Read from Claude Code's status line and Codex's session logs, as each last answered." : "Nothing read yet: a session has to answer once.")} onClose={onClose}>
+    <Panel title="Plan limits" note={problem || (rows.length ? "Claude Code's as of now; Codex's from its session logs, as it last answered." : "Nothing read yet: a session has to answer once.")} onClose={onClose}>
       {rows.map((one) => {
         const { name, used, when } = limitWords(one, now);
         const gone = hasReset(one, now);
