@@ -88,6 +88,11 @@ apps set to Trusted or Specific Google data may use it, and "Trust internal apps
 organisation's own Internal clients through. So: Drive through gcloud may work, Gmail needs an
 Internal Desktop client of your own. `gpull auth status` reports which case you are in.
 
+[ours] Observed: a scope cannot be added afterwards from the command line. `gcloud auth print-access-token
+--scopes=...` only narrows to scopes the login already holds; asking for one it lacks fails with
+"Invalid scopes value". Adding one takes a browser consent once (for Drive, `gcloud auth login
+--enable-gdrive-access`), and then tokens carry it.
+
 ## Keep tokens out of files
 
 Google's guidance: never commit client credentials, store user tokens securely at rest using

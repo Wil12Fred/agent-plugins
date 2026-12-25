@@ -58,6 +58,21 @@ reserves an upload, and `oauth.access`, `oauth.token`, `oauth.v2.access`, `oauth
 credentials. A method name is dotted segments of letters, digits and underscores. Any other
 name (`chat.postMessage#.list`) is refused before a URL is built.
 
+## Editing what was posted
+
+- **Fix wording with `chat.update`**, never delete and post again: the update keeps the `ts`,
+  the thread and its replies, and a repost orphans them. A user token edits or deletes only
+  what that same identity wrote.
+- **Write Slack's mrkdwn, not Markdown:** `*bold*` with one asterisk, `• ` for bullets, links
+  as `<url|label>`.
+- **An edit does not run auto-linking again.** A bare URL that an edit brings in stays plain
+  text; write it as `<url>`.
+- **The claude.ai Slack connector adds a "Sent using" footer** to the text of what it posts,
+  on the same line as the last paragraph, not on a line of its own. Removing "the last line"
+  removes that paragraph. Remove the substring, then read the message back with
+  `conversations.replies` or `conversations.history` and check what survived: an edit is live
+  the moment it lands. Posting with your own token through `slackctl` adds nothing.
+
 ## Tokens, and several apps
 
 | `--as` | Variable | Who acts |
