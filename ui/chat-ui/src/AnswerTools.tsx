@@ -1,7 +1,14 @@
 /* Under an answer: copy its words, and hear them. Heard, it is read part by part, each made by the
  * server's voice when it is asked for: the first is heard while the next is made, and the one after
  * is asked for ahead. One sound of the chat at a time: this one silences a recording, and the next
- * silences it. */
+ * silences it.
+ *
+ * Optional, all off by default, so a caller that passes none draws what it drew before: `words` writes
+ * each mark's word beside it ("Copy", "Read aloud", "Stop"); `about` names the answer in the buttons'
+ * labels ("Read aloud the answer of 10:42"); `onStatus` is told every status the row shows or
+ * announces, for a platform where neither a live region nor `announceForAccessibility` is heard (the
+ * web, and iOS for a live region). A wait of over 3 s says so in words, and an answer with nothing to
+ * read says so in the muted colour: it is not a failure. */
 
 import { setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus } from "expo-audio";
 import { useEventListener } from "expo";
@@ -21,16 +28,36 @@ export type Listening = {
   source: (id: string) => MediaSource;
 };
 
-type Heard = { state: "idle" } | { state: "loading" | "playing"; ids: string[]; at: number } | { state: "failed"; why: string };
+type Heard =
+  | { state: "idle" }
+  | { state: "loading" | "playing"; ids: string[]; at: number }
+  | { state: "failed"; why: string; quiet?: boolean };
 
 const COPIED_MS = 2000;
+const SLOW_MS = 3000;
+const NOTHING = "There is nothing in it to read aloud.";
 
-export function AnswerTools({ text, listen }: { text: string; listen?: Listening }) {
+export type AnswerToolsProps = {
+  text: string;
+  listen?: Listening;
+  /** Each mark's word beside it. */
+  words?: boolean;
+  /** What the answer is called in the labels, "the answer" when absent. */
+  about?: string;
+  /** Every status the row shows or announces. */
+  onStatus?: (text: string) => void;
+};
+
+export function AnswerTools({ text, listen, words = false, about = "the answer", onStatus }: AnswerToolsProps) {
   const styles = useChatStyles(makeStyles);
   const colors = useChatColors();
   const [copied, setCopied] = useState(false);
   const [heard, setHeard] = useState<Heard>({ state: "idle" });
   const asked = useRef(0);
+  const [slow, setSlow] = useState(false);
+  const status = useRef(onStatus);
+  status.current = onStatus;
+  const tell = useCallback((said: string) => status.current?.(said), []);
 
   useEffect(() => {
     if (!copied) return undefined;
@@ -43,8 +70,12 @@ export function AnswerTools({ text, listen }: { text: string; listen?: Listening
       () => {
         setCopied(true);
         AccessibilityInfo.announceForAccessibility("Copied");
+        tell("Copied");
       },
-      () => setHeard({ state: "failed", why: "It could not be copied." }),
+      () => {
+        setHeard({ state: "failed", why: "It could not be copied." });
+        tell("It could not be copied.");
+      },
     );
   };
 
@@ -66,11 +97,17 @@ export function AnswerTools({ text, listen }: { text: string; listen?: Listening
     listen.parts(text).then(
       (parts) => {
         if (asked.current !== mine) return;
-        if (!parts.length) return setHeard({ state: "failed", why: "There is nothing in it to read aloud." });
+        if (!parts.length) {
+          tell(NOTHING);
+          return setHeard({ state: "failed", why: NOTHING, quiet: true });
+        }
         setHeard({ state: "loading", ids: parts.map((one) => one.id), at: 0 });
       },
       (failed: { message?: string }) => {
-        if (asked.current === mine) setHeard({ state: "failed", why: failed?.message || "It could not be read aloud." });
+        if (asked.current !== mine) return;
+        const why = failed?.message || "It could not be read aloud. Try again.";
+        tell(why);
+        setHeard({ state: "failed", why });
       },
     );
   };
@@ -88,27 +125,39 @@ export function AnswerTools({ text, listen }: { text: string; listen?: Listening
   const started = useCallback(() => setHeard((now) => (now.state === "loading" ? { ...now, state: "playing" } : now)), []);
   const failed = useCallback(() => {
     soundTurn.end(halt);
+    tell("The voice did not answer. Try again.");
     setHeard({ state: "failed", why: "The voice did not answer. Try again." });
-  }, [halt]);
+  }, [halt, tell]);
 
   const sounding = heard.state === "loading" || heard.state === "playing";
   const current = sounding && heard.ids.length ? heard.ids[heard.at] : "";
   const ahead = sounding && heard.at + 1 < heard.ids.length ? heard.ids[heard.at + 1] : "";
+  const waiting = heard.state === "loading";
+  useEffect(() => {
+    if (!waiting) return setSlow(false);
+    const timer = setTimeout(() => setSlow(true), SLOW_MS);
+    return () => clearTimeout(timer);
+  }, [waiting, current]);
+  const copyWord = copied ? "Copied" : "Copy";
+  const playWord = sounding ? "Stop" : "Read aloud";
 
   return (
     <View>
       <View style={styles.row}>
-        <Pressable style={styles.button} onPress={copy} accessibilityRole="button" accessibilityLabel={copied ? "Copied" : "Copy the answer"} hitSlop={4}>
+        <Pressable style={[styles.button, words && styles.worded]} onPress={copy} accessibilityRole="button" accessibilityLabel={copied ? "Copied" : `Copy ${about}`} hitSlop={4}>
           <Icon name={copied ? "copied" : "copy"} size={20} color={colors.muted} />
+          {words ? <Text style={styles.word}>{copyWord}</Text> : null}
         </Pressable>
         {listen ? (
-          <Pressable style={styles.button} onPress={toggle} accessibilityRole="button" accessibilityLabel={sounding ? "Stop reading aloud" : "Read the answer aloud"} accessibilityState={{ busy: heard.state === "loading" }} hitSlop={4}>
+          <Pressable style={[styles.button, words && styles.worded]} onPress={toggle} accessibilityRole="button" accessibilityLabel={sounding ? "Stop reading aloud" : `Read ${about} aloud`} accessibilityState={{ busy: heard.state === "loading" }} hitSlop={4}>
             {heard.state === "loading" ? <ActivityIndicator size="small" color={colors.muted} /> : <Icon name={sounding ? "stop" : "play"} size={20} color={colors.muted} />}
+            {words ? <Text style={styles.word}>{playWord}</Text> : null}
           </Pressable>
         ) : null}
       </View>
+      {waiting && slow ? <Text style={styles.slow}>Preparing the voice…</Text> : null}
       {heard.state === "failed" ? (
-        <Text style={styles.why} accessibilityLiveRegion="polite">
+        <Text style={heard.quiet ? styles.slow : styles.why} accessibilityLiveRegion="polite">
           {heard.why}
         </Text>
       ) : null}
@@ -168,5 +217,8 @@ const makeStyles = (c: ChatColors) =>
   StyleSheet.create({
     row: { flexDirection: "row", gap: 4, marginTop: 2, marginLeft: -12 },
     button: { minWidth: 44, minHeight: 44, justifyContent: "center", alignItems: "center" },
+    worded: { flexDirection: "row", gap: 6, paddingHorizontal: 10 },
+    word: { color: c.muted, fontSize: 14 },
     why: { color: c.danger, fontSize: 13, marginTop: 2 },
+    slow: { color: c.muted, fontSize: 13, marginTop: 2 },
   });

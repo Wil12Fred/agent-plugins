@@ -16,6 +16,6 @@ export { Icon, type IconName } from "./Icon";
 export { InlineMarkdown, Markdown, Typeset, type MarkdownProps } from "./Markdown";
 export { grownWidth, type Media, type MediaSource, type ResolveMedia } from "./media-types";
 export { ChatMedia, MediaList, stopSound } from "./Media";
-export { AnswerTools, type Listening } from "./AnswerTools";
+export { AnswerTools, type AnswerToolsProps, type Listening } from "./AnswerTools";
 export { Bubble, From, Mine, Notice, Theirs, Working, type StepState, type StepView } from "./Message";
 export { Composer, type Attached, type ComposerAction, type ComposerProps, type Recording } from "./Composer";
