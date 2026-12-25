@@ -820,6 +820,14 @@ write.
 
 `--library <dir>` (instead of `--root`) is given on the command line only.
 
+### On mcp-hub
+
+The `books` server (`bookkit.mcp_server:hosted`) is what [mcp-hub](../mcp-hub/README.md)
+serves, once per library and audience, each a mount of the hub's config: its `options` are
+`library` (refused when unset: there is no default library), `audience` and `referrals`, as
+on `bookkit mcp --library`. It is read-only: the three writes are not listed and are refused,
+and stay with `bookkit mcp`. Unmounted, the hub lists it as left out, naming the mount to add.
+
 ### A library and its search
 
 One server answers over many books: `bookkit mcp --library <dir>` serves every folder
@@ -914,10 +922,10 @@ read with `safe_load` only).
 
 ## Tests
 
-668 offline tests: every rule refused on a mutation of the good fixture book
+673 offline tests: every rule refused on a mutation of the good fixture book
 (`tests/fixtures/books/good` has every block kind and a figure spec; `bad-exercise` breaks
 four rules at once), the EPUB checks each shown to fail, the bundle against its schema,
-scaffolding and the MCP round trip, the spoken rules on the owner's examples in both
+scaffolding and the MCP round trip, the read-only server a host mounts, the spoken rules on the owner's examples in both
 languages, and the spoken text of `tests/fixtures/books/spoken` (a map, spoken blocks, a
 translation, what is left unsaid and how a writer clears it), and the audiences of
 `tests/fixtures/books/support` (client < staff < cs < dev, and a partner that includes

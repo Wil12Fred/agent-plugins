@@ -10,6 +10,7 @@ from opscore.errors import ValidationError
 from starlette.testclient import TestClient
 
 from mcphub import host
+from mcphub.config import Mount
 
 ACCEPT = {"Accept": "application/json, text/event-stream", "Content-Type": "application/json"}
 
@@ -37,6 +38,10 @@ def first() -> Any:
 
 def second() -> Any:
     return toy("second")
+
+
+def labelled(label: str = "bare") -> Any:
+    return toy(label)
 
 
 def broken() -> Any:
@@ -141,3 +146,53 @@ def test_the_products_of_this_repository_offer_their_server() -> None:
     assert names.get("jira") == "jiractl.mcp_server:hosted"
     assert names.get("slack") == "slackbridge.mcp_server:hosted"
     assert names.get("agent") == "agentctl.mcp_server:hosted"
+    assert names.get("books") == "bookkit.mcp_server:hosted"
+
+
+def test_one_server_is_mounted_once_per_set_of_options() -> None:
+    """Rule: one library per audience is one builder mounted twice, each with its own
+    options, each at its own path. Control: a server no mount names is still served bare."""
+    mounts = (
+        Mount("kb-a", "label", {"label": "a"}),
+        Mount("kb-b", "label", {"label": "b"}),
+    )
+    served = host.build([point("label", "labelled"), point("one", "first")], mounts=mounts)
+    assert sorted(s.name for s in served) == ["kb-a", "kb-b", "one"]
+    with TestClient(host.app(served), base_url="http://127.0.0.1:8766") as client:
+        assert tools_at(client, "/kb-a/mcp") == ["a_tool"]
+        assert tools_at(client, "/kb-b/mcp") == ["b_tool"]
+        assert tools_at(client, "/one/mcp") == ["first_tool"]
+        assert client.post("/label/mcp", json={}, headers=ACCEPT).status_code == 404
+
+
+def test_a_mount_of_a_server_not_installed_is_left_out_and_said() -> None:
+    [served] = host.build([], mounts=(Mount("kb", "nothing"),))
+    assert served.server is None and "'nothing'" in served.problem
+
+
+def test_a_mount_named_like_a_server_is_served_once() -> None:
+    served = host.build(
+        [point("one", "first"), point("label", "labelled")], mounts=(Mount("one", "label"),)
+    )
+    assert [(s.name, s.server is not None) for s in served] == [("one", True), ("one", False)]
+
+
+def test_only_names_a_mount() -> None:
+    mounts = (Mount("kb-a", "label", {"label": "a"}),)
+    served = host.build(
+        [point("label", "labelled"), point("one", "first")], only=("kb-a",), mounts=mounts
+    )
+    assert [s.name for s in served] == ["kb-a"]
+
+
+def test_the_books_server_is_mounted_read_only(tmp_path: Any) -> None:
+    """Rule: bookkit's server on the hub lists no write; unmounted, it is left out naming the
+    mount that fixes it, rather than guessing a library."""
+    (tmp_path / "books").mkdir()
+    books = next(p for p in host.installed() if p.name == "books")
+    [bare] = host.build([books])
+    assert bare.server is None and "mounts" in bare.problem
+    [kb] = host.build([books], mounts=(Mount("kb", "books", {"library": str(tmp_path / "books")}),))
+    with TestClient(host.app([kb]), base_url="http://127.0.0.1:8766") as client:
+        tools = tools_at(client, "/kb/mcp")
+    assert "book_search" in tools and "book_section_add" not in tools

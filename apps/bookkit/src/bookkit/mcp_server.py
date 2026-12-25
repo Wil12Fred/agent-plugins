@@ -34,7 +34,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from opscore.errors import BridgeError, NotFoundError, ValidationError
+from opscore.errors import BridgeError, ConfigError, NotFoundError, ValidationError
 
 from bookkit import audience, bundle, knowledge, rules, scaffold, search, spoken
 from bookkit.book import Book, read, without_marks
@@ -331,6 +331,10 @@ TOOLS: tuple[dict[str, Any], ...] = (
 )
 
 
+WRITES = frozenset({"book_section_add", "book_exercise_add", "book_concept_add"})
+"""The tools that change a book: never served by a shared host (:func:`hosted`)."""
+
+
 def _text(arguments: dict[str, Any], name: str, *, required: bool = True) -> str:
     value = arguments.get(name, "")
     if not isinstance(value, str) or (required and not value.strip()):
@@ -347,6 +351,8 @@ class Serving:
     audience: str | None = None
     referrals: bool = False
     library: Library | None = None
+    writes: bool = True
+    """False on a shared host: the writes are refused, and not listed."""
 
 
 def _audience(book: Book, arguments: dict[str, Any], fixed: str | None) -> str | None:
@@ -575,6 +581,8 @@ def _call(name: str, arguments: dict[str, Any], root: Path, serving: Serving | N
         return _audiences(books, arguments, serving)
     if fixed is not None and any(t["name"] == name for t in TOOLS):
         raise Restricted(f"{name} is not served to an audience (this server answers as {fixed})")
+    if not serving.writes and name in WRITES:
+        raise Restricted(f"{name} is not served here: writes stay with `bookkit mcp`")
     if name == "book_check":
         return rules.check(_book(books, arguments)).as_dict()
     path = books.path(_text(arguments, "book"))
@@ -636,13 +644,14 @@ def call(
     *,
     referrals: bool = False,
     library: bool = False,
+    writes: bool = True,
 ) -> tuple[str, bool]:
     """Run one tool: ``(JSON payload, is_error)``. Our own failures are an error payload.
     ``audience``: the server's, which every call answers as; ``referrals``: a hidden part
     names whom the reader may ask (:func:`bookkit.audience.referrals`); ``library``: ``root``
     is a library (books anywhere under it, by id), not a books root."""
     books = Library(root, nested=library)
-    serving = Serving(audience, referrals, books)
+    serving = Serving(audience, referrals, books, writes)
     try:
         try:
             data = _call(name, arguments, root, serving)
@@ -673,7 +682,12 @@ def call(
 
 
 def build_server(
-    root: Path, audience: str | None = None, *, referrals: bool = False, library: bool = False
+    root: Path,
+    audience: str | None = None,
+    *,
+    referrals: bool = False,
+    library: bool = False,
+    writes: bool = True,
 ) -> Any:
     """The MCP server over ``root``, for any transport."""
     import mcp.types as types
@@ -686,6 +700,7 @@ def build_server(
             tools=[
                 types.Tool(name=t["name"], description=t["description"], input_schema=t["schema"])
                 for t in TOOLS
+                if writes or t["name"] not in WRITES
             ]
         )
 
@@ -698,6 +713,7 @@ def build_server(
                 audience,
                 referrals=referrals,
                 library=library,
+                writes=writes,
             )
         )
         return types.CallToolResult(
@@ -707,6 +723,25 @@ def build_server(
     server.add_request_handler("tools/list", types.PaginatedRequestParams, handle_list_tools)
     server.add_request_handler("tools/call", types.CallToolRequestParams, handle_call_tool)
     return server
+
+
+def hosted(library: str | None = None, audience: str | None = None, referrals: bool = False) -> Any:
+    """What a shared host (``mcp-hub``) serves: one library's books, read-only, as one
+    audience when given. The library comes from the host's mount and nothing else: a books
+    server with a guessed directory answers "no such book" for books that exist."""
+    if not library:
+        raise ConfigError(
+            "a books server on a host needs its library",
+            detail='mount it: [[mounts]] name = "…", server = "books", '
+            'options = { library = "<books dir>", audience = "<audience>" }',
+        )
+    if referrals and not audience:
+        raise ValidationError("referrals are for a server of one audience: give audience")
+    found = Path(library).expanduser().resolve()
+    if not found.is_dir():
+        raise NotFoundError(f"the books library {found} is not a directory")
+    Library(found, nested=True).books()  # two books with one id: refused before serving
+    return build_server(found, audience, referrals=referrals, library=True, writes=False)
 
 
 def serve(

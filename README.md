@@ -86,7 +86,7 @@ apps/                      services and CLIs, sharing `opscore`
 | `apps/codex-sessions` | 193 + 4 integration |
 | `apps/terminals` | 46 + 3 integration |
 | `apps/tests` (`make layers`) | 91 |
-| `apps/mcp-hub` | 19 + 1 integration |
+| `apps/mcp-hub` | 31 + 1 integration |
 | `apps/cloudprobe` | 86 |
 | `apps/opscore` | 242 |
 | `apps/gpull` | 10 |

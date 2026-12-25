@@ -32,7 +32,7 @@ def _settings(host_: str | None, port: int | None, only: list[str] | None) -> co
 def list_(only: Only = None) -> None:
     """The servers that would be served, and any that cannot be."""
     found = _settings(None, None, only)
-    get_output().table([s.row() for s in host.build(only=found.only)])
+    get_output().table([s.row() for s in host.build(only=found.only, mounts=found.mounts)])
 
 
 @app.command()
@@ -41,7 +41,7 @@ def serve(host_: Host = None, port: Port = None, only: Only = None) -> None:
     import uvicorn
 
     found = _settings(host_, port, only)
-    served = host.build(only=found.only)
+    served = host.build(only=found.only, mounts=found.mounts)
     for s in served:
         get_output().warn(f"{s.name}: {s.path} — {s.row()['state']} {s.problem}".rstrip())
     uvicorn.run(

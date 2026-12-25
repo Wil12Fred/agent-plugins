@@ -14,6 +14,9 @@ dependencies = ["opscore", "typer>=0.15", "pyyaml>=6.0", "mcp>=2.0"]
 [project.scripts]
 bookkit = "bookkit.cli:main"
 
+[project.entry-points."agent_plugins.mcp"]
+books = "bookkit.mcp_server:hosted"
+
 [dependency-groups]
 dev = ["pytest>=8", "ruff>=0.9", "mypy>=1.14"]
 

@@ -10,21 +10,22 @@ from __future__ import annotations
 
 import contextlib
 import logging
-import re
 from collections.abc import AsyncIterator, Callable, Iterable
 from dataclasses import dataclass
 from importlib.metadata import EntryPoint, entry_points
 from typing import Any
 
 from opscore.errors import ValidationError
+from starlette import routing
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import JSONResponse
-from starlette.routing import Mount, Route
+from starlette.routing import Route
+
+from mcphub.config import NAME, Mount
 
 GROUP = "agent_plugins.mcp"
 """Entry point group: ``name = "package.module:function"``, the function builds the server."""
-NAME = re.compile(r"^[a-z][a-z0-9-]{0,30}$")
 
 logger = logging.getLogger("mcphub")
 
@@ -56,30 +57,53 @@ def installed() -> list[EntryPoint]:
 
 
 def build(
-    points: Iterable[EntryPoint] | None = None, *, only: tuple[str, ...] = ()
+    points: Iterable[EntryPoint] | None = None,
+    *,
+    only: tuple[str, ...] = (),
+    mounts: tuple[Mount, ...] = (),
 ) -> list[Served]:
-    """Build each server. An unknown name in ``only`` is refused; a builder that fails is not."""
+    """Build each server. An unknown name in ``only`` is refused; a builder that fails is not.
+
+    A server that a mount names is served only at its mounts, each built with the mount's
+    options: one library per audience is one builder, mounted more than once."""
     found = list(installed() if points is None else points)
-    names = [point.name for point in found]
+    mounted = {m.server for m in mounts}
+    plan: list[tuple[str, EntryPoint | None, Mount | None]] = [
+        (point.name, point, None) for point in found if point.name not in mounted
+    ]
+    for mount in mounts:
+        point = next((p for p in found if p.name == mount.server), None)
+        plan.append((mount.name, point, mount))
+    names = [name for name, _, _ in plan]
     for name in only:
         if name not in names:
             raise ValidationError(
-                f"no MCP server named {name!r} is installed",
-                detail=f"installed: {', '.join(names) or 'none'}",
+                f"no MCP server named {name!r} is installed or mounted",
+                detail=f"served: {', '.join(names) or 'none'}",
             )
     served: list[Served] = []
-    for point in found:
-        if only and point.name not in only:
+    for name, point, given in plan:
+        if only and name not in only:
             continue
-        if not NAME.match(point.name) or point.name in {s.name for s in served}:
-            served.append(Served(point.name, point.value, None, "not a usable path name"))
+        source = point.value if point else ""
+        if given:
+            source = f"{given.server}: {source}" if point else given.server
+        if not NAME.match(name) or name in {s.name for s in served}:
+            served.append(Served(name, source, None, "not a usable path name"))
+            continue
+        if point is None:
+            problem = f"no MCP server named {given.server!r} is installed" if given else ""
+            served.append(Served(name, source, None, problem))
             continue
         try:
-            make: Callable[[], Any] = point.load()
-            served.append(Served(point.name, point.value, make()))
+            make: Callable[..., Any] = point.load()
+            served.append(Served(name, source, make(**(given.options if given else {}))))
         except Exception as exc:  # noqa: BLE001 - one product must not take the others down
-            served.append(Served(point.name, point.value, None, f"{type(exc).__name__}: {exc}"))
-            logger.error("MCP server %r left out: %s", point.name, exc)
+            # a refusal's detail is what fixes it (the mount to add): say it with the problem
+            detail = getattr(exc, "detail", "")
+            problem = f"{type(exc).__name__}: {exc}" + (f" ({detail})" if detail else "")
+            served.append(Served(name, source, None, problem))
+            logger.error("MCP server %r left out: %s", name, exc)
     return served
 
 
@@ -98,5 +122,5 @@ def app(served: list[Served], *, host: str = "127.0.0.1") -> Starlette:
             yield
 
     routes: list[Any] = [Route("/", index)]
-    routes += [Mount(f"/{name}", app=inner) for name, inner in apps.items()]
+    routes += [routing.Mount(f"/{name}", app=inner) for name, inner in apps.items()]
     return Starlette(routes=routes, lifespan=lifespan)
