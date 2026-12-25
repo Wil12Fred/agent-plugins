@@ -1584,4 +1584,53 @@ test.describe.serial("a chat from start to forgotten", () => {
     await settle(page);
     await page.goBack();
   });
+
+  test("zq. an answer is copied as it was written, and heard part by part from the server's voice; without one it says so", async () => {
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+    const spoken: string[] = [];
+    const listen = (request: { url: () => string }) => {
+      if (/\/v1\/speech\/[0-9a-f]{32}$/.test(request.url())) spoken.push(request.url());
+    };
+    page.on("request", listen);
+    await settle(page);
+    await page.getByRole("button", { name: "fix the build, claude, busy" }).click();
+    const answer = page.getByTestId("answer").filter({ has: page.getByRole("heading", { name: "What changed" }) });
+    await answer.getByRole("button", { name: "Copy the answer" }).click();
+    await expect(answer.getByRole("button", { name: "Copied" })).toBeVisible();
+    // What was written, its marks and its code too: what is pasted elsewhere is formatted there.
+    const copied = await page.evaluate(() => navigator.clipboard.readText());
+    expect(copied).toContain("## What changed");
+    expect(copied).toContain("```");
+    await expect(answer.getByRole("button", { name: "Copy the answer" })).toBeVisible({ timeout: 5000 });
+    // Longer than this answer, so that it is read in several parts, as a long one is.
+    let parts: string[] = [];
+    await page.route("**/v1/speech", async (route) => {
+      if (route.request().method() === "OPTIONS") return route.fallback();
+      const asked = route.request().postDataJSON() as { text: string };
+      const longer = `${asked.text}\n\n${"Esta frase se lee en voz alta, una parte tras otra, hasta el final. ".repeat(12)}`;
+      const answered = await route.fetch({ postData: JSON.stringify({ text: longer }) });
+      parts = ((await answered.json()) as { parts: { id: string }[] }).parts.map((one) => one.id);
+      await route.fulfill({ response: answered });
+    });
+    await answer.getByRole("button", { name: "Read the answer aloud" }).click();
+    await expect(answer.getByRole("button", { name: "Stop reading aloud" })).toBeVisible();
+    // Every part is heard, one after the other, and then it is still.
+    await expect(answer.getByRole("button", { name: "Read the answer aloud" })).toBeVisible({ timeout: 30_000 });
+    expect(parts.length).toBeGreaterThan(1);
+    expect(new Set(spoken.map((url) => url.split("/").pop()))).toEqual(new Set(parts));
+    await page.unroute("**/v1/speech");
+    await expect(answer.getByText("did not answer", { exact: false })).toHaveCount(0);
+    // Control: a server with no voice says so, under the answer, and nothing is played.
+    await page.route("**/v1/speech", (route) =>
+      route.request().method() === "OPTIONS" ? route.fallback() : route.fulfill({ status: 501, headers: { "Access-Control-Allow-Origin": "*" }, json: { error: { code: "no_voice", message: "no voice is set here: SESSIONS_API_SPEECH_COMMAND names one" } } }),
+    );
+    const before = spoken.length;
+    await answer.getByRole("button", { name: "Read the answer aloud" }).click();
+    await expect(answer.getByText("no voice is set here", { exact: false })).toBeVisible();
+    expect(spoken.length).toBe(before);
+    await page.unroute("**/v1/speech");
+    page.off("request", listen);
+    await settle(page);
+    await page.goBack();
+  });
 });

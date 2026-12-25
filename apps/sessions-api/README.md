@@ -50,11 +50,15 @@ sessions-api --host :: --port 8771
 | `GET /v1/skills?engine=&cwd=` | `agent-sessions --json sessions skills`: what a session there can be asked for by name |
 | `GET /v1/connectors?engine=&cwd=` | the account's connectors and whether sessions in that trusted folder load them. Listing opens the project's own settings to every service for some seconds |
 | `PUT /v1/connectors?engine=claude&cwd=` | `{"url", "on"}`: switches one for that folder; sessions already open do not change |
+| `POST /v1/speech` | `{"text", "lang"?}`, `lang` `en` or `es`: the parts an answer is read aloud in, `{"parts": [{"id", "text", "lang"}]}`: about a paragraph each, no code, a link by its words, each paragraph's language unless one is given. `501 no_voice` when no voice is set |
+| `GET /v1/speech/<id>` | a part's sound, as WAV: made now by the voice, one at a time, unless it is kept (300 MB at most, the oldest go first). `404` for a part not asked for since the server started, `502 voice_failed` with why |
 | `GET /v1/starts/<id>` | how that goes: `{state: sending\|done\|failed, sid, result}` |
 
 Optional: `SESSIONS_API_FILES` (default `~/.local/state/sessions-api/files`);
 `SESSIONS_API_TRANSCRIBE_COMMAND`, run with a recording's path, which prints what is said in it (`uv run --script
 <this folder>/transcribe.py` does it on this machine, with no service);
+`SESSIONS_API_SPEECH_COMMAND`, a voice called as `bookkit audio` calls one: `--lang en|es --out FILE.wav`, the
+words on its input (none is named here; without one nothing is read aloud);
 `SESSIONS_API_CONNECTORS_COMMAND`, the `session_loads.py` of agent-plugins' skill
 `choosing-connectors-and-apps` (without it, `501`).
 

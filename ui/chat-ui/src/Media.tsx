@@ -214,6 +214,10 @@ export function stopSound(): void {
   playing.stop();
 }
 
+/** For another sound of the chat's, such as an answer read aloud: it silences the one that plays,
+ * and is silenced by the next. */
+export const soundTurn = { start: (stop: () => void) => playing.start(stop), end: (stop: () => void) => playing.end(stop) };
+
 type Sounding = { state: "idle" | "loading" | "playing" | "paused" | "failed"; at: number; length: number };
 type Controls = { toggle: () => void; restart: () => void; pause: () => void };
 

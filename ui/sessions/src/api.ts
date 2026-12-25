@@ -59,6 +59,17 @@ export function listModels(connection: Connection): Promise<{ models: Model[]; d
   return call(connection, "GET", "/v1/models");
 }
 
+/** The parts an answer is read aloud in; each is heard from {@link spokenSource}. A cold voice
+ * takes some seconds to start, so the first is asked as soon as these are known. */
+export function speechParts(connection: Connection, text: string): Promise<{ parts: { id: string; text: string; lang: string }[] }> {
+  return call(connection, "POST", "/v1/speech", TIMEOUT_MS, { text });
+}
+
+/** Where a part's sound is, with what lets the player in. */
+export function spokenSource(connection: Connection, id: string): { uri: string; headers: Record<string, string> } {
+  return { uri: `${connection.base}/v1/speech/${id}`, headers: { Authorization: `Bearer ${connection.token}` } };
+}
+
 export function forgetChat(connection: Connection, key: string): Promise<unknown> {
   return call(connection, "DELETE", `/v1/chats/${encodeURIComponent(key)}`);
 }

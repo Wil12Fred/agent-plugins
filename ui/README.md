@@ -50,6 +50,9 @@ phone / browser ──token──► sessions-api ──► agent-sessions (a co
 - **Open in terminal**, in the menu of a closed session of Claude Code's, opens it again in a terminal on the
   server (tmux unless the machine says otherwise), on the model it ran on, and says where. One open already is
   refused with why. Codex sessions have no such command, so the option does not appear for them.
+- **Under an answer**, *Copy* puts what it says, as written, with its marks, on the clipboard, and *Play* reads it
+  aloud with the server's voice (`SESSIONS_API_SPEECH_COMMAND`): part by part, the first heard while the next is
+  made, the one after asked for ahead. No code is read. A server with no voice says so under the answer.
 - **While a session works**, the button is a red Stop with the box empty and Queue as soon as something is
   written, never both. What is queued waits in the app, drawn with a dashed border under the work, and goes by
   itself, in order, once the session is idle, while the app is open, whatever screen is in front. The first can
@@ -83,6 +86,12 @@ refused is not. One that never went says so, with its tries, and has *Retry*.
 the answer, at its start, and of the person's bubble; `<Conversation before={(item, index) => beginsDay(items.slice(0, index), item.at) ? <Day at={item.at} /> : null} />`
 the day over its first message. Both are optional: without them nothing is drawn. Give a message on its way
 the device's time, so that its height does not change when the server's comes.
+
+### Copy and Play under an answer
+
+`<Theirs text={text} tools listen={{ parts: (text) => …, source: (id) => ({ uri, headers }) }} />` draws both;
+without `listen` only *Copy*. `parts` asks the server for the parts it reads the answer in, `source` says
+where each one's sound is. One sound of the chat at a time: it silences a recording, and the next silences it.
 
 ### Pictures and recordings of an answer
 

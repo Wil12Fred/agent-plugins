@@ -69,7 +69,7 @@ export async function start(): Promise<void> {
     spawn(PYTHON, ["-m", "sessions_api.server", "--port", String(apiPort)], {
       cwd: API_SRC,
       stdio: ["ignore", "ignore", "ignore"],
-      env: { ...process.env, PYTHONPATH: join(APP, "..", "..", "apps", "chat-files", "src"), FAKE_CHATS: chatsPath(), SESSIONS_API_TOKEN: token, SESSIONS_API_CHANNEL_URL: channel, SESSIONS_API_CHANNEL_KEY: "e2e-channel-key", FAKE_AGENT_SESSIONS_LIST_DELAY: "1.5", FAKE_AGENT_SESSIONS_STEP_DELAY: "3", FAKE_AGENT_SESSIONS_FORMATTED: "1", SESSIONS_API_FILES: join(process.env.E2E_WORKDIR || tmpdir(), "sessions-e2e-files"), SESSIONS_API_TRANSCRIBE_COMMAND: `${PYTHON} ${FAKE} transcribe`, SESSIONS_API_CONNECTORS_COMMAND: `${PYTHON} ${FAKE} connectors`, FAKE_AGENT_SESSIONS_CALLS: callsPath(), SESSIONS_API_SESSIONS_COMMAND: `${PYTHON} ${FAKE}` },
+      env: { ...process.env, PYTHONPATH: join(APP, "..", "..", "apps", "chat-files", "src"), FAKE_CHATS: chatsPath(), SESSIONS_API_TOKEN: token, SESSIONS_API_CHANNEL_URL: channel, SESSIONS_API_CHANNEL_KEY: "e2e-channel-key", FAKE_AGENT_SESSIONS_LIST_DELAY: "1.5", FAKE_AGENT_SESSIONS_STEP_DELAY: "3", FAKE_AGENT_SESSIONS_FORMATTED: "1", SESSIONS_API_FILES: join(process.env.E2E_WORKDIR || tmpdir(), "sessions-e2e-files"), SESSIONS_API_TRANSCRIBE_COMMAND: `${PYTHON} ${FAKE} transcribe`, SESSIONS_API_CONNECTORS_COMMAND: `${PYTHON} ${FAKE} connectors`, SESSIONS_API_SPEECH_COMMAND: `${PYTHON} ${FAKE} speak`, FAKE_AGENT_SESSIONS_CALLS: callsPath(), SESSIONS_API_SESSIONS_COMMAND: `${PYTHON} ${FAKE}` },
     }),
   );
   web = createServer((request, response) => {

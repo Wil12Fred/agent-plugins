@@ -26,7 +26,7 @@ import {
 import { KeyboardAvoidingView, KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { answerForm, answerPermission, changeMode, type FormAnswer, filesOf, switchSession, sessionModels, type SessionModels, actOn, listFolders, startSession, startState, renameSession, type Folder, forgetChat, sendState, sendToSession, listMachineSessions, watchSessions, listModels, machineHistory, normalizeBase, send, watchSession, type Activity, type Connection, type MachineSession, type Needs, type Permission, type Inside, listInside, type Said, type SessionAction, type Step } from "./api";
+import { speechParts, spokenSource, answerForm, answerPermission, changeMode, type FormAnswer, filesOf, switchSession, sessionModels, type SessionModels, actOn, listFolders, startSession, startState, renameSession, type Folder, forgetChat, sendState, sendToSession, listMachineSessions, watchSessions, listModels, machineHistory, normalizeBase, send, watchSession, type Activity, type Connection, type MachineSession, type Needs, type Permission, type Inside, listInside, type Said, type SessionAction, type Step } from "./api";
 import { patched, actionsFor, closingWords, modeChoices, modeWords, effortWord, offeredFor, shortModel, ago, answered, arrived, standing, type Stood, foldersFor, matchesSearch, modelName, newKey, orderedModels, projectName, replyOf, sessionHeading, stepLine, stepsToShow, titleOf, type Chat, type Model, labelOf, findNested, insideLine, runningLine, sessionInLink, needWords, nested, withSkill, writtenOf } from "./logic";
 import { attachmentsLeft, forgetAttachments, useAttachments, useSendWhenDue } from "chat-ui/src/attachments";
 import { draftOf, forgetDrafts, givenBack, keepDraft, useDraft } from "./drafts";
@@ -36,7 +36,7 @@ import { ALL, howMany, isActive, labelFor, passes, QUESTIONS, rowsOf, statusOf, 
 import { ConnectorsPanel, FiltersPanel, ModelPanel, ModePanel, SkillsPanel } from "./Panels";
 import { pop, push, replace, top } from "./nav";
 import { enqueue, first, intoWork, queuedOf as queuedOfSid, forgetQueues, holdFor, pause, queueLine, unqueue, useQueue, useQueueRunner, useQueuesVersion, type Queued } from "./queue";
-import { beginsDay, Day, Icon, type IconName, saidAt, Pulse, setMovingLights, useMovingLights, ChatTheme, Composer, Conversation, From, Mine, Notice, Theirs, Working, Standing, contextGauge } from "chat-ui";
+import { beginsDay, Day, Icon, type IconName, saidAt, Pulse, setMovingLights, useMovingLights, ChatTheme, Composer, Conversation, From, Mine, Notice, Theirs, Working, Standing, contextGauge, type Listening } from "chat-ui";
 import { usePalette, type Palette } from "./palette";
 import { readConnection, saveConnection, readMoving, saveMoving } from "./store";
 
@@ -1515,7 +1515,8 @@ function MachineSessionView({
   const opened = (session.opened || []).filter((one) => !(inside || []).some((row) => row.id === one.sid));
   const within = insideLine(opened, inside || []);
 
-  const drawn = useDrawn(styles);
+  const drawn = useDrawn(styles, connection);
+  const listen = useListening(connection);
   const canReply = !archived;
   const insets = useSafeAreaInsets();
   const [menu, setMenu] = useState(false);
@@ -1624,7 +1625,7 @@ function MachineSessionView({
               {given && pending === null && !answered(messages || [], given.stood) ? (
                 <>
                   {arrived(messages || [], given.stood, given.asked) ? null : <Mine text={given.asked} time={saidAt(pendingAt, "mine")} />}
-                  <Theirs text={given.answer} time={saidAt(given.at, "theirs")} />
+                  <Theirs text={given.answer} time={saidAt(given.at, "theirs")} tools listen={listen} />
                 </>
               ) : null}
               {pending === null || arrived(messages || [], stood.current, pending) ? null : (
@@ -1814,14 +1815,20 @@ function Wrote({ styles, content, at, images = 0 }: { styles: Styles; content: s
   return <Mine text={wrote.text} time={saidAt(at, "mine")}>{went.length ? <Text style={styles.sent}>{`📎 ${went.join(", ")}`}</Text> : null}</Mine>;
 }
 
+/** An answer heard: read in parts by the server's voice. */
+function useListening(connection: Connection): Listening {
+  return useMemo(() => ({ parts: async (text: string) => (await speechParts(connection, text)).parts, source: (id: string) => spokenSource(connection, id) }), [connection]);
+}
+
 /** How each thing said is drawn, by who said it. The long ones that were opened are known by what they
  * are: their place in the list changes as it is read again. */
-function useDrawn(styles: Styles) {
+function useDrawn(styles: Styles, connection: Connection) {
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
+  const listen = useListening(connection);
   return (item: Said) => {
     if (item.role === "user") return <Wrote styles={styles} content={item.content} at={item.at} images={item.images} />;
     if (item.role === "notice") return <Notice text={item.content} time={saidAt(item.at, "from")} />;
-    if (item.role !== "agent") return <Theirs text={item.content} time={saidAt(item.at, "theirs")} />;
+    if (item.role !== "agent") return <Theirs text={item.content} time={saidAt(item.at, "theirs")} tools listen={listen} />;
     const key = `${item.at} ${item.from} ${item.content}`;
     return <From name={item.from} text={item.content} time={saidAt(item.at, "from")} open={opened.has(key)} onOpen={() => setOpened((was) => new Set(was).add(key))} />;
   };
@@ -1924,7 +1931,7 @@ function ChatView({
   useSendWhenDue(files.due, sendTyped);
 
   const said = messages || [];
-  const drawn = useDrawn(styles);
+  const drawn = useDrawn(styles, connection);
   const shown: Said[] = pending === null ? said : [...said, { role: "user", content: pending, at: pendingAt }];
 
   async function forget() {

@@ -41,6 +41,8 @@ from typing import Any
 
 import chat_files
 
+from sessions_api import speech
+
 KEY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 """A chat key: what may go into the channel's URL."""
 CHAT = re.compile(r"^/v1/chats/([^/]+)$")
@@ -103,6 +105,7 @@ EVENTS_AGAIN = 1.0
 CHATS_KEPT = 30.0
 """Seconds the channel's chats are reused for the rows of events: they change when one is made."""
 INSIDE = re.compile(r"^/v1/sessions/([^/]+)/inside(?:/([0-9A-Za-z-]{4,64}))?$")
+SPOKEN = re.compile(r"^/v1/speech/([0-9a-f]{32})$")
 """What runs inside a session, or one of those things."""
 WATCH_SECONDS = 1800
 """Seconds one watch lasts; the app asks again."""
@@ -246,6 +249,8 @@ class Settings:
     """Run with a recording's path; prints what is said in it. Empty: none is transcribed."""
     connectors_command: tuple[str, ...] = ()
     """The ``session_loads.py`` of the agents' toolkit. Empty: no connectors are shown."""
+    speech_command: tuple[str, ...] = ()
+    """A voice: ``--lang``, ``--out`` a WAV, the words on its input. Empty: none reads aloud."""
 
     @classmethod
     def from_environ(cls, environ: Mapping[str, str]) -> Settings:
@@ -271,6 +276,7 @@ class Settings:
             connectors_command=tuple(
                 shlex.split(environ.get("SESSIONS_API_CONNECTORS_COMMAND", ""))
             ),
+            speech_command=tuple(shlex.split(environ.get("SESSIONS_API_SPEECH_COMMAND", ""))),
         )
 
 
@@ -419,6 +425,7 @@ class Handler(BaseHTTPRequestHandler):
     sends: Sends
     starts: Sends
     files: chat_files.Files
+    voice: speech.Voice
     connecting: threading.Lock
     """One at a time: a listing opens the project's own settings for a moment."""
     server_version = "sessions-api/0.1"
@@ -463,6 +470,10 @@ class Handler(BaseHTTPRequestHandler):
         if method == "DELETE" and (found := FILE.match(path)):
             self.files.drop(found.group(1))
             return self._json(200, {"id": found.group(1)})
+        if method == "POST" and path == "/v1/speech":
+            return self._speech()
+        if method == "GET" and (found := SPOKEN.match(path)):
+            return self._spoken(found.group(1))
         if method == "GET" and path == "/v1/skills":
             return self._skills()
         if method == "GET" and path == "/v1/session-models":
@@ -583,6 +594,35 @@ class Handler(BaseHTTPRequestHandler):
 
     def _query(self, name: str) -> str:
         return (urllib.parse.parse_qs(self.path.partition("?")[2]).get(name) or [""])[0]
+
+    def _speech(self) -> None:
+        """``{text, lang?}``: the parts it is read in, ``{parts: [{id, text, lang}]}``, each heard
+        from ``GET /v1/speech/<id>``. ``501 no_voice`` when none is set."""
+        raw = self._body()
+        if raw is None:
+            return None
+        body = json.loads(raw or b"{}")
+        text = body.get("text") if isinstance(body, dict) else None
+        lang = body.get("lang") if isinstance(body, dict) else ""
+        if not isinstance(text, str) or not text.strip() or lang not in ("", None, "en", "es"):
+            return self._error(400, "invalid_request", "send {text, lang?}: lang is en or es")
+        try:
+            found = self.voice.split(text, lang or "")
+        except speech.Unspoken as why:
+            return self._error(501, "no_voice", str(why))
+        return self._json(
+            200, {"parts": [{"id": one.id, "text": one.text, "lang": one.lang} for one in found]}
+        )
+
+    def _spoken(self, part: str) -> None:
+        """A part's sound, as WAV: made now, one at a time, unless it is kept."""
+        try:
+            kept = self.voice.sound(part)
+        except speech.Unspoken as why:
+            return self._error(502, "voice_failed", str(why))
+        if kept is None:
+            return self._error(404, "not_found", "no such part: ask POST /v1/speech for it again")
+        return self._raw(200, "audio/wav", kept.read_bytes())
 
     def _upload(self) -> None:
         """Keep a file sent as the raw body, ``?name=`` its own; the answer's ``id`` goes with a
@@ -1357,6 +1397,9 @@ def build(settings: Settings, host: str, port: int) -> ThreadingHTTPServer:
             "connecting": threading.Lock(),
             "files": chat_files.Files(
                 settings.files_folder.expanduser(), settings.transcribe_command
+            ),
+            "voice": speech.Voice(
+                settings.speech_command, settings.files_folder.expanduser().parent / "speech"
             ),
         },
     )

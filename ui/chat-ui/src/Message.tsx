@@ -4,6 +4,7 @@
 import { useState, type ReactNode } from "react";
 import { Pressable, StyleSheet, Text, View, type StyleProp, type ViewProps, type ViewStyle } from "react-native";
 
+import { AnswerTools, type Listening } from "./AnswerTools";
 import { folded } from "./fold";
 import { Icon } from "./Icon";
 import { useHold } from "./hold";
@@ -53,13 +54,14 @@ export function Mine({ text, label, time, children }: { text: string; label?: st
 /** An answer, and under its words the pictures and recordings that are part of it. It is no
  * bubble: it takes the whole width, as a page does, and only what the person wrote is held in
  * one. Lists, code, tables and pictures have room so, and a long answer reads as text. */
-export function Theirs({ text, media = [], time }: { text: string; media?: Media[]; time?: SaidAt }) {
+export function Theirs({ text, media = [], time, tools = false, listen }: { text: string; media?: Media[]; time?: SaidAt; tools?: boolean; listen?: Listening }) {
   const styles = useChatStyles(makeStyles);
   return (
     <View style={styles.answer} testID="answer">
       {text ? <Markdown text={text} /> : null}
       <MediaList media={media} under={text !== ""} />
       {time ? <Time time={time} /> : null}
+      {tools && text ? <AnswerTools text={text} listen={listen} /> : null}
     </View>
   );
 }

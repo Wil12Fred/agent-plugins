@@ -111,6 +111,7 @@ class ServerCase(unittest.TestCase):
             self.scratch / "files",
             (sys.executable, str(FAKE), "transcribe"),
             (sys.executable, str(FAKE), "connectors"),
+            speech_command=(sys.executable, str(FAKE), "speak"),
         )
         self.fake_calls = Path(scratch.name) / "calls"
         patcher = unittest.mock.patch.dict(
@@ -1018,6 +1019,51 @@ class SettingsTest(unittest.TestCase):
             {**full, "SESSIONS_API_SESSIONS_COMMAND": "/x/agent-sessions --quiet"}
         )
         self.assertEqual(named.sessions_command, ("/x/agent-sessions", "--quiet"))
+
+
+class SpeechCase(ServerCase):
+    def test_an_answer_is_read_in_parts_each_made_once_and_kept(self) -> None:
+        """Rule: ``POST /v1/speech`` gives the parts of an answer, without its code; each part's
+        sound is made by the voice when it is asked for, and the second time it is the kept one."""
+        status, _, body = self.call(
+            "POST",
+            "/v1/speech",
+            {"text": "The tests pass.\n\n```sh\nmake check\n```\n\nLas pruebas pasan."},
+        )
+        self.assertEqual(status, 200)
+        parts = json.loads(body)["parts"]
+        self.assertEqual(
+            [(one["text"], one["lang"]) for one in parts],
+            [("The tests pass.", "en"), ("Las pruebas pasan.", "es")],
+        )
+        asked = urllib.request.Request(
+            f"{self.base}/v1/speech/{parts[1]['id']}", headers={"Authorization": f"Bearer {TOKEN}"}
+        )
+        with urllib.request.urlopen(asked, timeout=10) as answer:
+            kind, sound = answer.headers.get("Content-Type"), answer.read()
+        self.assertEqual(kind, "audio/wav")
+        self.assertTrue(sound.startswith(b"RIFF"))
+        self.assertIn(b"es:Las pruebas pasan.", sound)
+        kept = self.scratch / "speech" / f"{parts[1]['id']}.wav"
+        kept.write_bytes(b"RIFF kept")
+        self.assertEqual(self.call("GET", f"/v1/speech/{parts[1]['id']}")[2], "RIFF kept")
+        # Control: a part never split here is not made, and the voice's failure is said.
+        self.assertEqual(self.call("GET", f"/v1/speech/{'0' * 32}")[0], 404)
+        failing = json.loads(self.call("POST", "/v1/speech", {"text": "It cannot be said."})[2])
+        status, _, body = self.call("GET", f"/v1/speech/{failing['parts'][0]['id']}")
+        self.assertEqual(status, 502)
+        self.assertIn("no voice for that", body)
+
+    def test_without_a_voice_nothing_is_read_and_it_says_which_variable(self) -> None:
+        """Rule: refuse rather than guess. No voice set is ``501``, naming what sets one; a text
+        that is not one is ``400``."""
+        self.api.RequestHandlerClass.voice = server.speech.Voice((), self.scratch / "none")  # type: ignore[attr-defined]
+        status, _, body = self.call("POST", "/v1/speech", {"text": "hello"})
+        self.assertEqual(status, 501)
+        self.assertIn("SESSIONS_API_SPEECH_COMMAND", body)
+        self.assertEqual(self.call("POST", "/v1/speech", {"text": " "})[0], 400)
+        self.assertEqual(self.call("POST", "/v1/speech", {"text": "hi", "lang": "fr"})[0], 400)
+        self.assertEqual(self.call("POST", "/v1/speech", {"text": "hi"}, token="wrong")[0], 401)
 
 
 if __name__ == "__main__":
