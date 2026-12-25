@@ -26,14 +26,15 @@ import {
 import { KeyboardAvoidingView, KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { speechParts, spokenSource, answerForm, answerPermission, changeMode, type FormAnswer, filesOf, switchSession, sessionModels, type SessionModels, actOn, listFolders, startSession, startState, renameSession, type Folder, forgetChat, sendState, sendToSession, listMachineSessions, watchSessions, listModels, machineHistory, normalizeBase, send, watchSession, type Activity, type Connection, type MachineSession, type Needs, type Permission, type Inside, listInside, type Said, type SessionAction, type Step } from "./api";
+import { planLimits, speechParts, spokenSource, answerForm, answerPermission, changeMode, type FormAnswer, filesOf, switchSession, sessionModels, type SessionModels, actOn, listFolders, startSession, startState, renameSession, type Folder, forgetChat, sendState, sendToSession, listMachineSessions, watchSessions, listModels, machineHistory, normalizeBase, send, watchSession, type Activity, type Connection, type MachineSession, type Needs, type Permission, type Inside, listInside, type Said, type SessionAction, type Step } from "./api";
 import { patched, actionsFor, closingWords, modeChoices, modeWords, effortWord, offeredFor, shortModel, ago, answered, arrived, standing, type Stood, foldersFor, matchesSearch, modelName, newKey, orderedModels, projectName, replyOf, sessionHeading, stepLine, stepsToShow, titleOf, type Chat, type Model, labelOf, findNested, insideLine, runningLine, sessionInLink, needWords, nested, withSkill, writtenOf } from "./logic";
 import { attachmentsLeft, forgetAttachments, useAttachments, useSendWhenDue } from "chat-ui/src/attachments";
 import { draftOf, forgetDrafts, givenBack, keepDraft, useDraft } from "./drafts";
 import { FormView } from "./Form";
 import { InsidePanel } from "./Inside";
 import { ALL, howMany, isActive, labelFor, passes, QUESTIONS, rowsOf, statusOf, toggled, type Filters, type Shown } from "./filters";
-import { ConnectorsPanel, FiltersPanel, ModelPanel, ModePanel, SkillsPanel } from "./Panels";
+import { ConnectorsPanel, FiltersPanel, LimitsPanel, ModelPanel, ModePanel, SkillsPanel } from "./Panels";
+import { shownFor, type LimitShown, type PlanLimit } from "./limits";
 import { pop, push, replace, top } from "./nav";
 import { enqueue, first, intoWork, queuedOf as queuedOfSid, forgetQueues, holdFor, pause, queueLine, unqueue, useQueue, useQueueRunner, useQueuesVersion, type Queued } from "./queue";
 import { beginsDay, Day, Icon, type IconName, saidAt, Pulse, setMovingLights, useMovingLights, ChatTheme, Composer, Conversation, From, Mine, Notice, Theirs, Working, Standing, contextGauge, type Listening } from "chat-ui";
@@ -362,6 +363,56 @@ function HeaderButton({ styles, icon, label, onPress, disabled = false, testID }
       <Icon name={icon} color={styles.link.color} />
     </Pressable>
   );
+}
+
+/** How much of its plan's limit the chat's engine has used, beside its menu: the number, said as used,
+ * with "wk" or "5h" so that it is not read as the context; its level in its colour, its icon's shape
+ * and its words. A reading that has reset is a dash, one only old is dimmed. Nothing when none was
+ * read or the server shows none. */
+function LimitBadge({ styles, shown, problem, onPress }: { styles: Styles; shown: LimitShown | null; problem: string; onPress: () => void }) {
+  if (!shown && !problem) return null;
+  const level = shown?.level ?? "unknown";
+  const colour = level === "critical" ? styles.error.color : level === "warning" ? styles.warn.color : styles.muted.color;
+  const label = shown ? shown.label : `Plan limit unavailable: ${problem} Double-tap for details.`;
+  return (
+    <Pressable style={[styles.limit, shown?.stale && { opacity: 0.6 }]} onPress={onPress} accessibilityRole="button" accessibilityLabel={label} testID="header-limit">
+      <Icon name={level === "critical" ? "gaugeFull" : "gauge"} size={16} color={colour} />
+      <Text style={[styles.limitText, { color: colour }]} numberOfLines={1}>
+        {shown ? shown.text : "—"}
+      </Text>
+    </Pressable>
+  );
+}
+
+/** The plan's limits as the server last read them, asked again each minute while a chat is open; its
+ * clock is the server's, which `at` and `resets_at` are of. A server that shows none is not asked again. */
+function usePlanLimits(connection: Connection): { limits: PlanLimit[]; now: number; problem: string } {
+  const [got, setGot] = useState<{ limits: PlanLimit[]; skew: number; problem: string }>({ limits: [], skew: 0, problem: "" });
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    let live = true;
+    let off = false;
+    const look = () => {
+      if (off) return;
+      planLimits(connection).then(
+        ({ limits, now }) => live && setGot({ limits, skew: now - Date.now() / 1000, problem: "" }),
+        (failed: { code?: string; message?: string }) => {
+          off = failed?.code === "not_set";
+          if (live) setGot((was) => ({ ...was, problem: off ? "" : failed?.message || "The limits could not be read." }));
+        },
+      );
+    };
+    look();
+    const timer = setInterval(() => {
+      look();
+      setTick((n) => n + 1);
+    }, 60_000);
+    return () => {
+      live = false;
+      clearInterval(timer);
+    };
+  }, [connection]);
+  return { limits: got.limits, now: Date.now() / 1000 + got.skew, problem: got.problem };
 }
 
 /** Back one screen: the arrow alone, as on every phone; the gesture and the browser's Back do it too. */
@@ -1157,7 +1208,9 @@ function MachineSessionView({
   const modelShown = modelNow ? shortModel(modelNow, offer.models) : offer.models.length ? "Model" : "";
   const efforts = offeredFor(modelNow, offer.models)?.efforts || [];
   const thinks = effort || session.effort || "";
-  const [panel, setPanel] = useState<"skills" | "connectors" | "model" | "mode" | "running" | "inside" | null>(null);
+  const [panel, setPanel] = useState<"skills" | "connectors" | "model" | "mode" | "running" | "inside" | "limits" | null>(null);
+  const plan = usePlanLimits(connection);
+  const planShown = shownFor(plan.limits, session.engine, plan.now);
   /** The turn there was when a reply was sent: its steps are not the reply's. */
   const stood = useRef<Stood>({ count: 0, at: "" });
   const turnBefore = useRef("");
@@ -1554,9 +1607,12 @@ function MachineSessionView({
       follow
       onRefresh={load}
       head={<>
-      <Header styles={styles} title={heading}
+      <Header styles={styles} title={heading} buttons={planShown || plan.problem ? 2.5 : 1}
         left={<BackButton styles={styles} label="Back to chats" onPress={onBack} />}
-        right={<HeaderButton styles={styles} icon="more" label="Session options" onPress={() => setMenu(true)} disabled={one.busy} testID="header-more" />}
+        right={<>
+          <LimitBadge styles={styles} shown={planShown} problem={plan.problem} onPress={() => setPanel("limits")} />
+          <HeaderButton styles={styles} icon="more" label="Session options" onPress={() => setMenu(true)} disabled={one.busy} testID="header-more" />
+        </>}
       />
       <View style={{ paddingHorizontal: 16, paddingVertical: 8 }}>
         <Standing
@@ -1674,6 +1730,8 @@ function MachineSessionView({
         }} />
       ) : panel === "connectors" ? (
         <ConnectorsPanel connection={connection} engine={session.engine} cwd={session.project || "/"} onClose={() => setPanel(null)} />
+      ) : panel === "limits" ? (
+        <LimitsPanel limits={plan.limits} now={plan.now} engine={session.engine} problem={plan.problem} warn={styles.warn.color} onClose={() => setPanel(null)} />
       ) : panel === "mode" && mode ? (
         <ModePanel now={mode.now} offered={mode.offered} why={mode.why} onPick={(to) => void putIn(to)} onClose={() => setPanel(null)} />
       ) : panel === "inside" || panel === "running" ? (
@@ -2026,6 +2084,9 @@ function makeStyles(c: Palette) {
     header: { flexDirection: "row", alignItems: "center", height: HEADER_HEIGHT, paddingHorizontal: 4, borderBottomWidth: 1, borderColor: c.border, gap: 4 },
     headerSide: { flexDirection: "row", alignItems: "center" },
     headerButton: { width: HEADER_BUTTON, height: HEADER_BUTTON, alignItems: "center", justifyContent: "center" },
+    limit: { height: HEADER_BUTTON, minWidth: HEADER_BUTTON, paddingHorizontal: 4, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 3 },
+    limitText: { fontSize: 13, fontWeight: "600", fontVariant: ["tabular-nums"] },
+    warn: { color: c.warn },
     section: { color: c.text, fontSize: 15, fontWeight: "700" },
     headerTitle: { flex: 1, textAlign: "center", fontSize: 17, fontWeight: "700", color: c.text },
     link: { color: c.accent, fontSize: 16, fontWeight: "600" },

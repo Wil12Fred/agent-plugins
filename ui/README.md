@@ -50,6 +50,10 @@ phone / browser ──token──► sessions-api ──► agent-sessions (a co
 - **Open in terminal**, in the menu of a closed session of Claude Code's, opens it again in a terminal on the
   server (tmux unless the machine says otherwise), on the model it ran on, and says where. One open already is
   refused with why. Codex sessions have no such command, so the option does not appear for them.
+- **The plan's limit** of a chat's engine is beside its menu: the week used ("45% wk"), or the 5 hours from
+  90 % on ("92% 5h"), grey, amber from 70 %, red from 90 %, the icon full at red. A window that reset since it was
+  read is a dash, never its old number; a reading older than 30 min (5 h) or 6 h (week) is dimmed. Tapped, every
+  window of both plans: used, when it resets, how old. Nothing when the server shows none.
 - **Under an answer**, *Copy* puts what it says, as written, with its marks, on the clipboard, and *Play* reads it
   aloud with the server's voice (`SESSIONS_API_SPEECH_COMMAND`): part by part, the first heard while the next is
   made, the one after asked for ahead. No code is read. A server with no voice says so under the answer.

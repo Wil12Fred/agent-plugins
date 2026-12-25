@@ -4,6 +4,7 @@
 import { uploadFile, type FileDoor } from "chat-ui/src/upload";
 import { openStream, SseDecoder, type XhrLike } from "chat-ui/src/stream";
 
+import { type PlanLimit } from "./limits";
 import type { Model, SessionEvent } from "./logic";
 
 export type Connection = { base: string; token: string };
@@ -68,6 +69,11 @@ export function speechParts(connection: Connection, text: string): Promise<{ par
 /** Where a part's sound is, with what lets the player in. */
 export function spokenSource(connection: Connection, id: string): { uri: string; headers: Record<string, string> } {
   return { uri: `${connection.base}/v1/speech/${id}`, headers: { Authorization: `Bearer ${connection.token}` } };
+}
+
+/** How much of each plan limit is used, as last read on the server, and the server's clock. */
+export function planLimits(connection: Connection): Promise<{ limits: PlanLimit[]; now: number }> {
+  return call(connection, "GET", "/v1/limits");
 }
 
 export function forgetChat(connection: Connection, key: string): Promise<unknown> {

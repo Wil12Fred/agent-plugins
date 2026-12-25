@@ -48,6 +48,8 @@ KEY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 CHAT = re.compile(r"^/v1/chats/([^/]+)$")
 MESSAGES = re.compile(r"^/v1/chats/([^/]+)/messages$")
 MAX_BODY = 1_000_000
+LIMITS_TIMEOUT = 10
+"""Seconds ``plan-limits`` may take: it reads the end of a few files."""
 """The most a request body may be: a long history fits; a mistake does not."""
 SID = re.compile(r"^[0-9A-Za-z][0-9A-Za-z-]{3,63}$")
 """A machine session's id or a unique prefix of it; never an option."""
@@ -251,6 +253,8 @@ class Settings:
     """The ``session_loads.py`` of the agents' toolkit. Empty: no connectors are shown."""
     speech_command: tuple[str, ...] = ()
     """A voice: ``--lang``, ``--out`` a WAV, the words on its input. Empty: none reads aloud."""
+    limits_command: tuple[str, ...] = ()
+    """``plan-limits``: how much of each plan limit is used. Empty: none is shown."""
 
     @classmethod
     def from_environ(cls, environ: Mapping[str, str]) -> Settings:
@@ -277,6 +281,7 @@ class Settings:
                 shlex.split(environ.get("SESSIONS_API_CONNECTORS_COMMAND", ""))
             ),
             speech_command=tuple(shlex.split(environ.get("SESSIONS_API_SPEECH_COMMAND", ""))),
+            limits_command=tuple(shlex.split(environ.get("SESSIONS_API_LIMITS_COMMAND", ""))),
         )
 
 
@@ -470,6 +475,8 @@ class Handler(BaseHTTPRequestHandler):
         if method == "DELETE" and (found := FILE.match(path)):
             self.files.drop(found.group(1))
             return self._json(200, {"id": found.group(1)})
+        if method == "GET" and path == "/v1/limits":
+            return self._limits()
         if method == "POST" and path == "/v1/speech":
             return self._speech()
         if method == "GET" and (found := SPOKEN.match(path)):
@@ -594,6 +601,30 @@ class Handler(BaseHTTPRequestHandler):
 
     def _query(self, name: str) -> str:
         return (urllib.parse.parse_qs(self.path.partition("?")[2]).get(name) or [""])[0]
+
+    def _limits(self) -> None:
+        """``{limits: [{sensor, engine, window, percent, resets_at, at, state}], now}``, from
+        ``plan-limits --json list``: ``now`` is the server's clock, which ``at`` and ``resets_at``
+        are of. ``501 not_set`` when no command is set."""
+        if not self.settings.limits_command:
+            return self._error(
+                501, "not_set", "set SESSIONS_API_LIMITS_COMMAND on the server to see the limits"
+            )
+        try:
+            done = subprocess.run(
+                [*self.settings.limits_command, "--json", "list"],
+                capture_output=True,
+                text=True,
+                timeout=LIMITS_TIMEOUT,
+                stdin=subprocess.DEVNULL,
+                check=False,
+            )
+            data = json.loads(done.stdout).get("data") if done.returncode == 0 else None
+        except (OSError, subprocess.TimeoutExpired, ValueError, AttributeError):
+            data = None
+        if not isinstance(data, list):
+            return self._error(502, "limits_failed", "the plan's limits could not be read")
+        return self._json(200, {"limits": data, "now": time.time()})
 
     def _speech(self) -> None:
         """``{text, lang?}``: the parts it is read in, ``{parts: [{id, text, lang}]}``, each heard

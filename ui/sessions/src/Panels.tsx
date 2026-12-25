@@ -7,6 +7,7 @@ import { ActivityIndicator, FlatList, Modal, Pressable, StyleSheet, Switch, Text
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { ALL, choicesOf, howMany, passes, QUESTIONS, SHOWN, toggled, type Filters, type Question, type Row, type Shown } from "./filters";
+import { hasReset, levelOf, limitWords, ordered, type PlanLimit } from "./limits";
 import { connectorNote, effortWord, modeChoices, modeWords } from "./logic";
 import { listConnectors, listSkills, switchConnector, type Connection, type Connector, type ModelChoice, type Skill } from "./api";
 
@@ -315,8 +316,37 @@ export function ModePanel({ now, offered, why = "", onPick, onClose }: { now: st
   );
 }
 
+/** Each window of each plan read, the chat's engine first: how much is used, when it resets, and
+ * how old the reading is. No action: a reading cannot be asked for, it comes with an answer. */
+export function LimitsPanel({ limits, now, engine, problem = "", warn, onClose }: { limits: PlanLimit[]; now: number; engine: string; problem?: string; warn: string; onClose: () => void }) {
+  const styles = useChatStyles(makeStyles);
+  const rows = ordered(limits, engine);
+  return (
+    <Panel title="Plan limits" note={problem || (rows.length ? "Read from Claude Code's status line and Codex's session logs, as each last answered." : "Nothing read yet: a session has to answer once.")} onClose={onClose}>
+      {rows.map((one) => {
+        const { name, used, when } = limitWords(one, now);
+        const gone = hasReset(one, now);
+        const level = gone ? "unknown" : levelOf(one.percent as number);
+        const colour = level === "critical" ? styles.problem.color : level === "warning" ? warn : styles.link.color;
+        return (
+          <View key={one.sensor} style={styles.row} accessible accessibilityLabel={`${name}. ${used}. ${when}`} testID={`limit-${one.sensor}`}>
+            <View style={[styles.beside, { justifyContent: "space-between" }]}>
+              <Text style={styles.name}>{name}</Text>
+              <Text style={[styles.name, level !== "normal" && level !== "unknown" ? { color: colour } : null]}>{used}</Text>
+            </View>
+            <View style={styles.track}>{gone ? null : <View style={[styles.used, { width: `${Math.min(100, Math.max(0, one.percent as number))}%`, backgroundColor: colour }]} />}</View>
+            <Text style={styles.note}>{when}</Text>
+          </View>
+        );
+      })}
+    </Panel>
+  );
+}
+
 const makeStyles = (c: ChatColors) =>
   StyleSheet.create({
+    track: { height: 6, borderRadius: 3, backgroundColor: c.border, overflow: "hidden", marginVertical: 4 },
+    used: { height: 6 },
     shade: { flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(0,0,0,0.35)" },
     above: { flex: 1, minHeight: 80 },
     panel: { maxHeight: "80%", backgroundColor: c.card, borderTopLeftRadius: 16, borderTopRightRadius: 16, padding: 16, gap: 10 },

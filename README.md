@@ -73,6 +73,7 @@ apps/                      services and CLIs, sharing `opscore`
 ├── session-alerts/        tells a person, once, that a session waits for them
 ├── device-watch/          the physical device an agent needs: adb state, asking its owner, one-app screenshots
 ├── otp/                   one-time codes (TOTP) from accounts in the OS keyring, an authenticator's export imported
+├── plan-limits/           how much of each plan limit Claude Code and Codex used, each window a sensor
 └── tests/                 what reads the whole stack as text (`make layers`): no package of its own
 ```
 
@@ -100,10 +101,11 @@ apps/                      services and CLIs, sharing `opscore`
 | `apps/device-watch` | 56 + 2 integration |
 | `apps/notifiers` | 7 |
 | `apps/session-alerts` | 9 |
-| `apps/sessions-api` | 64 |
+| `apps/sessions-api` | 65 |
 | `apps/chat-files` | 15 |
 | `apps/otp` | 23 |
-| `ui` (`make ui-check`) | 57 |
+| `apps/plan-limits` | 4 |
+| `ui` (`make ui-check`) | 421 |
 
 ---
 

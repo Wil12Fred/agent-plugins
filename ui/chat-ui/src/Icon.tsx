@@ -20,6 +20,8 @@ const STROKES = {
   copied: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
   play: '<path d="M7.5 4.8v14.4a.8.8 0 0 0 1.2.7l11.3-7.2a.8.8 0 0 0 0-1.4L8.7 4.1a.8.8 0 0 0-1.2.7z"/>',
   stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
+  gauge: '<path d="M4 16a8 8 0 0 1 16 0"/><path d="M12 16l4-5"/><circle cx="12" cy="16" r="1"/>',
+  gaugeFull: '<path d="M4 16a8 8 0 0 1 16 0"/><path d="M12 16l6.5-2"/><circle cx="12" cy="16" r="1"/><path d="M12 20.5v.01"/>',
   more: '<circle cx="12" cy="5" r="0.9"/><circle cx="12" cy="12" r="0.9"/><circle cx="12" cy="19" r="0.9"/>',
 };
 

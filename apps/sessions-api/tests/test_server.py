@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import io
 import json
 import os
@@ -112,6 +113,7 @@ class ServerCase(unittest.TestCase):
             (sys.executable, str(FAKE), "transcribe"),
             (sys.executable, str(FAKE), "connectors"),
             speech_command=(sys.executable, str(FAKE), "speak"),
+            limits_command=(sys.executable, str(FAKE), "limits"),
         )
         self.fake_calls = Path(scratch.name) / "calls"
         patcher = unittest.mock.patch.dict(
@@ -1064,6 +1066,29 @@ class SpeechCase(ServerCase):
         self.assertEqual(self.call("POST", "/v1/speech", {"text": " "})[0], 400)
         self.assertEqual(self.call("POST", "/v1/speech", {"text": "hi", "lang": "fr"})[0], 400)
         self.assertEqual(self.call("POST", "/v1/speech", {"text": "hi"}, token="wrong")[0], 401)
+
+
+class LimitsCase(ServerCase):
+    def test_the_plans_limits_are_given_with_the_servers_clock(self) -> None:
+        """Rule: each window as ``plan-limits`` read it, a reset one with no percent, and the
+        server's ``now``: the phone's clock may be off, and an age is told from the server's."""
+        before = time.time()
+        status, _, body = self.call("GET", "/v1/limits")
+        self.assertEqual(status, 200)
+        given = json.loads(body)
+        self.assertEqual(
+            [(one["sensor"], one["percent"]) for one in given["limits"]],
+            [("claude.week", 45.0), ("codex.5h", None)],
+        )
+        self.assertGreaterEqual(given["now"], before)
+        with unittest.mock.patch.dict(os.environ, {"FAKE_LIMITS_FAIL": "1"}):
+            self.assertEqual(self.call("GET", "/v1/limits")[0], 502)
+        # Control: none set is said, and names what sets it.
+        handler = self.api.RequestHandlerClass
+        handler.settings = dataclasses.replace(handler.settings, limits_command=())  # type: ignore[attr-defined]
+        status, _, body = self.call("GET", "/v1/limits")
+        self.assertEqual(status, 501)
+        self.assertIn("SESSIONS_API_LIMITS_COMMAND", body)
 
 
 if __name__ == "__main__":

@@ -1633,4 +1633,36 @@ test.describe.serial("a chat from start to forgotten", () => {
     await settle(page);
     await page.goBack();
   });
+
+  test("zr. the plan's limit of a chat's engine is beside its menu, said as used; the panel has every window; a reset one is a dash", async () => {
+    await settle(page);
+    await page.getByRole("button", { name: "fix the build, claude, busy" }).click();
+    const badge = page.getByTestId("header-limit");
+    await expect(badge).toHaveText("45% wk");
+    await expect(badge).toHaveAccessibleName(/^Claude weekly limit: 45 percent used, normal\. .*As of 1 min ago\. Double-tap for details\.$/);
+    // Beside the menu, inside the bar, and the title still there.
+    const [limit, more] = [(await badge.boundingBox())!, (await page.getByRole("button", { name: "Session options" }).boundingBox())!];
+    expect(limit.x + limit.width).toBeLessThanOrEqual(more.x + 1);
+    expect(limit.y).toBeGreaterThanOrEqual(0);
+    await badge.click();
+    await expect(page.getByRole("heading", { name: "Plan limits" })).toBeVisible();
+    await expect(page.getByTestId("limit-claude.week")).toHaveAccessibleName(/^Claude · weekly\. 45% used\. Resets in .*\. As of 1 min ago\.$/);
+    await expect(page.getByTestId("limit-codex.5h")).toHaveAccessibleName("Codex · 5-hour. Reset since it was read. A new reading comes with its next answer.");
+    await page.getByRole("button", { name: "Close", exact: true }).click();
+    await settle(page);
+    await page.goBack();
+    // Codex has only a window that reset: a dash, never its old percent.
+    await page.getByRole("button", { name: /^write tests, codex, / }).click();
+    await expect(page.getByTestId("header-limit")).toHaveText("— 5h");
+    await settle(page);
+    await page.goBack();
+    // Control: a server that shows none has no such button.
+    await page.route("**/v1/limits", (route) => route.fulfill({ status: 501, headers: { "Access-Control-Allow-Origin": "*" }, json: { error: { code: "not_set", message: "set SESSIONS_API_LIMITS_COMMAND" } } }));
+    await page.getByRole("button", { name: "fix the build, claude, busy" }).click();
+    await expect(page.getByRole("button", { name: "Session options" })).toBeVisible();
+    await expect(page.getByTestId("header-limit")).toHaveCount(0);
+    await page.unroute("**/v1/limits");
+    await settle(page);
+    await page.goBack();
+  });
 });
