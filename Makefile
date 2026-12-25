@@ -8,7 +8,7 @@ APPS    := apps/opscore apps/cloudprobe apps/gpull apps/jiractl apps/slackctl ap
            apps/terminals apps/claude-sessions apps/codex-sessions apps/agent-sessions apps/slack-bridge \
            apps/slack-app apps/totalpass apps/transbank-sandbox apps/mercadopago-sandbox apps/mcp-hub \
            apps/model-gateway apps/anthropic-models apps/ollama-models apps/openai-models \
-           apps/gateway-chat apps/app-channel apps/bookkit apps/review-monitor
+           apps/gateway-chat apps/app-channel apps/mathspeech apps/bookkit apps/review-monitor
 # Every package with tests marked `integration`.
 INTEGRATION := apps/jiractl apps/gitlabctl apps/terminals apps/claude-sessions apps/codex-sessions \
                apps/agent-sessions apps/slack-bridge \

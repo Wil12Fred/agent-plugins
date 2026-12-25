@@ -33,10 +33,11 @@ entry points. Nothing imports a sibling it could discover.
 | `gateway-chat` (engine `gateway-chat`, keyed sessions only) | `opscore` | an agent or provider, a channel, the session manager |
 | `model-gateway` (CLI `model-gateway`) | `opscore` | a provider, an agent, a channel, the session manager |
 | `anthropic-models`, `ollama-models`, `openai-models` | `opscore`, `model-gateway` | another provider, a channel, the session manager |
-| `bookkit` (CLI `bookkit`; books, not sessions) | `opscore` | an agent, a channel, the session manager |
+| `bookkit` (CLI `bookkit`; books, not sessions) | `opscore`, `mathspeech` | an agent, a channel, the session manager |
+| `mathspeech` (a formula said in words) | nothing | an agent, a channel, the session manager |
 | `review-monitor` (a GitLab review requested in a Slack thread) | `opscore`, `slackctl` | an agent, a terminal, the session manager |
 | `chat-files` (what is attached to a message) | nothing | an agent, a channel, the session manager |
-| `sessions-api` (what a phone may ask of the session manager, over HTTP) | `chat-files`; the session manager is run as a command and the application channel asked over HTTP | another channel |
+| `sessions-api` (what a phone may ask of the session manager, over HTTP) | `chat-files`, `mathspeech`; the session manager is run as a command and the application channel asked over HTTP | another channel |
 | `notifiers` (where a message to a person goes; KDE Connect) | `opscore` | an agent, a channel, the session manager |
 | `session-alerts` (tells a person that a session waits) | `opscore`, `notifiers`; the session manager is run as a command | an agent, a channel |
 | `device-watch` (a device an agent needs; adb) | `opscore`, `notifiers` | an agent, a channel, the session manager |

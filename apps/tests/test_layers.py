@@ -41,6 +41,7 @@ OURS = {
     "gateway_chat",
     "app_channel",
     "bookkit",
+    "mathspeech",
     "device_watch",
     "chat_files",
     "sessions_api",
@@ -217,7 +218,12 @@ LAYERS = (
     ),
     layer(
         "bookkit",
-        "opscore",
+        "opscore mathspeech",
+        {"an agent": AGENT, "a channel": CHANNEL, "the session manager": GATEWAY},
+    ),
+    layer(
+        "mathspeech",
+        "",
         {"an agent": AGENT, "a channel": CHANNEL, "the session manager": GATEWAY},
     ),
     *(
@@ -239,7 +245,7 @@ LAYERS = (
     ),
     layer(
         "sessions-api",
-        "chat_files",
+        "chat_files mathspeech",
         {"another channel": r"slack"},
     ),
     layer(

@@ -608,7 +608,7 @@ are said:
    each translation's): `{"exact text": "words"}`, the key a code span's text without its
    backticks, or text in prose as written, found wherever it stands as whole words. A code
    span's key is matched whole, never inside a longer span;
-2. else by the rules (`bookkit/speech.py`), deterministic, in English and Spanish:
+2. else by the rules ([mathspeech](../mathspeech/README.md)), deterministic, in English and Spanish:
 
 | written | English | Spanish |
 |---|---|---|
@@ -928,7 +928,7 @@ read with `safe_load` only).
 
 ## Tests
 
-673 offline tests: every rule refused on a mutation of the good fixture book
+565 offline tests: every rule refused on a mutation of the good fixture book
 (`tests/fixtures/books/good` has every block kind and a figure spec; `bad-exercise` breaks
 four rules at once), the EPUB checks each shown to fail, the bundle against its schema,
 scaffolding and the MCP round trip, the read-only server a host mounts, the spoken rules on the owner's examples in both

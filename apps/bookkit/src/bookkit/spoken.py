@@ -29,6 +29,7 @@ from typing import Any, NamedTuple
 from urllib.parse import urlparse
 
 import yaml  # type: ignore[import-untyped]
+from mathspeech import LANGS, Said, say, say_prose
 
 from bookkit.book import (
     ANCHORED,
@@ -49,7 +50,6 @@ from bookkit.book import (
 from bookkit.epub import indented_code
 from bookkit.knowledge import source_text
 from bookkit.markdown import LIST_ITEM, TABLE_SEP, split_row
-from bookkit.speech import LANGS, Said, say, say_prose
 
 FORMULA_FENCES = frozenset({"", "math", "text"})
 """Fenced blocks read line by line: ``math`` and a bare fence as formulas, ``text`` as plain

@@ -67,6 +67,7 @@ apps/                      services and CLIs, sharing `opscore`
 ├── gateway-chat/          an engine for keyed sessions: no memory; each turn one gateway /v1/chat
 ├── app-channel/           an application's end users as keyed sessions, served over HTTP
 ├── bookkit/               Markdown books as structured sources: check, EPUB, JSON bundle, audiobook, scaffolding, MCP
+├── mathspeech/            a formula said in words (O(n): "big O of n"), English and Spanish, standard library only
 ├── sessions-api/          what a phone may ask of the session manager, over HTTP; the server of ui/sessions
 ├── chat-files/            what is attached to a chat's message: kept, prepared, put in words for a model
 ├── notifiers/             where a short message to a person goes: KDE Connect, any command, nowhere
@@ -86,7 +87,7 @@ apps/                      services and CLIs, sharing `opscore`
 | `apps/claude-sessions` | 487 + 7 integration |
 | `apps/codex-sessions` | 218 + 4 integration |
 | `apps/terminals` | 55 + 3 integration |
-| `apps/tests` (`make layers`) | 91 |
+| `apps/tests` (`make layers`) | 123 |
 | `apps/mcp-hub` | 31 + 1 integration |
 | `apps/cloudprobe` | 86 |
 | `apps/opscore` | 242 |
@@ -105,6 +106,7 @@ apps/                      services and CLIs, sharing `opscore`
 | `apps/chat-files` | 15 |
 | `apps/otp` | 23 |
 | `apps/plan-limits` | 5 |
+| `apps/mathspeech` | 117 |
 | `ui` (`make ui-check`) | 425 |
 
 ---

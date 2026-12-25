@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import pytest
 
-from bookkit.speech import formulas, say, say_prose, without_ipa
+from mathspeech import formulas, say, say_prose, without_ipa
 
 READINGS = [
     # The owner's examples: a function by what it is, a power by its name.
