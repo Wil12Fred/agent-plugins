@@ -81,7 +81,7 @@ apps/                      services and CLIs, sharing `opscore`
 | `plugins/agent-toolkit` | 341 |
 | `apps/slack-app` | 39 |
 | `apps/slack-bridge` | 265 unit + 26 integration (parity with the code before the split, standalone, e2e) |
-| `apps/agent-sessions` | 564 + 3 integration |
+| `apps/agent-sessions` | 681 + 3 integration |
 | `apps/claude-sessions` | 349 + 7 integration |
 | `apps/codex-sessions` | 193 + 4 integration |
 | `apps/terminals` | 46 + 3 integration |
@@ -100,7 +100,7 @@ apps/                      services and CLIs, sharing `opscore`
 | `apps/device-watch` | 56 + 2 integration |
 | `apps/notifiers` | 7 |
 | `apps/session-alerts` | 9 |
-| `apps/sessions-api` | 47 |
+| `apps/sessions-api` | 58 |
 | `apps/chat-files` | 15 |
 | `apps/otp` | 23 |
 | `ui` (`make ui-check`) | 57 |

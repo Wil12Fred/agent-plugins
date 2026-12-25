@@ -349,8 +349,11 @@ class Hub:
     started again (and ``resync`` said) when it ends while somebody listens. Each event gets an
     id; the last ones are kept for a listener that comes back."""
 
-    def __init__(self, command: list[str], shape: Any) -> None:
-        self.command, self.shape = command, shape
+    def __init__(
+        self, command: list[str], shape: Any, words: tuple[str, ...] = ("sessions",)
+    ) -> None:
+        # ``words``: the settings' ``sessions``, so the stream asks as the client it serves
+        self.command, self.shape, self.words = command, shape, words
         self.lock = threading.Lock()
         self.listeners: set[queue.Queue[tuple[int, dict[str, Any]]]] = set()
         self.child: subprocess.Popen[str] | None = None
@@ -381,7 +384,7 @@ class Hub:
 
     def _start(self) -> None:
         child = subprocess.Popen(
-            [*self.command, "--json", "sessions", "events"],
+            [*self.command, "--json", *self.words, "events"],
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             text=True,
@@ -1362,7 +1365,7 @@ def build(settings: Settings, host: str, port: int) -> ThreadingHTTPServer:
         (Handler,),
         {
             "settings": settings,
-            "hub": Hub(list(settings.sessions_command), _shaper(settings)),
+            "hub": Hub(list(settings.sessions_command), _shaper(settings), settings.sessions),
             "sends": Sends(),
             "starts": Sends(),
             "connecting": threading.Lock(),

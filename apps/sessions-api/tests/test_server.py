@@ -679,6 +679,25 @@ class SessionsApiTest(ServerCase):
             named = [c[c.index("sessions") :][:3] == ["sessions", "--as", "phone"] for c in calls]
             self.assertEqual(set(named), {bool(client)}, calls)
 
+    def test_the_event_stream_asks_as_the_client_too(self) -> None:
+        """Rule: the events are a listing of their own; started without the name, a client's
+        stream told every project's sessions (found in review). Control: no name, none added."""
+        started: list[list[str]] = []
+
+        class Child:
+            stdout = io.StringIO("")
+
+        def popen(command: list[str], **_kw: Any) -> Child:
+            started.append(command)
+            return Child()
+
+        for client, words in (("phone", ["sessions", "--as", "phone"]), ("", ["sessions"])):
+            given = dataclasses.replace(self.api.RequestHandlerClass.settings, client=client)
+            hub = server.Hub(["agent-sessions"], None, given.sessions)
+            with unittest.mock.patch.object(server.subprocess, "Popen", popen):
+                hub._start()
+            self.assertEqual(started[-1], ["agent-sessions", "--json", *words, "events"])
+
     # --- files, skills, connectors, models ------------------------------------------
 
     def wait_for(self, met) -> None:

@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 from opscore.errors import ConfigError, NotFoundError
 
-from agent_sessions import opened_by, scope
+from agent_sessions import events, opened_by, scope
 from agent_sessions import settings as settings_mod
 from agent_sessions.managed import Find, NoWorkers, Owned
 from agent_sessions.scope import Scope
@@ -342,3 +342,16 @@ def test_a_name_that_is_not_there_is_refused_and_never_means_everything(index: P
     gone = settings_mod.load({"projects": ["a=b"], "projects_file": str(index) + "x"}, {})
     with pytest.raises(ConfigError, match="does not exist"):
         scope.of(gone, "a")
+
+
+def test_an_event_of_another_project_is_not_told_to_a_client(
+    both: tuple[Engine, Sessions, Sessions],
+) -> None:
+    """Rule: a client's event stream says nothing of another project's session, not even its
+    id with an empty row (it told that the session exists and when it works). Control: its
+    own session is told, and the operator is told of both."""
+    engine, whole, client = both
+    assert events.told(client, engine, OUT, "changed") is None
+    own = events.told(client, engine, IN, "changed")
+    assert own is not None and own["sid"] == IN and own["row"] is not None
+    assert events.told(whole, engine, OUT, "changed") is not None
