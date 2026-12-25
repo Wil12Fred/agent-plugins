@@ -686,6 +686,7 @@ test.describe.serial("a chat from start to forgotten", () => {
     await settle(page);
     await rows.first().click();
     await expect(page.getByText("Answer it on the server, in its terminal", { exact: false })).toBeVisible();
+    await expect(page.getByText("It asks nothing", { exact: false })).toHaveCount(0);
     // What is written waits for it to be answered: it would be the answer, typed in now.
     await page.getByLabel("Reply").fill("yes");
     await expect(page.getByRole("button", { name: "Send" })).toHaveCount(0);
@@ -694,6 +695,33 @@ test.describe.serial("a chat from start to forgotten", () => {
     await settle(page);
     await page.goBack();
     await page.unroute("**/v1/sessions");
+  });
+
+  test("z1. a menu open in its terminal is named for what it is, not as a question to look for", async () => {
+    // Measured on a phone (2026-12-25): "Waits for you / Answer it on the server" for a session whose
+    // Claude Code said `dialog open`, while its terminal showed nothing to answer.
+    await page.route("**/v1/sessions", async (route) => {
+      const answer = await route.fetch();
+      const told = await answer.json();
+      for (const one of told.sessions) if (one.sid === "bbbb2222-y") one.needs = { kind: "dialog", text: "", since: 1, open: true };
+      await route.fulfill({ response: answer, json: told });
+    });
+    await show(page, "Archived");
+    await show(page, "Active");
+    const rows = page.getByRole("button", { name: /, (claude|codex), \w+/ });
+    await expect(rows.first()).toHaveAccessibleName(/A menu is open in its terminal$/);
+    await expect(page.getByText("✋ A menu is open in its terminal")).toBeVisible();
+    await settle(page);
+    await rows.first().click();
+    await expect(page.getByText("press Esc in that terminal on the server", { exact: false })).toBeVisible();
+    await expect(page.getByText("Answer it on the server, in its terminal", { exact: false })).toHaveCount(0);
+    await settle(page);
+    await page.goBack();
+    await page.unroute("**/v1/sessions");
+    // The list asks again, so the menu it was told of is not carried into the next test.
+    await show(page, "Archived");
+    await show(page, "Active");
+    await expect(page.getByText("✋ A menu is open in its terminal")).toHaveCount(0);
   });
 
   test("z2. a form is answered from here: every question first, a refusal keeps what was chosen, and it goes once", async () => {

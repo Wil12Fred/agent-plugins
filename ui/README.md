@@ -41,6 +41,9 @@ phone / browser ──token──► sessions-api ──► agent-sessions (a co
   answered from here: *Allow once* or *Deny*, the two answers every such prompt has; the others ("and don't
   ask again") are given in its terminal. While it asks, what is written waits in line and goes once it is
   answered: typed in at once, it would be the answer.
+- **A menu open in its terminal** is named so, and not as a question to look for: Claude Code says only that one
+  is open (`dialog open`), never what it is, and its terminal may show none; *Esc* there closes it. What is
+  written meanwhile waits for it.
 - **Close session**, in the menu of one open in a terminal and at rest, ends its program and keeps the rest: it
   stays on the screen, and the next message resumes it. Resumed, Claude Code does not keep the permission mode
   it had (measured on 2026-12-19: Plan and Accept edits went on in the computer's default), which is said before.

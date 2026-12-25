@@ -1034,6 +1034,11 @@ function StartSessionView({ styles, connection, onBack, onStarted }: { styles: S
 const DOING_LABEL: Record<SessionAction, string> = { compact: "Compacting… it may take minutes; you can go back", close: "Closing the session…", open: "Opening it in a terminal…", archive: "Archiving…", unarchive: "Bringing it back…", delete: "Deleting…" };
 const ACTION_LABEL: Record<SessionAction, string> = { compact: "Compact", close: "Close session", open: "Open in terminal", archive: "Archive", unarchive: "Unarchive", delete: "Delete" };
 
+/** What a session that waits on a menu of its own is told: Claude Code says only that one is open, never
+ * what it is, and the terminal may show nothing (measured on a phone, 2026-12-25: nothing on its screen,
+ * every message queued behind it). */
+const DIALOG_OPEN = "It asks nothing. Claude Code says so even when its terminal shows no menu: press Esc in that terminal on the server. What you write here waits until it closes.";
+
 /** Yes or no before a write that cannot be undone; the browser's own dialog on the web. */
 function confirmed(question: string, detail: string, yes: string): Promise<boolean> {
   if (Platform.OS === "web") return Promise.resolve(typeof window !== "undefined" && window.confirm(`${question}\n\n${detail}`));
@@ -1697,7 +1702,7 @@ function MachineSessionView({
             <FormView key={form.id} form={form} sending={answering} problem={formProblem.id === form.id ? formProblem.text : ""} onSend={(answers) => void answerIt(form.id, answers)} />
           ) : halfDone ? (
             <Text style={styles.error} accessibilityLiveRegion="polite">{formProblem.text}</Text>
-          ) : needs.open ? <Text style={styles.muted}>Answer it on the server, in its terminal. What you write here waits until it is answered.</Text> : null}
+          ) : needs.open ? <Text style={styles.muted}>{needs.kind === "dialog" ? DIALOG_OPEN : "Answer it on the server, in its terminal. What you write here waits until it is answered."}</Text> : null}
         </View>
       ) : null}
       {canReply ? (

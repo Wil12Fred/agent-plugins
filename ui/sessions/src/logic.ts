@@ -247,7 +247,7 @@ export function runningLine(opened: { status: string; needs?: unknown }[], runni
 
 /** What a session waits for, in words. */
 export function needWords(kind: string): string {
-  return kind === "permission" ? "Needs your approval" : kind === "answer" ? "Asks you something" : kind === "inside" ? "A session it opened needs you" : "Waits for you";
+  return kind === "permission" ? "Needs your approval" : kind === "answer" ? "Asks you something" : kind === "inside" ? "A session it opened needs you" : kind === "dialog" ? "A menu is open in its terminal" : "Waits for you";
 }
 
 /** A model's name for the person: its label, or its id when it is none of the list. */
