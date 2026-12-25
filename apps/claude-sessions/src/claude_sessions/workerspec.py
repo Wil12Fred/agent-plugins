@@ -73,7 +73,13 @@ CLAUDE_AGENT_KEYS = frozenset({"model", "effort", "tools", "disallowed_tools", "
 
 @dataclass(frozen=True)
 class ClaudeWorker:
-    """One named worker session and how it must be started."""
+    """One named worker session and how it must be started.
+
+    A running tmux or background worker is compared with its declaration by ``--model``, its
+    plugin directories and the options of ``worker.COMPARED_FLAGS``; ``tools``, ``restricted``,
+    ``disable_slash_commands`` and ``add_dirs`` are not among them, so a change to one of these
+    reaches a running worker only when it is restarted (``workers restart``). A headless worker
+    has no running process: each turn is launched with what is declared."""
 
     session: str
     cwd: Path
@@ -108,9 +114,12 @@ class ClaudeWorker:
     and ``mcp_config`` say which of those it has. An allow-list, so a tool a later Claude Code
     adds (a cross-session one, say) is not given by default."""
     restricted: bool = False
-    """``--restricted``: no command-running tools, no user/project/local settings files (only
-    ``settings`` and managed ones), and no cross-session messaging socket, so no other session
-    on the machine can reach it."""
+    """``--restricted``: no command-running tools, file tools kept to ``cwd`` and ``add_dirs``,
+    no user/project/local settings files (only ``settings`` and managed ones), and no
+    cross-session messaging socket, so no other session on the machine can list or message it.
+    Measured with Claude Code 2.1.358 (2026-12-25): a headless ``claude -p`` binds
+    ``$XDG_RUNTIME_DIR/cc-socks/<pid>.sock`` while it runs; with ``--restricted`` it binds none,
+    and ``Read`` outside the working directories is refused ("is outside ...")."""
     disable_slash_commands: bool = False
     """``--disable-slash-commands``: no skills and no commands."""
     add_dirs: tuple[Path, ...] = ()

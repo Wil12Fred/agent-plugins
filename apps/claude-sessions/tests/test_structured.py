@@ -16,6 +16,7 @@ import pytest
 from opscore.errors import ConfigError
 
 from claude_sessions import delivery, structured, workerspec
+from claude_sessions import runtime as runtime_module
 from claude_sessions.runtime import RUNTIME
 from claude_sessions.workerspec import ClaudeWorker
 
@@ -427,3 +428,47 @@ def test_rule_a_keyed_mcp_config_starts_its_server_for_the_turns_key(
     plain.write_text(json.dumps({"mcpServers": {}}))
     _, _, command = run(monkeypatch, headless(tmp_path, mcp_config=str(plain)), {}, lines())
     assert command[command.index("--mcp-config") + 1] == str(plain)
+
+
+@pytest.mark.parametrize("key", ['u1", "x', "u1\\\\x", "", "-u1", "u 1"])
+def test_a_key_that_could_break_out_of_the_config_is_refused_before_a_file_is_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, key: str
+) -> None:
+    """Rule: the key is put into JSON text, so only a key of the channel's shape is (no quote,
+    no backslash); anything else refuses before a copy exists or a process starts."""
+    mcp = tmp_path / "tutor.mcp.json"
+    mcp.write_text('{"mcpServers": {"s": {"command": "x", "args": ["--learner", "{key}"]}}}')
+    copies = tmp_path / "copies"
+    copies.mkdir()
+    monkeypatch.setattr(runtime_module.tempfile, "tempdir", str(copies))
+    monkeypatch.setattr(delivery, "stream_headless", lambda *a, **k: pytest.fail("started"))
+    spec = headless(tmp_path, mcp_config=str(mcp))
+    with pytest.raises(ConfigError, match="no key"):
+        RUNTIME.converse(
+            spec, {}, Exchange(key, "hi", SCHEMA, tmp_path / "s.json"), lambda n, d: None
+        )
+    assert list(copies.iterdir()) == []
+
+
+def test_the_keyed_copy_is_removed_when_the_turn_raises(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mcp = tmp_path / "tutor.mcp.json"
+    mcp.write_text('{"mcpServers": {"s": {"command": "x", "args": ["--learner", "{key}"]}}}')
+    copies = tmp_path / "copies"
+    copies.mkdir()
+    monkeypatch.setattr(runtime_module.tempfile, "tempdir", str(copies))
+    seen: list[Path] = []
+
+    def broken(command: list[str], cwd: Path, **_: Any) -> Iterator[dict[str, Any]]:
+        seen.append(Path(command[command.index("--mcp-config") + 1]))
+        assert seen[0].exists()
+        raise KeyboardInterrupt  # not caught by converse: the context still cleans up
+
+    monkeypatch.setattr(delivery, "stream_headless", broken)
+    spec = headless(tmp_path, mcp_config=str(mcp))
+    with pytest.raises(KeyboardInterrupt):
+        RUNTIME.converse(
+            spec, {}, Exchange("u1", "hi", SCHEMA, tmp_path / "s.json"), lambda n, d: None
+        )
+    assert seen and not seen[0].exists() and list(copies.iterdir()) == []
