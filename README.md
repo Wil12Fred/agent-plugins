@@ -220,14 +220,14 @@ codex plugin add payments@agent-plugins
 
 ## This workstation
 
-[`plugins/workstation`](plugins/workstation) is the odd one out: five skills
+[`plugins/workstation`](plugins/workstation) is the odd one out: six skills
 about **Arch machines, KDE and XFCE,** rather than about any project — recovering the
 network after a system update, pacman and wedged devices, enabling or disabling
 a USB webcam per-device when one will not start, why KDE stops opening Slack
 notifications after a Slack update (and a user service that rescues the clicks
 Slack itself swallows), what breaks when the monitor cable moves from
-one GPU to the other, and where a sound setting actually lives when the machine
-keeps forgetting it, converting an Arch derivative running XFCE to plain Arch, and opening a web page
+one GPU to the other, why windows come back small when a monitor wakes up with a
+corrupt EDID, where a sound setting actually lives when the machine keeps forgetting it, converting an Arch derivative running XFCE to plain Arch, and opening a web page
 as its own desktop application with its own icon, profile and user agent.
 
 It is here rather than in a work repository because it is about the machine, not

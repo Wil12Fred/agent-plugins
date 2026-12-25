@@ -115,6 +115,7 @@ layers: ## What each package of the stack may import and must never name
 # scripts listed here are gated; older ones join when they get tests.
 SCRIPTS := plugins/workstation/skills/linux-xfce-workstation-ops/scripts/webapp_launch.py \
            plugins/workstation/skills/linux-pipewire-audio-ops/scripts/sink_keepawake.py \
+           plugins/workstation/skills/linux-monitor-wake-edid/scripts/edid_last_good.py \
            plugins/slack-bridge/hooks/only_the_bridge_posts.py \
            plugins/agent-sessions/hooks/keep_question.py \
            plugins/ui-review/skills/reviewing-an-interface/scripts/ui_dump_check.py \
