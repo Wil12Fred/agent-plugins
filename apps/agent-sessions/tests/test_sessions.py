@@ -9,8 +9,25 @@ import pytest
 from opscore.errors import NotFoundError
 
 from agent_sessions import settings as settings_mod
+from agent_sessions.managed import Find, NoWorkers, Owned
 from agent_sessions.sessions import Sessions
 from agent_sessions.testing import FakeEngine
+
+
+class Kept(NoWorkers):
+    """One worker the service keeps, and the session it has."""
+
+    def __init__(self, sid: str, name: str, kept: bool = True) -> None:
+        self.sid, self.owned, self.forgotten = sid, Owned(name, kept), list[str]()
+
+    def finder(self) -> Find:
+        return lambda sid: self.owned if sid == self.sid else None
+
+    def taken(self, name: str) -> bool:
+        return name == self.owned.name
+
+    def forget(self, name: str, sid: str) -> None:
+        self.forgotten.append(name)
 
 
 def make(*engines: FakeEngine, **kw: Any) -> Sessions:
@@ -142,7 +159,7 @@ def test_a_workers_own_session_is_never_archived() -> None:
     """Rule: its next launch resumes it. Control: another session archives."""
     sessions = make(
         FakeEngine(sids=["abc12345-x", "def67890-x"]),
-        worker_of=lambda sid: "support" if sid == "abc12345-x" else None,
+        workers=Kept("abc12345-x", "support"),
     )
     assert "es la sesión del worker `support`" in sessions.archive("abc12345")
     assert sessions.archive("def67890") == "archivada"
@@ -172,7 +189,7 @@ def test_delete_reaches_a_closed_and_an_archived_session_never_a_workers() -> No
     """Rule: a worker's next launch resumes its session, so it is never deleted.
     Control: a closed and an archived one are."""
     engine = FakeEngine(sids=["abc12345-x", "work0001-x"], archived=["def67890-x"])
-    sessions = make(engine, worker_of=lambda sid: "support" if sid == "work0001-x" else None)
+    sessions = make(engine, workers=Kept("work0001-x", "support"))
     assert "es la sesión del worker `support`" in sessions.delete("work0001")
     assert sessions.delete("abc12345") == "eliminada"
     assert sessions.delete("def67890") == "eliminada"
@@ -183,10 +200,14 @@ def test_delete_reaches_a_closed_and_an_archived_session_never_a_workers() -> No
 def test_a_session_is_renamed_on_one_line_and_a_workers_never() -> None:
     """Rule: a worker is found by its name. Control: another session takes the new one."""
     engine = FakeEngine(sids=["abc12345-x", "work0001-x"])
-    sessions = make(engine, worker_of=lambda sid: "support" if sid == "work0001-x" else None)
+    sessions = make(engine, workers=Kept("work0001-x", "support"))
     assert sessions.rename("abc12345", "  Pagos\nnuevos\x1b ") == (True, "renombrada")
     assert sessions.rename("work0001", "otro")[0] is False
     assert sessions.rename("ffff0000", "otro")[0] is False
+    assert sessions.rename("abc12345", "support") == (
+        False,
+        "`support` es el nombre de un worker: elige otro.",
+    )
     for bad in ("", " \n", "x" * 101):
         assert sessions.rename("abc12345", bad) == (False, "Un nombre tiene de 1 a 100 caracteres.")
     assert engine.acted == ["rename abc12345-x Pagos nuevos"]
@@ -285,7 +306,7 @@ def test_a_mode_that_is_not_changed_from_here_says_why() -> None:
     """Rule: a list that is then refused is not offered. Control: what can be changed is told as
     its engine says."""
     engine = FakeEngine(sids=["abc12345-x", "work0001-x"])
-    sessions = make(engine, worker_of=lambda sid: "support" if sid == "work0001-x" else None)
+    sessions = make(engine, workers=Kept("work0001-x", "support"))
     free = {"mode": {"now": "plan", "offered": ["plan", "auto"]}}
     assert sessions.mode_words(engine, "abc12345-x")(free) == free
     assert sessions.mode_words(engine, "abc12345-x")({"steps": []}) == {"steps": []}
@@ -319,7 +340,7 @@ def test_an_open_session_is_closed_before_it_goes_never_a_workers(
             return super().close(pid)
 
     engine = Open(sids=["abc12345-x", "work0001-x"], pid=7)
-    sessions = make(engine, worker_of=lambda sid: "support" if sid == "work0001-x" else None)
+    sessions = make(engine, workers=Kept("work0001-x", "support"))
     sessions.delete("work0001", close=True)
     sessions.archive("work0001", close=True)
     assert engine.acted == []

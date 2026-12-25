@@ -128,6 +128,7 @@ def retry_after(answer: Response) -> float:
     # ASCII digits only: str.isdigit() takes "²", which float() then refuses.
     return min(float(value), RETRY_AFTER_LIMIT) if re.fullmatch(r"[0-9]+", value) else 0.0
 
+
 @dataclass(frozen=True)
 class Call:
     """A request, validated and not yet made."""

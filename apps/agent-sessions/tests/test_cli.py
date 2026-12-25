@@ -442,7 +442,6 @@ def test_a_disabled_profile_starts_only_by_name_up_to_its_instances(
     ("argv", "said"),
     [
         (("--profile", "tech", "--session", "other-1"), "cannot be a session of profile 'tech'"),
-        (("--profile", "tech"), "has several sessions: name this one"),
         (("--profile", "nope", "--session", "nope-1"), "'nope' is not a profile"),
         (("--session", "tech-T-9"), "'tech-T-9' is not a worker"),
     ],

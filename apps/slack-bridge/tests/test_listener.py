@@ -43,6 +43,37 @@ def thread(bridge: Bridge) -> Bridge:
     return bridge
 
 
+# --- the app's own chat with a person -----------------------------------------
+def test_a_direct_message_is_an_instruction_of_a_named_person(bridge: Bridge) -> None:
+    """Rule: the Messages tab drives sessions as the control channel does. It used to drop what
+    was written there without a word. Controls: a stranger, and another channel, do nothing."""
+    chat = {"channel": f"D{HUMAN}", "channel_type": "im"}
+    bridge.deliver(event("haz", **{**chat, "user": STRANGER}))
+    bridge.deliver(event("haz", channel="C0OTHER", channel_type="channel"))
+    assert bridge.opened == [] and bridge.slack.calls == []
+    bridge.deliver(event("haz", **chat))
+    assert bridge.opened == [("agent", "haz")]
+    assert {p["channel"] for p in bridge.slack.posts} == {f"D{HUMAN}"}
+    first = event("haz")
+    bridge.slack.threads = {PARENT_TS: [first, {**OURS, "ts": TS}]}
+    bridge.deliver(reply("sigue", ts=TS2, parent_user_id=HUMAN, **chat))
+    assert bridge.sent == [(SID, "sigue")]
+
+
+def test_without_a_list_of_people_a_direct_message_is_nobodys(
+    tmp_path: Path, slack: FakeSlack
+) -> None:
+    """Rule: an open list means the control channel's members; a direct message may come from
+    the whole workspace. Control: the same message in the control channel is taken."""
+    bridge = Bridge(
+        tmp_path, slack, env={"SLACK_ALLOWED_USER_IDS": None, "SLACK_PRIVATE_USER_ID": None}
+    )
+    bridge.deliver(event("haz", channel=f"D{HUMAN}", channel_type="im"))
+    assert bridge.opened == []
+    bridge.deliver(event("haz"))
+    assert bridge.opened == [("agent", "haz")]
+
+
 # --- top level ----------------------------------------------------------------
 def test_a_new_session_posts_its_answer_and_removes_the_pending_note(bridge: Bridge) -> None:
     """Rule: the notification shows the answer; the blocks say where the session is."""

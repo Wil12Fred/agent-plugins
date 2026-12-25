@@ -387,6 +387,9 @@ def test_what_the_file_alone_cannot_show_stops_the_start(
 
     validate()  # control
     face = TWO.replace(f'surface = "{NONE}"\n', "")
+    drawn = SimpleNamespace(commands={"sessions": ("Lista", "")}, home=True)
+    real = cli_apps.faces.find
+    monkeypatch.setattr(cli_apps.faces, "find", lambda n: real(n) if n == NONE else drawn)
     two(face)
     with pytest.raises(ConfigError, match="both answer /sessions"):
         validate()

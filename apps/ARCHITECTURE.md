@@ -5,7 +5,7 @@ installable and useful without the others. Together they form one system, joined
 entry points. Nothing imports a sibling it could discover.
 
 ```
- faces         slack-app (buttons, commands, Home)
+ faces         slack-app (buttons, windows, Home)
                     │ slack_bridge.apps
  channels      slack-bridge (CLI slack-bridge) · app-channel (CLI app-channel, HTTP)
                     │ agent_sessions.channels       (app-channel: the routes file's keyed profiles)
@@ -153,7 +153,7 @@ it is not an `agent_sessions.channels` plugin, since it has no threads to post t
 
 `agent_sessions.conversation.handle(message, channel, core)` is the whole policy — guards, routes,
 threads, new sessions — and is tested with a fake channel and fake engines only. A channel
-adds its own surface (Slack's buttons, slash commands, home tab) by calling `agent_sessions.sessions`.
+adds its own surface (Slack's buttons, home tab) by calling `agent_sessions.sessions`.
 
 ## Configuration
 

@@ -78,7 +78,7 @@ MOVED: dict[str, str] = {
     "test_text_wins_over_file_titles": f"{HEARD}::test_a_forwarded_email_is_matched_by_its_subject",
     "test_a_screenshot_without_words_is_still_no_text": f"{HEARD}::test_a_forwarded_email_is_matched_by_its_subject",
     # test_blocks_and_app.py, test_engines.py, test_e2e.py
-    "test_list_sessions_carries_the_name_claude_agents_reports": "parity:sessions_plain",
+    "test_list_sessions_carries_the_name_claude_agents_reports": "parity:refresh_home",
     "test_both_engines_are_installed_and_satisfy_the_port": "slack-bridge/test_standalone::test_together_the_contracts_hold",
     "test_layers_only_point_inward": "tests/test_layers::test_a_package_imports_only_what_its_layer_may",
     "test_serve_refuses_when_a_required_program_is_missing": "slack-bridge/test_standalone::test_together_serve_refuses_naming_every_missing_program",

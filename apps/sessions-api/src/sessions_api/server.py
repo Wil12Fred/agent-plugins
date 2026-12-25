@@ -145,6 +145,8 @@ LISTED = (
     "updated_at",
     "parent",
     "doing",
+    "worker",
+    "can",
     "needs",
 )
 """What a listed session shows; its process id stays on the machine."""
@@ -246,6 +248,12 @@ class Settings:
     """Run with a recording's path; prints what is said in it. Empty: none is transcribed."""
     connectors_command: tuple[str, ...] = ()
     """The ``session_loads.py`` of the agents' toolkit. Empty: no connectors are shown."""
+    client: str = ""
+    """Who it asks for: the session manager then shows only the projects it gave that name."""
+
+    @property
+    def sessions(self) -> tuple[str, ...]:
+        return ("sessions", "--as", self.client) if self.client else ("sessions",)
 
     @classmethod
     def from_environ(cls, environ: Mapping[str, str]) -> Settings:
@@ -262,6 +270,7 @@ class Settings:
             profile=environ.get("SESSIONS_API_PROFILE", "").strip() or "chat",
             sessions_command=tuple(shlex.split(environ.get("SESSIONS_API_SESSIONS_COMMAND", "")))
             or ("agent-sessions",),
+            client=environ.get("SESSIONS_API_CLIENT", "").strip(),
             files_folder=Path(
                 environ.get("SESSIONS_API_FILES", "").strip() or cls.files_folder
             ).expanduser(),
@@ -819,7 +828,7 @@ class Handler(BaseHTTPRequestHandler):
         command = [
             *self.settings.sessions_command,
             "--json",
-            "sessions",
+            *self.settings.sessions,
             "new",
             "--plain",
             "--engine",
@@ -871,7 +880,7 @@ class Handler(BaseHTTPRequestHandler):
         command = [
             *self.settings.sessions_command,
             "--json",
-            "sessions",
+            *self.settings.sessions,
             "watch",
             sid,
             "--for",
@@ -976,7 +985,7 @@ class Handler(BaseHTTPRequestHandler):
         command = [
             *self.settings.sessions_command,
             "--json",
-            "sessions",
+            *self.settings.sessions,
             "send",
             "--plain",
             "--wait",
@@ -1193,6 +1202,8 @@ class Handler(BaseHTTPRequestHandler):
         """The session manager's `--json` answer: its data and no status, or an HTTP status, a
         code and why there is none. ``given`` goes to its input: a person's words are not left
         among the arguments, which every process can read."""
+        if args[0] == "sessions":
+            args = [*self.settings.sessions, *args[1:]]
         command = [*self.settings.sessions_command, "--json", *args]
         limit = timeout or SESSIONS_TIMEOUT
         try:

@@ -51,7 +51,7 @@ apps/                      services and CLIs, sharing `opscore`
 ├── codex-sessions/        find, drive and supervise Codex sessions (engine and worker plugin)
 ├── agent-sessions/        the session manager: channels, engines and workers joined by routes, a queue and a ledger
 ├── slack-bridge/          Slack as a channel of the session manager, and the `slack-bridge` command
-├── slack-app/             what people see there: buttons, slash commands, windows, Home
+├── slack-app/             what people see there: buttons, windows, Home
 ├── mcp-hub/               one local HTTP service for every installed MCP server, each at /<name>/mcp
 ├── cloudprobe/            GKE + Cloudflare forensics, and a deploy watcher
 ├── gpull/                 read-only Gmail attachments and Drive/Sheets exports
