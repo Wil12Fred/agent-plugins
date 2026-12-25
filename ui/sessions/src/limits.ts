@@ -7,7 +7,11 @@ export type PlanLimit = { sensor: string; engine: string; window: string; percen
 
 export type Level = "normal" | "warning" | "critical" | "unknown";
 
-export type LimitShown = { window: string; text: string; level: Level; stale: boolean; label: string };
+/** One window as the bar shows it. */
+export type LimitPart = { window: string; text: string; level: Level; stale: boolean };
+
+/** `text` is the parts joined; `level` the worst of them, which the icon takes. */
+export type LimitShown = { window: string; text: string; level: Level; stale: boolean; label: string; parts: LimitPart[] };
 
 /** At or over this of the 5 hours, those are shown in place of the week: they stop a task. */
 export const FIVE_HOURS_FIRST = 90;
@@ -46,9 +50,42 @@ export function limitWords(limit: PlanLimit, now: number): { name: string; used:
   return { name, used: `${Math.round(limit.percent as number)}% used`, when: `${resets}As of ${span(now - limit.at)} ago.` };
 }
 
+const RANK: Record<Level, number> = { unknown: 0, normal: 1, warning: 2, critical: 3 };
+
+function partOf(limit: PlanLimit, now: number): { part: LimitPart; said: string } {
+  const short = limit.window === "week" ? "wk" : "5h";
+  const windowName = WINDOW[limit.window] ?? limit.window;
+  if (hasReset(limit, now)) return { part: { window: limit.window, text: `— ${short}`, level: "unknown", stale: false }, said: `${windowName} reset, waiting for a new reading` };
+  const percent = Math.round(limit.percent as number);
+  const level = levelOf(percent);
+  const stale = isStale(limit, now);
+  const resets = limit.resets_at !== null ? `, resets in ${span(limit.resets_at - now)}` : "";
+  return { part: { window: limit.window, text: `${percent}% ${short}`, level, stale }, said: `${windowName} ${percent} percent used, ${level}${stale ? ", stale" : ""}${resets}` };
+}
+
+/** Engines whose bar shows the 5 hours beside the week. Claude Code's `/usage` gives only the week
+ * on the plan measured: its bar keeps one window. Decided with a UI/UX review (2026-12-25): the week
+ * first, then the 5 hours, always in that place; one that reset is a dash with its unit, never a 0. */
+export const BOTH_WINDOWS = new Set(["codex"]);
+
 /** What the bar of a chat shows for its engine, or `null` when nothing of it was ever read. */
 export function shownFor(limits: PlanLimit[], engine: string, now: number): LimitShown | null {
   const of = limits.filter((one) => one.engine === engine);
+  if (BOTH_WINDOWS.has(engine)) {
+    const windows = ["week", "5h"].map((window) => of.find((one) => one.window === window)).filter((one): one is PlanLimit => !!one);
+    if (!windows.length) return null;
+    const read = windows.map((one) => partOf(one, now));
+    const parts = read.map((one) => one.part);
+    const level = parts.reduce<Level>((worst, one) => (RANK[one.level] > RANK[worst] ? one.level : worst), "unknown");
+    return {
+      window: parts.map((one) => one.window).join("+"),
+      text: parts.map((one) => one.text).join(" · "),
+      level,
+      stale: parts.every((one) => one.stale),
+      label: `${ENGINE[engine] ?? engine} limits: ${read.map((one) => one.said).join("; ")}. Double-tap for details.`,
+      parts,
+    };
+  }
   const week = of.find((one) => one.window === "week");
   const five = of.find((one) => one.window === "5h");
   const fiveFirst = five && !hasReset(five, now) && (five.percent as number) >= FIVE_HOURS_FIRST;
@@ -57,18 +94,16 @@ export function shownFor(limits: PlanLimit[], engine: string, now: number): Limi
   const engineName = ENGINE[engine] ?? engine;
   const windowName = WINDOW[limit.window] ?? limit.window;
   const short = limit.window === "week" ? "wk" : "5h";
-  if (hasReset(limit, now)) return { window: limit.window, text: `— ${short}`, level: "unknown", stale: false, label: `${engineName} ${windowName} limit: reset, waiting for a new reading. Double-tap for details.` };
+  if (hasReset(limit, now)) {
+    const part: LimitPart = { window: limit.window, text: `— ${short}`, level: "unknown", stale: false };
+    return { ...part, label: `${engineName} ${windowName} limit: reset, waiting for a new reading. Double-tap for details.`, parts: [part] };
+  }
   const percent = Math.round(limit.percent as number);
   const level = levelOf(percent);
   const stale = isStale(limit, now);
   const { when } = limitWords(limit, now);
-  return {
-    window: limit.window,
-    text: `${percent}% ${short}`,
-    level,
-    stale,
-    label: `${engineName} ${windowName} limit: ${percent} percent used, ${level}${stale ? ", stale" : ""}. ${when} Double-tap for details.`,
-  };
+  const part: LimitPart = { window: limit.window, text: `${percent}% ${short}`, level, stale };
+  return { ...part, label: `${engineName} ${windowName} limit: ${percent} percent used, ${level}${stale ? ", stale" : ""}. ${when} Double-tap for details.`, parts: [part] };
 }
 
 /** The panel's order: the open engine first, then the other; in each, the week, then 5 hours. */

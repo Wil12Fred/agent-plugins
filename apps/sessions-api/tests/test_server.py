@@ -1078,7 +1078,7 @@ class LimitsCase(ServerCase):
         given = json.loads(body)
         self.assertEqual(
             [(one["sensor"], one["percent"]) for one in given["limits"]],
-            [("claude.week", 45.0), ("codex.5h", None)],
+            [("claude.week", 45.0), ("codex.week", 8.0), ("codex.5h", None)],
         )
         self.assertGreaterEqual(given["now"], before)
         with unittest.mock.patch.dict(os.environ, {"FAKE_LIMITS_FAIL": "1"}):

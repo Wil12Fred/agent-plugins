@@ -2,7 +2,7 @@
  * Three views in one file: the server, the chats, one chat. */
 
 import { StatusBar } from "expo-status-bar";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -342,16 +342,19 @@ const HEADER_HEIGHT = 56;
 /** The square each button of the bar takes: a thumb's width, the icon in its middle. */
 const HEADER_BUTTON = 48;
 
-/** The title stays in the middle: both sides are as wide as the wider one, `buttons` buttons. */
-function Header({ styles, title, left, right, buttons = 1 }: { styles: Styles; title: string; left?: React.ReactNode; right?: React.ReactNode; buttons?: number }) {
+/** The title stays in the middle: both sides are as wide as the wider one, `buttons` buttons. A right
+ * side too wide for that, `rightButtons`, is its own width: the title then gives way, off the middle,
+ * rather than to nothing on a phone. */
+function Header({ styles, title, left, right, buttons = 1, rightButtons }: { styles: Styles; title: string; left?: React.ReactNode; right?: React.ReactNode; buttons?: number; rightButtons?: number }) {
   const side = { width: HEADER_BUTTON * buttons };
+  const rightSide = rightButtons ? { width: HEADER_BUTTON * rightButtons } : side;
   return (
     <View style={styles.header}>
       <View style={[styles.headerSide, side]}>{left}</View>
       <Text style={styles.headerTitle} numberOfLines={1} ellipsizeMode="tail" accessibilityRole="header">
         {title}
       </Text>
-      <View style={[styles.headerSide, side, { justifyContent: "flex-end" }]}>{right}</View>
+      <View style={[styles.headerSide, rightSide, { justifyContent: "flex-end" }]}>{right}</View>
     </View>
   );
 }
@@ -372,13 +375,21 @@ function HeaderButton({ styles, icon, label, onPress, disabled = false, testID }
 function LimitBadge({ styles, shown, problem, onPress }: { styles: Styles; shown: LimitShown | null; problem: string; onPress: () => void }) {
   if (!shown && !problem) return null;
   const level = shown?.level ?? "unknown";
-  const colour = level === "critical" ? styles.error.color : level === "warning" ? styles.warn.color : styles.muted.color;
+  const colourOf = (of: string) => (of === "critical" ? styles.error.color : of === "warning" ? styles.warn.color : styles.muted.color);
+  const colour = colourOf(level);
   const label = shown ? shown.label : `Plan limit unavailable: ${problem} Double-tap for details.`;
   return (
     <Pressable style={[styles.limit, shown?.stale && { opacity: 0.6 }]} onPress={onPress} accessibilityRole="button" accessibilityLabel={label} testID="header-limit">
       <Icon name={level === "critical" ? "gaugeFull" : "gauge"} size={16} color={colour} />
       <Text style={[styles.limitText, { color: colour }]} numberOfLines={1}>
-        {shown ? shown.text : "—"}
+        {shown
+          ? shown.parts.map((part, n) => (
+              <Fragment key={part.window}>
+                {n > 0 ? <Text style={{ color: styles.muted.color }}>{" · "}</Text> : null}
+                <Text style={[{ color: colourOf(part.level) }, part.stale && !shown.stale && { opacity: 0.6 }]}>{part.text}</Text>
+              </Fragment>
+            ))
+          : "—"}
       </Text>
     </Pressable>
   );
@@ -1607,7 +1618,7 @@ function MachineSessionView({
       follow
       onRefresh={load}
       head={<>
-      <Header styles={styles} title={heading} buttons={planShown || plan.problem ? 2.5 : 1}
+      <Header styles={styles} title={heading} buttons={(planShown?.parts.length ?? 0) > 1 ? 1 : planShown || plan.problem ? 2.5 : 1} rightButtons={(planShown?.parts.length ?? 0) > 1 ? 3.75 : undefined}
         left={<BackButton styles={styles} label="Back to chats" onPress={onBack} />}
         right={<>
           <LimitBadge styles={styles} shown={planShown} problem={plan.problem} onPress={() => setPanel("limits")} />

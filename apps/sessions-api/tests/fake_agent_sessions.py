@@ -90,6 +90,15 @@ elif args[:1] == ["limits"]:
                         "state": "ok",
                     },
                     {
+                        "sensor": "codex.week",
+                        "engine": "codex",
+                        "window": "week",
+                        "percent": 8.0,
+                        "resets_at": time.time() + 5 * 86400,
+                        "at": time.time() - 120,
+                        "state": "ok",
+                    },
+                    {
                         "sensor": "codex.5h",
                         "engine": "codex",
                         "window": "5h",

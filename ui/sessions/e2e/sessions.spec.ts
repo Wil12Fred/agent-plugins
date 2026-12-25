@@ -1651,9 +1651,16 @@ test.describe.serial("a chat from start to forgotten", () => {
     await page.getByRole("button", { name: "Close", exact: true }).click();
     await settle(page);
     await page.goBack();
-    // Codex has only a window that reset: a dash, never its old percent.
+    // Codex shows its week, then its 5 hours; the one that reset is a dash, never its old percent.
     await page.getByRole("button", { name: /^write tests, codex, / }).click();
-    await expect(page.getByTestId("header-limit")).toHaveText("— 5h");
+    const both = page.getByTestId("header-limit");
+    await expect(both).toHaveText("8% wk · — 5h");
+    await expect(both).toHaveAccessibleName(/^Codex limits: weekly 8 percent used, normal, resets in (4 d 23 h|5 d); 5-hour reset, waiting for a new reading\. Double-tap for details\.$/);
+    // It fits whole beside the menu, and the title is still there to read.
+    const [wide, menu, title] = [(await both.boundingBox())!, (await page.getByRole("button", { name: "Session options" }).boundingBox())!, (await page.getByRole("heading", { name: /write tests/ }).first().boundingBox())!];
+    expect(wide.x + wide.width).toBeLessThanOrEqual(menu.x + 1);
+    expect(title.x + title.width).toBeLessThanOrEqual(wide.x + 1);
+    expect(title.width).toBeGreaterThan(60);
     await settle(page);
     await page.goBack();
     // Control: a server that shows none has no such button.

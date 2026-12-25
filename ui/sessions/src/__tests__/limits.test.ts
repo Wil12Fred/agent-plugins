@@ -49,6 +49,37 @@ describe("the plan's limit in a chat's bar", () => {
   });
 });
 
+describe("a Codex chat's bar: the week, then the 5 hours", () => {
+  it("shows both, in that order, each with its own level, and the icon takes the worst", () => {
+    const shown = shownFor([at("5h", 92, "codex"), at("week", 45, "codex"), at("week", 10)], "codex", NOW);
+    expect(shown?.text).toBe("45% wk · 92% 5h");
+    expect(shown?.parts.map((one) => one.level)).toEqual(["normal", "critical"]);
+    expect(shown?.level).toBe("critical");
+    expect(shown?.label).toBe("Codex limits: weekly 45 percent used, normal, resets in 1 h; 5-hour 92 percent used, critical, resets in 1 h. Double-tap for details.");
+  });
+
+  it("is a dash with its unit for a window that reset, never a 0, and keeps the other", () => {
+    // Measured: Codex's 5 hours came reset while its week was at 8 %.
+    const shown = shownFor([at("week", 8, "codex"), at("5h", null, "codex")], "codex", NOW);
+    expect(shown?.text).toBe("8% wk · — 5h");
+    expect(shown?.level).toBe("normal");
+    expect(shown?.label).toContain("5-hour reset, waiting for a new reading");
+    expect(shownFor([at("5h", null, "codex")], "codex", NOW)?.text).toBe("— 5h");
+    expect(shownFor([at("week", 75, "codex")], "codex", NOW)?.text).toBe("75% wk");
+  });
+
+  it("dims a window only old, not the other", () => {
+    const shown = shownFor([at("week", 45, "codex"), at("5h", 10, "codex", { at: NOW - 31 * 60 })], "codex", NOW);
+    expect(shown?.parts.map((one) => one.stale)).toEqual([false, true]);
+    expect(shown?.stale).toBe(false);
+  });
+
+  it("is one window still in a Claude chat: Claude Code gives only its week", () => {
+    // Control: the same readings for Claude stay as they were.
+    expect(shownFor([at("5h", 20), at("week", 45)], "claude", NOW)?.parts.map((one) => one.text)).toEqual(["45% wk"]);
+  });
+});
+
 describe("the panel", () => {
   it("lists the chat's engine first, the week before the 5 hours", () => {
     const rows = ordered([at("5h", 1, "codex"), at("5h", 2), at("week", 3, "codex"), at("week", 4)], "codex");
