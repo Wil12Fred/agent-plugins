@@ -55,6 +55,7 @@ KEYS = frozenset(
         "mcp_servers",
         "terminal",
         "instructions_file",
+        "tools",
     }
 )
 CODEX_AGENT_KEYS = frozenset({"model", "sandbox", "reasoning_effort"})
@@ -95,6 +96,11 @@ class CodexWorker:
     terminal: str = "tmux"
     instructions_file: Path | None = None
     """A headless worker's instructions: its developer instructions on every turn."""
+    tools: tuple[str, ...] | None = None
+    """A headless worker's built-in tools: ``()`` = none (no shell, no code mode, no web search,
+    no image or file viewer: :data:`codex_sessions.structured.NO_TOOLS`); ``None`` = Codex's
+    defaults under the read-only sandbox. Codex has no allow-list of tools, so ``[]`` is the
+    only list it takes."""
 
     @property
     def headless(self) -> bool:
@@ -209,12 +215,13 @@ def parse(raw: Mapping[str, Any], where: str) -> tuple[CodexWorker, list[str]]:
     terminal = _one_of(raw, "terminal", where, TERMINALS) or "tmux"
     if terminal == HEADLESS:
         return _headless(raw, where, session, cwd), warnings
-    if "instructions_file" in raw:
-        raise ConfigError(
-            f"{where}: key 'instructions_file' applies to a headless worker",
-            detail="a tmux worker takes its instructions from `agent`; or set "
-            'terminal = "headless"',
-        )
+    for only_headless in ("instructions_file", "tools"):
+        if only_headless in raw:
+            raise ConfigError(
+                f"{where}: key {only_headless!r} applies to a headless worker",
+                detail="a tmux worker takes its instructions and tools from `agent`; or set "
+                'terminal = "headless"',
+            )
     if shutil.which("tmux") is None:
         raise ConfigError(
             f"{where}: a Codex worker runs in tmux, and tmux is not installed",
@@ -280,6 +287,15 @@ def _headless(raw: Mapping[str, Any], where: str, session: str, cwd: Path) -> Co
                 "a file",
                 detail="its text is every turn's developer instructions",
             )
+    tools: tuple[str, ...] | None = None
+    if "tools" in raw:
+        if raw["tools"] != []:
+            raise ConfigError(
+                f"{where}: key 'tools' is {raw['tools']!r}; a Codex worker takes tools = [] only",
+                detail="[] turns off every built-in tool; Codex cannot keep some and not others "
+                "(a list for another engine goes in that engine's own table)",
+            )
+        tools = ()
     empty_folder(cwd, where)
     return CodexWorker(
         session=session,
@@ -289,6 +305,7 @@ def _headless(raw: Mapping[str, Any], where: str, session: str, cwd: Path) -> Co
         model=_text(raw["model"], where, "model") if "model" in raw else None,
         terminal=HEADLESS,
         instructions_file=instructions,
+        tools=tools,
     )
 
 

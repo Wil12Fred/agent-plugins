@@ -27,6 +27,9 @@ route:
 | `permission_prompts` | `none` under `dontAsk` | `host` or `none` → `--permission-prompts` |
 | `settings` | | absolute path of an existing file → `--settings` |
 | `plugin_dirs` | | Claude Code: list of absolute plugin directories → one `--plugin-dir` each, for this worker only. Load `plugins/agent-sessions` and `plugins/slack-bridge` here rather than user-wide (the latter's hook would deny the user's own Slack connector). Codex has no per-launch plugin: its plugins are per user |
+| `tools` | Claude Code's default set | Claude Code: list of built-in tool names → `--tools` (an allow-list; `[]` is none, so a tool a later release adds is not given). A headless Codex worker takes `[]` only: every feature that gives it a tool (shell, code mode, image viewer, web search, ...) off |
+| `restricted`, `disable_slash_commands` | `false` | Claude Code: `--restricted` (file tools kept to `cwd` and `add_dirs`, no settings file but `settings`, no cross-session socket: no other session can list or message it), `--disable-slash-commands` |
+| `add_dirs` | | Claude Code: absolute directories → one `--add-dir` each |
 | `setting_sources` | | `user`/`project`/`local`, list or `"a,b"` → `--setting-sources`. Allow-lists **merge** across sources, so a user-level `Bash(*)` reaches the worker unless `user` is left out |
 | `follow_thread_days`, `backfill_hours`, `seed_state` | `5`, `24`, — | thread follow window, catch-up window on start (0 = off), read-only seed of tracked threads |
 

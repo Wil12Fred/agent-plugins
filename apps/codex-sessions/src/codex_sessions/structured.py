@@ -46,6 +46,40 @@ PRIVATE_VARS = ("CODEX_THREAD_ID", "CODEX_SANDBOX", "CODEX_SANDBOX_NETWORK_DISAB
 """What Codex exports to the commands it runs: a turn started from one must not inherit them."""
 
 
+NO_TOOLS_FEATURES = (
+    "shell_tool",
+    "unified_exec",
+    "code_mode_host",
+    "view_image",
+    "image_generation",
+    "browser_use",
+    "browser_use_external",
+    "computer_use",
+    "in_app_browser",
+    "in_app_local_automation",
+    "plugins",
+    "apps",
+    "multi_agent",
+    "goals",
+    "sleep_tool",
+    "tool_suggest",
+    "hooks",
+    "worktrees",
+)
+"""The features that give a turn a built-in tool, each turned off by ``tools = []``. Measured
+with codex-cli 0.177.4 (2026-12-25, ``codex features list`` and a turn asked to name its tools
+and read ``/etc/hostname``): with the shell and unified exec off, code mode's ``exec`` still ran
+commands and ``view_image`` still opened files; with all of these off, the file stayed unread.
+What remains is in-thread only: ``apply_patch`` (the read-only sandbox refuses it), the MCP
+resource readers (``mcp_servers={}``: none) and the thread's own collaboration tools, whose
+``list_agents`` lists the thread alone, never another session."""
+NO_TOOLS = [
+    *(arg for name in NO_TOOLS_FEATURES for arg in ("-c", f"features.{name}=false")),
+    "-c",
+    'web_search="disabled"',
+]
+
+
 def _toml(value: str) -> str:
     return json.dumps(value, ensure_ascii=False)
 
@@ -72,6 +106,8 @@ def command(
         "-c",
         "mcp_servers={}",
     ]
+    if spec.tools == ():
+        flags += NO_TOOLS
     if spec.model:
         flags += ["--model", spec.model]
     if spec.instructions_file is not None:

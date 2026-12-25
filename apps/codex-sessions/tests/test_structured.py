@@ -208,6 +208,38 @@ def test_first_and_resumed_commands(tmp_path: Path) -> None:
     assert again[-3:] == ["--", THREAD, "more"]
 
 
+def test_rule_tools_empty_turns_off_every_built_in_tool(tmp_path: Path) -> None:
+    """Rule: a learner's tutor must reach nothing outside its turn. Under the read-only
+    sandbox Codex's shell, code mode and image viewer still READ any file the user can; ``tools
+    = []`` turns each feature that gives a tool off, and web search with them, on a new thread
+    and on a resumed one. Control: unset, the command is today's, with none of them."""
+    spec = headless(tmp_path, tools=[])
+    assert spec.tools == ()
+    for argv in (
+        structured.command("codex", spec, "hi", SCHEMA_FILE),
+        structured.command("codex", spec, "hi", SCHEMA_FILE, resume=THREAD),
+    ):
+        overrides = [argv[i + 1] for i, a in enumerate(argv) if a == "-c"]
+        for name in ("shell_tool", "unified_exec", "code_mode_host", "view_image", "multi_agent"):
+            assert f"features.{name}=false" in overrides
+        assert 'web_search="disabled"' in overrides
+        assert argv[-1] == "hi"
+    plain = structured.command("codex", headless(tmp_path), "hi", SCHEMA_FILE)
+    assert not [a for a in plain if a.startswith(("features.", "web_search"))]
+    assert headless(tmp_path).tools is None
+
+
+@pytest.mark.parametrize("value", [["shell"], "none", "", {}, None, False])
+def test_a_codex_tools_key_other_than_empty_is_refused(tmp_path: Path, value: Any) -> None:
+    with pytest.raises(ConfigError, match="test: key 'tools'"):
+        headless(tmp_path, tools=value)
+
+
+def test_tools_belongs_to_a_headless_codex_worker(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError, match="'tools' applies to a headless worker"):
+        workerspec.parse({"session": "s", "cwd": str(tmp_path), "tools": []}, "test")
+
+
 # --- converse ----------------------------------------------------------------
 def test_first_message_starts_a_thread_and_records_it(tmp_path: Path, fake_codex: Path) -> None:
     spec = headless(tmp_path)

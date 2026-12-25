@@ -391,3 +391,39 @@ def test_a_model_s_window_is_remembered_from_its_last_turn(
     events = turn(headless(tmp_path, model="haiku"))
     assert events[-1][1]["context_window"] == 1000000
     assert windows() == {"sonnet": None, "opus": 1000000, "haiku": 1000000}
+
+
+def test_rule_a_keyed_mcp_config_starts_its_server_for_the_turns_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule: a keyed profile's ``mcp_config`` that names ``{key}`` (``study-tutor mcp
+    --learner {key}``) is passed as a private copy with the turn's key in it, removed after the
+    turn; the server started for the literal ``{key}`` answered nothing and closed, so every
+    tutor turn ran without its tools. Control: a file without the placeholder is passed as is."""
+    mcp = tmp_path / "tutor.mcp.json"
+    mcp.write_text(
+        json.dumps({"mcpServers": {"s": {"command": "x", "args": ["--learner", "{key}"]}}})
+    )
+    seen: dict[str, Any] = {}
+
+    def fake(command: list[str], cwd: Path, **_: Any) -> Iterator[dict[str, Any]]:
+        path = Path(command[command.index("--mcp-config") + 1])
+        seen["path"], seen["text"] = path, path.read_text(encoding="utf-8")
+        seen["mode"] = path.stat().st_mode & 0o777
+        return iter(lines())
+
+    monkeypatch.setattr(delivery, "stream_headless", fake)
+    spec = headless(tmp_path, mcp_config=str(mcp))
+    answer = RUNTIME.converse(
+        spec, {}, Exchange("u1", "hi", SCHEMA, tmp_path / "s.json"), lambda n, d: None
+    )
+    assert answer.error == ""
+    assert seen["path"] != mcp and not seen["path"].exists()
+    assert json.loads(seen["text"])["mcpServers"]["s"]["args"] == ["--learner", "u1"]
+    assert seen["mode"] == 0o600
+    assert "{key}" in mcp.read_text(encoding="utf-8")  # the profile's file is untouched
+
+    plain = tmp_path / "plain.mcp.json"
+    plain.write_text(json.dumps({"mcpServers": {}}))
+    _, _, command = run(monkeypatch, headless(tmp_path, mcp_config=str(plain)), {}, lines())
+    assert command[command.index("--mcp-config") + 1] == str(plain)

@@ -58,6 +58,10 @@ KEYS = frozenset(
         "mcp_servers",
         "backend",
         "model",
+        "tools",
+        "restricted",
+        "disable_slash_commands",
+        "add_dirs",
     }
 )
 AGENT_SETTINGS = "settings.json"
@@ -98,6 +102,21 @@ class ClaudeWorker:
     backend: str = ""
     """A headless worker's backend: ``claude-code`` or ``gateway:<profile>``; ``""`` = the
     configured one. Set on the child only, never on this process."""
+    tools: tuple[str, ...] | None = None
+    """The only built-in tools the session has (``--tools``); ``()`` = none at all, ``None``
+    (unset) = Claude Code's default set. MCP tools are not built-ins: ``--strict-mcp-config``
+    and ``mcp_config`` say which of those it has. An allow-list, so a tool a later Claude Code
+    adds (a cross-session one, say) is not given by default."""
+    restricted: bool = False
+    """``--restricted``: no command-running tools, no user/project/local settings files (only
+    ``settings`` and managed ones), and no cross-session messaging socket, so no other session
+    on the machine can reach it."""
+    disable_slash_commands: bool = False
+    """``--disable-slash-commands``: no skills and no commands."""
+    add_dirs: tuple[Path, ...] = ()
+    """``--add-dir``, one per directory: where the file tools may reach besides ``cwd``. Under
+    ``restricted`` they reach nothing else, so a session that only looks at what a person
+    attached (``@path`` in its message, which needs ``Read``) is given that folder alone."""
 
     @property
     def prompts(self) -> str | None:
@@ -123,6 +142,8 @@ class ClaudeWorker:
             options["--append-system-prompt-file"] = str(self.instructions_file)
         if self.mcp_config:
             options["--mcp-config"] = str(self.mcp_config)
+        if self.tools is not None:
+            options["--tools"] = ",".join(self.tools)
         if self.agent and self.agent_json:
             options["--agents"] = self.agent_json
             options["--agent"] = self.agent
@@ -131,15 +152,26 @@ class ClaudeWorker:
             options[model[0]] = model[1]
         return options
 
+    def switches(self) -> list[str]:
+        """The launch flags that are not options of one value: ``--bare``, ``--restricted``,
+        ``--disable-slash-commands`` as declared, then one ``--add-dir`` per directory."""
+        return [
+            flag
+            for flag, on in (
+                ("--bare", self.bare),
+                ("--restricted", self.restricted),
+                ("--disable-slash-commands", self.disable_slash_commands),
+            )
+            if on
+        ] + [arg for directory in self.add_dirs for arg in ("--add-dir", str(directory))]
+
     def launch_flags(self) -> list[str]:
         """``claude`` arguments: ``--name <session>``, ``--bare``, :meth:`launch_options`, one
         ``--plugin-dir`` per plugin, ``--strict-mcp-config``, ``--remote-control``.
 
         The relaunch checks compare :meth:`launch_options` and :attr:`plugin_dirs`; a flag
         added here and in neither is one a running worker never catches up with."""
-        flags = ["--name", self.session]
-        if self.bare:
-            flags.append("--bare")
+        flags = ["--name", self.session, *self.switches()]
         for flag, value in self.launch_options().items():
             flags += [flag, value]
         for directory in self.plugin_dirs:
@@ -157,7 +189,7 @@ class ClaudeWorker:
         """``claude -p`` arguments for a headless turn: :meth:`launch_options`, ``--bare``, the
         plugin directories and ``--strict-mcp-config``; no ``--name`` (each turn is a process
         of its own) and no ``--remote-control`` (nothing stays to reach)."""
-        flags = ["--bare"] if self.bare else []
+        flags = self.switches()
         options = self.launch_options()
         if self.backend or self.model:
             options.pop("--model", None)  # the backend's environment names the model
@@ -188,10 +220,16 @@ class ClaudeWorker:
 
     def same(self, other: ClaudeWorker) -> bool:
         """One worker has one mode: two declarations of it must launch it the same way."""
-        return (self.cwd, self.terminal, self.bare, self.plugin_dirs, self.launch_options()) == (
+        return (
+            self.cwd,
+            self.terminal,
+            self.switches(),
+            self.plugin_dirs,
+            self.launch_options(),
+        ) == (
             other.cwd,
             other.terminal,
-            other.bare,
+            other.switches(),
             other.plugin_dirs,
             other.launch_options(),
         )
@@ -232,6 +270,37 @@ def _flag(raw: Mapping[str, Any], key: str, where: str) -> bool:
     if not isinstance(value, bool):
         raise ConfigError(f"{where}: key {key!r} must be true or false, got {value!r}")
     return value
+
+
+TOOL_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
+"""A built-in tool's name as ``--tools`` takes it: no rule, no pattern, no MCP prefix."""
+
+
+def parse_tools(value: Any, where: str) -> tuple[str, ...]:
+    """``tools``: a list of built-in tool names, ``[]`` for none. Order kept, no repeats."""
+    if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+        raise ConfigError(
+            f"{where}: key 'tools' must be a list of built-in tool names, got {value!r}",
+            detail='[] gives the session no built-in tool; e.g. ["Read", "Grep"] only those',
+        )
+    names = [v.strip() for v in value]
+    if bad := [n for n in names if not TOOL_NAME.match(n) or n.startswith("mcp__")]:
+        raise ConfigError(
+            f"{where}: key 'tools' names {bad[0]!r}, which is not a built-in tool's name",
+            detail="MCP tools come from mcp_config, and a rule such as Bash(git *) belongs "
+            "in the settings' permissions",
+        )
+    return tuple(dict.fromkeys(names))
+
+
+def parse_add_dirs(value: Any, where: str) -> tuple[Path, ...]:
+    """``add_dirs``: absolute directories, ``~`` expanded, order kept, no repeats. A folder that
+    does not exist yet is accepted: one that holds what people attach is made on the first."""
+    if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+        raise ConfigError(
+            f"{where}: key 'add_dirs' must be a list of absolute paths, got {value!r}"
+        )
+    return tuple(dict.fromkeys(_absolute(v, where, "add_dirs") for v in value))
 
 
 def parse_setting_sources(value: Any, where: str) -> tuple[str, ...]:
@@ -363,6 +432,10 @@ def parse(raw: Mapping[str, Any], where: str) -> tuple[ClaudeWorker, list[str]]:
         agent_json=agent_json,
         backend=chosen_backend,
         model=model,
+        tools=parse_tools(raw["tools"], where) if "tools" in raw else None,
+        add_dirs=parse_add_dirs(raw["add_dirs"], where) if "add_dirs" in raw else (),
+        restricted=_flag(raw, "restricted", where),
+        disable_slash_commands=_flag(raw, "disable_slash_commands", where),
     )
     return spec, warnings
 

@@ -12,19 +12,23 @@ not start two workers.
 
 from __future__ import annotations
 
+import contextlib
 import functools
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
+import tempfile
 import time
 import uuid
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
+from opscore.errors import ConfigError
 from opscore.said import Said, said
 from terminals import Tmux
 
@@ -391,6 +395,39 @@ def restart_ops() -> restart_module.Ops:
 
 
 # --- the runtime ------------------------------------------------------------
+
+KEY_PLACEHOLDER = "{key}"
+"""In a keyed profile's ``mcp_config``, the key of the session the turn is for: the server is
+started for that one key (a learner's tutor: ``study-tutor mcp --learner {key}``)."""
+KEY_SHAPE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
+
+
+@contextlib.contextmanager
+def keyed_mcp_config(spec: ClaudeWorker, key: str) -> Iterator[list[str]]:
+    """``spec.headless_flags()``, with ``--mcp-config`` naming a copy of the file whose
+    :data:`KEY_PLACEHOLDER` is ``key``, private (0600) and removed when the turn ends. A file
+    without the placeholder is passed as it is; one with it and no usable key refuses, rather
+    than starting a server for the key ``{key}`` (which answers nothing and closes)."""
+    flags = spec.headless_flags()
+    text = spec.mcp_config.read_text(encoding="utf-8") if spec.mcp_config else ""
+    if KEY_PLACEHOLDER not in text:
+        yield flags
+        return
+    if not KEY_SHAPE.match(key):
+        raise ConfigError(
+            f"{spec.mcp_config}: names {KEY_PLACEHOLDER} but the turn has no key",
+            detail="only a keyed session's turn can start a server for its key",
+        )
+    handle, name = tempfile.mkstemp(prefix="mcp-", suffix=".json")
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as out:
+            out.write(text.replace(KEY_PLACEHOLDER, json.dumps(key)[1:-1]))
+        at = flags.index("--mcp-config")
+        yield [*flags[: at + 1], name, *flags[at + 2 :]]
+    finally:
+        Path(name).unlink(missing_ok=True)
+
+
 class ClaudeRuntime:
     """The worker port, for Claude Code sessions."""
 
@@ -563,10 +600,23 @@ class ClaudeRuntime:
             return Answer(error="invalid_request", message=HEADLESS_ONLY)
         sid = str(record.get("sid") or "")
         fresh = "" if sid else str(uuid.uuid4())
+        with keyed_mcp_config(spec, str(getattr(exchange, "key", "") or "")) as flags:
+            return self._converse(spec, record, exchange, emit, sid, fresh, flags)
+
+    def _converse(
+        self,
+        spec: ClaudeWorker,
+        record: Record,
+        exchange: Any,
+        emit: Emit,
+        sid: str,
+        fresh: str,
+        flags: list[str],
+    ) -> Answer:
         command = delivery.structured_command(
             content(exchange.text, exchange.context, None if sid else exchange.history),
             json.dumps(exchange.schema, separators=(",", ":"), ensure_ascii=False),
-            flags=spec.headless_flags(),
+            flags=flags,
             resume=sid,
             session_id=fresh,
         )

@@ -211,6 +211,10 @@ def test_keys_are_the_ones_the_parser_reads(project: Path) -> None:
         "mcp_servers",
         "backend",
         "model",
+        "tools",
+        "restricted",
+        "disable_slash_commands",
+        "add_dirs",
     }
 
 
@@ -450,3 +454,66 @@ def test_rule_an_agents_own_settings_file_is_used_unless_the_worker_names_one(
     spec, _ = workerspec.parse({**raw, "settings": str(other)}, "w")
     flags = spec.launch_flags()
     assert flags[flags.index("--settings") + 1] == str(other)
+
+
+def test_rule_tools_is_an_allow_list_of_built_ins_and_empty_means_none(project: Path) -> None:
+    """Rule: a session that must reach nothing outside it (a learner's tutor) is given no
+    built-in tool by name, so a tool a later Claude Code adds is not given either: ``tools =
+    []`` is ``--tools ""``. Control: unset, no ``--tools`` at all (Claude Code's default set)."""
+    headless = {"terminal": "headless", "model": "haiku"}
+    none = parse(project, tools=[], **headless)
+    assert none.tools == ()
+    flags = none.headless_flags()
+    assert flags[flags.index("--tools") + 1] == ""
+    assert none.launch_options()["--tools"] == ""
+    some = parse(project, tools=["Read", "Grep", "Read"], **headless)
+    assert some.launch_options()["--tools"] == "Read,Grep"
+    plain = parse(project, **headless)
+    assert plain.tools is None
+    assert "--tools" not in plain.headless_flags() and "--tools" not in plain.launch_flags()
+    assert not parse(project, tools=[]).same(parse(project))
+
+
+@pytest.mark.parametrize(
+    "value", ["", "Read", [1], ["Bash(git *)"], ["mcp__study-tutor__x"], {"Read": True}]
+)
+def test_a_tools_key_of_the_wrong_shape_is_refused_naming_where(project: Path, value: Any) -> None:
+    with pytest.raises(ConfigError, match="here: key 'tools'"):
+        parse(project, tools=value)
+
+
+def test_restricted_and_no_slash_commands_add_their_flags_and_must_be_boolean(
+    project: Path,
+) -> None:
+    """Rule: ``restricted`` is Claude Code's ``--restricted`` (no command-running tools, no
+    settings files but ``--settings``, no cross-session socket); ``disable_slash_commands``
+    drops skills and commands. Both on every launch, headless included. Control: unset, none."""
+    headless = {"terminal": "headless", "model": "haiku"}
+    spec = parse(project, restricted=True, disable_slash_commands=True, **headless)
+    for flags in (spec.headless_flags(), spec.launch_flags()):
+        assert "--restricted" in flags and "--disable-slash-commands" in flags
+    plain = parse(project, **headless).headless_flags()
+    assert "--restricted" not in plain and "--disable-slash-commands" not in plain
+    assert not parse(project, restricted=True).same(parse(project))
+    for key in ("restricted", "disable_slash_commands"):
+        with pytest.raises(ConfigError, match=f"here: key '{key}'"):
+            parse(project, **{key: "yes"})
+
+
+def test_add_dirs_are_where_the_file_tools_reach_and_must_be_absolute(project: Path) -> None:
+    """Rule: a restricted session that looks at what a person attached (``@path``, read by
+    ``Read``) reaches that folder and its cwd alone: ``--add-dir`` per folder, ``~`` expanded,
+    on every launch. Control: unset, no ``--add-dir``."""
+    headless = {"terminal": "headless", "model": "haiku"}
+    spec = parse(project, add_dirs=["~/attached", "/srv/files", "/srv/files"], **headless)
+    flags = spec.headless_flags()
+    assert [flags[i + 1] for i, f in enumerate(flags) if f == "--add-dir"] == [
+        str(Path("~/attached").expanduser()),
+        "/srv/files",
+    ]
+    assert "--add-dir" in spec.launch_flags()
+    assert "--add-dir" not in parse(project, **headless).headless_flags()
+    assert not spec.same(parse(project, **headless))
+    for wrong in ("/srv/files", ["files"], [3]):
+        with pytest.raises(ConfigError, match="here: key 'add_dirs'"):
+            parse(project, add_dirs=wrong)
