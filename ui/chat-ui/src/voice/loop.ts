@@ -20,14 +20,15 @@ export type Heard = { text: string; extra?: unknown };
 /** What an ear or the server's voice throws: a code the loop reads, and words for a log. */
 export type VoiceError = { code: string; message: string };
 
-/** The codes the loop tells apart: no words in the turn (it listens again), no recording (the
- * microphone failed). Any other code is a failure of the ear, and puts the loop on hold. */
+/** The codes the loop tells apart: no words in the turn (it listens again; `{ text: "" }` is the same),
+ * no recording (the microphone failed; it listens again). Any other code (an ear the server lacks, a
+ * sound it could not read, a failure) is a failure of the ear, and puts the loop on hold. */
 export const NOTHING_HEARD = "nothing_heard";
 export const NO_RECORDING = "no_recording";
 
 /** The server's side of voice mode. */
 export type VoiceApi = {
-  /** The words heard in a clip. Throws a `VoiceError`. */
+  /** The words heard in a clip; `""` when there were none. Throws a `VoiceError`. */
   hear: (clip: Clip) => Promise<Heard>;
   /** A sentence's parts, to be played in turn (usually one). */
   parts: (sentence: string) => Promise<string[]>;
@@ -438,10 +439,12 @@ export class VoiceLoop {
     }
     if (gen !== this.gen) return;
     const text = (heard?.text ?? "").trim();
+    // No words is `nothing_heard`, however the ear says it (a server may answer 200 with ""): it
+    // listens again, and the words being added to ("Add to it") wait for the next turn.
+    if (!text) return this.failedHearing(gen, this.failures.nothing);
     this.extra = heard?.extra;
     const words = [this.prefix, text].filter(Boolean).join(" ");
     this.prefix = "";
-    if (!text) return this.failedHearing(gen, this.failures.nothing);
     if (this.deps.check() || mustCheck(words)) {
       this.set({ ...this.state, phase: "checking", draft: words });
       return;

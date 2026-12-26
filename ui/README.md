@@ -103,7 +103,8 @@ Done, Stop, Mute and Unmute, Resume after a hold (the screen left, 2 minutes of 
 End, and "Check before sending". It knows no app. The app gives:
 
 - `api: VoiceApi`, the server's side: `hear(clip)` gives `{ text, extra? }` and throws `{ code, message }`
-  (`nothing_heard` listens again; any other code puts it on hold); `parts(sentence)` the ids of its sound,
+  (`nothing_heard`, or `{ text: "" }`, listens again; any other code, as `no_ear`, `not_heard` or
+  `bad_sound`, puts it on hold); `parts(sentence)` the ids of its sound,
   `source(id)` where each is, `warm()` (optional) loads the ear while the person speaks. What `extra` holds is
   the app's: `send` gets it with those words, also when they are sent again after a failure.
 - `options: { endSilenceMs, checkByDefault, vad? }`; `texts: VoiceTexts`, every word shown or said, in the

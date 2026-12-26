@@ -465,3 +465,30 @@ it("the silence that ends a turn is the app's", async () => {
   await tick(500);
   expect(r.loop.current.phase).toBe("showing");
 });
+
+it("no words from the ear listens again as nothing_heard does, and the words being added to wait for the next turn", async () => {
+  const r = rig({ check: true });
+  r.loop.on();
+  await flush();
+  await speak(r);
+  r.loop.addTo();
+  await flush();
+  r.hear.mockResolvedValueOnce({ text: "  " });
+  await speak(r);
+  expect(r.loop.current).toMatchObject({ phase: "listening", failure: FAILURES.nothing });
+  expect(r.said).toContain(FAILURES.nothing);
+  await speak(r);
+  expect(r.loop.current).toMatchObject({ phase: "checking", draft: "I would like a table for two. I would like a table for two." });
+});
+
+it("an ear the server lacks, a sound it could not read or a failure puts it on hold", async () => {
+  for (const code of ["no_ear", "not_heard", "bad_sound"]) {
+    const r = rig();
+    r.hear.mockRejectedValueOnce({ code, message: code });
+    r.loop.on();
+    await flush();
+    await speak(r);
+    expect(r.loop.current).toMatchObject({ phase: "paused", paused: "failed", failure: FAILURES.ear });
+    r.loop.off();
+  }
+});
