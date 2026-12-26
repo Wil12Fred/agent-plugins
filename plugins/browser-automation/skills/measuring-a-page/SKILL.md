@@ -75,3 +75,7 @@ measurement; shorten the window or raise the buffer and rerun.
   session only for the field it hides, and pin the browser when you do.
 
 Tool facts: [`references/tools.md`](references/tools.md).
+
+## Further reading
+
+Book `software-engineering`, section `12.5.5` (end-to-end tests that wait for signals), through any `books` server. Not needed to follow this skill.
