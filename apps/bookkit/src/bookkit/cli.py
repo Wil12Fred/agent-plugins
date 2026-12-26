@@ -239,9 +239,10 @@ def spoken_command(
     ] = None,
     for_audience: AudienceOpt = None,
 ) -> None:
-    """The text a voice reads, one plain-text file per chapter: formulas in words, exercises
-    with their answers at the chapter's end. What it cannot say confidently is counted; list
-    it with `spoken-check`. With --audience, only what that audience may hear."""
+    """The text a voice reads, one plain-text file per chapter: formulas in words, each
+    exercise read with its answer and solution right after it. What it cannot say
+    confidently is counted; list it with `spoken-check`. With --audience, only what that
+    audience may hear."""
     with audience.view(_book(book), for_audience) as shown:
         found = _speak(shown, lang)
         shown_book = shown

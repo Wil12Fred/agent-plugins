@@ -196,10 +196,11 @@ TOOLS: tuple[dict[str, Any], ...] = (
     {
         "name": "book_spoken",
         "description": (
-            "The text a voice reads for one chapter (formulas in words, exercises with their "
-            "answers at the end), and what it could not say confidently, by locator. "
-            "`locator` names the chapter (a chapter file or any locator in it); without it, "
-            "each chapter with its count of unsaid items. `language` reads a translation."
+            "The text a voice reads for one chapter (formulas in words, each exercise with its "
+            "answer and solution right after it), and what it could not say confidently, by "
+            "locator. `locator` names the chapter (a chapter file or any locator in it); "
+            "without it, each chapter with its count of unsaid items. `language` reads a "
+            "translation."
         ),
         "schema": {
             "type": "object",

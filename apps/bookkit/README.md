@@ -603,8 +603,15 @@ cheaper` is *not: more cheaper, instead: cheaper*. A typed block is read by kind
 (*Definition: term.*, *Theorem.*, *Proof.*, *Example.*, *Common mistake. Wrong: … Right: …
 Why: …*); an exercise is read in place with
 its number, prompt (a fill-blank's `___` is *blank*), options (*Option A: …*), figure (its
-`caption`, else `alt`) and hint, and its answer and solution are read under *Answers and
-solutions* at the chapter's end, as in the EPUB.
+`caption`, else `alt`) and hint, then at once its answer and solution, as a worked
+explanation: *Exercise 1 point 1. Which cost grows fastest? Option A: … Option B: …*, then
+*The answer is option B.* and the solution (*options A and C* for a multi-choice, *The
+answer is: …* and each accepted text for a free answer; *La respuesta es la opción B.* in
+Spanish). An exercise without a solution is answered alone, and one of a declared type with
+a data answer is said by its solution. The hint stays before the answer, where it is a nudge
+a listener can still use. Unlike the EPUB, there is no list of answers at the chapter's end:
+a question read with no answer says nothing to a listener, and a section's audio file holds
+its exercises' answers in place.
 
 **A formula is said in words, never in symbols.** A code span, a formula in prose
 (`Φ = 2n - c`, `O(1)`, `x^p`, `n³`, `w ∈ L`, `y = mx + b` written without backticks: a word
@@ -666,9 +673,9 @@ A function total that returns the sum of the list it is given.
 The spoken block replaces the reading of that one block; an empty one silences it. Without
 one, a code block is read as *The book shows 3 lines of Python code here.* and is unsaid. A
 spoken block inside a typed block's text field speaks for the block before it there; one
-right after a typed block replaces its reading in place. An exercise's answer and solution
-are still read at the chapter's end, where no spoken block speaks for them: what they
-cannot say is still unsaid, for the map. A spoken block is for the voice only: the EPUB does not show it, it is not
+right after a typed block replaces its reading in place. A spoken block after an exercise
+speaks for its asking only: its answer and solution are still read, right after the spoken
+block, and what they cannot say is still unsaid, for the map. A spoken block is for the voice only: the EPUB does not show it, it is not
 counted as code, and a translation writes its own in its language.
 
 `bookkit spoken-check` lists every unsaid item of each language, one per line with its

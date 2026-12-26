@@ -26,9 +26,9 @@ def sections(book: Path, lang: str | None = None) -> list[spoken.SpokenSection]:
     return spoken.sections(spoken.speak(loaded, lang), loaded)
 
 
-def test_a_chapter_is_read_section_by_section_with_its_answers_at_each_end() -> None:
+def test_a_chapter_is_read_section_by_section_with_each_exercise_answered_in_place() -> None:
     """Every paragraph of the chapter's text is in one section, in order; a subsection is
-    in its section; each section ends with the answers of its own exercises."""
+    in its section; each exercise's answer is in its own section, right after it."""
     found = sections(FIXTURES / "good")
     assert [s.locator for s in found][:3] == [
         "01-numbers.md#1",
@@ -38,18 +38,19 @@ def test_a_chapter_is_read_section_by_section_with_its_answers_at_each_end() -> 
     assert found[1].title == "Place value" and found[0].title == "Numbers"
     whole = spoken.speak(read(FIXTURES / "good")).chapters[0].text
     mine = [s for s in found if s.locator.startswith(N1)]
-    body = whole.split("\n\nAnswers and solutions.")[0]
-    assert (
-        "\n\n".join(
-            spoken.plain_text(s.marked).split("\n\nAnswers and solutions.")[0].strip() for s in mine
-        )
-        == body.strip()
-    )
+    assert "\n\n".join(spoken.plain_text(s.marked).strip() for s in mine) == whole.strip()
     place = spoken.plain_text(found[1].marked)
     assert "Reading numerals." in place  # its subsection 1.1.1
-    assert "Answers and solutions. Exercise 1 point 1." in place.replace("\n\n", " ")
-    assert "Exercise 1 point 2. Answer" not in place  # 1.2's answer is 1.2's
-    assert "Exercise 1 point 2. Answer" in spoken.plain_text(found[2].marked)
+    assert "Answers and solutions" not in whole
+    assert place.endswith(
+        "Hint: Count the places from the right.\n\nThe answer is option B. The 5 is in the "
+        "tens place, so it stands for 5 x 10 equals 50.\n"
+    )
+    assert "Exercise 1 point 2." not in place  # 1.2's exercise and answer are 1.2's
+    assert spoken.plain_text(found[2].marked).endswith(
+        "Hint: Do the multiplication first.\n\nThe answer is options A and C. 2 plus 3 x 4 is "
+        "20; the other two are 14.\n"
+    )
 
 
 def test_a_section_s_hash_follows_what_a_voice_reads(copy_book: Callable[[str], Path]) -> None:

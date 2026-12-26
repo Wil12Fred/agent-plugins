@@ -82,24 +82,104 @@ def test_a_spoken_block_gives_the_block_before_it_its_words() -> None:
     assert [(u.where, u.text) for u in blocks] == [("01-growth.md:34", "print(total([1, 2]))")]
 
 
-def test_exercises_are_read_with_their_options_and_answered_at_the_end() -> None:
-    """Rule: an exercise is read in place with its number, prompt, options, figure and hint;
-    its answer and solution come under "Answers and solutions" at the chapter's end, in
-    order."""
+def test_an_exercise_is_read_as_a_worked_explanation_in_place() -> None:
+    """Rule: an exercise is read with its number, prompt, options, figure and hint, and
+    right after it, as its own paragraph, its answer and solution: never a list of answers at
+    the chapter's end."""
     text = chapter()
-    asked = text.index(
-        "Exercise 1 point 1. Which cost grows fastest? Option A: big O of n. Option B: n cubed."
-    )
-    answers = text.index("Answers and solutions.")
-    assert asked < answers
-    tail = text[answers:]
-    assert "Exercise 1 point 1. Answer: option B. A cube outgrows a line" in tail
     assert (
-        "Exercise 1 point 2. Answer: big O of n squared or n squared. n times n is n squared."
-        in tail
+        "Exercise 1 point 1. Which cost grows fastest? Option A: big O of n. Option B: n cubed. "
+        "Hint: Compare the powers of n.\n\n"
+        "The answer is option B. A cube outgrows a line, since n cubed over n equals n squared "
+        "grows.\n\nSection 1 point 2: Words." in text
     )
-    assert "cost blank." in text  # the gap of a fill-blank
-    assert text.index("Exercise 1 point 1. Answer") < text.index("Exercise 1 point 2. Answer")
+    assert text.endswith(
+        "Exercise 1 point 2. Two nested loops over n items cost blank. Figure: loop grid. "
+        "Hint: Multiply the two loops.\n\n"
+        "The answer is: big O of n squared or n squared. n times n is n squared.\n"
+    )
+    assert "Answers and solutions" not in text and "Answer:" not in text
+
+
+def test_a_translation_answers_its_exercises_in_its_language() -> None:
+    """Rule: the answer's labels are the translation's: *La respuesta es la opción B.*, *La
+    respuesta es:* and each accepted text."""
+    text = chapter("es")
+    assert (
+        "Pista: Compara las potencias de n.\n\nLa respuesta es la opción B. Un cubo supera a "
+        "una recta" in text
+    )
+    assert (
+        "Pista: Multiplica los dos bucles.\n\nLa respuesta es: O grande de n al cuadrado o n "
+        "al cuadrado. n por n es n al cuadrado.\n" in text
+    )
+    assert "Respuestas y soluciones" not in text
+
+
+EXTRA = {
+    "en": (
+        "```exercise\nid: ex-multi\ntype: multi-choice\nlevel: beginner\nconcept: growth\n"
+        "prompt: Which grow faster than n?\noptions:\n  - {id: a, text: n squared}\n"
+        "  - {id: b, text: log n}\n  - {id: c, text: n cubed}\nanswer: [a, c]\n"
+        "solution: Both are powers above one.\n```\n\n"
+        "```exercise\nid: ex-bare\ntype: short-answer\nlevel: beginner\nconcept: growth\n"
+        "prompt: Name the cost of one step.\nanswer: constant\n```\n\n"
+        "```exercise\nid: ex-match\ntype: match\nlevel: beginner\nconcept: growth\n"
+        'prompt: Match each loop with its cost.\nanswer: {a: "n", b: "n squared"}\n'
+        "solution: One loop costs n and two nested cost n squared.\n```\n"
+    ),
+    "es": (
+        "```exercise\nid: ex-multi\ntype: multi-choice\nlevel: beginner\nconcept: growth\n"
+        "prompt: ¿Cuáles crecen más que n?\noptions:\n  - {id: a, text: n al cuadrado}\n"
+        "  - {id: b, text: log n}\n  - {id: c, text: n al cubo}\nanswer: [a, c]\n"
+        "solution: Las dos son potencias mayores que uno.\n```\n\n"
+        "```exercise\nid: ex-bare\ntype: short-answer\nlevel: beginner\nconcept: growth\n"
+        "prompt: Nombra el coste de un paso.\nanswer: constante\n```\n\n"
+        "```exercise\nid: ex-match\ntype: match\nlevel: beginner\nconcept: growth\n"
+        'prompt: Une cada bucle con su coste.\nanswer: {a: "n", b: "n al cuadrado"}\n'
+        "solution: Un bucle cuesta n y dos anidados n al cuadrado.\n```\n"
+    ),
+}
+HEARD = {
+    "en": [
+        "Option C: n cubed.\n\nThe answer is options A and C. Both are powers above one.\n\n",
+        "Exercise 1 point 4. Name the cost of one step.\n\nThe answer is: constant.\n\n",
+        "Exercise 1 point 5. Match each loop with its cost.\n\n"
+        "One loop costs n and two nested cost n squared.\n",
+    ],
+    "es": [
+        "Opción C: n al cubo.\n\nLa respuesta son las opciones A y C. Las dos son potencias "
+        "mayores que uno.\n\n",
+        "Ejercicio 1 punto 4. Nombra el coste de un paso.\n\nLa respuesta es: constante.\n\n",
+        "Ejercicio 1 punto 5. Une cada bucle con su coste.\n\n"
+        "Un bucle cuesta n y dos anidados n al cuadrado.\n",
+    ],
+}
+
+
+@pytest.mark.parametrize("lang", ["en", "es"])
+def test_each_kind_of_answer_is_read_right_after_its_exercise(
+    copy_book: Callable[[str], Path], lang: str
+) -> None:
+    """Rule: a multi-choice is answered by its options (*options A and C*), an exercise
+    without a solution by its answer alone, and one of a declared type, whose answer is
+    data, by its solution alone, never by a mapping; in each language, and in its section's
+    unit as in its chapter."""
+    book = copy_book("spoken")
+    with (book / "book.toml").open("a", encoding="utf-8") as toml:
+        toml.write('\n[[exercise_types]]\nid = "match"\nanswer = "any"\n')
+    for path in (book / "01-growth.md", book / "translations" / "es" / "01-growth.md"):
+        mine = "es" if "translations" in path.parts else "en"
+        path.write_text(path.read_text("utf-8") + "\n" + EXTRA[mine], "utf-8")
+    loaded = read(book)
+    found = spoken.speak(loaded, lang)
+    text = found.chapters[0].text
+    for heard in HEARD[lang]:
+        assert heard in text, heard
+    assert "{" not in text
+    words = spoken.sections(found, loaded)[-1]
+    assert words.locator == "01-growth.md#1.2"
+    assert all(h in spoken.plain_text(words.marked) for h in HEARD[lang])
 
 
 def test_a_translation_is_read_in_its_language() -> None:
@@ -108,8 +188,7 @@ def test_a_translation_is_read_in_its_language() -> None:
     assert "Capítulo 1: Crecimiento." in text
     assert "cuesta O grande de n; tres bucles anidados cuestan n al cubo" in text
     assert "Una función total que devuelve la suma de su lista." in text
-    assert "Respuestas y soluciones." in text
-    assert "Ejercicio 1 punto 2. Respuesta: O grande de n al cuadrado o n al cuadrado." in text
+    assert "La respuesta es: O grande de n al cuadrado o n al cuadrado." in text
 
 
 def test_a_language_the_book_lacks_is_refused() -> None:
@@ -363,8 +442,8 @@ def test_a_text_block_is_prose_and_a_diagram_is_unsaid(copy_book: Callable[[str]
 def test_a_spoken_block_after_an_exercise_leaves_its_answer_unsaid(
     copy_book: Callable[[str], Path],
 ) -> None:
-    """Rule: a spoken block speaks for an exercise where it is asked, not for its answer and
-    solution, read at the chapter's end: what they cannot say is still unsaid."""
+    """Rule: a spoken block speaks for an exercise's asking, not for its answer and solution,
+    read right after the spoken block: what they cannot say is still unsaid."""
     found = _appended(
         copy_book,
         "```exercise\nid: ex-sets\ntype: short\nlevel: beginner\nconcept: growth\n"
@@ -373,7 +452,9 @@ def test_a_spoken_block_after_an_exercise_leaves_its_answer_unsaid(
     )
     unsaid = [(u.kind, u.text) for u in found.unsaid if "⊂⊂" in u.text or "⌋⌋" in u.text]
     assert unsaid == [("answer", "A ⊂⊂ B"), ("span", "⌊n/2⌋⌋")]
-    assert "Which set is smaller?" in found.chapters[0].text
+    text = found.chapters[0].text
+    assert "\n\nWhich set is smaller?\n\nThe answer is: A " in text
+    assert text.rstrip().endswith("exactly.")
 
 
 def test_typed_block_code_is_a_listing(copy_book: Callable[[str], Path]) -> None:

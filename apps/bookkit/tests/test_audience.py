@@ -499,7 +499,7 @@ def test_the_whole_epub_hides_the_marks_but_keeps_every_section(tmp_path: Path) 
 @pytest.mark.parametrize("who", sorted(SECRETS))
 def test_the_spoken_text_for_one_audience_says_only_what_it_may_hear(who: str) -> None:
     """Rule: in each language, the text a voice reads holds nothing outside the audience,
-    neither a hidden exercise's spoken block nor its answer at the chapter's end."""
+    neither a hidden exercise's spoken block nor its answer."""
     with audience.view(support(), who) as shown:
         for lang in spoken.languages(shown):
             said = spoken.speak(shown, lang)
