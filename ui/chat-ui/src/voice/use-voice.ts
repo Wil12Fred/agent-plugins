@@ -251,6 +251,10 @@ export function useVoice({ api, options: given, texts, send, announce, readCheck
       get voice() {
         return now.current.ear?.voice;
       },
+      ended: (listener) => {
+        const ended = now.current.ear?.ended;
+        return ended ? ended(listener) : () => {};
+      },
     };
     return new VoiceLoop({
       ear: heard,

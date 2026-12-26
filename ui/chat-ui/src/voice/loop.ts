@@ -51,6 +51,9 @@ export type Ear = {
   /** An ear that is a two-way line (WebRTC to the server, STUDY-0238 phase C) also carries the
    * voice back, so a phone's echo canceller has it as its reference, and hears the person over it. */
   voice?: EarVoice;
+  /** An ear that finds the end of the turn itself (a server's, by meaning or by silence) says so
+   * here: the loop ends the turn then, as if its own detector had. */
+  ended?: (listener: () => void) => () => void;
 };
 
 /** What speaking over the voice does: nothing; the line holds it, lets a short sound ("mm-hm") go
@@ -198,6 +201,11 @@ export class VoiceLoop {
   private echo = false;
   /** The turn was opened by the line at a barge-in. */
   private bargedTurn = false;
+  /** The answer being written was stopped because the person spoke over it. */
+  private cancelled = 0;
+  /** Each send's number, so a send stopped by the person is told from a later one. */
+  private sends = 0;
+  private offEnded: (() => void) | null = null;
   private readonly now: () => number;
   private readonly setTimer: (run: () => void, ms: number) => unknown;
   private readonly clearTimer: (timer: unknown) => void;
@@ -408,7 +416,17 @@ export class VoiceLoop {
     if (gen !== this.gen) return;
     this.detector = newDetector(this.now());
     this.set({ ...this.state, phase: "listening", level: undefined, draft: "", talkOver: undefined });
+    this.watchEnd(gen);
     this.startTicker(gen);
+  }
+
+  /** The ear's own end of the turn, when it has one, for this turn. */
+  private watchEnd(gen: number): void {
+    this.offEnded?.();
+    this.offEnded =
+      this.deps.ear.ended?.(() => {
+        if (gen === this.gen && (this.state.phase === "listening" || this.state.phase === "hearing")) void this.finishTurn(gen);
+      }) ?? null;
   }
 
   /** While an answer is read aloud on the web, the microphone listens for the person to speak over it. */
@@ -474,7 +492,11 @@ export class VoiceLoop {
   /** The person spoke over the answer: it stops, and this recording goes on as their turn. */
   private interrupted(): void {
     // An answer still being written stops too (review on the web build), and is left behind.
-    if (this.state.reading && !this.state.reading.done) this.deps.cancel?.();
+    if (this.state.reading && !this.state.reading.done && this.deps.cancel) {
+      // Its send will fail for being stopped: that is not the person's failure to send.
+      this.cancelled = this.sends;
+      this.deps.cancel();
+    }
     this.cutReading("spoke");
     this.barge = false;
     this.endSound();
@@ -495,6 +517,8 @@ export class VoiceLoop {
 
   private async finishTurn(gen: number): Promise<void> {
     if (gen !== this.gen) return;
+    this.offEnded?.();
+    this.offEnded = null;
     this.stopTicker();
     this.set({ ...this.state, phase: "writing", level: undefined });
     this.extra = undefined;
@@ -551,11 +575,14 @@ export class VoiceLoop {
     this.cutWhy = undefined;
     this.extra = undefined;
     this.parts.clear();
+    const mine = ++this.sends;
     this.set({ ...this.state, phase: "sending", draft: "", failure: "", reading: null });
     try {
       await this.deps.send(text, meta);
     } catch {
       if (gen !== this.gen) return;
+      // Stopped because the person spoke over it: their turn goes on.
+      if (this.cancelled === mine) return;
       // The words come back to the bar, so Send tries them again as spoken.
       this.halt();
       this.heardUntil = cut.heardUntil;
@@ -673,6 +700,8 @@ export class VoiceLoop {
   };
 
   private async dropMic(): Promise<void> {
+    this.offEnded?.();
+    this.offEnded = null;
     this.stopTicker();
     this.barge = false;
     if (!this.micOn) return;
@@ -730,6 +759,7 @@ export class VoiceLoop {
     this.micOn = true;
     this.detector = newDetector(this.now());
     this.set({ ...this.state, phase: "hearing", level: undefined, failure: "", talkOver: undefined });
+    this.watchEnd(gen);
     this.startTicker(gen);
   }
 

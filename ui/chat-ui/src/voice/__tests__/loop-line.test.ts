@@ -12,6 +12,7 @@ function lineEar() {
   let level = -70;
   let words: Heard = { text: "I would like a table for two." };
   const listeners = { barged: new Set<() => void>(), echo: new Set<() => void>() };
+  const enders = new Set<() => void>();
   const played: string[] = [];
   const modes: BargeMode[] = [];
   let ends: (() => void)[] = [];
@@ -23,6 +24,7 @@ function lineEar() {
     level: () => level,
     end: async () => words,
     drop: async () => {},
+    ended: (listener) => (enders.add(listener), () => enders.delete(listener)),
     voice: {
       ready: () => up,
       play: (id) =>
@@ -53,6 +55,7 @@ function lineEar() {
       await flush();
     },
     tell: (event: "barged" | "echo") => listeners[event].forEach((one) => one()),
+    end: () => enders.forEach((one) => one()),
   };
 }
 
@@ -215,4 +218,70 @@ it("Stop hushes the line; Mute turns its barge-in off; a line that is down reads
   await down.reply("Of course.");
   expect(down.speaker.play).toHaveBeenCalledWith({ uri: "id:Of course." });
   expect(down.line.played).toEqual([]);
+});
+
+it("the ear's own end of the turn ends it, a barged turn's too", async () => {
+  const r = rig();
+  r.loop.on();
+  await flush();
+  r.line.setLevel(-70);
+  await tick(400);
+  r.line.setLevel(-25);
+  await tick(600);
+  expect(r.loop.current.phase).toBe("hearing");
+  r.line.end();
+  await flush();
+  expect(r.loop.current.phase).toBe("showing");
+  await tick(800);
+  await r.reply("Of course. Inside or outside?");
+  r.line.tell("barged");
+  await flush();
+  r.line.say("Inside, please.");
+  r.line.end();
+  await flush();
+  await tick(800);
+  expect(r.sent.at(-1)?.[0]).toBe("Inside, please.");
+});
+
+it("on the web's own barge-in too, an answer still written stops, and its stopped send is not a failure", async () => {
+  let level = -70;
+  const sent: string[] = [];
+  let pending: { reject: (why: Error) => void } | null = null;
+  const ear: Ear = { start: async () => {}, level: () => level, end: async () => ({ text: "Inside, please." }), drop: async () => {} };
+  const speaker = { play: jest.fn(() => new Promise<void>(() => {})), stop: jest.fn() };
+  const loop: VoiceLoop = new VoiceLoop({
+    ear,
+    speaker,
+    api: { parts: async (sentence: string) => [`id:${sentence}`], source: (id: string) => ({ uri: id }) },
+    options: TUTOR,
+    texts: VOICE_ENGLISH,
+    bargeByVoice: true,
+    check: () => false,
+    send: (text) =>
+      new Promise<void>((_, reject) => {
+        sent.push(text);
+        pending = { reject };
+        if (sent.length === 1) loop.answer("Of course. Inside or", false);
+      }),
+    onState: () => {},
+    announce: () => {},
+    cancel: () => pending?.reject(new Error("stopped")),
+  });
+  loop.on();
+  await flush();
+  await tick(400);
+  level = -25;
+  await tick(1000);
+  level = -70;
+  await tick(2300);
+  expect(loop.current.phase).toBe("speaking");
+  await tick(400);
+  level = -20;
+  await tick(400);
+  expect(loop.current.phase).toBe("hearing");
+  await flush();
+  expect(loop.current.failure).toBe("");
+  level = -70;
+  await tick(2300);
+  expect(sent).toEqual(["Inside, please.", "Inside, please."]);
 });
