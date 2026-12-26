@@ -1,5 +1,7 @@
 # mTLS and TLS policy on the external Application Load Balancer
 
+Further reading (not a step), through any `books` server: book `computer-security`, section `14.2.3` (mutual TLS and client certificates).
+
 ## mTLS on the load balancer
 
 All Application Load Balancers support mTLS: the load balancer asks the client for a
