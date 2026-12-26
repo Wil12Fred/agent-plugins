@@ -56,6 +56,7 @@ KEYS = frozenset(
         "terminal",
         "instructions_file",
         "tools",
+        "mcp_config",
     }
 )
 CODEX_AGENT_KEYS = frozenset({"model", "sandbox", "reasoning_effort"})
@@ -101,6 +102,10 @@ class CodexWorker:
     no image or file viewer: :data:`codex_sessions.structured.NO_TOOLS`); ``None`` = Codex's
     defaults under the read-only sandbox. Codex has no allow-list of tools, so ``[]`` is the
     only list it takes."""
+    mcp_config: Path | None = None
+    """A headless worker's MCP servers: the profile's ``mcp_config`` (the shared ``mcpServers``
+    JSON, read again on every turn), local commands only; ``{key}`` in it is the turn's key
+    (:func:`codex_sessions.structured.mcp_overrides`). ``None``: no MCP server at all."""
 
     @property
     def headless(self) -> bool:
@@ -146,14 +151,23 @@ class CodexWorker:
         }
         if self.instructions_file:
             found["instructions_file"] = str(self.instructions_file)
+        if self.mcp_config:
+            found["mcp_config"] = str(self.mcp_config)
         return found
 
     def same(self, other: CodexWorker) -> bool:
         """One worker has one mode: two declarations of it must launch it the same way."""
-        return (self.cwd, self.terminal, self.instructions_file, self.launch_flags()) == (
+        return (
+            self.cwd,
+            self.terminal,
+            self.instructions_file,
+            self.mcp_config,
+            self.launch_flags(),
+        ) == (
             other.cwd,
             other.terminal,
             other.instructions_file,
+            other.mcp_config,
             other.launch_flags(),
         )
 
@@ -215,6 +229,8 @@ def parse(raw: Mapping[str, Any], where: str) -> tuple[CodexWorker, list[str]]:
     terminal = _one_of(raw, "terminal", where, TERMINALS) or "tmux"
     if terminal == HEADLESS:
         return _headless(raw, where, session, cwd), warnings
+    if "mcp_config" in raw:
+        warnings.append(f"{where}: 'mcp_config' applies to a headless Codex worker; ignored")
     for only_headless in ("instructions_file", "tools"):
         if only_headless in raw:
             raise ConfigError(
@@ -296,6 +312,10 @@ def _headless(raw: Mapping[str, Any], where: str, session: str, cwd: Path) -> Co
                 "(a list for another engine goes in that engine's own table)",
             )
         tools = ()
+    mcp_config = None
+    if "mcp_config" in raw:
+        mcp_config = Path(_text(raw["mcp_config"], where, "mcp_config")).expanduser()
+        mcp_servers(mcp_config, where)  # refused now, not on a learner's first turn
     empty_folder(cwd, where)
     return CodexWorker(
         session=session,
@@ -306,7 +326,53 @@ def _headless(raw: Mapping[str, Any], where: str, session: str, cwd: Path) -> Co
         terminal=HEADLESS,
         instructions_file=instructions,
         tools=tools,
+        mcp_config=mcp_config,
     )
+
+
+def mcp_servers(path: Path, where: str, text: str | None = None) -> dict[str, dict[str, Any]]:
+    """The servers of an ``mcp_config`` file (``{"mcpServers": {name: {command,
+    args, env}}}``): each a local command, never a URL, so a server that answers for one key is
+    started for that key alone and nothing reaches the worker over the network. ``text``: the
+    file's text with the key already in it."""
+    if not path.is_absolute() or not path.is_file():
+        raise ConfigError(
+            f"{where}: key 'mcp_config' — {path} is not an absolute path to a file",
+            detail="it names the MCP servers of every turn, in the shared mcpServers shape",
+        )
+    try:
+        data = json.loads(path.read_text(encoding="utf-8") if text is None else text)
+    except (OSError, ValueError) as exc:
+        raise ConfigError(f"{where}: key 'mcp_config' — {path} is not JSON: {exc}") from exc
+    servers = data.get("mcpServers", {}) if isinstance(data, dict) else None
+    if not isinstance(servers, dict):
+        raise ConfigError(f"{where}: key 'mcp_config' — {path} has no 'mcpServers' object")
+    found: dict[str, dict[str, Any]] = {}
+    for name, server in servers.items():
+        if not TMUX_NAME.match(str(name)) or not isinstance(server, dict):
+            raise ConfigError(f"{where}: key 'mcp_config' — server {name!r} is not usable")
+        local = server.get("type", "stdio") == "stdio"
+        if set(server) - {"command", "args", "env", "type"} or not local:
+            raise ConfigError(
+                f"{where}: key 'mcp_config' — server {name!r} is not a local command",
+                detail="a headless Codex worker takes command, args and env only: no URL, no "
+                "headers",
+            )
+        command, args, env = server.get("command"), server.get("args", []), server.get("env", {})
+        if (
+            not isinstance(command, str)
+            or not command
+            or not isinstance(args, list)
+            or not all(isinstance(a, str) for a in args)
+            or not isinstance(env, dict)
+            or not all(isinstance(k, str) and isinstance(v, str) for k, v in env.items())
+        ):
+            raise ConfigError(
+                f"{where}: key 'mcp_config' — server {name!r} needs a command, a list of "
+                "string args and a string env"
+            )
+        found[str(name)] = {"command": command, "args": list(args), "env": dict(env)}
+    return found
 
 
 def empty_folder(cwd: Path, where: str) -> None:

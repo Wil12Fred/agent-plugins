@@ -40,6 +40,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from opscore.errors import ConfigError
 from opscore.said import Said, said
 from terminals import Tmux
 
@@ -804,9 +805,12 @@ class CodexRuntime:
                 content(exchange.text, exchange.context, None if sid else exchange.history),
                 Path(exchange.schema_file),
                 resume=sid,
+                key=str(getattr(exchange, "key", "") or ""),
             )
         except OSError as exc:
             return Answer(error="unconfigured", message=f"instructions_file: {exc}")
+        except ConfigError as exc:
+            return Answer(error="unconfigured", message=str(exc), session_id=sid, resumed=bool(sid))
         lines = stream_turn(argv, spec.cwd, settings.timeout)
         turn = structured.relay(
             lines,

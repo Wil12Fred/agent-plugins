@@ -38,8 +38,9 @@ from pathlib import Path
 from typing import Any
 
 from opscore.env import env_file_names
+from opscore.errors import ConfigError
 
-from codex_sessions.workerspec import HEADLESS_SANDBOX, CodexWorker
+from codex_sessions.workerspec import HEADLESS_SANDBOX, CodexWorker, mcp_servers
 
 Emit = Callable[[str, Mapping[str, Any]], None]
 PRIVATE_VARS = ("CODEX_THREAD_ID", "CODEX_SANDBOX", "CODEX_SANDBOX_NETWORK_DISABLED")
@@ -71,8 +72,11 @@ with codex-cli 0.177.4 (2026-12-25, ``codex features list`` and a turn asked to 
 and read ``/etc/hostname``): with the shell and unified exec off, code mode's ``exec`` still ran
 commands and ``view_image`` still opened files; with all of these off, the file stayed unread.
 What remains is in-thread only: ``apply_patch`` (the read-only sandbox refuses it), the MCP
-resource readers (``mcp_servers={}``: none) and the thread's own collaboration tools, whose
-``list_agents`` lists the thread alone, never another session."""
+resource readers (of the worker's ``mcp_config`` servers only) and the thread's own
+collaboration tools, whose ``list_agents`` lists the thread alone, never another session. With
+an ``mcp_config`` server the code-mode host stays on, because Codex calls MCP tools through it
+(measured 2026-12-26: off, the call fails "code-mode host is disabled"); its ``exec`` then had
+no import, ``fs``, ``fetch``, ``Deno`` or command, and /etc/hostname stayed unread."""
 NO_TOOLS = [
     *(arg for name in NO_TOOLS_FEATURES for arg in ("-c", f"features.{name}=false")),
     "-c",
@@ -84,8 +88,43 @@ def _toml(value: str) -> str:
     return json.dumps(value, ensure_ascii=False)
 
 
+KEY_PLACEHOLDER = "{key}"
+"""In a headless worker's ``mcp_config``, the key of the session the turn is for (a learner's
+tutor: ``study-tutor mcp --learner {key}``), the same placeholder every engine replaces."""
+KEY_SHAPE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
+
+
+def mcp_overrides(spec: CodexWorker, key: str) -> list[str]:
+    """``-c mcp_servers.<name>.…`` for each server of ``spec.mcp_config``, ``{key}`` the turn's
+    key; after ``mcp_servers={}``, so these and no others. A file that names the placeholder
+    with no usable key refuses, rather than starting a server for the key ``{key}``."""
+    if spec.mcp_config is None:
+        return []
+    text = spec.mcp_config.read_text(encoding="utf-8")
+    if KEY_PLACEHOLDER in text:
+        if not KEY_SHAPE.match(key):
+            raise ConfigError(
+                f"{spec.mcp_config}: names {KEY_PLACEHOLDER} but the turn has no key",
+                detail="only a keyed session's turn can start a server for its key",
+            )
+        text = text.replace(KEY_PLACEHOLDER, json.dumps(key)[1:-1])
+    flags: list[str] = []
+    for name, server in mcp_servers(spec.mcp_config, spec.session, text).items():
+        flags += ["-c", f"mcp_servers.{name}.command={_toml(server['command'])}"]
+        flags += ["-c", f"mcp_servers.{name}.args={json.dumps(server['args'], ensure_ascii=False)}"]
+        for variable, value in server["env"].items():
+            flags += ["-c", f"mcp_servers.{name}.env.{json.dumps(variable)}={_toml(value)}"]
+    return flags
+
+
 def command(
-    binary: str, spec: CodexWorker, prompt: str, schema_file: Path, *, resume: str = ""
+    binary: str,
+    spec: CodexWorker,
+    prompt: str,
+    schema_file: Path,
+    *,
+    resume: str = "",
+    key: str = "",
 ) -> list[str]:
     """One headless turn: ``codex exec`` (a new session) or ``codex exec resume <id>``.
 
@@ -106,8 +145,20 @@ def command(
         "-c",
         "mcp_servers={}",
     ]
+    servers = mcp_overrides(spec, key)
+    flags += servers
     if spec.tools == ():
-        flags += NO_TOOLS
+        # Codex 0.177.4 calls an MCP tool through the code-mode host: with it off the call fails
+        # ("code-mode host is disabled"). With every other feature off, its `exec` reaches only
+        # the turn's own tools: no import, no fs, no fetch, no command (measured 2026-12-26).
+        keep = {"code_mode_host"} if servers else set()
+        flags += [
+            arg
+            for name in NO_TOOLS_FEATURES
+            if name not in keep
+            for arg in ("-c", f"features.{name}=false")
+        ]
+        flags += ["-c", 'web_search="disabled"']
     if spec.model:
         flags += ["--model", spec.model]
     if spec.instructions_file is not None:
