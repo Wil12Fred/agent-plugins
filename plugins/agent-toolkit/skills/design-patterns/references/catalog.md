@@ -12,9 +12,14 @@ order, so an agent can jump straight to the one it needs:
 - **Replaces** — the anti-pattern it removes. If you cannot point at that
   anti-pattern in the code in front of you, you probably do not need the entry.
 - **Source** — one public, authoritative reference.
+- **Further reading** — where a book explains the subject (through any `books` server);
+  optional, never a step.
 
 The default profile (`default-profile.md`) links to these entries by anchor; a
 project profile may tighten or relax them.
+
+Further reading on the signals of a pattern applied too early: book `programming-paradigms`
+§19.5, through any `books` server. Not needed to use this catalog.
 
 ## Index
 
@@ -58,6 +63,7 @@ project profile may tighten or relax them.
 - **Replaces.** The god function that fetches, decides and prints, tested only
   end to end.
 - **Source.** <https://blog.cleancoder.com/uncle-bob/2014/05/08/SingleReponsibilityPrinciple.html>
+- **Further reading.** book `programming-paradigms` §9.2.1, through any `books` server.
 
 <a id="ocp"></a>
 ### O — Open/closed
@@ -82,6 +88,7 @@ project profile may tighten or relax them.
   every declared variant.
 - **Replaces.** Shotgun edits to a dispatch chain.
 - **Source.** <https://blog.cleancoder.com/uncle-bob/2014/05/12/TheOpenClosedPrinciple.html>
+- **Further reading.** book `programming-paradigms` §9.2.2, through any `books` server.
 
 <a id="lsp"></a>
 ### L — Liskov substitution
@@ -109,6 +116,7 @@ project profile may tighten or relax them.
   or it is lying to every test that uses it.
 - **Replaces.** `isinstance` checks in callers to work around one implementation.
 - **Source.** <https://doi.org/10.1145/197320.197383>
+- **Further reading.** book `programming-paradigms` §9.3, through any `books` server.
 
 <a id="isp"></a>
 ### I — Interface segregation
@@ -130,6 +138,7 @@ project profile may tighten or relax them.
 - **Testing.** Doubles shrink to the methods the code actually calls.
 - **Replaces.** Fat mocks; "interface per class" that mirrors every method.
 - **Source.** <https://en.wikipedia.org/wiki/Interface_segregation_principle>
+- **Further reading.** book `programming-paradigms` §9.4.1, through any `books` server.
 
 <a id="dip"></a>
 ### D — Dependency inversion
@@ -144,6 +153,7 @@ project profile may tighten or relax them.
 - **Testing.** Domain tests run with no network, no database, no clock.
 - **Replaces.** `requests.get` / `fetch` in the middle of business rules.
 - **Source.** <https://martinfowler.com/articles/dipInTheWild.html>
+- **Further reading.** book `programming-paradigms` §9.4.2, through any `books` server.
 
 <a id="yagni-kiss-dry"></a>
 ### YAGNI, KISS, DRY — and the rule of three
@@ -165,6 +175,7 @@ project profile may tighten or relax them.
 - **Replaces.** Premature frameworks; and on the other side, fixes applied to
   one copy of a duplicated rule.
 - **Source.** <https://martinfowler.com/bliki/Yagni.html> · <https://en.wikipedia.org/wiki/Rule_of_three_(computer_programming)>
+- **Further reading.** book `software-engineering` §9.1.3 and book `programming-paradigms` §19.5.1, through any `books` server.
 
 <a id="composition"></a>
 ### Composition over inheritance
@@ -193,6 +204,7 @@ project profile may tighten or relax them.
 - **Testing.** Each wrapper is tested around a fake `inner`.
 - **Replaces.** Deep hierarchies; `super()` chains whose order matters.
 - **Source.** <https://en.wikipedia.org/wiki/Composition_over_inheritance>
+- **Further reading.** book `programming-paradigms` §9.1, through any `books` server.
 
 <a id="size-cohesion"></a>
 ### Module and function size, cohesion
@@ -211,6 +223,7 @@ project profile may tighten or relax them.
   is not, the split was along the wrong line.
 - **Replaces.** 2,000-line modules; and the opposite, a class per three lines.
 - **Source.** <https://web.stanford.edu/~ouster/cgi-bin/book.php>
+- **Further reading.** book `software-engineering` §9.2.2, through any `books` server.
 
 ---
 
@@ -252,6 +265,7 @@ project profile may tighten or relax them.
 - **Replaces.** `patch("module.datetime")`, monkey-patching globals, tests that
   pass only before midnight.
 - **Source.** <https://martinfowler.com/articles/injection.html>
+- **Further reading.** book `programming-paradigms` §9.4.2, through any `books` server.
 
 <a id="ports-adapters"></a>
 ### Ports and adapters (hexagonal)
@@ -280,6 +294,7 @@ project profile may tighten or relax them.
   suite against a recorded or mocked transport.
 - **Replaces.** Vendor response dicts flowing through the whole codebase.
 - **Source.** <https://alistair.cockburn.us/hexagonal-architecture/>
+- **Further reading.** book `software-engineering` §16.1.1, through any `books` server.
 
 <a id="adapter"></a>
 ### Adapter
@@ -303,6 +318,7 @@ project profile may tighten or relax them.
   including the malformed ones.
 - **Replaces.** `raw["data"]["items"][0]["attrs"]` repeated at every call site.
 - **Source.** <https://refactoring.guru/design-patterns/adapter>
+- **Further reading.** book `programming-paradigms` §19.3.1, through any `books` server.
 
 <a id="facade"></a>
 ### Facade
@@ -327,6 +343,7 @@ project profile may tighten or relax them.
   the facade.
 - **Replaces.** Copy-pasted multi-step client choreography.
 - **Source.** <https://refactoring.guru/design-patterns/facade>
+- **Further reading.** book `programming-paradigms` §19.3.4, through any `books` server.
 
 <a id="interface-rule"></a>
 ### When to introduce an interface (Protocol)
@@ -393,6 +410,7 @@ project profile may tighten or relax them.
   tests are few and only check parsing and wiring.
 - **Replaces.** Fat controllers; a repository injected into a controller.
 - **Source.** <https://martinfowler.com/eaaCatalog/serviceLayer.html> · <https://martinfowler.com/bliki/HumbleObject.html>
+- **Further reading.** book `software-engineering` §16.1.2, through any `books` server.
 
 <a id="repository"></a>
 ### Repository
@@ -417,6 +435,7 @@ project profile may tighten or relax them.
   run through the same [contract suite](#lsp).
 - **Replaces.** Raw cursors in services; ORM objects leaking into responses.
 - **Source.** <https://martinfowler.com/eaaCatalog/repository.html>
+- **Further reading.** book `software-engineering` §21.2.2, through any `books` server.
 
 <a id="strategy"></a>
 ### Strategy
@@ -440,6 +459,7 @@ project profile may tighten or relax them.
 - **Replaces.** `if kind == "a": ... elif kind == "b": ...` repeated in several
   functions.
 - **Source.** <https://refactoring.guru/design-patterns/strategy>
+- **Further reading.** book `programming-paradigms` §19.4.1, through any `books` server.
 
 <a id="factory"></a>
 ### Factory (and when a plain function suffices)
@@ -464,6 +484,7 @@ project profile may tighten or relax them.
 - **Testing.** One test per branch, plus one that an unknown kind is refused.
 - **Replaces.** Construction logic duplicated across entry points.
 - **Source.** <https://refactoring.guru/design-patterns/factory-method>
+- **Further reading.** book `programming-paradigms` §19.2.1, through any `books` server.
 
 <a id="command"></a>
 ### Command, and guarded writes (dry-run / confirm)
@@ -499,6 +520,7 @@ project profile may tighten or relax them.
   without the flag (and, as the control, succeeds with it).
 - **Replaces.** `--yes` flags defaulting to true; scripts that write on first run.
 - **Source.** <https://refactoring.guru/design-patterns/command>
+- **Further reading.** book `programming-paradigms` §19.4.3, through any `books` server.
 
 <a id="builder"></a>
 ### Builder (mostly: when not)
@@ -526,6 +548,7 @@ project profile may tighten or relax them.
   build is refused.
 - **Replaces.** Telescoping constructors — which keyword arguments already solved.
 - **Source.** <https://refactoring.guru/design-patterns/builder>
+- **Further reading.** book `programming-paradigms` §19.2.2, through any `books` server.
 
 <a id="observer"></a>
 ### Observer / events (mostly: when not)
@@ -557,6 +580,7 @@ project profile may tighten or relax them.
   failure mode is a listener nobody registered.
 - **Replaces.** A producer importing every consumer.
 - **Source.** <https://refactoring.guru/design-patterns/observer>
+- **Further reading.** book `programming-paradigms` §19.4.2, through any `books` server.
 
 ---
 
@@ -592,6 +616,7 @@ project profile may tighten or relax them.
   free.
 - **Replaces.** Dicts passed through five functions; "primitive obsession".
 - **Source.** <https://martinfowler.com/bliki/ValueObject.html>
+- **Further reading.** book `software-engineering` §21.1.1, through any `books` server.
 
 <a id="result-vs-exceptions"></a>
 ### Result values versus exceptions
@@ -621,6 +646,7 @@ project profile may tighten or relax them.
   callers to handle each.
 - **Replaces.** `except Exception: return None`; error codes in strings.
 - **Source.** <https://doc.rust-lang.org/book/ch09-00-error-handling.html>
+- **Further reading.** book `programming-paradigms` §13.1.3, through any `books` server.
 
 <a id="fail-fast-config"></a>
 ### Fail fast; refuse rather than guess (three-state configuration)
@@ -666,6 +692,7 @@ project profile may tighten or relax them.
   empty means all, a value filters.
 - **Replaces.** `os.environ.get("HOST", "prod.example")`.
 - **Source.** <https://martinfowler.com/ieeeSoftware/failFast.pdf> · <https://12factor.net/config>
+- **Further reading.** book `software-engineering` §21.2.1, through any `books` server.
 
 <a id="boundary-errors"></a>
 ### Error handling at boundaries (parse, do not validate)
@@ -698,6 +725,7 @@ project profile may tighten or relax them.
 - **Replaces.** `except Exception: pass`; `if x is not None` scattered through
   core logic.
 - **Source.** <https://lexi-lambda.github.io/blog/2019/11/05/parse-don-t-validate/>
+- **Further reading.** book `software-engineering` §21.1.2, through any `books` server.
 
 ---
 
@@ -738,6 +766,7 @@ project profile may tighten or relax them.
   non-transient error is **not** retried, and that the last error propagates.
 - **Replaces.** `while True: try ... except: continue`; retries on `POST`.
 - **Source.** <https://www.rfc-editor.org/rfc/rfc9110#section-9.2.2> · <https://aws.amazon.com/builders-library/timeouts-retries-and-backoff-with-jitter/>
+- **Further reading.** book `web-back-end` §17.2 and book `software-engineering` §16.2.4, through any `books` server.
 
 <a id="resource-lifetime"></a>
 ### Context managers and resource lifetime
@@ -790,6 +819,7 @@ project profile may tighten or relax them.
   real implementation, or they drift.
 - **Replaces.** `patch()` stacks of five decorators.
 - **Source.** <https://martinfowler.com/bliki/TestDouble.html>
+- **Further reading.** book `software-engineering` §12.2, through any `books` server.
 
 <a id="test-names"></a>
 ### Test names state the rule
@@ -812,6 +842,7 @@ project profile may tighten or relax them.
   ```
 - **Replaces.** Numbered or happy-path-only test names.
 - **Source.** <https://martinfowler.com/bliki/GivenWhenThen.html>
+- **Further reading.** book `software-engineering` §21.3.1, through any `books` server.
 
 <a id="mutation-proof"></a>
 ### Mutation proof
@@ -827,3 +858,4 @@ project profile may tighten or relax them.
 - **Testing consequence.** The report names the mutation and the red result.
 - **Replaces.** "N tests pass" as evidence.
 - **Source.** <https://en.wikipedia.org/wiki/Mutation_testing>
+- **Further reading.** book `software-engineering` §12.3.4, through any `books` server.
