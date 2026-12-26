@@ -19,3 +19,4 @@ export { ChatMedia, MediaList, stopSound } from "./Media";
 export { AnswerTools, type AnswerToolsProps, type Listening } from "./AnswerTools";
 export { Bubble, From, Mine, Notice, Theirs, Working, type StepState, type StepView } from "./Message";
 export { Composer, type Attached, type ComposerAction, type ComposerProps, type Recording } from "./Composer";
+export * from "./voice";

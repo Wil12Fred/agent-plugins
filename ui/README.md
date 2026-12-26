@@ -5,7 +5,7 @@ workspace, and checked by `make ui-check`.
 
 | Folder | What |
 |---|---|
-| [`chat-ui`](chat-ui) | the parts of a chat any app can use: the whole screen, messages, their pictures and recordings, formulas, the composer, files and voice notes, the stream of an answer. Source only, linked as `file:`; it knows no app |
+| [`chat-ui`](chat-ui) | the parts of a chat any app can use: the whole screen, messages, their pictures and recordings, formulas, the composer, files and voice notes, voice mode, the stream of an answer. Source only, linked as `file:`; it knows no app |
 | [`sessions`](sessions) | the Sessions app (Expo: Android and web), client of [`apps/sessions-api`](../apps/sessions-api) |
 
 ```
@@ -88,6 +88,27 @@ microphone, and needs `expo-audio`, `expo-document-picker` and `expo-image-picke
 with what key, is the app's (`FileDoor`); `apps/chat-files` is the server's side. Files chosen together go one after the other.
 One that did not reach the server is sent again by itself, three times in all, 1.5 s apart; what the server
 refused is not. One that never went says so, with its tries, and has *Retry*.
+
+### Voice mode
+
+Talk with the chat hands-free: `useVoice` listens, finds where the person stops, has the words written
+down, checks or sends them, reads the answer aloud sentence by sentence as it comes, lets the person speak
+over it (the web only, with echo cancellation), and listens again. `VoiceBar` takes the composer's place:
+Done, Stop, Mute and Unmute, Resume after a hold (the screen left, 2 minutes of silence, another sound),
+End, and "Check before sending". It knows no app. The app gives:
+
+- `api: VoiceApi`, the server's side: `hear(clip)` gives `{ text, extra? }` and throws `{ code, message }`
+  (`nothing_heard` listens again; any other code puts it on hold); `parts(sentence)` the ids of its sound,
+  `source(id)` where each is, `warm()` (optional) loads the ear while the person speaks. What `extra` holds is
+  the app's: `send` gets it with the words, once.
+- `options: { endSilenceMs, checkByDefault, vad? }`; `texts: VoiceTexts`, every word shown or said, in the
+  app's language (`VOICE_ENGLISH` to start from); `announce`, how the app tells a screen reader;
+  `readCheck` and `keepCheck`, where "Check before sending" is kept.
+- `send(text, meta)`, which sends the words and calls `voice.loop.answer(soFar, done)` as the reply comes.
+
+The microphone's whole clip, sent to `hear` when the turn ends, is the default `Ear`. An app that hears a
+turn another way (a stream while the person speaks) gives `ear: { start, level, end, drop }` instead, and
+the loop does not change. It needs `expo-audio`.
 
 ### When it was said
 
