@@ -30,10 +30,12 @@ from bookkit import (
     rules,
     scaffold,
     search,
+    skill,
     spoken,
 )
 from bookkit import audio as bookkit_audio
-from bookkit.book import Book, chapter_files, read, read_meta
+from bookkit.book import Book, SkillDeclaration, chapter_files, read, read_meta
+from bookkit.errors import BookProblems, Restricted
 from bookkit.library import Library, is_book
 
 app = typer.Typer(
@@ -97,6 +99,7 @@ def check(
     lines = []
     for report in reports:
         lines += [f"ERROR {p.render()}" for p in report.problems]
+        lines += [f"WARN {p.render()}" for p in report.warnings]
         lines += [report.summary(), "OK" if report.ok else f"{len(report.problems)} error(s)"]
     failed = [r.book for r in reports if not r.ok]
     _report({"books": [r.as_dict() for r in reports]}, "\n".join(lines), failed)
@@ -470,6 +473,137 @@ def refs_command(
     _report({"refs": results, "problems": [p.as_dict() for p in inside]}, "\n".join(lines), failed)
     if failed:
         raise ValidationError(f"{len(failed)} reference(s) do not resolve")
+
+
+@app.command("skill")
+def skill_command(
+    where: WhereArg,
+    out: Annotated[
+        Path, typer.Option("--out", help="Where each skill's folder goes: <out>/<name>/SKILL.md.")
+    ],
+    name: Annotated[
+        str | None, typer.Option("--name", help="Only this skill (book.toml [[skills]] name).")
+    ] = None,
+    for_audience: Annotated[
+        str | None,
+        typer.Option(
+            "--audience",
+            help="Only what this audience may see, for every skill; default each "
+            "declaration's own audience (none: the whole section).",
+        ),
+    ] = None,
+    lang: Annotated[
+        str | None,
+        typer.Option("--lang", help="The book's language (default) or a translation's."),
+    ] = None,
+    check_only: Annotated[
+        bool,
+        typer.Option(
+            "--check",
+            help="Write nothing: compare <out> with what would be written, and exit non-zero "
+            "naming every differing, missing, extra or stale file.",
+        ),
+    ] = False,
+) -> None:
+    """The book's [[skills]] as agent skills (SKILL.md and references/), one folder each.
+    A write replaces only folders bookkit generated, and removes those of these books no
+    declaration produces any more; --check is the gate."""
+    rendered = _skills(where, name, for_audience, lang)
+    books = {r.book for r in rendered}
+    prune = name is None
+    if check_only:
+        differences = skill.compare(out, rendered, books, prune=prune)
+        lines = [f"DIFF {d}" for d in differences]
+        lines.append(
+            f"{len(rendered)} skill(s) in {out}: "
+            + (f"{len(differences)} difference(s)" if differences else "up to date")
+        )
+        failed = [f"{out}"] if differences else []
+        _report(
+            {"out": str(out), "skills": [r.name for r in rendered], "differences": differences},
+            "\n".join(lines),
+            failed,
+        )
+        if differences:
+            raise ValidationError(
+                f"{len(differences)} difference(s) in {out}",
+                detail="run `bookkit skill` without --check to write them",
+            )
+        return
+    blocked = skill.refused(out, rendered)
+    if blocked:
+        raise ValidationError(
+            f"refused: {', '.join(str(out / b) for b in blocked)} exists without the bookkit "
+            "marker, so bookkit did not write it",
+            detail="move it away, or give --out another folder",
+        )
+    written, removed = skill.write(out, rendered, books, prune=prune)
+    get_output().result(
+        {
+            "out": str(out),
+            "skills": [r.name for r in rendered],
+            "written": [str(p) for p in written],
+            "removed": [str(p) for p in removed],
+        },
+        human=f"wrote {len(rendered)} skill(s), {len(written)} file(s), to {out}"
+        + (f"; removed {', '.join(p.name for p in removed)}" if removed else ""),
+    )
+
+
+def _skills(
+    where: Path, name: str | None, for_audience: str | None, lang: str | None
+) -> list[skill.Rendered]:
+    """Every declared skill of a book or a library, rendered; refused before anything is
+    written when a book fails its check, a name is taken twice or the one asked is missing."""
+    rendered: list[skill.Rendered] = []
+    owner: dict[str, str] = {}
+    declared_any = False
+    for _, path in _where(where)[0]:
+        found = _book(path)
+        if not found.meta.skills:
+            continue
+        declared_any = True
+        report = rules.check(found)
+        if not report.ok:
+            raise BookProblems(found.meta.id, report.problems)
+        for declared in found.meta.skills:
+            if declared.name in owner:
+                raise ValidationError(
+                    f"skill {declared.name} is declared by {owner[declared.name]} and by "
+                    f"{found.meta.id}",
+                    detail="a skill's name is its folder: give each its own",
+                )
+            owner[declared.name] = found.meta.id
+            if name is not None and declared.name != name:
+                continue
+            rendered.append(_render_skill(found, declared, for_audience, lang))
+    if not declared_any:
+        raise NotFoundError(
+            f"no book under {where} declares a skill",
+            detail="add a [[skills]] table to its book.toml: name, description, not_for, root",
+        )
+    if name is not None and not rendered:
+        raise NotFoundError(f"no skill {name!r} in {where} (declared: {', '.join(sorted(owner))})")
+    return rendered
+
+
+def _render_skill(
+    found: Book, declared: SkillDeclaration, for_audience: str | None, lang: str | None
+) -> skill.Rendered:
+    reader = for_audience or declared.audience
+    with audience.view(found, reader) as shown:
+        language = lang or shown.meta.language
+        if language != shown.meta.language and language not in shown.translations:
+            raise NotFoundError(
+                f"{found.meta.id} has no language {language!r} (it has: "
+                f"{', '.join([shown.meta.language, *sorted(shown.translations)])})"
+            )
+        if shown.text.node(declared.root) is None:
+            raise Restricted(
+                f"skill {declared.name}: its root {declared.root} is not for the audience {reader}",
+                detail="export it for an audience that may see its root",
+            )
+        return skill.render(shown, declared, language)
 
 
 @app.command("stale")

@@ -95,6 +95,9 @@ or ``list:<id>``, a list of them), one level deep."""
 """What a declared field may be, beside ``enum:a,b,c``: a date or a reference is an
 entity's (``[[entity_types]]``), not a teaching block's."""
 RETIRED = "retired"
+SKILLS = "skills"
+"""``book.toml`` ``[[skills]]``: sections exported as agent skills (:mod:`bookkit.skill`)."""
+SKILL_KEYS = ("name", "description", "not_for", "root", "references", "audience")
 REQUIRE = "require"
 SOURCES_MODES = ("off", "chapter", "section")
 """``book.toml`` ``[require] sources``: where a sources list is required (:mod:`bookkit.rules`)."""
@@ -307,6 +310,28 @@ class ExerciseType:
 
 
 @dataclass(frozen=True)
+class SkillDeclaration:
+    """One ``book.toml`` ``[[skills]]`` table: a section exported as an agent skill. Read as
+    written; :mod:`bookkit.skill` holds it to its rules."""
+
+    index: int
+    """Its place among the book's ``[[skills]]``, from 1: how a problem names one without a
+    name."""
+    name: str = ""
+    description: str = ""
+    not_for: str = ""
+    root: str = ""
+    references: tuple[str, ...] = ()
+    audience: str | None = None
+    """``None`` when the table names none: the whole book, as a reader without one sees it."""
+
+    @property
+    def where(self) -> str:
+        """How a problem names it: ``book.toml [[skills]] <name>``, else its place."""
+        return f"{META_FILE} [[{SKILLS}]] {self.name or f'#{self.index}'}"
+
+
+@dataclass(frozen=True)
 class Level:
     """A level that ``book.toml`` describes: ``[[levels]]`` id with its title, objective and
     description (each may be empty), which a translation translates in ``levels.toml``."""
@@ -372,6 +397,9 @@ class Meta:
     spoken_mention: str = ""
     """``book.toml`` ``[spoken] mention``: ``emphasis`` makes a single emphasised word a
     mention (a word talked about as a word); ``""``, only ``<span class="mention">`` is."""
+    skills: tuple[SkillDeclaration, ...] = ()
+    """``book.toml`` ``[[skills]]``: what ``bookkit skill`` exports. Not carried in the
+    bundle, nor in an audience's view (the declarations are the operator's)."""
 
     @property
     def public(self) -> bool:
@@ -1000,6 +1028,7 @@ def read_meta(book: Path, problems: list[Problem]) -> Meta:
         REQUIRE,
         SPOKEN_TABLE,
         SHAPES,
+        SKILLS,
     }
     for key in sorted(set(data) - known):
         problems.append(Problem(META_FILE, "book-toml", f"unknown key {key!r}"))
@@ -1075,6 +1104,7 @@ def read_meta(book: Path, problems: list[Problem]) -> Meta:
         require_hint=_required_hint(data),
         spoken_lang=spoken_lang,
         spoken_mention=spoken_mention,
+        skills=_declared_skills(data, problems),
     )
 
 
@@ -1726,6 +1756,50 @@ def _declared_audiences(data: dict[str, Any], problems: list[Problem]) -> tuple[
                 title.strip(),
                 description.strip(),
                 tuple(i for i in dict.fromkeys(includes) if i in earlier),
+            )
+        )
+    return tuple(found)
+
+
+def _declared_skills(data: dict[str, Any], problems: list[Problem]) -> tuple[SkillDeclaration, ...]:
+    """``[[skills]]``: each table's keys read as written, text where text is expected (a
+    value of another type is a problem, and read as absent); the rules of what they say are
+    :func:`bookkit.skill.problems`."""
+    table = data.get(SKILLS, [])
+    if not isinstance(table, list) or not all(isinstance(t, dict) for t in table):
+        problems.append(
+            Problem(META_FILE, "skill-field", 'skills must be [[skills]] tables: name = "..."')
+        )
+        return ()
+    found: list[SkillDeclaration] = []
+    for index, entry in enumerate(table, 1):
+        where = f"{META_FILE} [[{SKILLS}]] {entry.get('name') or f'#{index}'}"
+        for key in sorted(set(entry) - set(SKILL_KEYS)):
+            problems.append(Problem(where, "skill-field", f"unknown key {key!r}"))
+        values: dict[str, str] = {}
+        for key in ("name", "description", "not_for", "root"):
+            value = entry.get(key, "")
+            if not isinstance(value, str):
+                problems.append(Problem(where, "skill-field", f"{key} must be text"))
+                value = ""
+            values[key] = value
+        references = entry.get("references", [])
+        if not isinstance(references, list) or not all(isinstance(r, str) for r in references):
+            problems.append(Problem(where, "skill-field", "references must be a list of locators"))
+            references = []
+        audience = entry.get("audience")
+        if audience is not None and not isinstance(audience, str):
+            problems.append(Problem(where, "skill-field", "audience must be an audience id"))
+            audience = None
+        found.append(
+            SkillDeclaration(
+                index,
+                values["name"],
+                values["description"],
+                values["not_for"],
+                values["root"],
+                tuple(references),
+                audience,
             )
         )
     return tuple(found)

@@ -29,7 +29,10 @@
   no link leads an audience into a section it may not read;
 * sources: an exercise whose ``origin`` is ``adapted`` or ``exam-style`` names its ``source``;
   with ``book.toml`` ``[require] sources``, every chapter file (``chapter``) or every section
-  (``section``) holds a sources list with at least one entry (:func:`sources_list`).
+  (``section``) holds a sources list with at least one entry (:func:`sources_list`);
+* skills (``[[skills]]``, :func:`bookkit.skill.problems`): a kebab-case name unique in the
+  book, a description and a ``not_for`` within the vendors' limits, a root and references
+  inside it that exist, a declared audience; past 700 characters or 500 lines, a warning.
 """
 
 from __future__ import annotations
@@ -37,7 +40,7 @@ from __future__ import annotations
 import re
 from collections import Counter
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from bookkit import knowledge
@@ -141,6 +144,8 @@ class Report:
     book: str
     problems: list[Problem]
     stats: dict[str, int]
+    warnings: list[Problem] = field(default_factory=list)
+    """What is reported but does not fail the check (a skill past its budget)."""
 
     @property
     def ok(self) -> bool:
@@ -151,6 +156,7 @@ class Report:
             "book": self.book,
             "ok": self.ok,
             "problems": [p.as_dict() for p in self.problems],
+            "warnings": [p.as_dict() for p in self.warnings],
             "stats": self.stats,
         }
 
@@ -170,6 +176,7 @@ class Report:
 
 
 def check(book: Book) -> Report:
+    from bookkit import skill
     from bookkit.audience import problems as audience_problems
 
     problems = list(book.problems)
@@ -188,6 +195,8 @@ def check(book: Book) -> Report:
     problems += knowledge.book_problems(book)
     problems += audience_problems(book)
     problems += knowledge.audience_problems(book)
+    refused, warnings = skill.problems(book)
+    problems += refused
     depths = Counter(n.depth for n in book.nodes)
     stats = {
         "chapters": depths[1],
@@ -202,7 +211,7 @@ def check(book: Book) -> Report:
         stats[CONCEPT_MAP] = len(book.concepts)
     for kind, count in sorted(Counter(b.kind for b in book.blocks).items()):
         stats[f"blocks.{kind}"] = count
-    return Report(book.meta.id, problems, stats)
+    return Report(book.meta.id, problems, stats, warnings)
 
 
 def _links(

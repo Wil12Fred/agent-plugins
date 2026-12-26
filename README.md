@@ -66,7 +66,7 @@ apps/                      services and CLIs, sharing `opscore`
 ├── anthropic-models/ ollama-models/ openai-models/  its backends (and the messages <-> responses translator)
 ├── gateway-chat/          an engine for keyed sessions: no memory; each turn one gateway /v1/chat
 ├── app-channel/           an application's end users as keyed sessions, served over HTTP
-├── bookkit/               Markdown books as structured sources: check, EPUB, JSON bundle, audiobook, scaffolding, MCP
+├── bookkit/               Markdown books as structured sources: check, EPUB, JSON bundle, audiobook, agent skills, scaffolding, MCP
 ├── mathspeech/            a formula said in words (O(n): "big O of n"), English and Spanish, standard library only
 ├── sessions-api/          what a phone may ask of the session manager, over HTTP; the server of ui/sessions
 ├── chat-files/            what is attached to a chat's message: kept, prepared, put in words for a model
