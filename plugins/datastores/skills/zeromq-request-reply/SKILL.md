@@ -66,6 +66,10 @@ send fail with `EHOSTUNREACH`. ROUTER also drops at the high-water mark; DEALER 
 Detail: [`references/sockets-and-options.md`](references/sockets-and-options.md),
 [`references/patterns.md`](references/patterns.md).
 
+## Further reading
+
+Book `parallel-and-distributed-computing`, section `8.4` (request-reply and the Lazy Pirate client; publish-subscribe, slow joiners and the high-water mark), through any `books` server. Not needed to follow this skill.
+
 ## References
 
 - [`references/sockets-and-options.md`](references/sockets-and-options.md) — per-socket
