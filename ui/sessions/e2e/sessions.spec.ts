@@ -76,8 +76,10 @@ test.describe.serial("a chat from start to forgotten", () => {
       expect(one.x + one.width).toBeLessThanOrEqual(360 - 16);
       expect(Math.abs(one.y + one.height / 2 - (claude.y + claude.height / 2))).toBeLessThan(4);
       // Low: the figure over its word, tight. They stood 46 tall, more than the filter above them.
-      expect(one.height).toBeLessThanOrEqual(38);
+      expect(one.height).toBeLessThanOrEqual(36);
     }
+    // Their height is their text and padding, 1 + 2 + 17 + 13 + 2 + 1: no number set by hand.
+    expect([Math.round(claude.height), Math.round(codex.height)]).toEqual([36, 36]);
     expect(codex.x).toBeGreaterThanOrEqual(claude.x + claude.width);
     expect(closed.x).toBeGreaterThanOrEqual(codex.x + codex.width);
     expect(active.x).toBeGreaterThanOrEqual(closed.x + closed.width);

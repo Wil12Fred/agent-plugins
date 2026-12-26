@@ -84,6 +84,15 @@ phone / browser ──token──► sessions-api ──► agent-sessions (a co
   changes, comes or goes as the server hears it, and it is as it is when one comes back to it. Read again
   whole only when the server says changes may have been missed, and every 30 s while the stream is down.
 
+## Sizes
+
+`chat-ui`'s theme names every size: `SPACE` (2, 4, 8, 12, 16, 24), `RADIUS` (8, 12, a pill), `TOUCH` (48 drawn, or
+36 with `COMPACT_SLOP` of `hitSlop`), and `LINE`, the letter size and line height of text inside a sized
+control. A height is its text and padding added up, never a number written by hand; a figure none of these
+is, is a sum of them said where it is. Text in a sized control takes `TIGHT_TEXT` (on Android, font padding
+otherwise sets it low) and grows no more than `MOST_SCALE`. The list's limit boxes and closed/active control
+are made this way; the rest of the app moves to it one screen at a time.
+
 ## Using `chat-ui` in another app
 
 Link the folder into the app's `node_modules` as `chat-ui`, and let Metro watch it and find React in the

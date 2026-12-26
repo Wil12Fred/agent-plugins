@@ -38,7 +38,7 @@ import { ConnectorsPanel, FiltersPanel, LimitsPanel, ModelPanel, ModePanel, Skil
 import { boxFor, shownFor, type LimitShown, type PlanLimit } from "./limits";
 import { pop, push, replace, top } from "./nav";
 import { enqueue, first, intoWork, queuedOf as queuedOfSid, forgetQueues, holdFor, pause, queueLine, unqueue, useQueue, useQueueRunner, useQueuesVersion, type Queued } from "./queue";
-import { beginsDay, Day, Icon, type IconName, saidAt, Pulse, setMovingLights, useMovingLights, ChatTheme, Composer, Conversation, From, Mine, Notice, Theirs, Working, Standing, contextGauge, type Listening } from "chat-ui";
+import { beginsDay, Day, Icon, type IconName, saidAt, Pulse, setMovingLights, useMovingLights, ChatTheme, Composer, Conversation, From, Mine, Notice, Theirs, Working, Standing, contextGauge, type Listening, COMPACT_SLOP, LINE, MOST_SCALE, RADIUS, SPACE, TIGHT_TEXT, TOUCH } from "chat-ui";
 import { usePalette, type Palette } from "./palette";
 import { readConnection, saveConnection, readMoving, saveMoving } from "./store";
 
@@ -405,9 +405,9 @@ function LimitBox({ styles, engine, box, onPress }: { styles: Styles; engine: "c
   if (!box) return null;
   const colour = box.level === "critical" ? styles.error.color : box.level === "warning" ? styles.warn.color : styles.countFigure.color;
   return (
-    <Pressable style={[styles.countBox, { borderColor: engine === "claude" ? styles.claudeEdge.color : styles.codexEdge.color }, box.stale && { opacity: 0.6 }]} onPress={onPress} hitSlop={6} accessibilityRole="button" accessibilityLabel={box.label} testID={`box-${engine}`}>
-      <Text style={[styles.countFigure, { color: colour }]} numberOfLines={1} maxFontSizeMultiplier={1.6}>{box.figure}</Text>
-      <Text style={styles.countWord} numberOfLines={1} maxFontSizeMultiplier={1.6}>{ENGINE_WORD[engine]}</Text>
+    <Pressable style={[styles.countBox, { borderColor: engine === "claude" ? styles.claudeEdge.color : styles.codexEdge.color }, box.stale && { opacity: 0.6 }]} onPress={onPress} hitSlop={COMPACT_SLOP} accessibilityRole="button" accessibilityLabel={box.label} testID={`box-${engine}`}>
+      <Text style={[styles.countFigure, { color: colour }]} numberOfLines={1} maxFontSizeMultiplier={MOST_SCALE}>{box.figure}</Text>
+      <Text style={styles.countWord} numberOfLines={1} maxFontSizeMultiplier={MOST_SCALE}>{ENGINE_WORD[engine]}</Text>
     </Pressable>
   );
 }
@@ -746,8 +746,8 @@ function ChatsView({
               {([["closed", closed], ["active", active]] as const).map(([to, n]) => {
                 const on = shownOnes === to;
                 return (
-                  <Pressable key={to} style={({ pressed }) => [styles.segment, on && styles.segmentOn, pressed && { opacity: 0.7 }]} onPress={() => setShownOnes(to)} hitSlop={{ top: 6, bottom: 6 }} accessibilityRole="radio" accessibilityLabel={`${n} ${to}`} accessibilityState={{ checked: on }} aria-checked={on} testID={`shown-${to}`}>
-                    <Text style={[styles.segmentText, on && styles.segmentTextOn]} numberOfLines={1}>{`${n} ${to}`}</Text>
+                  <Pressable key={to} style={({ pressed }) => [styles.segment, on && styles.segmentOn, pressed && { opacity: 0.7 }]} onPress={() => setShownOnes(to)} hitSlop={{ top: COMPACT_SLOP, bottom: COMPACT_SLOP }} accessibilityRole="radio" accessibilityLabel={`${n} ${to}`} accessibilityState={{ checked: on }} aria-checked={on} testID={`shown-${to}`}>
+                    <Text style={[styles.segmentText, on && styles.segmentTextOn]} numberOfLines={1} maxFontSizeMultiplier={MOST_SCALE}>{`${n} ${to}`}</Text>
                   </Pressable>
                 );
               })}
@@ -2211,18 +2211,21 @@ function makeStyles(c: Palette) {
     chipText: { color: c.text, fontSize: 14 },
     row: { flexDirection: "row", alignItems: "center", backgroundColor: c.card, borderRadius: 12, borderWidth: 1, borderColor: c.border, padding: 14, gap: 12 },
     draft: { color: c.accent, fontSize: 14 },
-    countLine: { flexDirection: "row", flexWrap: "wrap", alignItems: "stretch", columnGap: 8, rowGap: 8, minHeight: 36 },
+    // As high as the boxes, which are their text and padding: nothing here sets a height.
+    countLine: { flexDirection: "row", flexWrap: "wrap", alignItems: "stretch", columnGap: SPACE.s, rowGap: SPACE.s },
     // Like StudyTutor's practice table: a rounded cell, the number above, its word under it in muted.
-    countBox: { minWidth: 60, minHeight: 34, paddingHorizontal: 8, paddingVertical: 2, alignItems: "center", justifyContent: "center", borderRadius: 8, borderWidth: 1, borderColor: c.border, backgroundColor: c.card },
-    countFigure: { fontSize: 15, lineHeight: 18, fontWeight: "700", color: c.text },
-    countWord: { fontSize: 11, lineHeight: 13, color: c.muted },
+    // 1 + 2 + 17 + 13 + 2 + 1 = 36.
+    countBox: { minWidth: 60, paddingHorizontal: SPACE.s, paddingVertical: SPACE.xxs, alignItems: "center", justifyContent: "center", borderRadius: RADIUS.s, borderWidth: 1, borderColor: c.border, backgroundColor: c.card },
+    countFigure: { ...LINE.figure, ...TIGHT_TEXT, fontWeight: "700", fontVariant: ["tabular-nums"], color: c.text },
+    countWord: { ...LINE.caption, ...TIGHT_TEXT, color: c.muted },
     claudeEdge: { color: c.claude },
     codexEdge: { color: c.codex },
     // A segmented control: one bordered strip, the chosen half filled with the accent.
-    segments: { flexGrow: 1, flexDirection: "row", minHeight: 36, padding: 2, borderRadius: 8, borderWidth: 1, borderColor: c.border, backgroundColor: c.card },
-    segment: { flex: 1, paddingHorizontal: 10, borderRadius: 6, alignItems: "center", justifyContent: "center" },
+    segments: { flexGrow: 1, flexDirection: "row", padding: SPACE.xxs, borderRadius: RADIUS.s, borderWidth: 1, borderColor: c.border, backgroundColor: c.card },
+    // Alone on its line at large letters, it keeps a finger's height.
+    segment: { flex: 1, minHeight: TOUCH.compact - 2 * (SPACE.xxs + 1), paddingHorizontal: SPACE.s, paddingVertical: SPACE.xs, borderRadius: RADIUS.s - SPACE.xxs, alignItems: "center", justifyContent: "center" },
     segmentOn: { backgroundColor: c.accent },
-    segmentText: { color: c.text, fontSize: 13, fontWeight: "500" },
+    segmentText: { ...LINE.label, ...TIGHT_TEXT, color: c.text, fontWeight: "500" },
     segmentTextOn: { color: c.onAccent, fontWeight: "700" },
     countWords: { flexGrow: 1, alignSelf: "center", textAlign: "right" },
     need: { color: c.text, fontSize: 14, fontWeight: "700" },
