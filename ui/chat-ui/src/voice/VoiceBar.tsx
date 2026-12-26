@@ -39,7 +39,8 @@ export function VoiceBar({ voice, who, onEnd, waiting, namePrefix = "" }: VoiceB
   const controls = texts.controls;
   const line = useRef<ComponentRef<typeof Text>>(null);
   const send = useRef<ComponentRef<typeof View>>(null);
-  const said = stateLine(state.phase, who, texts, BARGE_BY_VOICE, state.paused, state.muted);
+  // Over an ear's line the loop says whether speaking over the answer stops it; else the web's microphone does.
+  const said = stateLine(state.phase, who, texts, state.talkOver ?? BARGE_BY_VOICE, state.paused, state.muted);
   const muted = (state.phase === "paused" && state.paused === "muted") || state.muted;
   const listening = state.phase === "listening" || state.phase === "hearing";
 

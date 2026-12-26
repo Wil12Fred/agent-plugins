@@ -48,6 +48,28 @@ export type Ear = {
   end: () => Promise<Heard>;
   /** Stops and throws away what was heard. */
   drop: () => Promise<void>;
+  /** An ear that is a two-way line (WebRTC to the server, STUDY-0238 phase C) also carries the
+   * voice back, so a phone's echo canceller has it as its reference, and hears the person over it. */
+  voice?: EarVoice;
+};
+
+/** What speaking over the voice does: nothing; the line holds it, lets a short sound ("mm-hm") go
+ * on, and stops it for a longer one, opening the person's turn; or the line only says it would
+ * have (`echo`), to check a loudspeaker's echo cancelling. */
+export type BargeMode = "off" | "on" | "test";
+
+export type EarVoice = {
+  /** The line is up now (an ear may fall back to a clip and leave it). */
+  ready: () => boolean;
+  /** Plays a part (`VoiceApi.parts`' id) on the line: resolves when heard to its end or stopped,
+   * rejects when it cannot be played. */
+  play: (id: string) => Promise<void>;
+  /** Stops the voice now. */
+  hush: () => void;
+  barge: (mode: BargeMode) => void;
+  /** `barged`: the line stopped the voice and a turn is open on the ear, the person speaking (its
+   * level, then `end`, as a turn the loop started). `echo`: in mode "test", the voice came back. */
+  on: (event: "barged" | "echo", listener: () => void) => () => void;
 };
 
 export type Mic = {
@@ -108,6 +130,8 @@ export type VoiceState = {
   /** The microphone was refused: the bar offers the phone's settings. */
   denied: boolean;
   reading: Reading | null;
+  /** While the answer is read over an ear's line: whether speaking over it stops it (the bar's words). */
+  talkOver?: boolean;
 };
 
 /** What `send` is told with the words: how much of the last answer was heard when it was cut, and
@@ -132,6 +156,15 @@ export type LoopDeps = {
   announce: (text: string) => void;
   /** One sound at a time: told when the answer starts being read, and when it ends. */
   soundTurn?: { start: (stop: () => void) => void; end: (stop: () => void) => void };
+  /** Over an ear's line, what speaking over this answer does (headphones, an echo check passed):
+   * read when it starts being read and when `routeChanged` is called. Default "off". */
+  barge?: () => BargeMode;
+  /** An answer read to its end in mode "test": whether the line heard the voice come back; and a
+   * barge-in that held no words (an echo then, or a noise). */
+  echoed?: (echoed: boolean) => void;
+  /** The person spoke over an answer still being written: the owner stops writing it, so the new
+   * turn is not queued behind it. */
+  cancel?: () => void;
   now?: () => number;
   setTimer?: (run: () => void, ms: number) => unknown;
   clearTimer?: (timer: unknown) => void;
@@ -159,6 +192,12 @@ export class VoiceLoop {
   private playing = false;
   private parts = new Map<number, Promise<string[]>>();
   private soundHeld = false;
+  /** The answer is read over the ear's line: its barge-in and echo are listened to. */
+  private overLine: (() => void) | null = null;
+  private trial = false;
+  private echo = false;
+  /** The turn was opened by the line at a barge-in. */
+  private bargedTurn = false;
   private readonly now: () => number;
   private readonly setTimer: (run: () => void, ms: number) => unknown;
   private readonly clearTimer: (timer: unknown) => void;
@@ -212,7 +251,14 @@ export class VoiceLoop {
       this.quietMute = true;
       this.say(this.deps.texts.said.muted);
       if (hearing) void this.finishTurn(this.gen);
-      else if (this.state.phase === "speaking") void this.dropMic();
+      else if (this.state.phase === "speaking") {
+        void this.dropMic();
+        if (this.overLine) {
+          this.deps.ear.voice?.barge("off");
+          this.trial = false;
+          this.set({ ...this.state, talkOver: false });
+        }
+      }
       return;
     }
     const draft = this.state.phase === "checking" ? this.state.draft : "";
@@ -236,6 +282,17 @@ export class VoiceLoop {
   /** "Done": the person says the turn is over. */
   done(): void {
     if (this.state.phase === "hearing") void this.finishTurn(this.gen);
+  }
+
+  /** Headphones came or went while the answer is read over the ear's line: what speaking over it
+   * does is decided again, and the bar says so. */
+  routeChanged(): void {
+    const voice = this.deps.ear.voice;
+    if (this.state.phase !== "speaking" || !this.overLine || !voice?.ready() || this.state.muted) return;
+    const mode = this.deps.barge?.() ?? "off";
+    if (mode !== "test") this.trial = false;
+    voice.barge(mode);
+    this.set({ ...this.state, talkOver: mode === "on" });
   }
 
   /** "Stop", by touch: the answer stops, and the app listens again. */
@@ -329,6 +386,7 @@ export class VoiceLoop {
     this.deps.api.warm?.();
     this.stopTicker();
     this.barge = false;
+    this.bargedTurn = false;
     try {
       if (!this.micOn) {
         await this.deps.ear.start();
@@ -349,12 +407,23 @@ export class VoiceLoop {
     }
     if (gen !== this.gen) return;
     this.detector = newDetector(this.now());
-    this.set({ ...this.state, phase: "listening", level: undefined, draft: "" });
+    this.set({ ...this.state, phase: "listening", level: undefined, draft: "", talkOver: undefined });
     this.startTicker(gen);
   }
 
   /** While an answer is read aloud on the web, the microphone listens for the person to speak over it. */
   private async listenOver(gen: number): Promise<void> {
+    const voice = this.deps.ear.voice;
+    if (this.overLine && voice) {
+      // Read over the line: the line holds the voice when the person speaks over it, and stops it
+      // unless it was short (a barge-in decided where the sound is, within 300 ms).
+      const mode = this.state.muted ? "off" : (this.deps.barge?.() ?? "off");
+      this.trial = mode === "test";
+      this.echo = false;
+      voice.barge(mode);
+      this.set({ ...this.state, talkOver: mode === "on" });
+      return;
+    }
     if (!this.deps.bargeByVoice || this.micOn || this.state.muted) return;
     try {
       await this.deps.ear.start();
@@ -404,6 +473,8 @@ export class VoiceLoop {
 
   /** The person spoke over the answer: it stops, and this recording goes on as their turn. */
   private interrupted(): void {
+    // An answer still being written stops too (review on the web build), and is left behind.
+    if (this.state.reading && !this.state.reading.done) this.deps.cancel?.();
     this.cutReading("spoke");
     this.barge = false;
     this.endSound();
@@ -411,6 +482,8 @@ export class VoiceLoop {
 
   private cutReading(why: CutWhy): void {
     this.deps.speaker.stop();
+    if (this.overLine) this.deps.ear.voice?.hush();
+    this.trial = false;
     this.playing = false;
     const reading = this.state.reading;
     if (reading && !(reading.done && reading.heard >= reading.sentences.length)) {
@@ -435,6 +508,7 @@ export class VoiceLoop {
       const code = (failed as { code?: unknown } | null)?.code;
       if (code === NO_RECORDING) return this.failedHearing(gen, this.failures.noMicrophone);
       const nothing = code === NOTHING_HEARD;
+      if (nothing && this.bargedTurn) this.deps.echoed?.(true);
       return this.failedHearing(gen, nothing ? this.failures.nothing : this.failures.ear, !nothing);
     }
     if (gen !== this.gen) return;
@@ -526,6 +600,7 @@ export class VoiceLoop {
     if (this.state.phase !== "speaking") {
       this.set({ ...this.state, phase: "speaking" });
       this.holdSound();
+      this.watchLine();
       void this.listenOver(gen);
     }
     this.set({ ...this.state, reading: { ...reading, at: next } });
@@ -535,7 +610,9 @@ export class VoiceLoop {
       const ids = await this.partsOf(next, reading.sentences[next]);
       for (const id of ids) {
         if (gen !== this.gen || this.state.reading?.stopped) return;
-        await this.deps.speaker.play(this.deps.api.source(id));
+        const voice = this.overLine ? this.deps.ear.voice : undefined;
+        if (voice?.ready()) await voice.play(id);
+        else await this.deps.speaker.play(this.deps.api.source(id));
       }
     } catch {
       if (gen !== this.gen) return;
@@ -561,6 +638,11 @@ export class VoiceLoop {
   private finishReading(gen: number): void {
     if (gen !== this.gen) return;
     this.endSound();
+    if (this.trial) {
+      this.trial = false;
+      this.deps.echoed?.(this.echo);
+    }
+    this.unwatchLine();
     // The microphone heard the answer itself: that recording is not a turn.
     void this.dropMic().then(() => {
       if (gen !== this.gen) return;
@@ -606,9 +688,49 @@ export class VoiceLoop {
     this.gen += 1;
     this.stopTicker();
     this.deps.speaker.stop();
+    if (this.overLine) {
+      this.deps.ear.voice?.hush();
+      this.deps.ear.voice?.barge("off");
+    }
+    this.unwatchLine();
+    this.trial = false;
     this.playing = false;
     this.endSound();
     void this.dropMic();
+  }
+
+  /** When the ear is a line that is up, the answer is read over it, and its barge-in is listened to. */
+  private watchLine(): void {
+    this.unwatchLine();
+    const voice = this.deps.ear.voice;
+    if (!voice?.ready()) return;
+    const offBarged = voice.on("barged", () => this.barged());
+    const offEcho = voice.on("echo", () => {
+      this.echo = true;
+    });
+    this.overLine = () => {
+      offBarged();
+      offEcho();
+    };
+  }
+
+  private unwatchLine(): void {
+    this.overLine?.();
+    this.overLine = null;
+  }
+
+  /** The line stopped the answer and opened a turn with what the person is saying: it is theirs. */
+  private barged(): void {
+    if (this.state.phase !== "speaking") return;
+    this.interrupted();
+    this.unwatchLine();
+    // The answer's own waits are left behind.
+    const gen = ++this.gen;
+    this.bargedTurn = true;
+    this.micOn = true;
+    this.detector = newDetector(this.now());
+    this.set({ ...this.state, phase: "hearing", level: undefined, failure: "", talkOver: undefined });
+    this.startTicker(gen);
   }
 
   private say(text: string): void {
