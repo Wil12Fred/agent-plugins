@@ -18,9 +18,10 @@ phone / browser ──token──► sessions-api ──► agent-sessions (a co
 - **One list.** Every session of Claude Code and Codex, whoever started it, newest first, narrowed by
   application, project and agent, several at once. Which application a session is of is what its worker
   declares (`app` in its profile): none is named here.
-- **Under the filter, three boxes**, drawn like StudyTutor's practice cells: how many chats, then how much of
-  each plan is used, Claude's edged in its brick red and ChatGPT's in black or white by the theme (the most
-  used window; a tap opens the limits). Then two buttons, "87 closed" and "5 active": each shows only those.
+- **Under the filter, one line**: two boxes drawn like StudyTutor's practice cells, how much of each plan is
+  used, Claude's edged in its brick red and ChatGPT's in black or white by the theme (the most used window; a
+  tap opens the limits), then one control, "87 closed | 5 active", that shows only those; at a large font it
+  takes a line of its own. A search or the archived list says its count there instead.
   An active one is open, needs somebody, has a draft or was opened since the app started; a search looks
   through them all. The archived ones are in the filters, under Status.
 - Each message says its time, and the day stands once over the first message said in it ("Today", "Yesterday",

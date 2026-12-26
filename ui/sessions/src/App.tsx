@@ -405,8 +405,8 @@ function LimitBox({ styles, engine, box, onPress }: { styles: Styles; engine: "c
   const colour = box.level === "critical" ? styles.error.color : box.level === "warning" ? styles.warn.color : styles.countFigure.color;
   return (
     <Pressable style={[styles.countBox, { borderColor: engine === "claude" ? styles.claudeEdge.color : styles.codexEdge.color }, box.stale && { opacity: 0.6 }]} onPress={onPress} accessibilityRole="button" accessibilityLabel={box.label} testID={`box-${engine}`}>
-      <Text style={[styles.countFigure, { color: colour }]} numberOfLines={1}>{box.figure}</Text>
-      <Text style={styles.countWord} numberOfLines={1}>{ENGINE_WORD[engine]}</Text>
+      <Text style={[styles.countFigure, { color: colour }]} numberOfLines={1} maxFontSizeMultiplier={1.6}>{box.figure}</Text>
+      <Text style={styles.countWord} numberOfLines={1} maxFontSizeMultiplier={1.6}>{ENGINE_WORD[engine]}</Text>
     </Pressable>
   );
 }
@@ -730,31 +730,29 @@ function ChatsView({
             ) : null}
           </View>
         ) : null}
+        {/* One line at a phone's width: the limits on the left, the choice of closed or active filling
+            the rest; at a larger font the choice goes whole to a line of its own (UI/UX review, 2026-12-26). */}
         <View style={styles.countLine}>
           {sessions ? (
-            <View style={styles.boxes}>
-              <View style={styles.countBox} accessible accessibilityLabel={chatsSaid} accessibilityLiveRegion="polite" testID="box-chats">
-                <Text style={styles.countFigure} numberOfLines={1}>{narrowed ? `${shown.length}/${looked.length}` : looked.length}</Text>
-                <Text style={styles.countWord} numberOfLines={1}>{archived ? "archived" : shownOnes === "closed" ? "closed" : "chats"}</Text>
-              </View>
-              {(["claude", "codex"] as const).map((engine) => (
-                <LimitBox key={engine} styles={styles} engine={engine} box={boxFor(plan.limits, engine, plan.now)} onPress={() => setPanel(`limits:${engine}`)} />
-              ))}
-            </View>
+            (["claude", "codex"] as const).map((engine) => (
+              <LimitBox key={engine} styles={styles} engine={engine} box={boxFor(plan.limits, engine, plan.now)} onPress={() => setPanel(`limits:${engine}`)} />
+            ))
           ) : (
-            <Text style={styles.muted}>{loading ? "Reading the server's sessions…" : ""}</Text>
+            <Text style={[styles.muted, { alignSelf: "center" }]}>{loading ? "Reading the server's sessions…" : ""}</Text>
           )}
           {sessions && !archived && !searching && (closed || active) ? (
-            <View style={styles.shownButtons}>
+            <View style={styles.segments} accessibilityRole="radiogroup" accessibilityLabel="Show">
               {([["closed", closed], ["active", active]] as const).map(([to, n]) => {
                 const on = shownOnes === to;
                 return (
-                  <Pressable key={to} style={[styles.shownButton, on && styles.shownButtonOn]} onPress={() => setShownOnes(to)} accessibilityRole="button" accessibilityLabel={`${n} ${to}`} accessibilityState={{ selected: on }} aria-pressed={on} testID={`shown-${to}`}>
-                    <Text style={[styles.shownText, on && styles.shownTextOn]} numberOfLines={1}>{`${n} ${to}`}</Text>
+                  <Pressable key={to} style={({ pressed }) => [styles.segment, on && styles.segmentOn, pressed && { opacity: 0.7 }]} onPress={() => setShownOnes(to)} accessibilityRole="radio" accessibilityLabel={`${n} ${to}`} accessibilityState={{ checked: on }} aria-checked={on} testID={`shown-${to}`}>
+                    <Text style={[styles.segmentText, on && styles.segmentTextOn]} numberOfLines={1}>{`${n} ${to}`}</Text>
                   </Pressable>
                 );
               })}
             </View>
+          ) : sessions && (searching || archived) ? (
+            <Text style={[styles.muted, styles.countWords]} accessibilityLiveRegion="polite">{chatsSaid}</Text>
           ) : null}
         </View>
       </View>
@@ -2166,19 +2164,20 @@ function makeStyles(c: Palette) {
     chipText: { color: c.text, fontSize: 14 },
     row: { flexDirection: "row", alignItems: "center", backgroundColor: c.card, borderRadius: 12, borderWidth: 1, borderColor: c.border, padding: 14, gap: 12 },
     draft: { color: c.accent, fontSize: 14 },
-    countLine: { flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", minHeight: 48 },
-    boxes: { flexDirection: "row", gap: 8 },
+    countLine: { flexDirection: "row", flexWrap: "wrap", alignItems: "stretch", columnGap: 8, rowGap: 8, minHeight: 44 },
     // Like StudyTutor's practice table: a rounded cell, the number above, its word under it in muted.
-    countBox: { minWidth: 64, minHeight: 48, paddingHorizontal: 8, paddingVertical: 4, alignItems: "center", justifyContent: "center", borderRadius: 8, borderWidth: 1, borderColor: c.border, backgroundColor: c.card },
+    countBox: { minWidth: 64, minHeight: 44, paddingHorizontal: 10, paddingVertical: 4, alignItems: "center", justifyContent: "center", borderRadius: 8, borderWidth: 1, borderColor: c.border, backgroundColor: c.card },
     countFigure: { fontSize: 17, fontWeight: "700", color: c.text },
     countWord: { fontSize: 12, color: c.muted },
     claudeEdge: { color: c.claude },
     codexEdge: { color: c.codex },
-    shownButtons: { flexDirection: "row", gap: 6 },
-    shownButton: { minHeight: 44, justifyContent: "center", paddingHorizontal: 10, borderRadius: 18, borderWidth: 1, borderColor: c.border },
-    shownButtonOn: { borderColor: c.accent, backgroundColor: c.accent },
-    shownText: { color: c.accent, fontSize: 14, fontWeight: "600" },
-    shownTextOn: { color: c.onAccent },
+    // A segmented control: one bordered strip, the chosen half filled with the accent.
+    segments: { flexGrow: 1, flexDirection: "row", minHeight: 44, padding: 2, borderRadius: 8, borderWidth: 1, borderColor: c.border, backgroundColor: c.card },
+    segment: { flex: 1, paddingHorizontal: 10, borderRadius: 6, alignItems: "center", justifyContent: "center" },
+    segmentOn: { backgroundColor: c.accent },
+    segmentText: { color: c.text, fontSize: 13, fontWeight: "500" },
+    segmentTextOn: { color: c.onAccent, fontWeight: "700" },
+    countWords: { flexGrow: 1, alignSelf: "center", textAlign: "right" },
     need: { color: c.text, fontSize: 14, fontWeight: "700" },
     needs: { marginHorizontal: 16, marginBottom: 4, padding: 10, gap: 4, borderRadius: 10, borderWidth: 1, borderColor: c.accent, backgroundColor: c.card },
     within: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 44, marginTop: 4 },
