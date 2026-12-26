@@ -10,6 +10,8 @@ It exits 0 having written a WAV file. None is named here, and without one nothin
 
 An answer is cut into parts of a paragraph or so, so that the first is heard while the next is
 made: a cold voice takes some seconds to start. Code is not read; a link is read by its words.
+A formula is read in words (``O(n)`` is "big O of n", ``x^2`` "x squared"), by the rules of
+``mathspeech``: a code span when it is wholly one they are sure of, and in the prose.
 Each part's sound is kept under the hash of its words, its language and the command, in a folder
 of a bounded size: the oldest go first.
 """
@@ -24,6 +26,8 @@ import threading
 from collections import OrderedDict
 from dataclasses import dataclass
 from pathlib import Path
+
+from mathspeech import formulas, say, say_prose
 
 MAX_TEXT = 20_000
 """Characters of an answer that are read; beyond them it is cut."""
@@ -43,6 +47,9 @@ MARKS = re.compile(r"[*_#>`|~]+")
 BULLET = re.compile(r"^\s*(?:[-+*]|\d+[.)])\s+")
 RULE = re.compile(r"^\s*(?:[-*_]\s*){3,}$|^\s*\|?[\s:|-]+\|[\s:|-]*$")
 SENTENCE = re.compile(r"(?<=[.!?:;])\s+")
+CODE = re.compile(r"`([^`\n]+)`")
+HELD = re.compile("\ue004([^\ue005]*)\ue005")
+"""A code span while the marks are taken away: its own are its words."""
 WORD = re.compile(r"[a-záéíóúñü']+", re.IGNORECASE)
 
 _ES = (
@@ -84,6 +91,38 @@ def language(text: str, fallback: str) -> str:
 def paragraphs(markdown: str) -> list[str]:
     """What is said of an answer, by paragraph: no code, no table rules, no markup; a link by its
     words, an address not at all."""
+    return [HELD.sub(r"\1", paragraph) for paragraph in _held(markdown)]
+
+
+def spoken(paragraph: str, lang: str) -> str:
+    """A paragraph as it is heard in ``lang``: its formulas in words. A code span is read as a
+    formula only when the whole of it is one and the rules are sure of it (``O(n)``), and as
+    written when not: code is mostly not math (``make check``, ``send(pid, keys=True)``, a path,
+    a flag, a commit)."""
+    codes: list[str] = []
+
+    def hold(m: re.Match[str]) -> str:
+        codes.append(m.group(1))
+        return f"\ue000{len(codes) - 1}\ue001"
+
+    def back(m: re.Match[str]) -> str:
+        code = codes[int(m.group(1))]
+        if formulas(code) != [(0, len(code))]:
+            return code
+        said = say(code, lang)
+        return said.text if said.confident and said.text else code
+
+    prose, _ = say_prose(HELD.sub(hold, paragraph), lang)
+    return " ".join(re.sub("\ue000(\\d+)\ue001", back, prose).split())
+
+
+def _unmarked(line: str) -> str:
+    """The marks of formatting taken away, but not out of a code span."""
+    pieces = re.split("(\ue004[^\ue005]*\ue005)", line)
+    return "".join(one if one.startswith("\ue004") else MARKS.sub("", one) for one in pieces)
+
+
+def _held(markdown: str) -> list[str]:
     said: list[str] = []
     now: list[str] = []
     fenced = False
@@ -105,7 +144,7 @@ def paragraphs(markdown: str) -> list[str]:
         if not line.strip():
             close()
             continue
-        row = line.count("|") > 1
+        row = CODE.sub("", line).count("|") > 1  # `|x|` is not a table
         if row or BULLET.match(line) or line.lstrip().startswith("#"):
             close()
         line = BULLET.sub("", line)
@@ -115,7 +154,8 @@ def paragraphs(markdown: str) -> list[str]:
             line = ", ".join(
                 cell.strip() for cell in line.strip().strip("|").split("|") if cell.strip()
             )
-        now.append(MARKS.sub("", line))
+        line = CODE.sub(lambda m: f"\ue004{m.group(1)}\ue005", line)
+        now.append(_unmarked(line))
         if row:
             close()
     close()
@@ -127,9 +167,9 @@ def parts(markdown: str, lang: str = "") -> list[tuple[str, str]]:
     language, or a long one cut at its sentences. ``lang`` is the language when it is known."""
     whole = lang or language(markdown, "en")
     out: list[tuple[str, str]] = []
-    for paragraph in paragraphs(markdown):
-        tongue = lang or language(paragraph, whole)
-        for piece in _cut(paragraph):
+    for held in _held(markdown):
+        tongue = lang or language(HELD.sub(r"\1", held), whole)
+        for piece in _cut(spoken(held, tongue)):
             if out and out[-1][1] == tongue and len(out[-1][0]) + len(piece) < PART // 2:
                 out[-1] = (f"{out[-1][0]} {piece}", tongue)
             else:

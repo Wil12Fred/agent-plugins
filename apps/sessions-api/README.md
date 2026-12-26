@@ -51,7 +51,7 @@ sessions-api --host :: --port 8771
 | `GET /v1/connectors?engine=&cwd=` | the account's connectors and whether sessions in that trusted folder load them. Listing opens the project's own settings to every service for some seconds |
 | `PUT /v1/connectors?engine=claude&cwd=` | `{"url", "on"}`: switches one for that folder; sessions already open do not change |
 | `GET /v1/limits` | `{"limits": [{"sensor", "engine", "window", "percent", "resets_at", "at", "state"}], "now"}`: `plan-limits --json list`, each window of each plan as its program says it when asked, a reset one with no percent; `now` is the server's clock, which the times are of. `501 not_set` when no command is set, `502 limits_failed` |
-| `POST /v1/speech` | `{"text", "lang"?}`, `lang` `en` or `es`: the parts an answer is read aloud in, `{"parts": [{"id", "text", "lang"}]}`: about a paragraph each, no code, a link by its words, each paragraph's language unless one is given. `501 no_voice` when no voice is set |
+| `POST /v1/speech` | `{"text", "lang"?}`, `lang` `en` or `es`: the parts an answer is read aloud in, `{"parts": [{"id", "text", "lang"}]}`: about a paragraph each, no code, a link by its words, a formula in words by `mathspeech` (`O(n)` is "big O of n"; a code span only when it is wholly one), each paragraph's language unless one is given. `501 no_voice` when no voice is set |
 | `GET /v1/speech/<id>` | a part's sound, as WAV: made now by the voice, one at a time, unless it is kept (300 MB at most, the oldest go first). `404` for a part not asked for since the server started, `502 voice_failed` with why |
 | `GET /v1/starts/<id>` | how that goes: `{state: sending\|done\|failed, sid, result}` |
 

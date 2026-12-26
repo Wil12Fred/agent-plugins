@@ -30,6 +30,33 @@ class WordsCase(unittest.TestCase):
             ["Done.", "Fixed the link in plan.md:", "one.", "two.", "a, b.", "1, 2.", "See now."],
         )
 
+    def test_a_formula_is_read_in_words_and_code_as_written(self) -> None:
+        """Rule: a formula is heard in words, in a code span or in the prose, in the part's own
+        language; a code span that is not wholly one formula (a call, a path, a flag, a commit)
+        is heard as written, and ``|x|`` is not a table. Before, ``O(n)`` was read letter by
+        letter and ``|x|`` cut the sentence as a table's row."""
+        self.assertEqual(
+            speech.parts("The lookup is `O(n log n)` and the loop `x^2 + 1`.", "en"),
+            [("The lookup is big O of n log n and the loop x squared plus 1.", "en")],
+        )
+        self.assertEqual(
+            speech.parts("La suma es `a_1 + a_2` y el costo O(1).", "es"),
+            [("La suma es a subíndice 1 más a subíndice 2 y el costo O grande de 1.", "es")],
+        )
+        self.assertEqual(
+            speech.parts("Use `|x|` here, y = mx + b otherwise.", "en"),
+            [("Use the absolute value of x here, y equals mx plus b otherwise.", "en")],
+        )
+        written = "Call send(pid, keys=True) in forms.py, see apps/x/src and --dry-run at 9e2b519."
+        self.assertEqual(
+            speech.parts(
+                "Call `send(pid, keys=True)` in `forms.py`, see `apps/x/src` and `--dry-run` "
+                "at `9e2b519`.",
+                "en",
+            ),
+            [(written, "en")],
+        )
+
     def test_the_language_is_each_paragraphs_own(self) -> None:
         """Rule: an answer in Spanish with a sentence in English is read by both voices; a part
         with no sign of either takes the answer's."""

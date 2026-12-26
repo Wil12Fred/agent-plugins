@@ -2111,6 +2111,7 @@ version = "0.1.0"
 source = { editable = "apps/sessions-api" }
 dependencies = [
     { name = "chat-files" },
+    { name = "mathspeech" },
 ]
 
 [package.dev-dependencies]
@@ -2121,7 +2122,10 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "chat-files", editable = "apps/chat-files" }]
+requires-dist = [
+    { name = "chat-files", editable = "apps/chat-files" },
+    { name = "mathspeech", editable = "apps/mathspeech" },
+]
 
 [package.metadata.requires-dev]
 dev = [
