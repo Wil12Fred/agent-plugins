@@ -860,12 +860,14 @@ never its source. Left to the book: exercises (with their hints, answers and sol
 the hints files, declared kinds, `spoken` blocks and maps, front matter, audience marks and
 language spans. The output is plain files: nothing needs bookkit to read it.
 
-**Whose folders.** A folder whose `SKILL.md` carries the marker is bookkit's: a write
-replaces it, and removes a marked folder of the same book that no declaration produces any
-more (not with `--name`). A folder of a skill's name without the marker is refused, named,
+**Whose folders.** A folder whose `SKILL.md` carries the marker is bookkit's, but only
+`SKILL.md` and `references/` in it are: a write replaces those, and removes them from a marked
+folder of the same book that no declaration produces any more (not with `--name`), deleting
+the folder only once it is empty. A file beside them, such as `agents/openai.yaml`, is the
+repository's: it is never written, removed or compared. A folder of a skill's name without the marker is refused, named,
 and nothing is written; a folder of another name, or marked by another book, is never
 touched. `--check` writes nothing: it renders in memory and exits non-zero naming each file
-that differs, is missing or is extra, and each stale marked folder (`DIFF stale: ...`), the
+in `SKILL.md` or `references/` that differs, is missing or is extra, and each stale marked folder (`DIFF stale: ...`), the
 gate a repository runs on its committed skills. Paths are the arguments', never the working
 directory's.
 
@@ -1003,7 +1005,8 @@ reading gives that text its words in the map. `spoken-check` joins `check` once 
 have filled their maps.
 
 A skill is one root: a skill gathered from several sections or books is not done, nor
-`agents/openai.yaml` or any vendor file beyond `SKILL.md` and `references/`. A skill's own
+generating `agents/openai.yaml` or any vendor file beyond `SKILL.md` and `references/`
+(they are kept as the repository wrote them). A skill's own
 words (*Before you start*, *Check*) are English or Spanish; a translation in another language
 gets English labels.
 
@@ -1014,7 +1017,7 @@ read with `safe_load` only).
 
 ## Tests
 
-608 offline tests: every rule refused on a mutation of the good fixture book
+609 offline tests: every rule refused on a mutation of the good fixture book
 (`tests/fixtures/books/good` has every block kind and a figure spec; `bad-exercise` breaks
 four rules at once), the EPUB checks each shown to fail, the bundle against its schema,
 scaffolding and the MCP round trip, the read-only server a host mounts, the spoken rules on the owner's examples in both

@@ -335,6 +335,40 @@ def test_a_write_removes_its_own_stale_folders_only(
     assert other.is_dir()
 
 
+def test_a_file_beside_skill_md_and_references_is_kept_and_not_compared(
+    capsys: pytest.CaptureFixture[str], copy_book: Callable[[str], Path], tmp_path: Path
+) -> None:
+    """Rule: only SKILL.md and references/ are bookkit's; a sibling such as
+    agents/openai.yaml survives a write and a stale removal, and --check does not call it
+    extra. Found when a generated skill's Codex metadata made --check exit 7. Control: an
+    extra file inside references/ is still named, and a write still replaces SKILL.md."""
+    book = copy_book("skills")
+    out = tmp_path / "out"
+    export(capsys, out, book=book)
+    sibling = out / REVIEW / "agents" / "openai.yaml"
+    sibling.parent.mkdir()
+    sibling.write_text("display_name: mine\n")
+    code, text = run(capsys, "skill", str(book), "--out", str(out), "--check")
+    assert code == 0, text
+    (out / REVIEW / "references" / "notes.md").write_text("mine\n")
+    edit(out / REVIEW / "SKILL.md", "Fetch the change", "Fetched")
+    code, text = run(capsys, "skill", str(book), "--out", str(out), "--check")
+    assert code != 0 and f"extra: {REVIEW}/references/notes.md" in text
+    assert "openai.yaml" not in text
+    export(capsys, out, book=book)
+    assert sibling.read_text() == "display_name: mine\n"
+    assert "Fetched" not in (out / REVIEW / "SKILL.md").read_text()
+    assert not (out / REVIEW / "references" / "notes.md").exists()
+    words = out / WORDS / "agents" / "openai.yaml"
+    words.parent.mkdir()
+    words.write_text("theirs\n")
+    edit(book / "book.toml", 'name = "change-vocabulary"', 'name = "change-words"')
+    export(capsys, out, book=book)
+    assert words.read_text() == "theirs\n"
+    assert not (out / WORDS / "SKILL.md").exists()
+    assert not (out / WORDS / "references").exists()
+
+
 def test_name_selects_one_skill_and_an_unknown_one_is_refused(
     capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:

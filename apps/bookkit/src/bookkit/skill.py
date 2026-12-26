@@ -531,10 +531,26 @@ def generated(folder: Path) -> str | None:
     return found.group(1) if found else None
 
 
+def owned(path: str) -> bool:
+    """Whether a path inside a skill folder is bookkit's: ``SKILL.md`` and ``references/``.
+    Anything beside them (a vendor's own metadata) is the repository's,
+    and neither a write nor ``--check`` touches it."""
+    return path == SKILL_FILE or path.startswith(f"{REFERENCES}/")
+
+
 def _files(folder: Path) -> Iterator[str]:
     for path in sorted(folder.rglob("*")):
-        if path.is_file():
-            yield path.relative_to(folder).as_posix()
+        if path.is_file() and owned(rel := path.relative_to(folder).as_posix()):
+            yield rel
+
+
+def _clear(folder: Path) -> None:
+    """Remove bookkit's part of a folder, keep the rest, and the folder once it is empty."""
+    (folder / SKILL_FILE).unlink(missing_ok=True)
+    if (folder / REFERENCES).is_dir():
+        shutil.rmtree(folder / REFERENCES)
+    if not any(folder.iterdir()):
+        folder.rmdir()
 
 
 def stale(out: Path, rendered: Sequence[Rendered], books: set[str]) -> list[str]:
@@ -548,9 +564,10 @@ def stale(out: Path, rendered: Sequence[Rendered], books: set[str]) -> list[str]
 def compare(
     out: Path, rendered: Sequence[Rendered], books: set[str], *, prune: bool = True
 ) -> list[str]:
-    """Every way ``out`` differs from ``rendered``, one line each: a file that differs, is
-    missing or is extra, a folder bookkit did not write, and (``prune``) a folder generated
-    from one of ``books`` that no declaration produces any more."""
+    """Every way ``out`` differs from ``rendered``, one line each: a file of bookkit's
+    (:func:`owned`) that differs, is missing or is extra, a folder bookkit did not write,
+    and (``prune``) a folder generated from one of ``books`` that no declaration produces
+    any more."""
     found: list[str] = []
     for skill in rendered:
         folder = out / skill.name
@@ -583,8 +600,9 @@ def refused(out: Path, rendered: Sequence[Rendered]) -> list[str]:
 def write(
     out: Path, rendered: Sequence[Rendered], books: set[str], *, prune: bool = True
 ) -> tuple[list[Path], list[Path]]:
-    """Write each skill's folder under ``out``, replacing it only when bookkit wrote it; and
-    (``prune``) remove the folders generated from ``books`` that nothing produces any more.
+    """Write each skill's folder under ``out``, replacing bookkit's part of it (:func:`owned`)
+    only when bookkit wrote it; and (``prune``) remove that part from the folders generated
+    from ``books`` that nothing produces any more. Files beside it are kept.
     The caller refuses first (:func:`refused`): nothing is written when one is refused."""
     blocked = refused(out, rendered)
     if blocked:
@@ -592,12 +610,12 @@ def write(
     written: list[Path] = []
     removed: list[Path] = []
     for name in stale(out, rendered, books) if prune else []:
-        shutil.rmtree(out / name)
+        _clear(out / name)
         removed.append(out / name)
     for skill in rendered:
         folder = out / skill.name
         if folder.exists():
-            shutil.rmtree(folder)
+            _clear(folder)
         for path, text in skill.files.items():
             target = folder / path
             target.parent.mkdir(parents=True, exist_ok=True)
