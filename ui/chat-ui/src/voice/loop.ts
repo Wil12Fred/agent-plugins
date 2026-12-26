@@ -206,6 +206,9 @@ export class VoiceLoop {
   /** Each send's number, so a send stopped by the person is told from a later one. */
   private sends = 0;
   private offEnded: (() => void) | null = null;
+  /** The line's barge-in mode for this answer, and whether its voice has begun. */
+  private lineMode: BargeMode = "off";
+  private lineSounding = false;
   private readonly now: () => number;
   private readonly setTimer: (run: () => void, ms: number) => unknown;
   private readonly clearTimer: (timer: unknown) => void;
@@ -299,8 +302,9 @@ export class VoiceLoop {
     if (this.state.phase !== "speaking" || !this.overLine || !voice?.ready() || this.state.muted) return;
     const mode = this.deps.barge?.() ?? "off";
     if (mode !== "test") this.trial = false;
+    this.lineMode = mode;
     voice.barge(mode);
-    this.set({ ...this.state, talkOver: mode === "on" });
+    this.set({ ...this.state, talkOver: mode === "on" && this.lineSounding });
   }
 
   /** "Stop", by touch: the answer stops, and the app listens again. */
@@ -438,8 +442,10 @@ export class VoiceLoop {
       const mode = this.state.muted ? "off" : (this.deps.barge?.() ?? "off");
       this.trial = mode === "test";
       this.echo = false;
+      this.lineMode = mode;
       voice.barge(mode);
-      this.set({ ...this.state, talkOver: mode === "on" });
+      // Said once the voice is being read: before its first sound, speech over it does nothing.
+      this.set({ ...this.state, talkOver: false });
       return;
     }
     if (!this.deps.bargeByVoice || this.micOn || this.state.muted) return;
@@ -638,7 +644,13 @@ export class VoiceLoop {
       for (const id of ids) {
         if (gen !== this.gen || this.state.reading?.stopped) return;
         const voice = this.overLine ? this.deps.ear.voice : undefined;
-        if (voice?.ready()) await voice.play(id);
+        if (voice?.ready()) {
+          if (!this.lineSounding) {
+            this.lineSounding = true;
+            if (this.lineMode === "on" && !this.state.muted) this.set({ ...this.state, talkOver: true });
+          }
+          await voice.play(id);
+        }
         else await this.deps.speaker.play(this.deps.api.source(id));
       }
     } catch {
@@ -733,6 +745,8 @@ export class VoiceLoop {
     this.unwatchLine();
     const voice = this.deps.ear.voice;
     if (!voice?.ready()) return;
+    this.lineSounding = false;
+    this.lineMode = "off";
     const offBarged = voice.on("barged", () => this.barged());
     const offEcho = voice.on("echo", () => {
       this.echo = true;

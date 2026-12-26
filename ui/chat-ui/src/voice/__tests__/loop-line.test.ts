@@ -185,6 +185,21 @@ it("on a loudspeaker not checked yet, an answer read to its end is a trial; an e
   expect(r.echoes).toEqual([false, true]);
 });
 
+it("the bar promises talking over only once the voice is being read", async () => {
+  const r = rig();
+  let release: (() => void) | null = null;
+  (r.loop as unknown as { deps: { api: { parts: (s: string) => Promise<string[]> } } }).deps.api.parts = (sentence) =>
+    new Promise((resolve) => (release = () => resolve([`id:${sentence}`])));
+  r.loop.on();
+  await flush();
+  await speak(r);
+  await r.reply("Of course.");
+  expect(r.loop.current).toMatchObject({ phase: "speaking", talkOver: false });
+  (release as unknown as () => void)();
+  await flush();
+  expect(r.loop.current.talkOver).toBe(true);
+});
+
 it("headphones in or out while the answer is read: it is decided again", async () => {
   const r = rig();
   r.loop.on();
