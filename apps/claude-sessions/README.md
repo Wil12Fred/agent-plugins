@@ -90,7 +90,9 @@ have none: they are answered in the terminal.
 
 When it is a permission prompt (`waitingFor: "permission prompt"`), `activity` and the listing add
 `needs.permission: {id, tool, text}`: the last call of the transcript that has no result, which
-Claude Code writes before it asks (measured on 2.1.358). `permissions.answer` allows it this once
+Claude Code writes before it asks (measured on 2.1.358), though not always: an `Edit` outside the
+session's folder was asked before its call was written. Then the question on its screen is offered
+(`tool` guessed from its words, `id` made of them). `permissions.answer` allows it this once
 with the key `1`, with no Enter, or refuses it with ESC, after looking again that the same prompt
 is open and, where the screen can be read, that its first option allows. Only those two: the other
 options change from case to case. A sandbox or worker request was not measured and is left alone. The questions come from a hook of
