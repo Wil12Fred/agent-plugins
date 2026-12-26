@@ -14,9 +14,10 @@ export const ALL: Filters = { origin: [], project: [], agent: [] };
 
 /** Which sessions are looked at. The closed ones are most of them, and are asked for; the archived
  * come from another, slower read. */
-export type Shown = "active" | "all" | "archived";
+export type Shown = "active" | "closed" | "all" | "archived";
 export const SHOWN: { id: Shown; label: string }[] = [
   { id: "active", label: "Active" },
+  { id: "closed", label: "Closed" },
   { id: "all", label: "Active and closed" },
   { id: "archived", label: "Archived" },
 ];

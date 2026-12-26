@@ -106,6 +106,18 @@ export function shownFor(limits: PlanLimit[], engine: string, now: number): Limi
   return { ...part, label: `${engineName} ${windowName} limit: ${percent} percent used, ${level}${stale ? ", stale" : ""}. ${when} Double-tap for details.`, parts: [part] };
 }
 
+/** An engine's box in the list: one number, of the window that binds most (the most used of those
+ * read), with the words the chat's bar says; a dash when every window reset. `null` when nothing of
+ * the engine was ever read. */
+export function boxFor(limits: PlanLimit[], engine: string, now: number): { figure: string; level: Level; stale: boolean; label: string } | null {
+  const shown = shownFor(limits, engine, now);
+  if (!shown) return null;
+  const used = (part: LimitPart) => Number.parseInt(part.text, 10);
+  const part = shown.parts.filter((one) => one.level !== "unknown").sort((a, b) => used(b) - used(a))[0];
+  if (!part) return { figure: "—", level: "unknown", stale: false, label: shown.label };
+  return { figure: `${used(part)}%`, level: part.level, stale: part.stale, label: shown.label };
+}
+
 /** The panel's order: the open engine first, then the other; in each, the week, then 5 hours. */
 export function ordered(limits: PlanLimit[], engine: string): PlanLimit[] {
   const rank = (one: PlanLimit) => (one.engine === engine ? 0 : 2) + (one.window === "week" ? 0 : 1);

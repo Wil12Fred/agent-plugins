@@ -1,4 +1,4 @@
-import { hasReset, levelOf, ordered, shownFor, span, type PlanLimit } from "../limits";
+import { boxFor, hasReset, levelOf, ordered, shownFor, span, type PlanLimit } from "../limits";
 
 const NOW = 1_798_185_000;
 const at = (window: string, percent: number | null, engine = "claude", extra: Partial<PlanLimit> = {}): PlanLimit => ({
@@ -88,5 +88,21 @@ describe("the panel", () => {
 
   it("says a time to the minute", () => {
     expect([span(59), span(300), span(7800), span(3600), span(187200), span(172800)]).toEqual(["1 min", "5 min", "2 h 10 min", "1 h", "2 d 4 h", "2 d"]);
+  });
+});
+
+describe("an engine's box in the list", () => {
+  it("is the most used window read, as a bare percent, in that window's level", () => {
+    // Codex: the 5 hours bind more than the week, so the box says them; Claude: its week.
+    expect(boxFor([at("week", 8, "codex"), at("5h", 92, "codex")], "codex", NOW)).toMatchObject({ figure: "92%", level: "critical" });
+    expect(boxFor([at("week", 45, "codex"), at("5h", 10, "codex")], "codex", NOW)).toMatchObject({ figure: "45%", level: "normal" });
+    expect(boxFor([at("week", 45), at("5h", 20)], "claude", NOW)).toMatchObject({ figure: "45%", level: "normal" });
+  });
+
+  it("leaves out a window that reset, is a dash when all did, and is nothing when none was read", () => {
+    // Control for the dash: the reset 5 hours are not a 0 that would hide the week.
+    expect(boxFor([at("week", 8, "codex"), at("5h", null, "codex")], "codex", NOW)?.figure).toBe("8%");
+    expect(boxFor([at("week", null, "codex"), at("5h", null, "codex")], "codex", NOW)).toMatchObject({ figure: "—", level: "unknown" });
+    expect(boxFor([at("week", 45)], "codex", NOW)).toBeNull();
   });
 });

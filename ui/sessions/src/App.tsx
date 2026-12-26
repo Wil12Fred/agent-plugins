@@ -34,7 +34,7 @@ import { FormView } from "./Form";
 import { InsidePanel } from "./Inside";
 import { ALL, howMany, isActive, labelFor, passes, QUESTIONS, rowsOf, statusOf, toggled, type Filters, type Shown } from "./filters";
 import { ConnectorsPanel, FiltersPanel, LimitsPanel, ModelPanel, ModePanel, SkillsPanel } from "./Panels";
-import { shownFor, type LimitShown, type PlanLimit } from "./limits";
+import { boxFor, shownFor, type LimitShown, type PlanLimit } from "./limits";
 import { pop, push, replace, top } from "./nav";
 import { enqueue, first, intoWork, queuedOf as queuedOfSid, forgetQueues, holdFor, pause, queueLine, unqueue, useQueue, useQueueRunner, useQueuesVersion, type Queued } from "./queue";
 import { beginsDay, Day, Icon, type IconName, saidAt, Pulse, setMovingLights, useMovingLights, ChatTheme, Composer, Conversation, From, Mine, Notice, Theirs, Working, Standing, contextGauge, type Listening } from "chat-ui";
@@ -395,6 +395,22 @@ function LimitBadge({ styles, shown, problem, onPress }: { styles: Styles; shown
   );
 }
 
+const ENGINE_WORD: Record<string, string> = { claude: "claude", codex: "chatgpt" };
+
+/** An engine's box in the list: its plan's most used window, the number in its level's colour, the
+ * engine's word under it, the box edged in the engine's colour. A tap opens the limits. Nothing when
+ * the server shows no limit of it. */
+function LimitBox({ styles, engine, box, onPress }: { styles: Styles; engine: "claude" | "codex"; box: ReturnType<typeof boxFor>; onPress: () => void }) {
+  if (!box) return null;
+  const colour = box.level === "critical" ? styles.error.color : box.level === "warning" ? styles.warn.color : styles.countFigure.color;
+  return (
+    <Pressable style={[styles.countBox, { borderColor: engine === "claude" ? styles.claudeEdge.color : styles.codexEdge.color }, box.stale && { opacity: 0.6 }]} onPress={onPress} accessibilityRole="button" accessibilityLabel={box.label} testID={`box-${engine}`}>
+      <Text style={[styles.countFigure, { color: colour }]} numberOfLines={1}>{box.figure}</Text>
+      <Text style={styles.countWord} numberOfLines={1}>{ENGINE_WORD[engine]}</Text>
+    </Pressable>
+  );
+}
+
 /** The plan's limits as the server last read them, asked again each minute while a chat is open; its
  * clock is the server's, which `at` and `resets_at` are of. A server that shows none is not asked again. */
 function usePlanLimits(connection: Connection): { limits: PlanLimit[]; now: number; problem: string } {
@@ -547,7 +563,8 @@ function ChatsView({
   const archived = shownOnes === "archived";
   const [search, setSearch] = useState("");
   const [filters, setFilters] = useState<Filters>(ALL);
-  const [panel, setPanel] = useState<"filters" | "new" | "more" | null>(null);
+  const [panel, setPanel] = useState<"filters" | "new" | "more" | "limits:claude" | "limits:codex" | null>(null);
+  const plan = usePlanLimits(connection);
   const [sessions, setSessions] = useState<MachineSession[] | null>(null);
   const [problem, setProblem] = useState("");
   const [loading, setLoading] = useState(false);
@@ -615,15 +632,16 @@ function ChatsView({
   useQueuesVersion();
   const stays = (session: MachineSession) => openedHere.has(session.sid) || draftLine(session) !== "" || queueLine(session.sid) !== null;
   // A search looks through them all.
-  const looked = shownOnes === "active" && !searching ? rows.filter((row) => isActive(row, stays)) : rows;
+  const looked = searching ? rows : shownOnes === "active" ? rows.filter((row) => isActive(row, stays)) : shownOnes === "closed" ? rows.filter((row) => !isActive(row, stays)) : rows;
   const shown = looked.filter((row) => passes(row, filters) && matchesSearch({ title: row.heading, project: row.project, name: row.under, sid: row.session.sid, engine: row.agent }, search));
-  /** Closed ones that the other filters let through: what the link shows or hides. */
+  /** Closed ones and active ones that the other filters let through: what the two buttons show. */
   const closed = archived || searching ? 0 : rows.filter((row) => passes(row, filters) && !isActive(row, stays)).length;
+  const active = archived || searching ? 0 : rows.filter((row) => passes(row, filters) && isActive(row, stays)).length;
   const chosen = howMany(filters) + (archived ? 1 : 0);
   const narrowed = howMany(filters) > 0 || searching;
   const through = (list: typeof rows) => list.filter((row) => passes(row, filters)).length;
-  const closedLink = shownOnes === "all" ? "Hide closed" : `Show ${closed} closed`;
-  const turnClosed = () => setShownOnes(shownOnes === "all" ? "active" : "all");
+  const other: { to: Shown; label: string } | null = shownOnes === "closed" ? (active ? { to: "active", label: `${active} active` } : null) : shownOnes === "active" && closed ? { to: "closed", label: `${closed} closed` } : null;
+  const chatsSaid = `${narrowed ? `${shown.length} of ` : ""}${looked.length} ${archived ? "archived" : shownOnes === "closed" ? "closed chats" : "chats"}`;
   const open = (then: () => void) => {
     setPanel(null);
     then();
@@ -669,10 +687,13 @@ function ChatsView({
           filters={filters}
           onChange={setFilters}
           shown={shownOnes}
-          counts={archived ? (sessions ? { archived: through(rows) } : {}) : { active: through(rows.filter((row) => isActive(row, stays))), all: through(rows) }}
+          counts={archived ? (sessions ? { archived: through(rows) } : {}) : { active: through(rows.filter((row) => isActive(row, stays))), closed: through(rows.filter((row) => !isActive(row, stays))), all: through(rows) }}
           count={sessions ? shown.length : undefined}
           onShown={setShownOnes}
           onClose={() => setPanel(null)} /> : null}
+      {panel === "limits:claude" || panel === "limits:codex" ? (
+        <LimitsPanel limits={plan.limits} now={plan.now} engine={panel.slice(7)} problem={plan.problem} warn={styles.warn.color} onClose={() => setPanel(null)} />
+      ) : null}
       {/* What chooses the chats stays over them: only the chats are pulled to be read again. */}
       <View style={{ paddingHorizontal: 16, paddingTop: 16, paddingBottom: 8, gap: 8 }} testID="list-top">
         {notice ? <Text style={styles.notice} numberOfLines={3} ellipsizeMode="tail">{notice}</Text> : null}
@@ -710,13 +731,30 @@ function ChatsView({
           </View>
         ) : null}
         <View style={styles.countLine}>
-          <Text style={styles.muted} accessibilityLiveRegion="polite">
-            {sessions ? `${narrowed ? `${shown.length} of ` : ""}${looked.length} ${archived ? "archived" : "chats"}` : loading ? "Reading the server's sessions…" : ""}
-          </Text>
-          {closed && shown.length ? (
-            <Pressable style={styles.closedLink} onPress={turnClosed} accessibilityRole="button">
-              <Text style={styles.link}>{closedLink}</Text>
-            </Pressable>
+          {sessions ? (
+            <View style={styles.boxes}>
+              <View style={styles.countBox} accessible accessibilityLabel={chatsSaid} accessibilityLiveRegion="polite" testID="box-chats">
+                <Text style={styles.countFigure} numberOfLines={1}>{narrowed ? `${shown.length}/${looked.length}` : looked.length}</Text>
+                <Text style={styles.countWord} numberOfLines={1}>{archived ? "archived" : shownOnes === "closed" ? "closed" : "chats"}</Text>
+              </View>
+              {(["claude", "codex"] as const).map((engine) => (
+                <LimitBox key={engine} styles={styles} engine={engine} box={boxFor(plan.limits, engine, plan.now)} onPress={() => setPanel(`limits:${engine}`)} />
+              ))}
+            </View>
+          ) : (
+            <Text style={styles.muted}>{loading ? "Reading the server's sessions…" : ""}</Text>
+          )}
+          {sessions && !archived && !searching && (closed || active) ? (
+            <View style={styles.shownButtons}>
+              {([["closed", closed], ["active", active]] as const).map(([to, n]) => {
+                const on = shownOnes === to;
+                return (
+                  <Pressable key={to} style={[styles.shownButton, on && styles.shownButtonOn]} onPress={() => setShownOnes(to)} accessibilityRole="button" accessibilityLabel={`${n} ${to}`} accessibilityState={{ selected: on }} aria-pressed={on} testID={`shown-${to}`}>
+                    <Text style={[styles.shownText, on && styles.shownTextOn]} numberOfLines={1}>{`${n} ${to}`}</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
           ) : null}
         </View>
       </View>
@@ -743,10 +781,10 @@ function ChatsView({
         ListEmptyComponent={
           sessions === null && !problem ? (
             <ActivityIndicator style={{ marginTop: 24 }} />
-          ) : closed || narrowed ? (
+          ) : other || narrowed ? (
             <View style={{ alignItems: "center", marginTop: 32, gap: 12 }}>
-              <Text style={styles.muted}>{!closed ? "Nothing matches." : narrowed ? "No active chat matches." : "Nothing active."}</Text>
-              {closed ? <Link styles={styles} label={closedLink} onPress={turnClosed} /> : null}
+              <Text style={styles.muted}>{!other ? "Nothing matches." : shownOnes === "closed" ? (narrowed ? "No closed chat matches." : "Nothing closed.") : narrowed ? "No active chat matches." : "Nothing active."}</Text>
+              {other ? <Link styles={styles} label={`Show ${other.label}`} onPress={() => setShownOnes(other.to)} /> : null}
               {narrowed ? (
                 <Link styles={styles} label="Show all" onPress={() => {
                   setFilters(ALL);
@@ -2129,7 +2167,18 @@ function makeStyles(c: Palette) {
     row: { flexDirection: "row", alignItems: "center", backgroundColor: c.card, borderRadius: 12, borderWidth: 1, borderColor: c.border, padding: 14, gap: 12 },
     draft: { color: c.accent, fontSize: 14 },
     countLine: { flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", minHeight: 48 },
-    closedLink: { minHeight: 48, justifyContent: "center" },
+    boxes: { flexDirection: "row", gap: 8 },
+    // Like StudyTutor's practice table: a rounded cell, the number above, its word under it in muted.
+    countBox: { minWidth: 64, minHeight: 48, paddingHorizontal: 8, paddingVertical: 4, alignItems: "center", justifyContent: "center", borderRadius: 8, borderWidth: 1, borderColor: c.border, backgroundColor: c.card },
+    countFigure: { fontSize: 17, fontWeight: "700", color: c.text },
+    countWord: { fontSize: 12, color: c.muted },
+    claudeEdge: { color: c.claude },
+    codexEdge: { color: c.codex },
+    shownButtons: { flexDirection: "row", gap: 6 },
+    shownButton: { minHeight: 44, justifyContent: "center", paddingHorizontal: 10, borderRadius: 18, borderWidth: 1, borderColor: c.border },
+    shownButtonOn: { borderColor: c.accent, backgroundColor: c.accent },
+    shownText: { color: c.accent, fontSize: 14, fontWeight: "600" },
+    shownTextOn: { color: c.onAccent },
     need: { color: c.text, fontSize: 14, fontWeight: "700" },
     needs: { marginHorizontal: 16, marginBottom: 4, padding: 10, gap: 4, borderRadius: 10, borderWidth: 1, borderColor: c.accent, backgroundColor: c.card },
     within: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 44, marginTop: 4 },

@@ -56,7 +56,25 @@ test.describe.serial("a chat from start to forgotten", () => {
     await page.getByLabel("Token").fill(readState().token);
     await page.getByRole("button", { name: "Connect" }).click();
     // One list from the start: the server's sessions are there already.
-    await expect(page.getByText("3 chats")).toBeVisible();
+    await expect(page.getByLabel("3 chats", { exact: true })).toBeVisible();
+    // Three boxes under the filter, StudyTutor's cells: how many, then each engine's plan used, edged
+    // in its colour; then the two buttons that choose the closed or the active ones. All fit a phone.
+    await expect(page.getByTestId("box-chats")).toHaveText("3chats");
+    await expect(page.getByTestId("box-claude")).toHaveText("45%claude");
+    await expect(page.getByTestId("box-codex")).toHaveText("8%chatgpt");
+    await expect(page.getByTestId("box-claude")).toHaveCSS("border-top-color", "rgb(193, 95, 60)");
+    await expect(page.getByTestId("box-codex")).toHaveCSS("border-top-color", "rgb(0, 0, 0)");
+    await expect(page.getByRole("button", { name: /^Claude weekly limit: 45 percent used/ })).toBeVisible();
+    await expect(page.getByRole("button", { name: "3 active" })).toHaveAttribute("aria-pressed", "true");
+    const edge = page.viewportSize()!.width;
+    for (const id of ["box-chats", "box-claude", "box-codex", "shown-closed", "shown-active"]) {
+      const at = (await page.getByTestId(id).boundingBox())!;
+      expect(at.x + at.width, id).toBeLessThanOrEqual(edge - 16);
+    }
+    // A tap on an engine's box opens its limits.
+    await page.getByTestId("box-codex").click();
+    await expect(page.getByText("Codex · weekly")).toBeVisible();
+    await page.getByRole("button", { name: "Close", exact: true }).click();
   });
 
   test("b. the models: the default first, an unavailable one shown with why and not choosable", async () => {
@@ -157,7 +175,7 @@ test.describe.serial("a chat from start to forgotten", () => {
   });
 
   test("i. one list: this app's chats and every session on the machine; one of these opens", async () => {
-    await expect(page.getByText("4 chats")).toBeVisible();
+    await expect(page.getByLabel("4 chats", { exact: true })).toBeVisible();
     const first = page.getByRole("button", { name: "fix the build, claude, busy" });
     await expect(first).toBeVisible();
     await expect(page.getByRole("button", { name: "write tests, codex, idle" })).toBeVisible();
@@ -191,7 +209,7 @@ test.describe.serial("a chat from start to forgotten", () => {
     await page.getByRole("checkbox", { name: /^Codex, / }).click();
     await page.getByRole("button", { name: /^Show \d/ }).click();
     const now = await rows.count();
-    await expect(page.getByText(`${now} of 4 chats`)).toBeVisible();
+    await expect(page.getByLabel(`${now} of 4 chats`, { exact: true })).toBeVisible();
     for (const name of await rows.evaluateAll((all) => all.map((one) => one.getAttribute("aria-label")))) expect(name).toContain("codex");
     await page.getByRole("button", { name: "Remove the filter Codex" }).click();
     await expect(rows).toHaveCount(3);
@@ -208,7 +226,7 @@ test.describe.serial("a chat from start to forgotten", () => {
     await settle(page);
     await page.goBack();
     // The same tab and the list as it was left.
-    await expect(page.getByText("4 chats")).toBeVisible();
+    await expect(page.getByLabel("4 chats", { exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "write tests, codex, idle" })).toBeVisible();
     // A chat opened from a fresh model picker: Back lands on the list, not on the picker.
     await newChat(page, "Local");
@@ -216,7 +234,7 @@ test.describe.serial("a chat from start to forgotten", () => {
     await settle(page);
     await page.goBack();
     // Nothing was said in it, so there is nothing of it.
-    await expect(page.getByText("4 chats")).toBeVisible();
+    await expect(page.getByLabel("4 chats", { exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: "Filters" })).toBeVisible();
     await expect(page.getByText("Choose a model")).toHaveCount(0);
     // The list's menu reads it again: pulling it down cannot be the only way. Only the list's own
@@ -240,7 +258,7 @@ test.describe.serial("a chat from start to forgotten", () => {
 
   test("k. a machine session: search, compact, archive, the archived list, unarchive, delete after a yes", async () => {
     await page.getByLabel("Search", { exact: true }).fill("tests");
-    await expect(page.getByText("1 of 4 chats")).toBeVisible();
+    await expect(page.getByLabel("1 of 4 chats", { exact: true })).toBeVisible();
     await page.getByLabel("Search", { exact: true }).fill("");
 
     // A busy one can only be read again; an idle Claude one compacts and stays open.
@@ -269,9 +287,9 @@ test.describe.serial("a chat from start to forgotten", () => {
     // The archived list, asked for while the active one is still being read again: the
     // slower, older answer must not land over it.
     await show(page, "Archived");
-    await expect(page.getByText("1 archived")).toBeVisible();
+    await expect(page.getByLabel("1 archived", { exact: true })).toBeVisible();
     await page.waitForTimeout(2000); // past the slow read of the active list
-    await expect(page.getByText("1 archived")).toBeVisible();
+    await expect(page.getByLabel("1 archived", { exact: true })).toBeVisible();
     await settle(page);
     await page.getByRole("button", { name: "old work, codex, archived" }).click();
     await options(page);
@@ -446,7 +464,7 @@ test.describe.serial("a chat from start to forgotten", () => {
     // Back is the list, not the form.
     await settle(page);
     await page.goBack();
-    await expect(page.getByText(/^\d chats$/)).toBeVisible();
+    await expect(page.getByLabel(/^\d chats$/)).toBeVisible();
   });
 
   test("r. an open session: deleting says its terminal closes, and only a done one leaves the screen", async () => {
@@ -668,7 +686,7 @@ test.describe.serial("a chat from start to forgotten", () => {
     await page.waitForTimeout(500);
     await settle(page);
     await page.goBack();
-    await expect(page.getByText(/^\d chats$/)).toBeVisible();
+    await expect(page.getByLabel(/^\d chats$/)).toBeVisible();
   });
 
   test("z. a session that waits for a person comes first, says what for, and is not written over", async () => {
@@ -793,11 +811,14 @@ test.describe.serial("a chat from start to forgotten", () => {
     await expect(page.getByRole("button", { name: "Filters, 1 on" })).toBeVisible();
     await page.getByRole("button", { name: "Remove the filter Archived" }).click();
     const old = page.getByRole("button", { name: /^old thing \d, / });
-    const all = page.getByRole("button", { name: "Show 3 closed" });
-    await expect(all).toBeVisible();
+    const closedOnes = page.getByRole("button", { name: "3 closed" });
+    await expect(closedOnes).toBeVisible();
     await expect(old).toHaveCount(0);
-    await all.click();
+    // Only the closed ones, and the active ones are a tap away.
+    await closedOnes.click();
     await expect(old).toHaveCount(3);
+    await expect(page.getByLabel("3 closed chats", { exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "write tests, codex, idle" })).toHaveCount(0);
     // Read and left: it stays, also when the closed ones are hidden again.
     await settle(page);
     await page.getByRole("button", { name: /^old thing 1, / }).click();
@@ -805,13 +826,14 @@ test.describe.serial("a chat from start to forgotten", () => {
     await expect(reply).toBeVisible();
     await settle(page);
     await page.goBack();
-    await page.getByRole("button", { name: "Hide closed" }).click();
+    await page.getByRole("button", { name: /^\d+ active$/ }).click();
     await expect(old).toHaveCount(1);
-    await expect(page.getByRole("button", { name: "Show 2 closed" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "write tests, codex, idle" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "2 closed" })).toBeVisible();
     // A search looks through them all, and offers no link.
     await page.getByLabel("Search", { exact: true }).fill("old thing");
     await expect(old).toHaveCount(3);
-    await expect(page.getByRole("button", { name: /^(Show \d+|Hide) closed$/ })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /^\d+ (closed|active)$/ })).toHaveCount(0);
     await page.getByLabel("Search", { exact: true }).fill("");
     // The tab and the link are one choice; a project of closed ones only can be chosen, and says so.
     await page.getByRole("button", { name: "Filters", exact: true }).click();
@@ -823,7 +845,7 @@ test.describe.serial("a chat from start to forgotten", () => {
     await expect(page.getByText("No active chat matches.")).toBeVisible();
     await page.getByRole("button", { name: "Show 1 closed" }).click();
     await expect(old).toHaveCount(1);
-    await page.getByRole("button", { name: "Hide closed" }).click();
+    await page.getByRole("button", { name: "0 active" }).click();
     await page.getByRole("button", { name: "Show all" }).click();
     // What was written and not sent.
     await settle(page);
@@ -1379,7 +1401,7 @@ test.describe.serial("a chat from start to forgotten", () => {
     // Opened again with that stream: the list is read once, then the event is in it by itself.
     await page.reload();
     await expect(page.getByRole("button", { name: "Filters" })).toBeVisible();
-    await expect(page.getByText(/\d+ chats/)).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByLabel(/^\d+ chats$/)).toBeVisible({ timeout: 15_000 });
     const before = listed();
     await expect(page.getByRole("button", { name: /^tests renamed elsewhere, codex, busy/ })).toBeVisible({ timeout: 15_000 });
     expect(listed()).toBe(before);
