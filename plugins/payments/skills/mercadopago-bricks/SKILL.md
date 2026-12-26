@@ -72,3 +72,7 @@ normalise accents and punctuation before comparing, and never default an unknown
 id card.
 
 Lifecycle and payment-creation facts with their sources: [`references/bricks.md`](references/bricks.md).
+
+## Further reading
+
+Book `payments-engineering`, sections `7.2.1` (hosted fields and payment pages: the card tokenised in the browser) and `11.1.1` (idempotency keys), through any `books` server. Not needed to follow this skill.

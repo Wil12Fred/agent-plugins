@@ -88,3 +88,7 @@ platform, so [ours] expect them on the own-account scope and verify in a sandbox
   the rule and its source for each charge type, fees, disputes and partial captures.
 - [`references/webhooks.md`](references/webhooks.md) — signature, retries, replays,
   duplicates.
+
+## Further reading
+
+Book `payments-engineering`, sections `10.2` (money flows on a platform: three ways to charge, and netting who bears refunds, chargebacks and fees) and `6.2.2` (fees on refunds and chargebacks), through any `books` server. Not needed to follow this skill.
