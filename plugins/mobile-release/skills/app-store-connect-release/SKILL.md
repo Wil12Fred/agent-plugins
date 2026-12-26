@@ -68,3 +68,7 @@ Admin, App Manager. [ours] A Developer key can upload but not distribute; fastla
 
 Facts, role per task, endpoints: [`references/api-and-roles.md`](references/api-and-roles.md).
 TestFlight and review details: [`references/testflight-and-review.md`](references/testflight-and-review.md).
+
+## Further reading
+
+Book `software-engineering`, section `14.3.4` (releasing mobile apps through stores: tracks, review, phased release, store-managed signing), through any `books` server. Not needed to follow this skill.

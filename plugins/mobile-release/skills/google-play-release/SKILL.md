@@ -74,3 +74,7 @@ overwrites what is in the form.
 
 Endpoints, statuses and rules: [`references/publishing-api.md`](references/publishing-api.md).
 Signing, testing and Console facts: [`references/signing-and-console.md`](references/signing-and-console.md).
+
+## Further reading
+
+Book `software-engineering`, section `14.3.4` (releasing mobile apps through stores: tracks, review, staged rollout, store-managed signing), through any `books` server. Not needed to follow this skill.
