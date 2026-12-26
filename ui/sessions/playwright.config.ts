@@ -56,7 +56,7 @@ export default defineConfig({
     isMobile: true,
     hasTouch: true,
     // A microphone that says one turn each time it opens, allowed without asking.
-    launchOptions: { args: ["--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", `--use-file-for-fake-audio-capture=${VOICE}%noloop`] },
+    launchOptions: { args: ["--mute-audio", "--use-fake-device-for-media-stream", "--use-fake-ui-for-media-stream", `--use-file-for-fake-audio-capture=${VOICE}%noloop`] },
     trace: "retain-on-failure",
   },
 });

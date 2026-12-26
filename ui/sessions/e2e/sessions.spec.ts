@@ -380,7 +380,7 @@ test.describe.serial("a chat from start to forgotten", () => {
     await expect(page.getByLabel("Bash: Run the checks, done")).toBeVisible();
     // How full it is, as it works; and the closed field is one line, whatever it says.
     await expect(page.getByLabel("190,000 of 200,000 tokens of context used, 95 percent", { exact: true })).toHaveText("190k / 200k");
-    expect((await page.getByPlaceholder("Reply (queued)").boundingBox())!.height).toBe(54);
+    expect((await page.getByPlaceholder("Reply", { exact: true }).boundingBox())!.height).toBe(54);
     await expect(page.getByLabel("Edit: /p/app.py, running")).toBeInViewport();
     // Its line folds the steps as a curtain, leaving the newest, and brings them back.
     await page.getByRole("button", { name: /^Fold the \d+ steps$/ }).click();
@@ -1118,7 +1118,8 @@ test.describe.serial("a chat from start to forgotten", () => {
     await expect(stop).toBeVisible();
     await page.getByLabel("Reply").fill("and then this");
     await expect(stop).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Queue message" })).toBeEnabled();
+    // At work and asking nothing: it goes into the work, as typed in its terminal.
+    await expect(page.getByRole("button", { name: "Send" })).toBeEnabled();
     await page.getByLabel("Reply").fill("");
     await stop.click();
     await expect(page.getByText("Stopped.")).toBeVisible();
@@ -1340,53 +1341,31 @@ test.describe.serial("a chat from start to forgotten", () => {
     await expect(page.getByTestId("queued")).toContainText("Queued");
     await expect(page.getByLabel("Reply")).toHaveValue("");
     expect(sent("then the second")).toBe(false);
-    await expect.poll(() => sent("then the second"), { timeout: 20_000 }).toBe(true);
-    await expect(page.getByTestId("queued")).toHaveCount(0, { timeout: 15_000 });
-    expect(commands().findIndex((c) => c.at(-1) === "slow first")).toBeLessThan(commands().findIndex((c) => c.at(-1) === "then the second"));
-    await settle(page);
-    await page.goBack();
-    // At work: Stop while the box is empty, Queue as soon as something is written; never both.
-    await settle(page);
-    await page.getByRole("button", { name: /^fix the build, / }).click();
-    const stop = page.getByRole("button", { name: "Stop the current work", exact: true });
-    await expect(stop).toBeVisible();
-    await page.getByLabel("Reply").fill("later one");
-    await expect(stop).toHaveCount(0);
-    await page.getByRole("button", { name: "Queue message" }).click();
-    await expect(stop).toBeVisible();
+    // Two in line: only the first can be sent now; any can be taken back to the box. On a phone's
+    // width its buttons stay inside the bubble (2026-12-24: Send now stood half outside).
     await page.getByLabel("Reply").fill("and another");
     await page.getByRole("button", { name: "Queue message" }).click();
     await expect(page.getByTestId("queued")).toHaveCount(2);
     await expect(page.getByTestId("queued").first()).toContainText("Queued · 1 of 2");
     await expect(page.getByPlaceholder("Add to queue (2)")).toBeVisible();
-    // Only the first can be sent now; any can be taken back to the box.
     await expect(page.getByRole("button", { name: "Stop the current work and send this message now" })).toHaveCount(1);
+    const wide = page.viewportSize()!;
+    await page.setViewportSize({ width: 360, height: wide.height });
+    const bubble = (await page.getByTestId("queued").first().boundingBox())!;
+    for (const name of ["Stop the current work and send this message now", "Remove queued message, return it to the input"]) {
+      const box = (await page.getByTestId("queued").first().getByRole("button", { name }).boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(bubble.x);
+      expect(box.x + box.width).toBeLessThanOrEqual(bubble.x + bubble.width);
+    }
+    await page.setViewportSize(wide);
     await page.getByTestId("queued").nth(1).getByRole("button", { name: "Remove queued message, return it to the input" }).click();
     await expect(page.getByTestId("queued")).toHaveCount(1);
     await expect(page.getByLabel("Reply")).toHaveValue("and another");
     await page.getByLabel("Reply").fill("");
-    // The list says so, and nothing of it went while it worked.
-    await settle(page);
-    await page.goBack();
-    await expect(page.getByText("1 queued")).toBeVisible();
-    expect(sent("later one")).toBe(false);
-    await settle(page);
-    await page.getByRole("button", { name: /^fix the build, / }).click();
-    // Stopped by hand, the line waits to be let go.
-    const stops = () => commands().filter((c) => c.includes("stop") && c.includes("aaaa1111-x")).length;
-    const before = stops();
-    await stop.click();
-    await expect(page.getByText("Queue paused: it was stopped.")).toBeVisible();
-    await page.getByRole("button", { name: "Resume" }).click();
-    await expect(page.getByText("Queue paused: it was stopped.")).toHaveCount(0);
-    // Sent now: the work is stopped first. This session says it still works, so it waits its turn.
-    await page.getByRole("button", { name: "Stop the current work and send this message now" }).click();
-    await expect.poll(stops).toBe(before + 2);
-    await expect(page.getByText("Queue paused: it was stopped.")).toHaveCount(0);
-    await page.waitForTimeout(4000);
-    expect(sent("later one")).toBe(false);
-    await page.getByRole("button", { name: "Remove queued message, return it to the input" }).click();
-    await page.getByLabel("Reply").fill("");
+    // Once the first is answered, the next goes by itself, after it.
+    await expect.poll(() => sent("then the second"), { timeout: 20_000 }).toBe(true);
+    await expect(page.getByTestId("queued")).toHaveCount(0, { timeout: 15_000 });
+    expect(commands().findIndex((c) => c.at(-1) === "slow first")).toBeLessThan(commands().findIndex((c) => c.at(-1) === "then the second"));
     await settle(page);
     await page.goBack();
   });
@@ -1448,7 +1427,7 @@ test.describe.serial("a chat from start to forgotten", () => {
     const text = "and then the next thing";
     let busy = true;
     let taken = false;
-    await page.route("**/v1/sessions/bbbb2222-y/activity", (route) => route.fulfill({ contentType: "text/event-stream", headers: cors, body: `event: activity\ndata: ${JSON.stringify({ running: busy || taken, since: taken ? "t2" : "t1", steps: [], needs: null })}\n\n` }));
+    await page.route("**/v1/sessions/bbbb2222-y/activity", (route) => route.fulfill({ contentType: "text/event-stream", headers: cors, body: `event: activity\ndata: ${JSON.stringify({ running: busy, since: taken ? "t2" : "t1", steps: [], needs: null })}\n\n` }));
     await page.route("**/v1/sessions/bbbb2222-y/history", (route) => route.fulfill({ headers: cors, json: { engine: "codex", sid: "bbbb2222-y", messages: [{ role: "assistant", content: "Ready.", at: "2026-01-01T00:00:00Z" }, ...(taken ? [{ role: "user", content: text, at: "2026-01-01T00:01:00Z" }] : [])] } }));
     await page.route("**/v1/sessions/bbbb2222-y/messages", (route) => {
       const method = route.request().method();
@@ -1459,11 +1438,12 @@ test.describe.serial("a chat from start to forgotten", () => {
     await settle(page);
     await page.getByRole("button", { name: /^write tests, codex, / }).click();
     await page.getByLabel("Reply").fill(text);
-    await page.getByRole("button", { name: "Queue message" }).click();
-    await expect(page.getByTestId("queued")).toContainText("Queued");
-    // Idle now: it goes, the session has it, and the server says it is still on its way.
-    busy = false;
+    // At work and asking nothing: it goes into the work at once; the session has it, and the server
+    // says it is still on its way.
+    await page.getByRole("button", { name: "Send" }).click();
     await expect.poll(() => taken, { timeout: 20_000 }).toBe(true);
+    // Its turn ends with the message in its history: drawn there, once, and not as on its way.
+    busy = false;
     await expect(page.getByText(text, { exact: true })).toHaveCount(1, { timeout: 15_000 });
     await expect(page.getByTestId("queued")).toHaveCount(0);
     for (const path of ["activity", "history", "messages"]) await page.unroute(`**/v1/sessions/bbbb2222-y/${path}`);
@@ -1606,31 +1586,21 @@ test.describe.serial("a chat from start to forgotten", () => {
     await page.unroute("**/v1/models");
   });
 
-  test("zp. Send now gives a queued message into the work under way, which goes on", async () => {
-    // Measured on 2026-12-24: typed with Enter while at work, Claude Code takes it at its next
-    // step and Codex into the turn. Stop & send stops it first; this does not.
+  test("zp. what is written while it works, asking nothing, goes into the work at once, which goes on", async () => {
+    // Measured on 2026-12-24: typed with Enter while at work, Claude Code takes it at its next step
+    // and Codex into the turn. The owner (2026-12-26): in the terminal one asks while it works; in
+    // the app it waited in line. Stop & send stops it first; this does not.
     const sent = (text: string) => commands().some((c) => c.includes("send") && c.at(-1) === text);
     const stops = () => commands().filter((c) => c.includes("stop") && c.includes("aaaa1111-x")).length;
     await settle(page);
     await page.getByRole("button", { name: /^fix the build, / }).click();
     await expect(page.getByRole("button", { name: "Stop the current work", exact: true })).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByPlaceholder("Reply", { exact: true })).toBeVisible();
     const before = stops();
     await page.getByLabel("Reply").fill("into the work please");
-    await page.getByRole("button", { name: "Queue message" }).click();
-    await expect(page.getByTestId("queued")).toHaveCount(1);
-    expect(sent("into the work please")).toBe(false);
-    // On a phone's width all three are inside the bubble: they go on to the next line rather than
-    // out of it (2026-12-24: Send now stood half outside).
-    const wide = page.viewportSize()!;
-    await page.setViewportSize({ width: 360, height: wide.height });
-    const bubble = (await page.getByTestId("queued").boundingBox())!;
-    for (const name of ["Send this message now, into the work under way, which goes on", "Stop the current work and send this message now", "Remove queued message, return it to the input"]) {
-      const box = (await page.getByTestId("queued").getByRole("button", { name }).boundingBox())!;
-      expect(box.x).toBeGreaterThanOrEqual(bubble.x);
-      expect(box.x + box.width).toBeLessThanOrEqual(bubble.x + bubble.width);
-    }
-    await page.setViewportSize(wide);
-    await page.getByRole("button", { name: "Send this message now, into the work under way, which goes on" }).click();
+    await expect(page.getByRole("button", { name: "Queue message" })).toHaveCount(0);
+    await page.getByRole("button", { name: "Send" }).click();
+    await expect(page.getByLabel("Reply")).toHaveValue("");
     await expect.poll(() => sent("into the work please"), { timeout: 20_000 }).toBe(true);
     expect(stops()).toBe(before);
     await expect(page.getByTestId("queued")).toHaveCount(0, { timeout: 20_000 });

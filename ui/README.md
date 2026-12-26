@@ -67,8 +67,11 @@ phone / browser ──token──► sessions-api ──► agent-sessions (a co
 - **Under an answer**, *Copy* puts what it says, as written, with its marks, on the clipboard, and *Play* reads it
   aloud with the server's voice (`SESSIONS_API_SPEECH_COMMAND`): part by part, the first heard while the next is
   made, the one after asked for ahead. No code is read. A server with no voice says so under the answer.
-- **While a session works**, the button is a red Stop with the box empty and Queue as soon as something is
-  written, never both. What is queued waits in the app, drawn with a dashed border under the work, and goes by
+- **While a session works**, the button is a red Stop with the box empty and Send as soon as something is
+  written, never both. Asking nothing, what is written goes into the work at once, as typed in its terminal
+  (the owner, 2026-12-26: in the terminal one asks while it works). It is queued instead while it asks a
+  permission or a question (it would be the answer), while this screen's own message is on its way, and once
+  the line was paused by Stop: the button then says Queue. What is queued waits in the app, drawn with a dashed border under the work, and goes by
   itself, in order, once the session is idle, while the app is open, whatever screen is in front. The first can
   be given into the work, which goes on (*Send now*), or after stopping it (*Stop & send*); any can be taken
   back to the box, and the list says

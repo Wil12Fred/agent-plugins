@@ -1506,6 +1506,10 @@ function MachineSessionView({
   /** At work, or something from here is on its way: what is written now waits its turn. */
   // A prompt open on its screen (a permission, a question) would take a message as its answer.
   const working = running || pending !== null || queue.items.length > 0 || Boolean(needs?.open);
+  /** At work and asking nothing, with nothing of this screen's on its way: what is written goes into
+   * the work under way at once, as it does typed in the terminal (Claude Code takes it at its next
+   * step, Codex into the turn). Over a prompt it would be the answer, so then it waits in line. */
+  const intoNow = running && pending === null && !needs?.open && !queue.paused;
   const reply = (written = typed) => {
     const text = written.trim();
     if (!working) return void one.run(async () => void (await sendReply(written)));
@@ -1518,11 +1522,12 @@ function MachineSessionView({
     if (id) {
       givenBackFiles.set(id, giveBack);
       queuedStood.set(id, standing(messages || []));
+      if (intoNow) intoWork(session.sid, id);
     }
     setTyped("");
     setSent((now) => now + 1);
     const waiting = queuedCount(session.sid);
-    AccessibilityInfo.announceForAccessibility(waiting > 1 ? `Queued, ${waiting} waiting` : "Queued");
+    AccessibilityInfo.announceForAccessibility(intoNow ? "Sent into the work" : waiting > 1 ? `Queued, ${waiting} waiting` : "Queued");
   };
   /** Out of the line, and back in the box: written again from there, or dropped. */
   const takeBack = (item: Queued) => {
@@ -1861,13 +1866,13 @@ function MachineSessionView({
           onStop={running && !stopping ? () => void halt() : undefined}
           stopName="Stop the current work"
           queues
-          sendName={working ? "Queue message" : undefined}
+          sendName={working && !intoNow ? "Queue message" : undefined}
           // It keeps its height while some wait: shrinking as it loses the keyboard, it would move
           // the queued ones from under the finger that taps them, and the tap would be lost.
           roomy={queue.items.length > 0}
           label="Reply"
           // One line at any letter size: a longer one wrapped, and the field cut its second line.
-          placeholder={waiting.length ? `Add to queue (${waiting.length})` : working ? "Reply (queued)" : "Reply"}
+          placeholder={waiting.length && !intoNow ? `Add to queue (${waiting.length})` : working && !intoNow ? "Reply (queued)" : "Reply"}
           editable={!(one.busy && pending === null)}
           // An open prompt does not stop writing: what is written waits in line until it is answered.
           blocked={one.busy && pending === null}
