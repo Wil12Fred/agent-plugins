@@ -107,3 +107,7 @@ token as a command-line flag: it lands in shell history and the process list.
 Facts with their sources:
 [`references/scopes-and-verification.md`](references/scopes-and-verification.md),
 [`references/desktop-oauth-flow.md`](references/desktop-oauth-flow.md).
+
+## Further reading
+
+Book `web-back-end`, sections `13` (OAuth 2.0) and `13.2.3` (native and desktop apps), through any `books` server. Not needed to follow this skill.
