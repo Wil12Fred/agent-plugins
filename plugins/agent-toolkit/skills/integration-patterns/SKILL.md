@@ -246,3 +246,7 @@ DORA, trunk-based development — https://dora.dev/capabilities/trunk-based-deve
 3. If the pattern changes a gate (a metric, a ceiling, a merge strategy), record
    the decision where the gate is argued — old rule, new rule, why, who, when.
 4. Prove the fix with a check that fails without it (`verifying-a-claim`).
+
+## Further reading
+
+Book `software-engineering`, sections `6.2.5` (merging parallel work: merge drivers, semantic conflicts, generated files) and `14.1.3` (gates, budgets and Goodhart's law), through any `books` server. Not needed to follow this skill.

@@ -1,5 +1,7 @@
 # Crash, load and long runs
 
+Further reading (not a step), through any `books` server: book `software-engineering`, section `12.5.4` (crash points and invariants under load).
+
 ## Crash at a chosen point
 
 Killing a process at random times finds little and repeats badly. Stop the **real** code at a named
