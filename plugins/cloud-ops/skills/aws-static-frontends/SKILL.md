@@ -56,6 +56,12 @@ Use **OAC**, not the legacy OAI: the bucket policy allows `cloudfront.amazonaws.
 OAC, so choosing the website endpoint for index documents means a public bucket. SSE-KMS
 needs a KMS key-policy statement for the same principal.
 
+## Further reading
+
+Book `web-back-end`, section `16.1` (HTTP caching: freshness, validation, `Cache-Control`),
+and book `computer-networks`, section `20.3.1` (surrogates and CDNs), through any `books`
+server. Not needed to follow this skill.
+
 ## References
 
 - [`references/cloudfront-cli.md`](references/cloudfront-cli.md) — list and get
