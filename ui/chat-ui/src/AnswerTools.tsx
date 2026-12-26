@@ -149,7 +149,7 @@ export function AnswerTools({ text, listen, words = false, about = "the answer",
           {words ? <Text style={styles.word}>{copyWord}</Text> : null}
         </Pressable>
         {listen ? (
-          <Pressable style={[styles.button, words && styles.worded]} onPress={toggle} accessibilityRole="button" accessibilityLabel={sounding ? "Stop reading aloud" : `Read ${about} aloud`} accessibilityState={{ busy: heard.state === "loading" }} hitSlop={4}>
+          <Pressable style={[styles.button, words && styles.worded]} onPress={toggle} accessibilityRole="button" accessibilityLabel={sounding ? "Stop reading aloud" : `Read ${about} aloud`} accessibilityState={{ busy: heard.state === "loading" }} aria-busy={heard.state === "loading"} hitSlop={4}>
             {heard.state === "loading" ? <ActivityIndicator size="small" color={colors.muted} /> : <Icon name={sounding ? "stop" : "play"} size={20} color={colors.muted} />}
             {words ? <Text style={styles.word}>{playWord}</Text> : null}
           </Pressable>
