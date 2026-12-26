@@ -712,11 +712,32 @@ lang = { example = "en", mistake = "en" }
 ```
 
 Its text fields are read in that language, its label (*Ejemplo.*) in the section's, and a
-`<span lang="es">` inside it marks a run back. The spoken text reads each run with that
-language's rules and labels (`O(n)` in an English run is *big O of n*) and keeps where each
+`<span lang="es">` inside it marks a run back.
+
+A translation that keeps some of the book's text as it is (an English course's Spanish
+translation keeps its headings, exercises and rules in English) says so once:
+
+```toml
+[spoken]
+untranslated = true
+```
+
+and in each translation a heading's title, a typed block's text field (an option, a hint,
+a solution, an accepted answer, a figure's caption or alt, a declared kind's field, its
+title) or a shaped object's text left exactly as the book has it is read in the book's
+language; what it did translate, and the labels (*Ejercicio*, *Pista:*), stay in the
+translation's. The book's own spoken text does not change. A heading or block is matched
+by its locator, a block by its kind and id. It is off by default: a Spanish heading
+identical to the English one (*Variables*) would be read in English.
+
+The spoken text reads each run with that language's rules, labels and spoken map (`O(n)` in
+an English run is *big O of n*, and `=` is the English map's *means* where the Spanish map
+says *significa*) and keeps where each
 run starts and ends, so an audiobook gives it to the voice of its language: the text files
 of `bookkit spoken` have no marks, and the spoken chapter's `marked` text splits into
-`(language, text)` segments (`spoken.segments`). The EPUB gives the span a real `lang` (a
+`(language, text)` segments (`spoken.segments`). The punctuation a run starts with
+(the period after an English title in a Spanish heading) ends the run before it, so no voice
+is asked to say a lone period and the one before pauses for it. The EPUB gives the span a real `lang` (a
 screen reader switches voice).
 
 `check` refuses a span whose `lang` is not a language tag, one not closed on its line, one

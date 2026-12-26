@@ -27,6 +27,7 @@ import json
 import re
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from typing import Any, NamedTuple
 from urllib.parse import urlparse
@@ -260,11 +261,18 @@ class Segment(NamedTuple):
 _TOKEN = re.compile(f"{OPEN}([^{SEP}]*){SEP}|{CLOSE}|{MOPEN}|{MCLOSE}|\n{{2,}}")
 
 
+_ENDS = re.compile(r"\s*([.,;:!?…)\]»”]+)(?=\s|$)")
+"""Punctuation that closes what comes before it, then a space or the end."""
+
+
 def segments(marked: str, lang: str) -> list[Segment]:
     """``marked`` as the runs a voice reads, in order: the text outside every mark in
     ``lang``, each marked run in its own (a run marked back inside another in that one), a
     mention on its own, and a new paragraph after each blank line. A run of only spaces is
-    no segment; neighbours of one language and paragraph, neither a mention, are joined."""
+    no segment; neighbours of one language and paragraph, neither a mention, are joined; and
+    the punctuation a run starts with (the period after an English title in a Spanish
+    heading) ends the run before it in its paragraph: no language says it, and the voice of
+    that run pauses for it."""
     raw: list[Segment] = []
     stack, mention, paragraph, at = [lang], 0, 0, 0
     for m in _TOKEN.finditer(marked):
@@ -288,6 +296,12 @@ def segments(marked: str, lang: str) -> list[Segment]:
         if not piece.text.strip():
             continue
         last = joined[-1] if joined else None
+        ends = _ENDS.match(piece.text)
+        if ends and last is not None and last.paragraph == piece.paragraph and not last.mention:
+            joined[-1] = last = last._replace(text=last.text.rstrip() + ends.group(1))
+            piece = piece._replace(text=piece.text[ends.end() :])
+            if not piece.text.strip():
+                continue
         if (
             last is not None
             and (last.lang, last.paragraph) == (piece.lang, piece.paragraph)
@@ -507,6 +521,35 @@ def _interrupts(line: str) -> bool:
     return m is not None and m.group(2) in ("-", "*", "+", "1.")
 
 
+@dataclass(frozen=True)
+class _Original:
+    """The book's own text, for a translation read with ``[spoken] untranslated``: each
+    heading's title by locator, and every text of each typed block by kind and id."""
+
+    lang: str
+    headings: dict[str, str]
+    blocks: dict[tuple[str, str], frozenset[str]]
+
+    @classmethod
+    def of(cls, book: Book) -> _Original:
+        def texts(value: Any) -> Iterator[str]:
+            if isinstance(value, str):
+                if value.strip():
+                    yield value.strip()
+            elif isinstance(value, dict):
+                for v in value.values():
+                    yield from texts(v)
+            elif isinstance(value, list):
+                for v in value:
+                    yield from texts(v)
+
+        return cls(
+            book.meta.language,
+            {n.locator: n.heading.strip() for n in book.text.nodes},
+            {(b.kind, b.id): frozenset(texts(b.data)) for b in book.text.blocks if b.id},
+        )
+
+
 class _Reader:
     """Reads one chapter: its text, each exercise answered in place, what it could not say."""
 
@@ -522,6 +565,13 @@ class _Reader:
         kind_lang: dict[str, str] | None = None,
     ) -> None:
         self.kind_lang = kind_lang or {}
+        self.original: _Original | None = None
+        """``[spoken] untranslated``, in a translation: the book's own headings and blocks,
+        and its language. A text left as the book's is read in the book's language."""
+        self.copied: frozenset[str] = frozenset()
+        """Every text of the book's own copy of the typed block being read."""
+        self.maps: dict[str, dict[str, str]] = {}
+        """Each language's spoken map: a run in another language is read by its own first."""
         self.mention_emphasis = False
         """``[spoken] mention = "emphasis"``: a single emphasised word is a mention."""
         """``[spoken] lang``: the language a kind's text fields are read in."""
@@ -562,16 +612,20 @@ class _Reader:
         return self.labels[key].format(**values)
 
     def in_lang(self, lang: str, read: Callable[[], str]) -> str:
-        """``read()`` in ``lang``: its formulas and labels in that language, and the words
-        marked so a voice reads them in it. In the language already read, only ``read()``."""
+        """``read()`` in ``lang``: its formulas and labels in that language, its spoken map
+        before the section's (``=`` is *means* in an English run of a Spanish text, not
+        *significa*), and the words marked so a voice reads them in it. In the language
+        already read, only ``read()``."""
         if lang == self.lang:
             return read()
-        saved = self.lang, self.labels
+        saved = self.lang, self.labels, self.words
         self.lang, self.labels = lang, LABELS.get(lang, LABELS["en"])
+        if self.maps.get(lang):
+            self.words = {**self.words, **self.maps[lang]}
         try:
             said = read()
         finally:
-            self.lang, self.labels = saved
+            self.lang, self.labels, self.words = saved
         return f"{OPEN}{lang}{SEP}{said}{CLOSE}" if said.strip() else said
 
     def _line_of(self, text: str, line: int) -> int:
@@ -777,7 +831,11 @@ class _Reader:
             return self.sentence(re.sub(r"^#+\s*", "", unit.lines[0]), unit.line)
         hashes, anchor, _, title = matched.groups()
         self.locator = f"{self.file}#{anchor}"
-        said = self.inline(title, unit.line).rstrip(".")
+        said = self.as_book(
+            title.strip(),
+            {self.original.headings.get(self.locator, "")} if self.original else frozenset(),
+            lambda: self.inline(title, unit.line),
+        ).rstrip(".")
         if len(hashes) == 1:
             return self.label("chapter", n=self.number(anchor), title=said)
         if len(hashes) == 2:
@@ -882,14 +940,22 @@ class _Reader:
         lines = indented_code(value.splitlines(), INDENTED)
         if self.field_lang:
             return self.in_lang(self.field_lang, lambda: " ".join(self.markdown(lines, line)))
-        return " ".join(self.markdown(lines, line))
+        return self.as_book(value, self.copied, lambda: " ".join(self.markdown(lines, line)))
+
+    def as_book(self, text: str, book: Any, read: Callable[[], str]) -> str:
+        """``read()``, in the book's language when ``text`` is one of ``book``'s texts as the
+        book has it (``[spoken] untranslated``, in a translation): a text left untranslated."""
+        if self.original and text.strip() and text.strip() in book:
+            return self.in_lang(self.original.lang, read)
+        return read()
 
     def typed(self, unit: _Unit) -> str:
         saved, self.field_lang = self.field_lang, self.kind_lang.get(unit.info)
+        copied = self.copied
         try:
             return self._typed(unit)
         finally:
-            self.field_lang = saved
+            self.field_lang, self.copied = saved, copied
 
     def _typed(self, unit: _Unit) -> str:
         try:
@@ -901,6 +967,10 @@ class _Reader:
             return ""
         line = unit.line
         f = self.field
+        if self.original:
+            self.copied = self.original.blocks.get(
+                (unit.info, str(data.get("id", ""))), frozenset()
+            )
         if unit.info == "definition":
             term = self.inline(str(data.get("term", "")), line)
             return f"{self.label('definition', term=term)} {f(data.get('text'), line)}"
@@ -924,7 +994,8 @@ class _Reader:
             return self.knowledge(unit.info, data, line)
         if unit.info in self.types:
             kind = self.types[unit.info]
-            parts = [f"{self.sentence(kind.title or kind.id, line)}"]
+            title = kind.title or kind.id  # book.toml's: in the book's language
+            parts = [self.as_book(title, {title}, lambda: self.sentence(title, line))]
             for name, spec in kind.fields.items():
                 value = data.get(name)
                 if spec == "text" and isinstance(value, str):
@@ -969,7 +1040,7 @@ class _Reader:
         which stands alone, by its alt and then its caption."""
         keys = ("alt", "caption") if theory else ("caption", "alt")
         said = [
-            self.sentence(figure[k], line)
+            self.as_book(figure[k], self.copied, partial(self.sentence, figure[k], line))
             for k in keys
             if isinstance(figure.get(k), str) and figure[k].strip()
         ]
@@ -1131,9 +1202,9 @@ class _Reader:
 
     def _answer_text(self, text: str, line: int) -> str:
         """An accepted answer, in the language of its block's kind when the book gives one."""
-        return self.in_lang(
-            self.field_lang or self.lang, lambda: self.formula(text, line, "answer")
-        )
+        if not self.field_lang:
+            return self.as_book(text, self.copied, lambda: self.formula(text, line, "answer"))
+        return self.in_lang(self.field_lang, lambda: self.formula(text, line, "answer"))
 
 
 def _emphasis(text: str) -> str:
@@ -1243,6 +1314,10 @@ def speak(book: Book, lang: str | None = None) -> Spoken:
             f"{book.meta.id} is written in {book.meta.language} and has no {lang} translation"
         )
     words, problems = read_map(book.path, lang)
+    maps = {other: read_map(book.path, other)[0] for other in languages(book) if other != lang}
+    original = (
+        _Original.of(book) if book.meta.spoken_untranslated and lang != book.meta.language else None
+    )
     found = Spoken(book.meta.id, lang, unsaid=list(problems))
     if lang not in LANGS:
         found.unsaid.append(
@@ -1276,6 +1351,8 @@ def speak(book: Book, lang: str | None = None) -> Spoken:
             dict(book.meta.spoken_lang),
         )
         reader.mention_emphasis = book.meta.spoken_mention == "emphasis"
+        reader.original = original
+        reader.maps = maps
         reader.shapes = {s.id: s for s in book.meta.shapes}
         whole = path.read_text(encoding="utf-8")
         front = front_matter(whole)  # never read aloud

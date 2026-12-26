@@ -148,7 +148,7 @@ def test_each_language_and_mention_is_said_by_its_own_call(
     built = build(book, out, voice[0], lang="es")
     said = calls(voice[1])
     assert {"lang": "en", "voice": "", "mention": True, "text": "an"} in said
-    assert {"lang": "en", "voice": "", "mention": False, "text": "an apple"} in said
+    assert {"lang": "en", "voice": "", "mention": False, "text": "an apple."} in said
     assert {c["lang"] for c in said} == {"en", "es"}
     item = next(i for i in built.manifest["items"] if i["locator"] == f"{N1}#1.1")
     assert [s for s in item["segments"] if s.get("mention")] == [
