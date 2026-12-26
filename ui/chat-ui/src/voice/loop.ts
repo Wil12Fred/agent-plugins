@@ -110,7 +110,8 @@ export type VoiceState = {
 };
 
 /** What `send` is told with the words: how much of the last answer was heard when it was cut, and
- * why; `extra`, what the ear gave with the last turn heard (given once). */
+ * why; `extra`, what the ear gave with the last turn heard (it stays with those words: a send that
+ * failed and is tried again from the bar has it too). */
 export type SendMeta = { heardUntil?: number; why?: CutWhy; extra?: unknown };
 
 export type LoopDeps = {
@@ -467,7 +468,7 @@ export class VoiceLoop {
   private async deliver(text: string, gen: number): Promise<void> {
     if (gen !== this.gen) return;
     const cut: SendMeta = this.heardUntil === undefined ? {} : { heardUntil: this.heardUntil, ...(this.cutWhy ? { why: this.cutWhy } : {}) };
-    // What the ear gave goes with the first send after it, once.
+    // What the ear gave goes with the words: once, or again when they are sent again after a failure.
     const meta: SendMeta = this.extra === undefined ? cut : { ...cut, extra: this.extra };
     this.heardUntil = undefined;
     this.cutWhy = undefined;
@@ -482,6 +483,7 @@ export class VoiceLoop {
       this.halt();
       this.heardUntil = cut.heardUntil;
       this.cutWhy = cut.why;
+      this.extra = meta.extra;
       this.say(this.failures.send);
       this.set({ ...this.state, phase: "checking", draft: text, failure: this.failures.send });
       return;

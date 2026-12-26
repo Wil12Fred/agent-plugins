@@ -105,7 +105,7 @@ End, and "Check before sending". It knows no app. The app gives:
 - `api: VoiceApi`, the server's side: `hear(clip)` gives `{ text, extra? }` and throws `{ code, message }`
   (`nothing_heard` listens again; any other code puts it on hold); `parts(sentence)` the ids of its sound,
   `source(id)` where each is, `warm()` (optional) loads the ear while the person speaks. What `extra` holds is
-  the app's: `send` gets it with the words, once.
+  the app's: `send` gets it with those words, also when they are sent again after a failure.
 - `options: { endSilenceMs, checkByDefault, vad? }`; `texts: VoiceTexts`, every word shown or said, in the
   app's language (`VOICE_ENGLISH` to start from); `announce`, how the app tells a screen reader;
   `readCheck` and `keepCheck`, where "Check before sending" is kept.

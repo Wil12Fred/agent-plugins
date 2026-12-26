@@ -423,17 +423,25 @@ it("Mute while the answer is awaited keeps the turn and reads the answer", async
   expect(r.loop.current).toMatchObject({ phase: "paused", paused: "muted" });
 });
 
-it("what the ear gives with a turn goes with its send, once", async () => {
+it("what the ear gives with a turn goes with its words, sent again after a failure too, and not with the next turn", async () => {
   const r = rig({ extra: { check: "pr_1" }, fail: 1 });
   r.loop.on();
   await flush();
   await speak(r);
   await tick(800);
   expect(r.sent[0]).toEqual(["I would like a table for two.", { extra: { check: "pr_1" } }]);
-  // Sent again from the bar, the words go without it, as they did when the app took it once.
+  // Sent again from the bar, the words keep it.
   r.loop.sendChecked();
   await flush();
-  expect(r.sent[1]).toEqual(["I would like a table for two.", {}]);
+  expect(r.sent[1]).toEqual(["I would like a table for two.", { extra: { check: "pr_1" } }]);
+  // A turn whose ear gives nothing more goes without it.
+  r.hear.mockResolvedValueOnce({ text: "And a glass of water." });
+  await r.reply("Of course.");
+  await r.endPlay();
+  await flush();
+  await speak(r);
+  await tick(800);
+  expect(r.sent[2]).toEqual(["And a glass of water.", {}]);
 });
 
 it("no recording says the microphone failed and listens again; an ear's other failure puts it on hold", async () => {
