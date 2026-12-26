@@ -1,5 +1,7 @@
 # Webhook signature and delivery
 
+Further reading (not a step), through any `books` server: book `web-back-end`, section `17.2.3` (receiving webhooks: signatures, replay, idempotency, retries).
+
 Header: `x-signature: ts=<milliseconds>,v1=<hex>`. Manifest:
 
 ```
