@@ -1,5 +1,8 @@
 # The review note: comments, labels, speed, and the note's shape
 
+Further reading (not a step), through any `books` server: book `software-engineering`, sections `7.3.2`
+(speed) and `7.3.3` (writing comments).
+
 Unmarked lines restate Google's published engineering practices for code review;
 **[ours]** lines are this plugin's method.
 

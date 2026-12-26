@@ -1,5 +1,8 @@
 # The postmortem: when, what it holds, how it is written
 
+Further reading (not a step), through any `books` server: book `software-engineering`, section `17.4`
+(postmortems).
+
 Rewritten from Google's SRE book and workbook. **[ours]** marks this plugin's additions.
 
 ## What it is, and when to write one

@@ -1,5 +1,8 @@
 # The default rubric: what to look at, and in which order
 
+Further reading (not a step), through any `books` server: book `software-engineering`, sections
+`7.1` (why review code) and `7.2.2` (what a reviewer looks for).
+
 Applies only when the repository declares no review flow of its own. Unmarked lines restate
 Google's published engineering practices for code review; **[ours]** lines are this plugin's
 additions.
