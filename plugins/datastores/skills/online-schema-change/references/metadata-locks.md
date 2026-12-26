@@ -1,10 +1,7 @@
 # Online DDL and metadata locks (MySQL 8.0)
 
-## Phases
-
-1. Initialization: a shared upgradeable metadata lock.
-2. Execution: an exclusive metadata lock, if needed, only briefly during preparation.
-3. Commit: the lock is upgraded to exclusive; once granted it is held briefly.
+The phases of an online DDL and why the queue forms are explained in book `databases`,
+section `15.3.1` (further reading, through any `books` server).
 
 ## The queue
 

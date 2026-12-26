@@ -68,6 +68,13 @@ Before running [ours]:
 
 Detail: [`references/metadata-locks.md`](references/metadata-locks.md).
 
+## Further reading
+
+Book `databases`, sections `16.1` (online DDL: the three algorithms, which change uses which,
+`ALGORITHM` and `LOCK` as safety checks) and `15.3` (metadata locks and the pile-up behind a
+waiting `ALTER`), through any `books` server (`book_section_get`). Not needed to follow this
+skill.
+
 ## References
 
 - [`references/online-ddl.md`](references/online-ddl.md) — algorithms, lock clause,

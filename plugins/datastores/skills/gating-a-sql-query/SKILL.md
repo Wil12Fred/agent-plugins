@@ -60,6 +60,13 @@ Check before trusting an error to protect you: `SELECT @@SESSION.sql_mode;` — 
 can differ from `@@GLOBAL.sql_mode`. [ours] A driver or connection pool that sets
 `sql_mode` on connect changes this silently; check from the application's own connection.
 
+## Further reading
+
+Book `databases`, sections `12.1` (reading `EXPLAIN` and `EXPLAIN ANALYZE`), `11.4`
+(conditions an index can use, type mismatches) and `7.3.2` (how strictly types are
+enforced, MySQL strict mode), through any `books` server (`book_section_get`). Not needed to
+follow this skill.
+
 ## References
 
 - [`references/explain.md`](references/explain.md) — `EXPLAIN` columns, `EXPLAIN ANALYZE`
