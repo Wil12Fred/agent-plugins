@@ -16,6 +16,7 @@ Lines marked **[ours]** are engineering advice, not Meta's statement.
 
 [ours] A pixel that loads is not a pixel that reports: prove the events, not the script tag.
 
+
 ## The contract
 
 - **`Purchase` requires `value` and `currency`.** `value` is a number.
@@ -69,3 +70,9 @@ ids. [ours] Do not count on deduplication to save a double fire.
    the page still works; a declined payment sends no `Purchase`.
 
 Parameters per event and sources: [`references/events.md`](references/events.md).
+
+## Further reading
+
+Book `digital-marketing`, sections `13.2.2` (events, pixels and server-side tracking) and
+`18.1.2` (cookies, consent banners and measurement), through any `books` server. Not needed to
+follow this skill.
