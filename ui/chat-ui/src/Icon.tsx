@@ -3,6 +3,7 @@
  * picture and no icon font is carried. */
 
 import { Image } from "expo-image";
+import { View } from "react-native";
 
 import { useChatColors } from "./theme";
 
@@ -43,5 +44,11 @@ function drawn(name: IconName, color: string): string {
  * unless another is given, such as the accent of a button. */
 export function Icon({ name, size = 24, color }: { name: IconName; size?: number; color?: string }) {
   const { text } = useChatColors();
-  return <Image source={{ uri: drawn(name, color ?? text) }} style={{ width: size, height: size }} contentFit="contain" cachePolicy="memory" accessible={false} alt="" testID={`icon-${name}`} />;
+  // Hidden in a box of its own size: on the web expo-image draws an <img> without the empty alt, which a
+  // screen reader then reads by its address (axe image-alt, StudyTutor's STUDY-0228 web check).
+  return (
+    <View style={{ width: size, height: size }} aria-hidden importantForAccessibility="no-hide-descendants" accessibilityElementsHidden>
+      <Image source={{ uri: drawn(name, color ?? text) }} style={{ width: size, height: size }} contentFit="contain" cachePolicy="memory" accessible={false} alt="" testID={`icon-${name}`} />
+    </View>
+  );
 }
