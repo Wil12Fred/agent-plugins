@@ -175,10 +175,11 @@ class WorkerRuntime(Protocol):
     * ``converse(spec, record, exchange, emit) -> Answer``: one message of a keyed session
       (:mod:`agent_sessions.keyed`), answered with an object for the exchange's schema. It
       calls ``emit(name, data)`` with ``start`` ``{session_id, resumed}`` once, as soon as the
-      session is known, then any ``json.delta`` ``{partial}``, ``text.delta`` ``{text}`` or
-      ``usage``; never ``done`` or ``error``, which the caller sends from the
-      :class:`Answer` once it has validated it. ``record`` is ``{}`` for a key's first
-      message;
+      session is known, then any ``json.delta`` ``{partial}``, ``text.delta`` ``{text}``,
+      ``activity`` (``{"kind": "thinking"}``, ``{"kind": "tool", "tool": <name>}``,
+      ``{"kind": "writing"}``: what the model moved on to; optional) or ``usage``; never
+      ``done`` or ``error``, which the caller sends from the :class:`Answer` once it has
+      validated it. ``record`` is ``{}`` for a key's first message;
     * ``switch(spec, record, transcript) -> Record | None``: make an earlier
       conversation of the same key (its id, a ``start.session_id`` it had) current again, the
       previous one kept; ``None`` when the key never had that conversation; ``""``: none

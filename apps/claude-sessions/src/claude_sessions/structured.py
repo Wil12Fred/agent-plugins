@@ -44,7 +44,10 @@ def relay(
     """Read one turn's lines: ``start`` once the session is known, then one ``status``
     ``prompt`` (contract v1.1: "thinking" - the client says nothing of the model's stages),
     a ``json.delta`` each time the object grows, ``usage`` at the end (with :func:`context`'s
-    keys). Returns ``(session id, the result line)``; the result is ``{}`` when the stream had
+    keys). Between them, ``activity`` each time the model moves on: ``{"kind": "thinking"}``
+    at a thinking block, ``{"kind": "tool", "tool": <name>}`` at a call of one of its tools,
+    ``{"kind": "writing"}`` when it starts the answer; one per change, never two alike in a
+    row. Returns ``(session id, the result line)``; the result is ``{}`` when the stream had
     none."""
     started = False
     model = ""
@@ -54,6 +57,7 @@ def relay(
     """The partial input of each ``StructuredOutput`` block, by its index."""
     shown: Any = None
     result: Mapping[str, Any] = {}
+    doing: Mapping[str, Any] = {}
 
     def start(sid: str) -> None:
         nonlocal started, session_id
@@ -63,6 +67,13 @@ def relay(
             emit("start", {"session_id": session_id, "resumed": resumed})
             elapsed = round((time.monotonic() - began) * 1000)
             emit("status", {"stage": "prompt", "elapsed_ms": elapsed})
+
+    def activity(sid: str, data: Mapping[str, Any]) -> None:
+        nonlocal doing
+        start(sid)
+        if started and data != doing:
+            doing = data
+            emit("activity", data)
 
     for line in lines:
         kind = line.get("type")
@@ -76,8 +87,14 @@ def relay(
             index = event.get("index")
             if event.get("type") == "content_block_start" and isinstance(index, int):
                 block = event.get("content_block") or {}
+                sid = str(line.get("session_id") or "")
                 if block.get("type") == "tool_use" and block.get("name") == TOOL:
                     blocks[index] = ""
+                    activity(sid, {"kind": "writing"})
+                elif block.get("type") == "tool_use" and block.get("name"):
+                    activity(sid, {"kind": "tool", "tool": str(block["name"])})
+                elif block.get("type") in ("thinking", "redacted_thinking"):
+                    activity(sid, {"kind": "thinking"})
             elif event.get("type") == "content_block_delta" and index in blocks:
                 delta = event.get("delta") or {}
                 if delta.get("type") == "input_json_delta":

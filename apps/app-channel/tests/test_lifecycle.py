@@ -114,7 +114,7 @@ def test_every_done_validates_and_a_mismatch_is_an_error(world: World) -> None:
     ``error schema_mismatch`` (retryable), never ``done``. Control: a valid one is done."""
     pool = world.channel.pool("tutor")
     ok = say(pool, "u1")
-    assert [n for n, _ in ok] == ["start", "json.delta", "done"]
+    assert [n for n, _ in ok if n != "activity"] == ["start", "json.delta", "done"]
     assert ok[-1][1]["output"] == {"reply": "hello"}
     world.talker.reply = lambda spec, record, exchange: {"reply": 3}
     bad = say(pool, "u1")
@@ -128,6 +128,7 @@ def test_an_engine_error_and_an_engine_crash_are_errors_after_start(world: World
     pool = world.channel.pool("tutor")
     world.talker.error = ("unreachable", "down", True)
     found = say(pool, "u1")
+    found = [(n, d) for n, d in found if n != "activity"]
     assert [n for n, _ in found] == ["start", "error"] and found[1][1]["code"] == "unreachable"
     world.talker.error = None
 
@@ -135,7 +136,7 @@ def test_an_engine_error_and_an_engine_crash_are_errors_after_start(world: World
         raise RuntimeError("boom")
 
     world.talker.reply = crash
-    found = say(pool, "u1")
+    found = [(n, d) for n, d in say(pool, "u1") if n != "activity"]
     assert [n for n, _ in found] == ["start", "error"] and found[1][1]["code"] == "upstream"
     assert pool.busy == set()
 

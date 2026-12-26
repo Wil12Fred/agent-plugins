@@ -26,6 +26,15 @@ message asking for another model than its current transcript's is refused
 (``409 model_mismatch``): switching is ``resume {"transcript": null, "model"}``. Resuming an
 earlier transcript resumes it on its own model. Each model's engine record is kept apart
 (:attr:`Entry.records`), so engines never read each other's.
+
+**What a turn is doing.** While a key answers, ``activity`` events say what it does:
+``{"kind": "thinking" | "tool" | "writing", "label", "at"}``. ``thinking`` comes with
+``start``, ``writing`` with the first ``json.delta``; a ``tool`` only from an engine that
+reports its tools' calls. The label is the profile's ``activity_labels`` for it, else a fixed
+English word: a tool's name never leaves the channel. Two alike in a row are sent once. A busy
+key's ``409`` says when its turn began and what it last did, and :meth:`Pool.watch` follows a
+turn already running: its ``start``, last ``activity`` and last ``json.delta`` again, then
+the rest as it happens, up to its ``done`` or ``error``.
 """
 
 from __future__ import annotations
@@ -34,7 +43,7 @@ import json
 import threading
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from logging import getLogger
 from pathlib import Path
 from typing import Any
@@ -53,6 +62,8 @@ Emit = Callable[[str, Mapping[str, Any]], None]
 History = tuple[Mapping[str, str], ...] | None
 OWN_EVENTS = frozenset({"done", "error"})
 """Sent by the channel alone, from the engine's answer."""
+LABELS = {"thinking": "Thinking", "writing": "Writing", "*": "Working"}
+"""What ``activity`` says when the profile's ``activity_labels`` does not."""
 
 
 class ChannelError(Exception):
@@ -62,8 +73,27 @@ class ChannelError(Exception):
         super().__init__(message)
         self.code, self.message, self.status, self.retryable = code, message, status, retryable
 
+        self.turn: dict[str, Any] | None = None
+        """For ``busy``: the running turn's ``started_at`` and ``last_activity``."""
+
     def body(self) -> dict[str, Any]:
-        return {"error": {"code": self.code, "message": self.message, "retryable": self.retryable}}
+        found: dict[str, Any] = {
+            "error": {"code": self.code, "message": self.message, "retryable": self.retryable}
+        }
+        if self.turn is not None:
+            found["turn"] = self.turn
+        return found
+
+
+@dataclass
+class _Turn:
+    """A turn running: what a busy answer says of it and what :meth:`Pool.watch` replays."""
+
+    started_at: float
+    start: Mapping[str, Any] | None = None
+    activity: Mapping[str, Any] | None = None
+    partial: Mapping[str, Any] | None = None
+    watchers: list[Emit] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -89,6 +119,8 @@ class Pool:
         self.clock = clock
         self.lock = threading.Lock()
         self.busy: set[str] = set()
+        self.turns: dict[str, _Turn] = {}
+        """Each busy key's turn, from :meth:`begin` until its ``done`` or ``error``."""
         self.begun: dict[str, str] = {}
         """The conversation each busy key's turn is in, from its ``start`` until it is recorded: a
         first answer takes its time, and whoever lists the sessions sees it already."""
@@ -206,7 +238,7 @@ class Pool:
             now = self.clock()
             self._sweep(now)
             if key in self.busy:
-                raise ChannelError("busy", f"{key!r} is answering a message already", 409, True)
+                raise self._busy(key, f"{key!r} is answering a message already")
             entry = self.store.get(key)
             base = entry or Entry(key)
             current = self._model_of(base)
@@ -238,7 +270,79 @@ class Pool:
                 )
             )
             self.busy.add(key)
+            self.turns[key] = _Turn(started_at=now)
             return Ticket(key, resumed, chosen)
+
+    def _busy(self, key: str, message: str) -> ChannelError:
+        """The ``409 busy`` for ``key``, with what its turn is doing. Holds the lock."""
+        error = ChannelError("busy", message, 409, True)
+        turn = self.turns.get(key)
+        if turn is not None:
+            error.turn = {"started_at": _iso(turn.started_at), "last_activity": turn.activity}
+        return error
+
+    def _label(self, data: Mapping[str, Any]) -> dict[str, Any] | None:
+        """An engine's ``activity`` as the channel sends it; ``None`` for one it does not know."""
+        kind = data.get("kind")
+        labels = self.keyed.activity_labels
+        if kind in ("thinking", "writing"):
+            label = labels.get(kind) or LABELS[kind]
+        elif kind == "tool":
+            tool = str(data.get("tool") or "")
+            label = labels.get(tool) or labels.get(tool.rpartition("__")[2]) or ""
+            label = label or labels.get("*") or LABELS["*"]
+        else:
+            return None
+        return {"kind": kind, "label": label, "at": _iso(self.clock())}
+
+    def _tell(self, key: str, name: str, data: Mapping[str, Any], emit: Emit) -> None:
+        """Send one event of ``key``'s turn to its caller and its watchers, and keep what
+        :meth:`watch` replays; the turn is over at ``done`` or ``error``."""
+        with self.lock:
+            turn = self.turns.get(key)
+            if turn is not None:
+                if name == "start":
+                    turn.start = data
+                elif name == "activity":
+                    turn.activity = data
+                elif name == "json.delta":
+                    turn.partial = data
+                watchers = list(turn.watchers)
+                if name in OWN_EVENTS:
+                    self.turns.pop(key, None)
+            else:
+                watchers = []
+        emit(name, data)
+        for watcher in watchers:
+            try:
+                watcher(name, data)
+            except Exception:  # noqa: BLE001 - one watcher gone must not stop the turn
+                _log.debug("%s/%s: a watcher failed", self.name, key, exc_info=True)
+
+    def watch(self, key: str, emit: Emit) -> Callable[[], None]:
+        """Follow ``key``'s running turn: what it sent so far that a newcomer needs (``start``,
+        the last ``activity`` and ``json.delta``) at once, then each event as it comes, up to
+        ``done`` or ``error``. Returns what stops following; ``404 no_turn`` when none runs."""
+        _session(self.name, key)
+        with self.lock:
+            turn = self.turns.get(key)
+            if turn is None or turn.start is None:
+                raise ChannelError("no_turn", f"{key!r} is not answering a message", 404)
+            for name, data in (
+                ("start", turn.start),
+                ("activity", turn.activity),
+                ("json.delta", turn.partial),
+            ):
+                if data is not None:
+                    emit(name, data)
+            turn.watchers.append(emit)
+
+        def stop() -> None:
+            with self.lock:
+                if emit in turn.watchers:
+                    turn.watchers.remove(emit)
+
+        return stop
 
     def _make_room(self, key: str) -> None:
         live = [e for e in self.store if e.state == LIVE and e.key != key]
@@ -264,7 +368,18 @@ class Pool:
 
         ``start`` is sent exactly once, first, whatever the engine did."""
         started = False
+        doing: tuple[str, str] | None = None
         kept = _Kept(self, ticket, text, history)
+
+        def send(name: str, data: Mapping[str, Any]) -> None:
+            self._tell(ticket.key, name, data, emit)
+
+        def act(found: Mapping[str, Any]) -> None:
+            nonlocal doing
+            said = self._label(found)
+            if said is not None and (said["kind"], said["label"]) != doing:
+                doing = (said["kind"], said["label"])
+                send("activity", said)
 
         def relay(name: str, data: Mapping[str, Any]) -> None:
             nonlocal started
@@ -272,15 +387,22 @@ class Pool:
                 return
             if name != "start" and not started:
                 relay("start", {"session_id": "", "resumed": ticket.resumed})
+            if name == "activity":
+                act(data)
+                return
+            if name == "json.delta":
+                act({"kind": "writing"})
             if name == "start":
                 started = True
                 with self.lock:
                     self.begun[ticket.key] = str(data.get("session_id") or "")
                 kept.begin(data)
                 data = {**data, "key": ticket.key, "profile": self.name}
+            send(name, data)
+            if name == "start":
+                act({"kind": "thinking"})
             if name == "usage":
                 kept.usage = data
-            emit(name, data)
 
         record: Mapping[str, Any] | None = None
         session_id = ""
@@ -290,16 +412,16 @@ class Pool:
             if not started:
                 relay("start", {"session_id": answer.session_id, "resumed": answer.resumed})
             if answer.error:
-                emit("error", _error(answer.error, answer.message, answer.retryable))
+                send("error", _error(answer.error, answer.message, answer.retryable))
                 return
             if problems := _invalid(answer.output, self.keyed.schema):
-                emit(
+                send(
                     "error",
                     _error("schema_mismatch", "the answer failed the schema: " + problems, True),
                 )
                 return
             kept.end(answer.output)
-            emit(
+            send(
                 "done",
                 {"output": answer.output, "text": answer.text, "stop_reason": answer.stop_reason},
             )
@@ -307,7 +429,7 @@ class Pool:
             _log.exception("%s/%s: the engine failed", self.name, ticket.key)
             if not started:
                 relay("start", {"session_id": "", "resumed": ticket.resumed})
-            emit("error", _error("upstream", f"the engine failed: {exc}", False))
+            send("error", _error("upstream", f"the engine failed: {exc}", False))
         finally:
             self._end(ticket, record, session_id)
 
@@ -336,6 +458,7 @@ class Pool:
         with self.lock:
             self.busy.discard(ticket.key)
             self.begun.pop(ticket.key, None)
+            self.turns.pop(ticket.key, None)
             entry = self.store.get(ticket.key)
             if entry is None or record is None:
                 return
@@ -386,7 +509,7 @@ class Pool:
             self._offered(model)
         with self.lock:
             if key in self.busy:
-                raise ChannelError("busy", f"{key!r} is answering a message", 409, True)
+                raise self._busy(key, f"{key!r} is answering a message")
             entry = self.store.get(key)
             if entry is None:
                 raise ChannelError(
@@ -463,7 +586,7 @@ class Pool:
         _session(self.name, key)
         with self.lock:
             if key in self.busy:
-                raise ChannelError("busy", f"{key!r} is answering a message", 409, True)
+                raise self._busy(key, f"{key!r} is answering a message")
             entry = self.store.get(key)
             if entry is None:
                 return self.store.drop(key), []

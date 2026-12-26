@@ -171,15 +171,40 @@ The stream has the model gateway contract's framing (`event: <name>`, one `data:
 compact JSON, a blank line; `: ping` comments): `start {session_id, resumed, key, profile}`,
 then `status {stage, elapsed_ms, detail}` (contract v1.1: `loading`, `prompt`,
 `generating`; a gateway-chat engine relays the gateway's, a Codex or Claude engine says
-`prompt` once at the turn's start) / `json.delta {partial}` / `text.delta` / `usage` as the
-engine sends them, then exactly
+`prompt` once at the turn's start) / `activity {kind, label, at}` (below) / `json.delta
+{partial}` / `text.delta` / `usage` as the engine sends them, then exactly
 one of `done {output, text, stop_reason}` - `output` validated against `output_schema` - or
 `error {code, message, retryable}` (`schema_mismatch` when it does not validate). A refusal
 before the stream is `{"error": {"code", "message", "retryable"}}` with `400
 invalid_request`, `401 unauthorized`, `404 unknown_profile` / `unknown_transcript` /
-`unknown_model`, `409 busy` / `model_mismatch`, `429 capacity`, `400 unconfigured` (the
+`unknown_model` / `no_turn`, `409 busy` / `model_mismatch`, `429 capacity`, `400 unconfigured` (the
 routes file cannot serve it, e.g. an engine with no launch keys) or `500 internal`.
 `tests/fixtures/channel-v1/` holds recorded exchanges.
+
+### What a turn is doing
+
+So that a user waiting for a slow answer sees something, and does not send the same message
+again:
+
+- **`activity {kind, label, at}`**, `kind` one of `thinking` (sent right after `start`),
+  `tool` (a call of one of the model's tools, from an engine that reports them: `claude`;
+  `codex` runs without tools, `gateway-chat` says nothing of the model's steps) and `writing`
+  (with the first `json.delta`). Two alike in a row are sent once. `label` is the profile's
+  `activity_labels` for it, else `Thinking`, `Writing` or `Working`:
+
+  ```toml
+  activity_labels = { knowledge_search = "Searching the lessons", book_section_get = "Reading a lesson", thinking = "Pensando", "*" = "Trabajando" }
+  ```
+
+  A tool is found by its whole name or the part after its last `__` (`mcp__kb__knowledge_search`);
+  `*` is any other tool. Only these words leave the channel: a tool's name never does. One line,
+  at most 80 characters each.
+- **A busy key's `409`** adds `"turn": {"started_at", "last_activity": {kind, label, at} |
+  null}` beside `error`.
+- **`GET /v1/apps/<profile>/sessions/<key>/turn`** follows the key's running turn: its
+  `start`, last `activity` and last `json.delta` again, then the rest of the stream as it
+  happens, up to its `done` or `error`. `404 no_turn` when none runs. Closing it stops
+  following, never the turn. Nothing cancels a turn.
 
 ## Configuration
 

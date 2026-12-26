@@ -151,3 +151,25 @@ def test_durations() -> None:
         90.0,
         90.0,
     ]
+
+
+def test_activity_labels_are_one_line_words_or_refused(project: Path, schema: Path) -> None:
+    """Rule: ``activity_labels`` is a table of short one-line words; anything else is refused
+    naming the key. Control: a good table is kept, trimmed, and absent is empty."""
+    plain = profile_toml(project, schema)
+    assert parse(plain).profiles["tutor"].keyed.activity_labels == {}  # type: ignore[union-attr]
+    good = plain + 'activity_labels = { knowledge_search = " Searching the lessons " }\n'
+    found = parse(good).profiles["tutor"].keyed
+    assert found is not None
+    assert found.activity_labels == {"knowledge_search": "Searching the lessons"}
+    assert found.summary()["activity_labels"] == {"knowledge_search": "Searching the lessons"}
+    for bad in (
+        'activity_labels = "Searching"',
+        'activity_labels = { knowledge_search = "" }',
+        'activity_labels = { knowledge_search = "two\\nlines" }',
+        'activity_labels = { knowledge_search = 3 }',
+        f'activity_labels = {{ knowledge_search = "{"x" * 81}" }}',
+    ):
+        with pytest.raises(ConfigError) as refused:
+            parse(plain + bad + "\n")
+        assert "activity_labels" in refused.value.message, bad

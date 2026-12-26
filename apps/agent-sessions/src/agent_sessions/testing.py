@@ -211,6 +211,8 @@ class FakeConversant(FakeWorker):
         self.error: tuple[str, str, bool] | None = None
         self.gate: Callable[[], None] = lambda: None
         """Called mid-turn: a test holds a turn open with it."""
+        self.activities: list[dict[str, Any]] = []
+        """``activity`` events :meth:`converse` emits after ``start``, before :attr:`gate`."""
         self.listed: list[dict[str, Any]] = []
         """What :meth:`models` answers; it counts each call in :attr:`listings`."""
         self.listings = 0
@@ -246,6 +248,8 @@ class FakeConversant(FakeWorker):
         kept = {"sid": sid, "transcripts": known if sid in known else [*known, sid]}
         resumed = bool(record.get("sid"))
         emit("start", {"session_id": sid, "resumed": resumed})
+        for activity in self.activities:
+            emit("activity", activity)
         self.gate()
         if self.error is not None:
             code, message, retryable = self.error

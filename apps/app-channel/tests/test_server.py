@@ -235,7 +235,7 @@ def test_a_slow_turn_is_kept_alive_with_pings(served: tuple[World, str]) -> None
     world.talker.gate = lambda: release.wait(0.3) and None
     answer = call(url, "POST", "/v1/apps/tutor/sessions/u1/messages", {"text": "slow"})
     assert ": ping" in answer.text
-    assert [n for n, _ in events(answer.text)] == ["start", "json.delta", "done"]
+    assert [n for n, _ in events(answer.text) if n != "activity"] == ["start", "json.delta", "done"]
 
 
 def test_a_wrong_key_is_refused_and_a_right_one_is_not(served: tuple[World, str]) -> None:

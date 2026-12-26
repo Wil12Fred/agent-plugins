@@ -13,6 +13,6 @@
   "response": {
     "status": 200,
     "content_type": "text/event-stream",
-    "sse": "event: start\ndata: {\"session_id\":\"sid-other-tutor-u1-1\",\"resumed\":false,\"key\":\"u1\",\"profile\":\"tutor\"}\n\nevent: json.delta\ndata: {\"partial\":{\"reply\":\"Hello\"}}\n\nevent: done\ndata: {\"output\":{\"reply\":\"Hello\"},\"text\":\"\",\"stop_reason\":\"end\"}\n\n"
+    "sse": "event: start\ndata: {\"session_id\":\"sid-other-tutor-u1-1\",\"resumed\":false,\"key\":\"u1\",\"profile\":\"tutor\"}\n\nevent: activity\ndata: {\"kind\":\"thinking\",\"label\":\"Thinking\",\"at\":\"2027-01-15T08:00:00Z\"}\n\nevent: activity\ndata: {\"kind\":\"writing\",\"label\":\"Writing\",\"at\":\"2027-01-15T08:00:00Z\"}\n\nevent: json.delta\ndata: {\"partial\":{\"reply\":\"Hello\"}}\n\nevent: done\ndata: {\"output\":{\"reply\":\"Hello\"},\"text\":\"\",\"stop_reason\":\"end\"}\n\n"
   }
 }
