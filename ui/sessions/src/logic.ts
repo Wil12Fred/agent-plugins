@@ -117,6 +117,14 @@ export function answered(history: { role: string; at?: string }[], stood: Stood)
   return said[said.length - 1]?.role === "assistant";
 }
 
+/** What the session answered since it stood there: its messages after the last one of the person,
+ * together, to be read aloud; "" while there is none. */
+export function answerOf(history: { role: string; content: string; at?: string }[], stood: Stood): string {
+  const said = since(history, stood).filter((m) => m.role === "user" || m.role === "assistant");
+  const from = said.map((m) => m.role).lastIndexOf("user") + 1;
+  return said.slice(from).filter((m) => m.role === "assistant").map((m) => m.content.trim()).filter(Boolean).join("\n\n");
+}
+
 const flat = (text: string) => text.replace(/\s+/g, " ").trim();
 
 /** Whether what was sent is in the history already, and need not be drawn apart. It is typed into

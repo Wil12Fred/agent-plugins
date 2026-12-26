@@ -3,6 +3,7 @@
 
 import { uploadFile, type FileDoor } from "chat-ui/src/upload";
 import { openStream, SseDecoder, type XhrLike } from "chat-ui/src/stream";
+import type { VoiceApi } from "chat-ui/src/voice";
 
 import { type PlanLimit } from "./limits";
 import type { Model, SessionEvent } from "./logic";
@@ -69,6 +70,43 @@ export function speechParts(connection: Connection, text: string): Promise<{ par
 /** Where a part's sound is, with what lets the player in. */
 export function spokenSource(connection: Connection, id: string): { uri: string; headers: Record<string, string> } {
   return { uri: `${connection.base}/v1/speech/${id}`, headers: { Authorization: `Bearer ${connection.token}` } };
+}
+
+/** How a spoken turn may take, from the phone to its words. */
+const HEAR_TIMEOUT_MS = 120_000;
+
+/** Voice mode's calls: a turn heard by the server's transcriber (`POST /v1/hear`, nothing of it
+ * kept), and an answer read aloud by the server's voice, part by part. */
+export function voiceApiOf(connection: Connection, make: () => XMLHttpRequest = () => new XMLHttpRequest()): VoiceApi {
+  return {
+    hear: (clip) =>
+      new Promise((resolve, reject) => {
+        const one = make();
+        one.onload = () => {
+          let payload: unknown = null;
+          try {
+            payload = JSON.parse(one.responseText || "null");
+          } catch {
+            /* not JSON */
+          }
+          const text = (payload as { text?: unknown } | null)?.text;
+          if (one.status !== 200) return reject(errorOf(one.status, payload));
+          // Silence is no failure: the loop listens again.
+          if (typeof text !== "string" || !text.trim()) return reject({ code: "nothing_heard", message: "Nothing was heard." });
+          resolve({ text: text.trim() });
+        };
+        one.onerror = () => reject({ code: "offline", message: "The server was not reached." });
+        one.ontimeout = () => reject({ code: "timeout", message: "Hearing it took too long." });
+        one.open("POST", `${connection.base}/v1/hear`);
+        one.timeout = HEAR_TIMEOUT_MS;
+        one.setRequestHeader("Authorization", `Bearer ${connection.token}`);
+        one.setRequestHeader("Content-Type", clip.type || "audio/mp4");
+        // A phone's file goes by its address, never read into memory here.
+        one.send(clip.body ?? ({ uri: clip.uri, name: "turn", type: clip.type } as unknown as Blob));
+      }),
+    parts: async (sentence) => (await speechParts(connection, sentence)).parts.map((part) => part.id),
+    source: (id) => spokenSource(connection, id),
+  };
 }
 
 /** How much of each plan limit is used, as last read on the server, and the server's clock. */

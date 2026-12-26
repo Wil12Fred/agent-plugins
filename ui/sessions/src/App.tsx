@@ -26,9 +26,10 @@ import {
 import { KeyboardAvoidingView, KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { planLimits, speechParts, spokenSource, answerForm, answerPermission, changeMode, type FormAnswer, filesOf, switchSession, sessionModels, type SessionModels, actOn, listFolders, startSession, startState, renameSession, type Folder, forgetChat, sendState, sendToSession, listMachineSessions, watchSessions, listModels, machineHistory, normalizeBase, send, watchSession, type Activity, type Connection, type MachineSession, type Needs, type Permission, type Inside, listInside, type Said, type SessionAction, type Step } from "./api";
-import { patched, actionsFor, closingWords, modeChoices, modeWords, effortWord, offeredFor, shortModel, ago, answered, arrived, standing, type Stood, foldersFor, matchesSearch, modelName, newKey, orderedModels, projectName, replyOf, sessionHeading, stepLine, stepsToShow, titleOf, type Chat, type Model, labelOf, findNested, insideLine, runningLine, sessionInLink, needWords, nested, withSkill, writtenOf } from "./logic";
+import { voiceApiOf, planLimits, speechParts, spokenSource, answerForm, answerPermission, changeMode, type FormAnswer, filesOf, switchSession, sessionModels, type SessionModels, actOn, listFolders, startSession, startState, renameSession, type Folder, forgetChat, sendState, sendToSession, listMachineSessions, watchSessions, listModels, machineHistory, normalizeBase, send, watchSession, type Activity, type Connection, type MachineSession, type Needs, type Permission, type Inside, listInside, type Said, type SessionAction, type Step } from "./api";
+import { patched, actionsFor, closingWords, modeChoices, modeWords, effortWord, offeredFor, shortModel, ago, answerOf, answered, arrived, standing, type Stood, foldersFor, matchesSearch, modelName, newKey, orderedModels, projectName, replyOf, sessionHeading, stepLine, stepsToShow, titleOf, type Chat, type Model, labelOf, findNested, insideLine, runningLine, sessionInLink, needWords, nested, withSkill, writtenOf } from "./logic";
 import { attachmentsLeft, forgetAttachments, useAttachments, useSendWhenDue } from "chat-ui/src/attachments";
+import { useVoice, VoiceBar, VOICE_ENGLISH, type Voice, type VoiceOptions } from "chat-ui/src/voice";
 import { draftOf, forgetDrafts, givenBack, keepDraft, useDraft } from "./drafts";
 import { FormView } from "./Form";
 import { InsidePanel } from "./Inside";
@@ -936,6 +937,9 @@ const NO_MODELS: SessionModels = { default: "", models: [] };
 
 /** How long the app reads a session for the answer: past the server's own 960 s. */
 const REPLY_LIMIT_MS = 17 * 60_000;
+/** A session is told what to do: what was heard is shown to check before it goes, and a pause to
+ * think is not the end of the turn. */
+const VOICE_OPTIONS: VoiceOptions = { endSilenceMs: 1500, checkByDefault: true };
 
 /** A new session on the server: which program, in which of the folders it trusts, and what to do. */
 function StartSessionView({ styles, connection, onBack, onStarted }: { styles: Styles; connection: Connection; onBack: () => void; onStarted: (session: MachineSession) => void }) {
@@ -1242,6 +1246,23 @@ function MachineSessionView({
   const [activity, setActivity] = useState<Activity | null>(null);
   const files = useAttachments(filesOf(connection), session.sid);
   const queue = useQueue(session.sid);
+  /** Voice mode: spoken turns in the place of the composer, each answer read aloud. */
+  const [voiceOn, setVoiceOn] = useState(false);
+  const voiceApi = useMemo(() => voiceApiOf(connection), [connection]);
+  const voiceNow = useRef<Voice | null>(null);
+  const voice = useVoice({
+    api: voiceApi,
+    options: VOICE_OPTIONS,
+    texts: VOICE_ENGLISH,
+    announce: (text) => AccessibilityInfo.announceForAccessibility(text),
+    send: async (text) => {
+      // At work, a spoken turn would wait in line while the loop listened again: it is refused.
+      if (working) throw new Error("It is at work: wait for it, or stop it.");
+      const answer = await sendReply(text, true);
+      if (answer) voiceNow.current?.loop.answer(answer, true);
+    },
+  });
+  voiceNow.current = voice;
   /** In line, less those the session has already taken: a message given to it is in its history
    * before the server says the send is over (an open one says so with the answer), and was drawn
    * twice meanwhile, once sent and once "Sending…". */
@@ -1378,9 +1399,9 @@ function MachineSessionView({
 
   /** Send, then read the history until the answer is there: a closed session is resumed and
    * may take minutes; an open one has it typed in and answers in its terminal. */
-  async function sendReply(written: string) {
+  async function sendReply(written: string, loud = false): Promise<string | null> {
     const text = written.trim();
-    if (!(text || files.ids.length) || pending !== null) return;
+    if (!(text || files.ids.length) || pending !== null) return null;
     const extra = { ...(files.ids.length ? { files: files.ids } : {}), ...(model && !session.open ? { model } : {}), ...(effort && !session.open ? { effort } : {}) };
     const giveBack = files.take();
     const undo = () => {
@@ -1406,45 +1427,52 @@ function MachineSessionView({
       const deadline = started + REPLY_LIMIT_MS;
       while (alive.current && Date.now() < deadline) {
         await new Promise((resolve) => setTimeout(resolve, 3000));
-        if (!alive.current) return;
+        if (!alive.current) return null;
         setWaited(Math.round((Date.now() - started) / 1000));
         const [state, history] = await Promise.all([
           sendState(connection, session.sid),
           machineHistory(connection, session.sid).then((h) => h.messages).catch(() => null),
         ]);
         if (history) setMessages(history);
-        if (history && answered(history, before)) return;
+        if (history && answered(history, before)) return answerOf(history, before);
         // Nothing to give back: it was sent, and whoever stopped it knows.
-        if (stopped.current && state.state !== "sending") return;
+        if (stopped.current && state.state !== "sending") return null;
         if (state.state === "failed") {
           setProblem(state.result || "The message did not get through.");
           undo();
-          return;
+          if (loud) throw new Error(state.result || "The message did not get through.");
+          return null;
         }
         if (state.state === "done") {
           // Delivered. An open session may still be at work in its terminal: what it said so
           // far is shown, and the rest comes with Refresh, rather than reading on for minutes.
           const last = await machineHistory(connection, session.sid).then((h) => h.messages).catch(() => null);
-          if (!alive.current) return;
+          if (!alive.current) return null;
           if (last) setMessages(last);
           // What it answered is only drawn among the messages: the notice is over the list and
           // does not scroll, and a whole answer there covered the chat. Idle, the server's words
           // are the answer to this message, until its history has it; at work still, they may be
           // the answer to an earlier turn, and the answer comes with the history.
           if (!(last && answered(last, before))) {
-            if (state.result && !runningNow.current) setGiven({ asked: text, answer: state.result, at: new Date().toISOString(), stood: before });
-            else setResult("Sent. The answer will show below.");
+            if (state.result && !runningNow.current) {
+              setGiven({ asked: text, answer: state.result, at: new Date().toISOString(), stood: before });
+              return state.result;
+            }
+            setResult("Sent. The answer will show below.");
+            return null;
           }
-          return;
+          return answerOf(last, before);
         }
       }
       if (alive.current) setResult("No answer yet: it is still working.");
     } catch (error) {
       setProblem((error as { message?: string }).message || "The message did not get through.");
       undo();
+      if (loud) throw error;
     } finally {
       if (alive.current) setPending(null);
     }
+    return null;
   }
 
   /** Besides everything else that is under way: a reply is, while its answer is being written. */
@@ -1480,7 +1508,7 @@ function MachineSessionView({
   const working = running || pending !== null || queue.items.length > 0 || Boolean(needs?.open);
   const reply = (written = typed) => {
     const text = written.trim();
-    if (!working) return void one.run(() => sendReply(written));
+    if (!working) return void one.run(async () => void (await sendReply(written)));
     if (!(text || files.ids.length)) return;
     const extra = { ...(model && !session.open ? { model } : {}), ...(effort && !session.open ? { effort } : {}) };
     const item = { text, files: files.ids, names: files.names, extra };
@@ -1811,7 +1839,16 @@ function MachineSessionView({
           ) : needs.open ? <Text style={styles.muted}>{needs.kind === "dialog" ? DIALOG_OPEN : "Answer it on the server, in its terminal. What you write here waits until it is answered."}</Text> : null}
         </View>
       ) : null}
-      {canReply ? (
+      {canReply && voiceOn ? (
+        <VoiceBar
+          voice={voice}
+          who={session.engine === "codex" ? "Codex" : "Claude"}
+          onEnd={(draft) => {
+            setVoiceOn(false);
+            if (draft) setTyped((now) => givenBack(draft, now));
+          }}
+        />
+      ) : canReply ? (
         <Composer
           model={modelShown ? { label: modelShown, detail: efforts.length ? effortWord(thinks) : "", ...(!offer.models.length || status === "busy" ? {} : { onPress: () => setPanel("model") }) } : undefined}
           value={typed}
@@ -1844,6 +1881,16 @@ function MachineSessionView({
             { label: "Skill", icon: "skill", apart: true, onPress: () => setPanel("skills") },
             ...(session.project ? [{ label: "Connectors", icon: "connectors" as const, onPress: () => setPanel("connectors"), ...(status === "busy" ? { disabled: true, detail: "When it finishes" } : {}) }] : []),
             ...(mode?.now ? [{ label: "Permission", icon: "permission" as const, detail: modeWords(mode.now).name, onPress: () => setPanel("mode") }] : []),
+            {
+              label: "Voice mode",
+              icon: "voice",
+              apart: true,
+              onPress: () => {
+                Keyboard.dismiss();
+                setVoiceOn(true);
+                voice.loop.on();
+              },
+            },
           ]}
         />
       ) : null}

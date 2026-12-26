@@ -111,7 +111,7 @@ apps/                      services and CLIs, sharing `opscore`
 | `apps/mathspeech` | 117 |
 | `apps/codemap` | 46 |
 | `apps/warden` | 82 |
-| `ui` (`make ui-check`) | 431 |
+| `ui` (`make ui-check`) | 468 |
 
 ---
 

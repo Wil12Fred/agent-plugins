@@ -568,6 +568,24 @@ test.describe.serial("a chat from start to forgotten", () => {
     await page.getByLabel("Reply").fill("");
   });
 
+  test("u2. voice mode: a spoken turn is heard, checked, sent, and its answer read aloud", async () => {
+    // The fake microphone says one turn: quiet, a tone, then quiet that ends it.
+    const spoken = () => commands().filter((c) => c[0] === "speak").length;
+    const spokenBefore = spoken();
+    await page.getByRole("button", { name: "Attach", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Voice mode" }).click();
+    await expect(page.getByLabel("Reply")).toHaveCount(0);
+    // A session is told what to do: what was heard waits to be checked.
+    await expect(page.getByLabel("What you said, to check")).toHaveValue("hello from the recording", { timeout: 15_000 });
+    await page.getByRole("button", { name: "Send what you said" }).click();
+    await expect.poll(() => commands().filter((c) => c.includes("send")).at(-1)?.at(-1)).toContain("hello from the recording");
+    await expect(page.getByText("answered: hello from the recording", { exact: false })).toBeVisible({ timeout: 20_000 });
+    // The answer goes to the server's voice to be read aloud.
+    await expect.poll(spoken, { timeout: 15_000 }).toBeGreaterThan(spokenBefore);
+    await page.getByRole("button", { name: "End voice mode and type" }).click();
+    await expect(page.getByLabel("Reply")).toBeVisible();
+  });
+
   test("v. a closed session goes on with another model; Codex's connectors are shown, not switched", async () => {
     // The model stands beside the text while one writes, and no longer in the menu.
     await page.getByLabel("Reply").click();
@@ -994,7 +1012,7 @@ test.describe.serial("a chat from start to forgotten", () => {
     const entry = (now: string) => page.getByRole("menuitem", { name: `Permission, ${now}` });
     await expect(page.getByText(/ · idle$/)).toBeVisible();
     await add.click();
-    await expect(page.getByRole("menuitem")).toHaveText([/Photo or video/, /File/, /Skill/, /Connectors/, /Permission\s*Auto/]);
+    await expect(page.getByRole("menuitem")).toHaveText([/Photo or video/, /File/, /Skill/, /Connectors/, /Permission\s*Auto/, /Voice mode/]);
     await entry("Auto").click();
     await expect(page.getByRole("radio", { name: /^Auto/ })).toBeChecked();
     await page.getByRole("radio", { name: /^Plan/ }).click();

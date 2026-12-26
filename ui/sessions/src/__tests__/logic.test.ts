@@ -1,6 +1,6 @@
 /* What the sessions app decides by itself. */
 
-import { findNested, sessionInLink, actionsFor, closingWords, connectorNote, effortWord, offeredFor, shortModel, ago, answered, arrived, standing, matchesSearch, newKey, projectName, orderedModels, replyOf, titleOf, type Model, stepLine, stepsToShow, sessionHeading, foldersFor, writtenOf, insideLine, runningLine, nested, formAnswers, picked, modeChoices, modeWords, type Draft } from "../logic";
+import { findNested, sessionInLink, actionsFor, closingWords, connectorNote, effortWord, offeredFor, shortModel, ago, answerOf, answered, arrived, standing, matchesSearch, newKey, projectName, orderedModels, replyOf, titleOf, type Model, stepLine, stepsToShow, sessionHeading, foldersFor, writtenOf, insideLine, runningLine, nested, formAnswers, picked, modeChoices, modeWords, type Draft } from "../logic";
 import { SseDecoder } from "chat-ui/src/stream";
 
 it("a new chat has a new key the channel accepts", () => {
@@ -258,5 +258,19 @@ describe("the permission mode", () => {
   it("tells that a session started in Don't ask does not come back to it", () => {
     expect(modeChoices({ now: "dontAsk", offered: ["auto", "plan"] })).toEqual({ choices: ["plan", "auto"], oneWay: true });
     expect(modeWords("dontAsk").name).toBe("Don't ask");
+  });
+});
+
+describe("answerOf", () => {
+  /** Rule: voice mode reads aloud what the session answered to the spoken turn, and only that.
+   * Controls: before it answers there is nothing to read; what came before the turn is not read. */
+  it("gives what the session said after the person's last message", () => {
+    const stood = { count: 1, at: "2026-12-26T10:00:00Z" };
+    const before = [{ role: "assistant", content: "old answer", at: "2026-12-26T10:00:00Z" }];
+    const asked = [...before, { role: "user", content: "what now", at: "2026-12-26T10:01:00Z" }];
+    expect(answerOf(asked, stood)).toBe("");
+    const done = [...asked, { role: "assistant", content: "First. ", at: "2026-12-26T10:02:00Z" }, { role: "agent", content: "a note", at: "2026-12-26T10:02:30Z" }, { role: "assistant", content: "Then this.", at: "2026-12-26T10:03:00Z" }];
+    expect(answerOf(done, stood)).toBe("First.\n\nThen this.");
+    expect(answerOf(before, stood)).toBe("");
   });
 });

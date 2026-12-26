@@ -22,6 +22,11 @@ phone / browser ──token──► sessions-api ──► agent-sessions (a co
   used, Claude's edged in its brick red and ChatGPT's in black or white by the theme (the most used window; a
   tap opens the limits), then one control, "87 closed | 5 active", that shows only those; at a large font it
   takes a line of its own. A search or the archived list says its count there instead.
+- **Voice mode in a session** (the + menu): chat-ui's `VoiceBar` takes the composer's place. Each turn is
+  heard by the server (`POST /v1/hear`, nothing kept) and shown to check before it goes ("Check before
+  sending" starts on: a session acts on what it is told), then sent as a reply, and the answer is read aloud
+  by the server's voice. While the session is at work a spoken turn is refused rather than queued. End brings
+  the composer back with whatever was being checked.
   An active one is open, needs somebody, has a draft or was opened since the app started; a search looks
   through them all. The archived ones are in the filters, under Status.
 - Each message says its time, and the day stands once over the first message said in it ("Today", "Yesterday",
