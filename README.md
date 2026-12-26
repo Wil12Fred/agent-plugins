@@ -104,8 +104,8 @@ apps/                      services and CLIs, sharing `opscore`
 | `apps/device-watch` | 56 + 2 integration |
 | `apps/notifiers` | 7 |
 | `apps/session-alerts` | 9 |
-| `apps/sessions-api` | 66 |
-| `apps/chat-files` | 15 |
+| `apps/sessions-api` | 67 |
+| `apps/chat-files` | 16 |
 | `apps/otp` | 23 |
 | `apps/plan-limits` | 5 |
 | `apps/mathspeech` | 117 |

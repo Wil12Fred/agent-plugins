@@ -470,6 +470,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._sessions(archived="archived=1" in self.path.partition("?")[2].split("&"))
         if method == "GET" and path == "/v1/folders":
             return self._folders()
+        if method == "POST" and path == "/v1/hear":
+            return self._hear()
         if method == "POST" and path == "/v1/files":
             return self._upload()
         if method == "DELETE" and (found := FILE.match(path)):
@@ -681,6 +683,32 @@ class Handler(BaseHTTPRequestHandler):
                 507, "not_kept", f"the server could not keep the file: {why.strerror or why}"
             )
         return self._json(201, kept.shown())
+
+    def _hear(self) -> None:
+        """The words of a spoken turn sent as the raw body: ``{text}``, ``""`` when none were
+        heard. The recording is not kept. ``501 no_ear`` when no transcriber is set."""
+        try:
+            size = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            size = 0
+        if not 0 < size <= chat_files.MOST_HEARD:
+            self.close_connection = True  # the body is not read
+            return self._error(
+                413 if size else 400,
+                "bad_sound",
+                f"send the recording as the body: 1 byte to {chat_files.MOST_HEARD // 10**6} MB",
+            )
+        try:
+            text = self.files.hear(self.rfile, size, self.headers.get("Content-Type", ""))
+        except chat_files.Refused as why:
+            self.close_connection = True
+            return self._error(400, "bad_sound", str(why))
+        except chat_files.Unheard as why:
+            code = (501, "no_ear") if not self.files.transcriber else (502, "not_heard")
+            return self._error(*code, str(why))
+        except OSError as why:
+            return self._error(507, "not_heard", f"the server could not take it: {why}")
+        return self._json(200, {"text": text})
 
     def _attached(self, asked: dict[str, Any]) -> list[chat_files.Kept] | None:
         """The files a message names, or None once an error was sent."""

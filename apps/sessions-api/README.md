@@ -43,6 +43,7 @@ sessions-api --host :: --port 8771
 | `GET /v1/folders` | `agent-sessions --json sessions folders`: where a session may be started, the folders Claude Code or Codex was told to trust |
 | `POST /v1/sessions` | `{"engine", "cwd", "text", "model"?}`: starts one in a trusted folder (`403 not_trusted` for any other); `202 {"id"}` |
 | `POST /v1/files?name=<its name>` | keeps the file sent as the body (200 MB at most); `201 {"id", "name", "type", "size", "seconds", "said", "note"}`. A video also gets still frames (ffmpeg), a recording its words when a transcriber is set |
+| `POST /v1/hear` | a spoken turn sent as the body (25 MB at most, an `audio/*` a phone or browser records): `{"text"}`, `""` when nothing was said. Nothing of it is kept. `501 no_ear` with no transcriber, `502 not_heard` when it failed, `400 bad_sound` for what is no recording |
 | `DELETE /v1/files/<id>` | deletes it; every file goes after 30 days |
 | `"files": [ids]` in a message or a start | a session is told each file's path; a chat gets a text's words and the pictures, or `400` when its model cannot see them |
 | `"model"` in a message to a session | `agent-sessions sessions send --model`: what a closed one goes on with |

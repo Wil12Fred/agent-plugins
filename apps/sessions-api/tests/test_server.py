@@ -798,6 +798,37 @@ class SessionsApiTest(ServerCase):
             {p.name for p in (self.scratch / "files").iterdir()}, {kept[1], "not-ours"}
         )
 
+    def hear(self, data: bytes, kind: str):
+        request = urllib.request.Request(
+            f"{self.base}/v1/hear",
+            data=data,
+            method="POST",
+            headers={"Authorization": f"Bearer {TOKEN}", "Content-Type": kind},
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=30) as answer:
+                return answer.status, json.loads(answer.read())
+        except urllib.error.HTTPError as refused:
+            with refused:
+                return refused.code, json.loads(refused.read())
+
+    def test_a_spoken_turn_is_heard_and_nothing_of_it_stays(self) -> None:
+        """Rule: voice mode's turn comes back as words and the recording is gone (no files of a
+        conversation are kept for it). Controls: what is no recording, too large a one, and a
+        server with no transcriber are each refused with their own code."""
+        self.assertEqual(
+            self.hear(b"sound", "audio/mp4"), (200, {"text": "hello from the recording"})
+        )
+        [heard] = [c for c in self.sent() if c[:1] == ["transcribe"]]
+        self.assertTrue(heard[1].endswith("/turn.m4a"))
+        self.assertFalse(Path(heard[1]).exists())
+        self.assertEqual(self.hear(b"x", "text/plain")[1]["error"]["code"], "bad_sound")
+        with unittest.mock.patch("chat_files.MOST_HEARD", 3):
+            self.assertEqual(self.hear(b"four", "audio/wav")[0], 413)
+        with unittest.mock.patch.object(self.api.RequestHandlerClass.files, "transcriber", ()):
+            status, said = self.hear(b"sound", "audio/wav")
+        self.assertEqual((status, said["error"]["code"]), (501, "no_ear"))
+
     def test_too_large_a_file_is_refused_before_it_is_read(self) -> None:
         with unittest.mock.patch("chat_files.MAX_FILE", 3):
             self.assertEqual(self.upload("a", b"four")[0], 413)
