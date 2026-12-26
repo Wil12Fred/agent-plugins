@@ -404,7 +404,7 @@ function LimitBox({ styles, engine, box, onPress }: { styles: Styles; engine: "c
   if (!box) return null;
   const colour = box.level === "critical" ? styles.error.color : box.level === "warning" ? styles.warn.color : styles.countFigure.color;
   return (
-    <Pressable style={[styles.countBox, { borderColor: engine === "claude" ? styles.claudeEdge.color : styles.codexEdge.color }, box.stale && { opacity: 0.6 }]} onPress={onPress} accessibilityRole="button" accessibilityLabel={box.label} testID={`box-${engine}`}>
+    <Pressable style={[styles.countBox, { borderColor: engine === "claude" ? styles.claudeEdge.color : styles.codexEdge.color }, box.stale && { opacity: 0.6 }]} onPress={onPress} hitSlop={6} accessibilityRole="button" accessibilityLabel={box.label} testID={`box-${engine}`}>
       <Text style={[styles.countFigure, { color: colour }]} numberOfLines={1} maxFontSizeMultiplier={1.6}>{box.figure}</Text>
       <Text style={styles.countWord} numberOfLines={1} maxFontSizeMultiplier={1.6}>{ENGINE_WORD[engine]}</Text>
     </Pressable>
@@ -745,7 +745,7 @@ function ChatsView({
               {([["closed", closed], ["active", active]] as const).map(([to, n]) => {
                 const on = shownOnes === to;
                 return (
-                  <Pressable key={to} style={({ pressed }) => [styles.segment, on && styles.segmentOn, pressed && { opacity: 0.7 }]} onPress={() => setShownOnes(to)} accessibilityRole="radio" accessibilityLabel={`${n} ${to}`} accessibilityState={{ checked: on }} aria-checked={on} testID={`shown-${to}`}>
+                  <Pressable key={to} style={({ pressed }) => [styles.segment, on && styles.segmentOn, pressed && { opacity: 0.7 }]} onPress={() => setShownOnes(to)} hitSlop={{ top: 6, bottom: 6 }} accessibilityRole="radio" accessibilityLabel={`${n} ${to}`} accessibilityState={{ checked: on }} aria-checked={on} testID={`shown-${to}`}>
                     <Text style={[styles.segmentText, on && styles.segmentTextOn]} numberOfLines={1}>{`${n} ${to}`}</Text>
                   </Pressable>
                 );
@@ -2164,15 +2164,15 @@ function makeStyles(c: Palette) {
     chipText: { color: c.text, fontSize: 14 },
     row: { flexDirection: "row", alignItems: "center", backgroundColor: c.card, borderRadius: 12, borderWidth: 1, borderColor: c.border, padding: 14, gap: 12 },
     draft: { color: c.accent, fontSize: 14 },
-    countLine: { flexDirection: "row", flexWrap: "wrap", alignItems: "stretch", columnGap: 8, rowGap: 8, minHeight: 44 },
+    countLine: { flexDirection: "row", flexWrap: "wrap", alignItems: "stretch", columnGap: 8, rowGap: 8, minHeight: 36 },
     // Like StudyTutor's practice table: a rounded cell, the number above, its word under it in muted.
-    countBox: { minWidth: 64, minHeight: 44, paddingHorizontal: 10, paddingVertical: 4, alignItems: "center", justifyContent: "center", borderRadius: 8, borderWidth: 1, borderColor: c.border, backgroundColor: c.card },
-    countFigure: { fontSize: 17, fontWeight: "700", color: c.text },
-    countWord: { fontSize: 12, color: c.muted },
+    countBox: { minWidth: 60, minHeight: 34, paddingHorizontal: 8, paddingVertical: 2, alignItems: "center", justifyContent: "center", borderRadius: 8, borderWidth: 1, borderColor: c.border, backgroundColor: c.card },
+    countFigure: { fontSize: 15, lineHeight: 18, fontWeight: "700", color: c.text },
+    countWord: { fontSize: 11, lineHeight: 13, color: c.muted },
     claudeEdge: { color: c.claude },
     codexEdge: { color: c.codex },
     // A segmented control: one bordered strip, the chosen half filled with the accent.
-    segments: { flexGrow: 1, flexDirection: "row", minHeight: 44, padding: 2, borderRadius: 8, borderWidth: 1, borderColor: c.border, backgroundColor: c.card },
+    segments: { flexGrow: 1, flexDirection: "row", minHeight: 36, padding: 2, borderRadius: 8, borderWidth: 1, borderColor: c.border, backgroundColor: c.card },
     segment: { flex: 1, paddingHorizontal: 10, borderRadius: 6, alignItems: "center", justifyContent: "center" },
     segmentOn: { backgroundColor: c.accent },
     segmentText: { color: c.text, fontSize: 13, fontWeight: "500" },
