@@ -1,5 +1,7 @@
 # Reading evidence during and after an incident
 
+Further reading (not a step), through any `books` server: book `software-engineering`, section `17.3.3` (declaring an incident and reading the evidence).
+
 Rewritten from Google's SRE book chapters on troubleshooting and on managing incidents.
 **[ours]** marks this plugin's additions.
 
