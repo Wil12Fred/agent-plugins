@@ -15,7 +15,7 @@ INTEGRATION := apps/jiractl apps/gitlabctl apps/terminals apps/claude-sessions a
                apps/totalpass apps/transbank-sandbox apps/mercadopago-sandbox apps/mcp-hub \
                apps/anthropic-models apps/ollama-models apps/openai-models
 APPS    += apps/notifiers apps/session-alerts apps/device-watch apps/chat-files apps/sessions-api \
-           apps/otp apps/plan-limits apps/codemap
+           apps/otp apps/plan-limits apps/codemap apps/warden
 INTEGRATION += apps/device-watch
 PLUGINS := plugins/agent-toolkit
 ALL     := $(APPS) $(PLUGINS)
