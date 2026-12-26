@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -101,7 +102,10 @@ def test_a_question_not_written_yet_is_read_on_the_screen(term: Terminal) -> Non
     term.shows = EDIT
     asked = activity.activity(SID)["needs"]["permission"]
     assert asked["tool"] == "Edit" and asked["text"] == "Do you want to make this edit to pasos.md?"
-    assert asked["id"].startswith("screen:") and permissions.asking(SID) == asked
+    assert asked["id"].startswith("screen-") and permissions.asking(SID) == asked
+    # The id comes back through sessions-api, which takes only these (its CALL): "screen:…" was
+    # refused there and the app could not answer.
+    assert re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,99}", asked["id"])
     done, words = permissions.answer(SID, asked["id"], True)
     assert done and words.code == "claude.permission_allowed" and term.pressed == ["1"]
     term.state = {"status": "waiting", "waitingFor": "permission prompt"}

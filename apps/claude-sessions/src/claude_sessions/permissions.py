@@ -43,8 +43,9 @@ FIRST_ALLOWS = re.compile(r"^\W*1\.\s+(Yes|Allow)\b", re.IGNORECASE)
 """The first option of the prompt on the screen, when the screen can be read: it allows."""
 QUESTION = re.compile(r"^\W*(Do you want to .{1,200}\?)\s*$")
 """The question above the options, as the prompt words it."""
-SCREEN = "screen:"
-"""How the id of a call read from the screen begins: it has no id of its own yet."""
+SCREEN = "screen-"
+"""How the id of a call read from the screen begins: it has no id of its own yet. Letters, digits,
+``-`` and ``_`` only: sessions-api takes no other id back ("screen:…" was refused, 2026-12-26)."""
 TOOLS = (("make this edit", "Edit"), ("create", "Write"), ("proceed", "Bash"))
 """Which tool a question is about, by its words; another is "Permission"."""
 PATHS = {
