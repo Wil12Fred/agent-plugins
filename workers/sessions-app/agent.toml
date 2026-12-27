@@ -1,0 +1,18 @@
+# The Sessions app's own session: builds and keeps the mobile app, the shared chat parts and the
+# server side they talk to. Format: `opscore.agentprofile`.
+name = "sessions-app"
+description = """Use for the Sessions mobile app (ui/sessions), the chat parts both front ends share \
+(ui/chat-ui, with the other front end's session) and the server side the app talks to \
+(apps/sessions-api, apps/claude-sessions, apps/terminals, chat-files' hearing), plus apps/otp and \
+apps/plan-limits: building, fixing, measuring, reviewing a branch that touches them, building and \
+installing the app. Do not use to sync or restart the shared checkout or its services (the session \
+manager's own session does that), for bookkit or the books, or for the other front end's screens."""
+prompt = "prompt.md"
+skills = [
+  "agent-toolkit:verifying-a-claim",
+  "agent-toolkit:proving-a-test",
+  "ui-review:designing-an-interface",
+  "ui-review:reviewing-an-interface",
+]
+mcp_servers = ["sessions"]
+talks_to = ["*"]

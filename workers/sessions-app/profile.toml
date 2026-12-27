@@ -1,0 +1,18 @@
+# The Sessions app's session as a profile of the session manager (`apps/agent-sessions`), so it can
+# be started from nothing:
+#
+#   agent-sessions workers start --profile sessions-app --session sessions-app --confirm-prod-write
+#
+# What the machine adds and nothing here names: this file among the project's routes, the server of
+# the `sessions` capability, the plugin folders it loads, and a note of where its plan and pending
+# work are.
+
+[profile.sessions-app]
+agent = "{project}/workers/sessions-app"   # by folder: one agents_dir serves every project of a machine
+engine = "claude"
+enabled = false                            # started by name
+instances = 1
+terminal = "tmux"
+cwd = "{project}"
+permission_mode = "auto"
+plugin_dirs = ["{project}/plugins/agent-toolkit", "{project}/plugins/ui-review", "{project}/plugins/agent-sessions"]
