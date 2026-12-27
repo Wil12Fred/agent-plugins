@@ -21,11 +21,13 @@ phone / browser ──token──► sessions-api ──► agent-sessions (a co
 - **One list.** Every session of Claude Code and Codex, whoever started it, newest first, narrowed by
   application, project and agent, several at once. Which application a session is of is what its worker
   declares (`app` in its profile): none is named here.
-- **Over the search, the plan's limits**, a line of their own: boxes drawn like StudyTutor's practice
-  cells, how much of each plan is used (the most used window), Claude's edged in its brick red and
-  ChatGPT's in black or white by the theme. All are as wide as each other and centred; past the width they
-  scroll sideways, never a second line. A dash while the server is first asked; no line when it shows
-  none. A tap opens the limits. The server asks Claude Code for them, some 4 s, and nothing keeps them.
+- **In the bar, the plan's limits**: after the title "Chats", before + and ⋮, boxes drawn like
+  StudyTutor's practice cells, how much of each plan is used (the most used window), Claude's edged in
+  its brick red and ChatGPT's in black or white by the theme; each at least 60 wide, all as wide as each
+  other. A dash while the server is first asked, none when it shows none, a tap opens the limits. Above
+  the largest letters they grow to (`MOST_SCALE`) they go back to a line of their own over the search,
+  where the title would otherwise be cut. What a box is called holds its word: ChatGPT, not Codex. The
+  server asks Claude Code for them, some 4 s, and nothing keeps them.
 - **Under the filter, one control** the whole width, "87 closed | 5 active", that shows only those. A
   search or the archived list says its count there instead.
 - **A stop is drawn on what it stopped**: Claude Code writes "[Request interrupted by user…]" down as the

@@ -115,7 +115,8 @@ const makeStyles = (c: ChatColors) =>
     words: { flex: 1 },
     name: { color: c.text, fontSize: 16, lineHeight: 22 },
     about: { color: c.muted, fontSize: 14 },
-    field: { backgroundColor: c.card, color: c.text, borderColor: c.border, borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, fontSize: 16, maxHeight: 120 },
+    // Its edge in `muted`: `border` was 1.31:1 (light) and 1.25:1 (dark), and a field's edge needs 3:1 (WCAG 1.4.11).
+    field: { backgroundColor: c.card, color: c.text, borderColor: c.muted, borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, fontSize: 16, maxHeight: 120 },
     problem: { color: c.danger, fontSize: 14 },
     foot: { flexDirection: "row", alignItems: "center", gap: 10 },
     send: { minHeight: 48, justifyContent: "center", paddingHorizontal: 20, borderRadius: 10, backgroundColor: c.accent },
