@@ -297,6 +297,46 @@ def spoken_check(
         raise ValidationError(f"{total} item(s) not said confidently in {', '.join(failed)}")
 
 
+@app.command("narration-source")
+def narration_source(
+    book: BookArg,
+    lang: Annotated[
+        str | None,
+        typer.Option("--lang", help="The book's language (default) or a translation's."),
+    ] = None,
+    chapter: Annotated[
+        str | None, typer.Option("--chapter", help="Only this chapter file (01-x.md).")
+    ] = None,
+) -> None:
+    """What a narration of each heading replaces: the player's reading of its heading and
+    its own text without its exercises (runs as `<span lang>`), its `source` and `words` for
+    the entry's stamp, and its exercises' ids. The text a narrator works from; the state of
+    each narration entry is `spoken --json`'s `narration`."""
+    found = _book(book)
+    try:
+        items = spoken.narration_sources(found, lang)
+    except ValueError as exc:
+        raise NotFoundError(str(exc)) from None
+    if chapter:
+        items = [i for i in items if i.locator.startswith(f"{chapter}#")]
+    lines = []
+    for item in items:
+        lines.append(
+            f"{item.locator} (level {item.level}) <!-- source: {item.source} "
+            f"words: {item.words} -->  exercises: {len(item.exercises)}"
+        )
+        lines.append(spoken.html_marks(item.marked))
+        lines.append("")
+    get_output().result(
+        {
+            "book": found.meta.id,
+            "lang": lang or found.meta.language,
+            "sections": [i.as_dict() for i in items],
+        },
+        human="\n".join(lines),
+    )
+
+
 @app.command("audio")
 def audio_command(
     book: BookArg,

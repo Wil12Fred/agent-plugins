@@ -771,6 +771,42 @@ does list, as `MAYBE` and without failing, a run in English or Spanish text that
 written in the other and is not marked: three words or more between punctuation, quotes or
 emphasis, two of them words only the other language uses often and none of the section's.
 
+### Narration
+
+A section read as written is not a section explained: a narration rewrites it for the ear,
+in each language, and the spoken text reads it instead. It lives beside the book, one file
+per chapter and language, `narration/<lang>/<NN-slug>.md` (the book's language or a
+translation's):
+
+```markdown
+## <a id="1.11"></a>Los verbos <span lang="en">have</span> y <span lang="en">has</span>
+<!-- source: 3f2a9c1b07de words: 412 -->
+
+En esta lección aprendes a decir qué tienes y quién es tu familia.
+
+[[exercises]]
+```
+
+An entry is a heading of the book's level with the book's anchor and the title to say
+(read under the book's label, *Sección 1 punto 11: …*); the line after it is its **stamp**;
+then paragraphs, read as a `spoken` block is (spans and mentions, nothing else). It replaces
+the reading of its heading and its own text up to the next heading, but not its
+subsections (each is an entry of its own) nor its exercises: each is still read as the book
+has it, answered in place, where `[[exercises]]` (every one not yet placed) or
+`[[exercise <id>]]` puts it, the rest after the narration. What the text it replaces could
+not say is no longer unsaid.
+
+The stamp's `source` is the first 12 hex digits of the SHA-256 of what the entry replaces:
+the heading line and every line to the next heading, outside fences, without each
+`exercise` fence and the `spoken` fence right after one, each line stripped, empty lines
+dropped, joined by newlines. An entry whose source changed is **stale** and is not played,
+nor one without a stamp: the section is read as written, so nothing out of date is said.
+`spoken --json` gives each entry's state (`played`, `stale`, `unstamped`, `unknown`, or a
+`problem` in the file) as `narration`. `bookkit narration-source <book> [--lang]
+[--chapter]` gives, for each heading, the reading a narration replaces (runs as `<span
+lang>`), its `source`, its `words` (without the label) and its exercises' ids: what a
+narrator writes from and stamps with. A book without a `narration` folder is read as before.
+
 ## Audio
 
 `bookkit audio` says the spoken text with a voice on this machine and writes one Ogg Opus
