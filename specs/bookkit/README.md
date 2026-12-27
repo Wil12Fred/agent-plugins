@@ -5,9 +5,6 @@ Status: living list, kept by the session that owns `apps/bookkit`. What lands mo
 
 ## In progress
 
-- **Narration** (branch `bookkit-narration`, and its checks in `bookkit-narration-checks`):
-  a section rewritten for the ear replaces its reading; `narration-check`, `audio-sample`.
-  It waits for a pilot to confirm the file format.
 - **Reading fixes** (branch `bookkit-reading-fixes`), landed as one batch because each changes
   the spoken text and makes recorded audio stale: formulas (emphasis marks inside one, the
   Unicode minus, a gradient's subscript, a middle dot, brackets, the Spanish "y"), answers

@@ -27,6 +27,7 @@ from bookkit import (
     contents,
     epub,
     knowledge,
+    narration_check,
     rules,
     scaffold,
     search,
@@ -314,11 +315,9 @@ def narration_source(
     each narration entry is `spoken --json`'s `narration`."""
     found = _book(book)
     try:
-        items = spoken.narration_sources(found, lang)
+        items = spoken.narration_sources(found, lang, chapter)
     except ValueError as exc:
         raise NotFoundError(str(exc)) from None
-    if chapter:
-        items = [i for i in items if i.locator.startswith(f"{chapter}#")]
     lines = []
     for item in items:
         lines.append(
@@ -334,6 +333,89 @@ def narration_source(
             "sections": [i.as_dict() for i in items],
         },
         human="\n".join(lines),
+    )
+
+
+@app.command("narration-check")
+def narration_check_command(
+    book: BookArg,
+    lang: Annotated[
+        str | None,
+        typer.Option(
+            "--lang", help="Only this language; default the book's and every translation's."
+        ),
+    ] = None,
+    chapter: Annotated[
+        str | None, typer.Option("--chapter", help="Only this chapter file (01-x.md).")
+    ] = None,
+) -> None:
+    """Everything wrong with a book's narration: its form, entries that are stale or were
+    never stamped, a length far from its source's, and what the spoken text cannot say
+    (`spoken-check`). Sections not narrated are listed, and do not fail. Exits non-zero on
+    an error."""
+    found = _book(book)
+    if chapter and chapter not in {c.file for c in found.text.chapters}:
+        raise NotFoundError(f"{found.meta.id} has no chapter {chapter}")
+    try:
+        reports = [
+            narration_check.check(found, language, chapter)
+            for language in ([lang] if lang else spoken.languages(found))
+        ]
+    except ValueError as exc:
+        raise NotFoundError(str(exc)) from None
+    stray = [] if lang or chapter else narration_check.stray(found)
+    lines = [f"ERROR {p.render()}" for p in stray]
+    for report in reports:
+        lines += report.lines()
+    failed = [f"{found.meta.id} ({r.lang})" for r in reports if not r.ok]
+    if stray:
+        failed.insert(0, found.meta.id)
+    _report(
+        {
+            "book": found.meta.id,
+            "problems": [p.as_dict() for p in stray],
+            "languages": [r.as_dict() for r in reports],
+        },
+        "\n".join(lines),
+        failed,
+    )
+    if failed:
+        total = len(stray) + sum(len(r.problems) + len(r.unsaid) for r in reports)
+        raise ValidationError(f"{total} problem(s) in the narration of {', '.join(failed)}")
+
+
+@app.command("audio-sample")
+def audio_sample(
+    book: BookArg,
+    section: Annotated[
+        str, typer.Option("--section", help="The section to say: its locator, 01-x.md#1.2.")
+    ],
+    out: Annotated[Path, typer.Option("--out", help="The .ogg file to write (not in git).")],
+    lang: Annotated[
+        str | None,
+        typer.Option("--lang", help="The book's language (default) or a translation's."),
+    ] = None,
+    voice: Annotated[
+        str, typer.Option("--voice", help="Passed to the command as --voice; none by default.")
+    ] = "",
+    tts_command: Annotated[
+        str | None,
+        typer.Option("--tts-command", help=f"As in `audio`; default ${bookkit_audio.TTS_ENV}."),
+    ] = None,
+    for_audience: AudienceOpt = None,
+) -> None:
+    """One section said into a file, as `audio` would say it, narration included: what to
+    listen to before building a book. It never plays anything."""
+    with audience.view(_book(book), for_audience) as shown:
+        try:
+            item = bookkit_audio.sample(
+                shown, section, out, lang=lang, voice=voice, tts=tts_command
+            )
+        except ValueError as exc:  # a language the book is not in
+            raise NotFoundError(str(exc)) from None
+    get_output().result(
+        {"book": shown.meta.id, "lang": lang or shown.meta.language, **item.as_dict()},
+        human=f"wrote {out}: {item.locator}, {item.seconds:.1f} s",
     )
 
 

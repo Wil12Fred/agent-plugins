@@ -17,6 +17,9 @@ bookkit export books/<book> --json out.json   # the bundle (--json - prints it)
 bookkit schema                                # bundle-v1.schema.json, as shipped
 bookkit spoken books/<book> --out dir [--lang es]  # dir/NN-slug.txt, the text a voice reads
 bookkit spoken-check books/<book> [--lang es] # what the spoken text cannot say, by locator
+bookkit narration-source books/<book> [--lang es] [--chapter 01-x.md]  # what a narrator works from
+bookkit narration-check books/<book> [--lang es] [--chapter 01-x.md]   # all that is wrong with it
+bookkit audio-sample books/<book> --section 01-x.md#1.2 --out one.ogg  # one section, to a file
 bookkit audio books/<book> --out dir [--lang es] [--per section|chapter|book] [--voice V]
                                               # the audiobook: Ogg Opus files and manifest.json
 bookkit audiences books/<book> [--topic T]   # who may know what (a topic: who may know it)
@@ -807,6 +810,36 @@ nor one without a stamp: the section is read as written, so nothing out of date 
 lang>`), its `source`, its `words` (without the label) and its exercises' ids: what a
 narrator writes from and stamps with. A book without a `narration` folder is read as before.
 
+**`check` holds a narration's form** (rules `narration` and `lang-span`), since what is
+malformed is said wrong or never heard, with nothing to tell the writer: a file of a language
+or a chapter the book lacks; a heading without the book's anchor, of an anchor the book lacks,
+at another level, narrated twice or without a title; a missing stamp; an exercise mark that is
+unknown, not a paragraph of its own, or names an exercise its section lacks or one already
+placed; a comment inside a line of text; a span as in prose. A **stale** entry passes: it is
+not played, so the book says nothing wrong, and refusing it would fail the check at every edit
+of a narrated section (and with it scaffolding and export) until someone narrated it again.
+Freshness is a report.
+
+**`narration-check` is that report**, for whoever writes narrations: the form, and
+
+- a stale entry (`narration-stale`), an error;
+- an entry's length (`narration-length`): the words of its title and body over the words of
+  the reading it replaces, counted in the book now, not read from the stamp. Outside 0.8 to
+  2.5 is a warning, outside 0.5 to 4 an error; a source under 50 words may have a narration
+  up to 50 words longer whatever the ratio, as a heading alone still needs a sentence. The
+  limits are first guesses, to be set by measured narrations;
+- every item of `spoken-check`, narrated section or not, an error;
+- the headings without an entry (`missing`), which are read as written: listed, no error.
+
+It checks every language unless `--lang` names one, and exits non-zero on an error. `--json`
+gives `{book, problems, languages: [{lang, ok, entries: [{locator, state, words,
+source_words, ratio}], problems, warnings, missing, unsaid}]}`, `state` being `fresh`,
+`stale`, `unstamped` or `unknown`; the outer `problems` are the files of no language or
+chapter of the book, reported when neither `--lang` nor `--chapter` is given.
+
+An audience's view (*Audiences*) of a book that declares audiences leaves its narrations
+out: with `--audience` such a book is read as written.
+
 ## Audio
 
 `bookkit audio` says the spoken text with a voice on this machine and writes one Ogg Opus
@@ -830,6 +863,11 @@ not change is not encoded again (another voice or command is another build). A f
 book no longer makes is removed. **Audio never goes into a repository**: `OUT` inside a git
 work tree is refused unless git ignores it. A reader app syncs by the manifest: an item
 whose `text_sha256` changed is stale, and one with `unsaid` 0 is ready.
+
+`bookkit audio-sample --section 01-x.md#1.2 --out one.ogg` says one section the same way, its
+narration included, into that one file: what to listen to before building a book. It plays
+nothing, refuses without `--out`, and leaves no cache or manifest; a subsection is said in its
+section.
 
 ## EPUB
 
@@ -1079,7 +1117,7 @@ read with `safe_load` only).
 
 ## Tests
 
-620 offline tests: every rule refused on a mutation of the good fixture book
+680 offline tests: every rule refused on a mutation of the good fixture book
 (`tests/fixtures/books/good` has every block kind and a figure spec; `bad-exercise` breaks
 four rules at once), the EPUB checks each shown to fail, the bundle against its schema,
 scaffolding and the MCP round trip, the read-only server a host mounts, the spoken rules on the owner's examples in both
@@ -1116,4 +1154,7 @@ fixture that passes, the output held to `tools/skillcheck.py`, code blocks byte 
 exercises, hints and spoken blocks absent, links kept inside or naming the book, an
 audience's skill without what it may not see beside the whole one, `--check` green on fresh
 output and red on an edit, a missing, an extra file and a stale folder, a folder without the
-marker refused, and every kind and a translation rendered.
+marker refused, and every kind and a translation rendered; and narrations
+(`tests/test_narration.py`, `tests/test_narration_check.py`): what is played and what is not,
+each form rule refused beside a narration that passes, a stale entry that passes `check` and
+fails the report, each length limit on both sides, and a sample said by a fake voice.

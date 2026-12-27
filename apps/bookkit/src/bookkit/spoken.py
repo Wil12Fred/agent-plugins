@@ -1337,11 +1337,13 @@ def languages(book: Book) -> list[str]:
     return [book.meta.language, *sorted(book.translations)]
 
 
-def speak(book: Book, lang: str | None = None, narrate: bool = True) -> Spoken:
+def speak(
+    book: Book, lang: str | None = None, narrate: bool = True, chapter: str | None = None
+) -> Spoken:
     """The spoken text of ``book`` in ``lang`` (the book's own language by default, else a
     translation's), chapter by chapter, and everything it could not say confidently. A
     section with a fresh narration (:mod:`bookkit.narration`) is read by it, unless
-    ``narrate`` is false."""
+    ``narrate`` is false. ``chapter`` (a file's name) reads that one alone."""
     lang = lang or book.meta.language
     if lang == book.meta.language:
         folder, prefix = book.path, ""
@@ -1371,6 +1373,8 @@ def speak(book: Book, lang: str | None = None, narrate: bool = True) -> Spoken:
             )
         )
     for path in chapter_files(folder):
+        if chapter is not None and path.name != chapter:
+            continue
         number = int(path.name[:2])
         text_of = book.text if lang == book.meta.language else book.translations[lang]
         names = {
@@ -1555,9 +1559,12 @@ def html_marks(marked: str) -> str:
     return out
 
 
-def narration_sources(book: Book, lang: str | None = None) -> list[NarrationSource]:
-    """For each anchored heading of the book in ``lang``, what a narration replaces."""
-    found = speak(book, lang, narrate=False)
+def narration_sources(
+    book: Book, lang: str | None = None, chapter: str | None = None
+) -> list[NarrationSource]:
+    """For each anchored heading of the book in ``lang`` (of one ``chapter``, if given), what
+    a narration replaces."""
+    found = speak(book, lang, narrate=False, chapter=chapter)
     lang = found.lang
     folder = (
         book.path if lang == book.meta.language else (book.path / book.translation_folders[lang])
@@ -1566,16 +1573,16 @@ def narration_sources(book: Book, lang: str | None = None) -> list[NarrationSour
     titles = {n.locator: n.title for n in text.nodes}
     labels = LABELS.get(lang, LABELS["en"])
     out: list[NarrationSource] = []
-    for chapter in found.chapters:
-        known = narration.sources((folder / chapter.file).read_text(encoding="utf-8"))
-        reader_kinds = chapter.kinds
+    for told in found.chapters:
+        known = narration.sources((folder / told.file).read_text(encoding="utf-8"))
+        reader_kinds = told.kinds
         grouped: dict[str, list[int]] = {}
-        for k, (locator, _said) in enumerate(chapter.parts):
+        for k, (locator, _said) in enumerate(told.parts):
             grouped.setdefault(locator, []).append(k)
         for anchor, (level, digest) in known.items():
-            locator = f"{chapter.file}#{anchor}"
+            locator = f"{told.file}#{anchor}"
             ks = grouped.get(locator, [])
-            said = [chapter.parts[k][1] for k in ks if reader_kinds[k] is None]
+            said = [told.parts[k][1] for k in ks if reader_kinds[k] is None]
             ids = []
             for k in ks:
                 ident = reader_kinds[k]

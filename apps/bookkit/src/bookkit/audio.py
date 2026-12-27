@@ -27,15 +27,16 @@ import os
 import shlex
 import shutil
 import subprocess
+import tempfile
 import wave
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from opscore.errors import ConfigError, GuardError, ValidationError
+from opscore.errors import ConfigError, GuardError, NotFoundError, ValidationError
 
 from bookkit.book import Book
-from bookkit.spoken import Segment, SpokenSection, sections, speak
+from bookkit.spoken import Segment, SpokenSection, section_of, sections, speak
 
 FORMAT = "bookkit.audio"
 VERSION = 1
@@ -190,8 +191,6 @@ def _within(locator: str, key: str, per: str) -> bool:
         return True
     if per == "chapter":
         return locator.partition("#")[0] == key
-    from bookkit.spoken import section_of
-
     return bool(locator) and section_of(locator) == key
 
 
@@ -292,6 +291,72 @@ def _encode(wavs: list[Path], pauses: list[float], target: Path) -> None:
     partial.replace(target)
 
 
+def _say_item(
+    item: Item, argv: list[str], voice: str, cache: Path
+) -> tuple[list[Path], list[float], int]:
+    """Say each segment of ``item``, writing its timeline and length: the WAVs, the silence
+    before each, and how many the command was called for."""
+    wavs: list[Path] = []
+    pauses: list[float] = []
+    said = 0
+    clock, last = 0.0, None
+    for segment in item.segments:
+        wav, called = _say(segment, argv, voice, cache)
+        said += called
+        pause = PAUSE if last is not None and segment.paragraph != last else 0.0
+        last = segment.paragraph
+        length = _seconds(wav)
+        clock += pause
+        entry: dict[str, Any] = {
+            "lang": segment.lang,
+            "start": round(clock, 3),
+            "end": round(clock + length, 3),
+            "paragraph": segment.paragraph,
+        }
+        if segment.mention:
+            entry["mention"] = True
+        item.timeline.append(entry)
+        clock += length
+        wavs.append(wav)
+        pauses.append(pause)
+    item.seconds = clock
+    return wavs, pauses, said
+
+
+def sample(
+    book: Book,
+    locator: str,
+    out: Path,
+    *,
+    lang: str | None = None,
+    voice: str = "",
+    tts: str | None = None,
+) -> Item:
+    """Say one section (``01-x.md#1.2``, with its subsections, or a chapter's own text,
+    ``01-x.md#1``) into the file ``out``, as the audiobook would. Nothing is played, and
+    only ``out`` is written."""
+    argv = tts_command(tts)
+    _ffmpeg()
+    if out.suffix != ".ogg":
+        raise ValidationError(f"--out {out}: a sample is Ogg Opus, name it .ogg")
+    guard_out(out)
+    made = {i.locator: i for i in items(book, lang, "section")}
+    item = made.get(locator)
+    if item is None:
+        whole = section_of(locator)
+        hint = f"; it is said in {whole}" if whole != locator and whole in made else ""
+        raise NotFoundError(f"{locator} is not a section of {book.meta.id}{hint}")
+    if not item.segments:
+        raise ValidationError(f"{locator} says nothing: there is no audio to make")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="bookkit-") as folder:
+        wavs, pauses, _said = _say_item(item, argv, voice, Path(folder))
+        _encode(wavs, pauses, out)
+    item.file = str(out)
+    item.sha256 = hashlib.sha256(out.read_bytes()).hexdigest()
+    return item
+
+
 def build(
     book: Book,
     out: Path,
@@ -317,29 +382,8 @@ def build(
     said = encoded = 0
     for item in made:
         item.file = file_name(item.locator)
-        wavs: list[Path] = []
-        pauses: list[float] = []
-        clock, last = 0.0, None
-        for segment in item.segments:
-            wav, called = _say(segment, argv, voice, cache)
-            said += called
-            pause = PAUSE if last is not None and segment.paragraph != last else 0.0
-            last = segment.paragraph
-            length = _seconds(wav)
-            clock += pause
-            entry: dict[str, Any] = {
-                "lang": segment.lang,
-                "start": round(clock, 3),
-                "end": round(clock + length, 3),
-                "paragraph": segment.paragraph,
-            }
-            if segment.mention:
-                entry["mention"] = True
-            item.timeline.append(entry)
-            clock += length
-            wavs.append(wav)
-            pauses.append(pause)
-        item.seconds = clock
+        wavs, pauses, called = _say_item(item, argv, voice, cache)
+        said += called
         target = out / item.file
         old = before.get(item.locator)
         fresh = old is not None and old.get("text_sha256") == item.text_sha256 and target.is_file()

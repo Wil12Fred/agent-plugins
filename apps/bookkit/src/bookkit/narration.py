@@ -35,6 +35,7 @@ ALL = "[[exercises]]"
 ONE = re.compile(r"^\[\[exercise\s+(\S+)\]\]$")
 BOOK_HEADING = re.compile(r'^(#{1,6}) <a id="(\d+(?:\.\d+)*)"></a>')
 FENCE = re.compile(r"^\s*(`{3,}|~{3,})\s*([\w+-]*)")
+TAG = re.compile(r"</?span\b[^>]*>")
 EXERCISE, SPOKEN = "exercise", "spoken"
 
 
@@ -49,6 +50,14 @@ class Entry:
     words: int = 0
     paragraphs: list[str] = field(default_factory=list)
     """The body: paragraphs of words, and the exercise marks, each a paragraph."""
+    lines: list[tuple[int, str]] = field(default_factory=list)
+    """The title and each line of the body, as written, with its line number."""
+
+    @property
+    def length(self) -> int:
+        """How many words a voice reads of it: its title and body, without marks or spans."""
+        said = " ".join([self.title, *(p for p in self.paragraphs if not p.startswith("[["))])
+        return len(TAG.sub("", said).split())
 
 
 @dataclass
@@ -87,7 +96,9 @@ def read(file: Path) -> Narration:
             hashes, anchor, title = m.groups()
             if anchor in found.entries:
                 found.problems.append((n, f"{anchor} is narrated twice"))
-            entry = Entry(anchor, len(hashes), title.strip(), n)
+            entry = Entry(anchor, len(hashes), title.strip(), n, lines=[(n, title.strip())])
+            if not entry.title:
+                found.problems.append((n, f"{anchor} has no title to say"))
             found.entries[anchor] = entry
             continue
         if entry is not None and not entry.paragraphs and not para and STAMP.match(line):
@@ -100,6 +111,8 @@ def read(file: Path) -> Narration:
         if line.startswith("<!--"):
             close()
             in_comment = "-->" not in line
+            if not in_comment and not line.endswith("-->"):
+                found.problems.append((n, "text after a comment on its line is not read"))
             continue
         if line.startswith("#"):
             found.problems.append((n, "a heading without the book's anchor"))
@@ -110,6 +123,11 @@ def read(file: Path) -> Narration:
         if entry is None:
             found.problems.append((n, "text before the first entry"))
             continue
+        if "<!--" in line:
+            found.problems.append((n, "a comment inside a line of text would be read aloud"))
+        if "[[" in line and (para or not (line.startswith("[[") and line.endswith("]]"))):
+            found.problems.append((n, "an exercise mark is a paragraph of its own"))
+        entry.lines.append((n, line))
         para.append(line)
     close()
     for entry in found.entries.values():
