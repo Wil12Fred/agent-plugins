@@ -181,13 +181,17 @@ wrote, is still read through from that end.
 
 ### Open, busy, idle and closed
 
-The only source of whether a thread is open, and of the PID offered for it, is the kernel's file
+The primary source of whether a thread is open, and of the PID offered for it, is the kernel's file
 descriptor table. A thread is **open** when a running Codex process has its
 `sessions/.../rollout-<timestamp>-<sid>.jsonl` file in `/proc/<pid>/fd`, and the corresponding
 `/proc/<pid>/fdinfo/<fd>` access mode is read-write (`O_RDWR`). A read-only descriptor held by an
 editor or an inspection tool does not count. A process that has gone away while `/proc` is read is
 ignored. **Busy** means open plus the turn state in Codex's turn log; **idle** means open with no
-running turn; **closed** means no process holds the rollout, regardless of its age.
+running turn; **closed** means no process holds the rollout, regardless of its age. Codex clients
+started without `-c` overrides can delegate to a shared `codex app-server --listen unix://` daemon:
+the daemon may hold a rollout after the client closes, which is not proof that a person can type to
+that thread. For an interactive client that holds no rollout, the old answer-evidence and start-time
+matching is retained as the one documented exception; it identifies the client, not a file holder.
 
 Codex 0.177.4 was measured before this definition was implemented:
 
@@ -200,6 +204,8 @@ Codex 0.177.4 was measured before this definition was implemented:
 | Client closed | Neither rollout remains held. |
 | `codex exec`, during / after its turn | Its rollout is held read-write during the turn, then no process holds it. |
 | 11 current interactive clients | 11 of 11 mapped to one read-write rollout each; each matched its `resume` argument and worker record. None of the other 95 threads was held. |
+| Plain client using the shared app-server | The client held no rollout; the daemon held it, including after client close. This is not client liveness. |
+| Client with `-c` overrides | The client held its own rollout read-write. |
 | `/resume` to another thread; client with subagents | Not measured in the throwaway run. The unit contract excludes child rollouts from the displayed root. |
 
 One client can hold more than one root rollout after `/new`, but it displays and accepts input for
@@ -211,4 +217,8 @@ not a second displayed session. Those tables describe parentage, not liveness.
 Codex's `state_5.sqlite` `threads` table has no active or PID column. Its app-server
 `ThreadStatus` (`notLoaded`, `idle`, `systemError`, `active`) is local to the server connection:
 an independently started app-server reported `notLoaded` for all 100 threads, including the 11
-held by other Codex processes. It cannot replace `/proc` for cross-process liveness.
+held by other Codex processes. The daemon protocol also reports `activeFlags` such as
+`waitingOnApproval` and `waitingOnUserInput`, with `thread/status/changed` and
+`item/commandExecution/requestApproval`; it is the eventual source for daemon-owned threads, but
+the daemon socket was not accessible from a plain client (WebSocket handshake failed), so it is
+documented only and not used here.

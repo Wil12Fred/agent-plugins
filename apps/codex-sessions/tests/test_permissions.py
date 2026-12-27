@@ -50,6 +50,22 @@ def test_a_quoted_dialog_above_the_composer_is_not_a_permission() -> None:
     assert permissions.on_screen(quoted) is None
 
 
+def test_the_last_quoted_dialog_is_the_one_that_is_offered() -> None:
+    """Rule: an old quoted dialog must not replace the current command above the options."""
+    old = COMMAND.replace("branch .work", "old .old")
+    call = permissions._screen(old + "\n" + COMMAND)
+    assert call is not None and call["complete"] is True
+    assert "branch .work" in call["text"] and "old .old" not in call["text"]
+
+
+def test_a_scrolled_command_is_reported_but_cannot_be_allowed() -> None:
+    """Rule: options without the command header never present a partial command as complete."""
+    shown = "› 1. Yes, proceed (y)\n  2. No\nPress enter to confirm or esc to cancel\n"
+    call = permissions._screen(shown)
+    assert call is not None and call["complete"] is False
+    assert "not complete" in call["text"]
+
+
 def test_answer_rechecks_the_dialog_before_typing(monkeypatch: pytest.MonkeyPatch) -> None:
     """Rule: a changed dialog is refused, so option one cannot answer a different request."""
     session = SimpleNamespace(mtime=12.0)

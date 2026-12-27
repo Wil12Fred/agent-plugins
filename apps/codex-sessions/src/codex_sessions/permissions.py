@@ -19,66 +19,74 @@ OPTION = re.compile(r"^\s*›\s*1\.\s+(Yes|Allow)\b", re.IGNORECASE)
 FOOTER = ("Press enter to confirm or esc to cancel", "enter to submit | esc to cancel")
 
 
-def _asked(lines: list[str]) -> tuple[str, str] | None:
+def _asked(lines: list[str]) -> tuple[str, str, bool] | None:
     """Return ``(tool, complete text)`` for one of Codex's measured permission dialogs."""
-    for at, line in enumerate(lines):
-        if not OPTION.match(line):
-            continue
-        nonempty = [i for i, value in enumerate(lines) if value.strip()]
-        footer = next(
-            (i for i in range(at + 1, len(lines)) if any(mark in lines[i] for mark in FOOTER)),
+    nonempty = [i for i, value in enumerate(lines) if value.strip()]
+    footers = [i for i, value in enumerate(lines) if any(mark in value for mark in FOOTER)]
+    if not footers or footers[-1] != nonempty[-1]:
+        return None
+    footer = footers[-1]
+    options = [i for i in range(footer) if OPTION.match(lines[i])]
+    if not options:
+        return None
+    at = options[-1]
+    before = lines[:at]
+    commands = [i for i, value in enumerate(before) if "Would you like to run" in value]
+    tools = [i for i, value in enumerate(before) if "Allow " in value and " tool " in value]
+    command = commands[-1] if commands else None
+    tool_at = tools[-1] if tools else None
+    if command is not None and (tool_at is None or command > tool_at):
+        dollar = next(
+            (
+                i
+                for i in range(command + 1, len(before))
+                if before[i].lstrip().startswith("$ ")
+            ),
             None,
         )
-        if footer is None or footer != nonempty[-1]:
-            return None
-        before = lines[:at]
-        command = next(
-            (i for i, value in enumerate(before) if "Would you like to run" in value), None
-        )
-        if command is not None:
-            dollar = next(
-                (
-                    i
-                    for i in range(command + 1, len(before))
-                    if before[i].lstrip().startswith("$ ")
-                ),
-                None,
+        if dollar is None:
+            return (
+                "command",
+                "The command is not complete on screen; read it in its terminal.",
+                False,
             )
-            if dollar is None:
-                return None
-            reason_at = next(
-                (i for i in range(command + 1, dollar) if before[i].lstrip().startswith("Reason:")),
-                None,
-            )
-            reason = (
-                "\n".join(x.strip() for x in before[reason_at:dollar])
-                if reason_at is not None
-                else ""
-            )
-            cmd = "\n".join(
-                x.lstrip()[2:] if x.lstrip().startswith("$ ") else x.strip()
-                for x in before[dollar:]
-            )
-            return "command", (cmd + (f"\n{reason}" if reason else "")).strip()
-        tool_at = next(
-            (i for i, value in enumerate(before) if "Allow " in value and " tool " in value),
+        reason_at = next(
+            (i for i in range(command + 1, dollar) if before[i].lstrip().startswith("Reason:")),
             None,
         )
-        if tool_at is not None:
-            text = "\n".join(x.strip() for x in before[tool_at:]).strip()
-            match = re.search(r'tool\s+"([^"]+)"', before[tool_at])
-            return (match.group(1) if match else "mcp", text)
-    return None
+        reason = (
+            "\n".join(x.strip() for x in before[reason_at:dollar])
+            if reason_at is not None
+            else ""
+        )
+        cmd = "\n".join(
+            x.lstrip()[2:] if x.lstrip().startswith("$ ") else x.strip()
+            for x in before[dollar:]
+        )
+        return "command", (cmd + (f"\n{reason}" if reason else "")).strip(), True
+    if tool_at is not None:
+        text = "\n".join(x.strip() for x in before[tool_at:]).strip()
+        match = re.search(r'tool\s+"([^"]+)"', before[tool_at])
+        return (match.group(1) if match else "mcp", text, True)
+    return "command", "The command is not complete on screen; read it in its terminal.", False
 
 
-def on_screen(shown: str | None) -> dict[str, str] | None:
-    """Parse a measured Codex permission dialog, preserving its full command and reason."""
+def _screen(shown: str | None) -> dict[str, Any] | None:
+    """Parse a measured dialog, retaining completeness for the answer guard."""
     found = _asked((shown or "").splitlines())
     if not found:
         return None
-    tool, text = found
+    tool, text, complete = found
     key = hashlib.sha256(text.encode()).hexdigest()[:12]
-    return {"id": SCREEN + key, "tool": tool, "text": text}
+    return {"id": SCREEN + key, "tool": tool, "text": text, "complete": complete}
+
+
+def on_screen(shown: str | None) -> dict[str, str] | None:
+    """Parse a measured dialog as the public ``{id, tool, text}`` permission shape."""
+    found = _screen(shown)
+    if not found:
+        return None
+    return {key: str(found[key]) for key in ("id", "tool", "text")}
 
 
 def asking(sid: str) -> dict[str, Any] | None:
@@ -114,8 +122,8 @@ def answer(sid: str, call_id: str, allow: bool) -> tuple[bool, str]:
         session = None
     pid = processes.live_pid(session) if session else None
     shown = terminals.screen(pid) if pid else None
-    now = on_screen(shown)
-    if not pid or not now or now["id"] != call_id:
+    now = _screen(shown)
+    if not pid or not now or now["id"] != call_id or not now.get("complete", False):
         return False, GONE
     ok, why = terminals.press(pid, ALLOW if allow else DENY)
     if not ok:

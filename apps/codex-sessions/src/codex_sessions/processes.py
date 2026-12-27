@@ -9,12 +9,14 @@ from __future__ import annotations
 import contextlib
 import os
 import signal
+from datetime import datetime
 from pathlib import Path
 
 from codex_sessions import config, evidence
 from codex_sessions.transcripts import UUID_RE, CodexSession, load_sessions
 
 NAMES = frozenset({"codex", "codex-linux-sandbox"})
+CLOCK_TOLERANCE = 5.0
 
 
 def codex_processes() -> list[tuple[int, str, float]]:
@@ -117,6 +119,11 @@ def terminal_pid(pid: int) -> int | None:
     return None if "exec" in _command_line(pid)[1:] else pid
 
 
+def daemon_pid(pid: int) -> bool:
+    """Whether the process is Codex's shared app-server, not an interactive client."""
+    return any(arg in {"app-server", "app-server-daemon"} for arg in _command_line(pid)[1:])
+
+
 def match_clients(sessions: list[CodexSession], processes: list[Process]) -> dict[str, int]:
     """Map only rollout files held read-write by Codex processes to their displayed thread.
 
@@ -124,6 +131,7 @@ def match_clients(sessions: list[CodexSession], processes: list[Process]) -> dic
     newest write does; ties are refused. Subagent rollouts never become the displayed session.
     """
     found = {s.sid: s for s in sessions}
+    processes = [p for p in processes if not daemon_pid(p[0])]
     held = {pid: _rollouts(pid) for pid, _where, _started in processes}
     by_sid: dict[str, set[int]] = {}
     for pid, files in held.items():
@@ -147,7 +155,78 @@ def match_clients(sessions: list[CodexSession], processes: list[Process]) -> dic
         latest = [sid for sid in roots if files[sid] == newest]
         if len(latest) == 1:
             matched[latest[0]] = pid
-    return {sid: pid for sid, pid in matched.items() if len(by_sid[sid]) == 1}
+    certain = {sid: pid for sid, pid in matched.items() if len(by_sid[sid]) == 1}
+
+    # The file is not held by a plain client that delegates to Codex's app-server daemon.  That
+    # one exceptional case keeps the old evidence/start matching: it identifies the interactive
+    # client, but does not claim that the daemon's descriptor proves liveness.
+    fallback_processes = [
+        p for p in processes if not held[p[0]] and terminal_pid(p[0]) is not None
+    ]
+    fallback_sessions = [s for s in sessions if s.sid not in certain]
+    fallback = match_without_rollout(fallback_sessions, fallback_processes)
+    return {**fallback, **certain}
+
+
+def match_without_rollout(sessions: list[CodexSession], processes: list[Process]) -> dict[str, int]:
+    """The narrow exception for interactive clients delegated to the shared app-server."""
+    claims: dict[str, set[int]] = {}
+    session_ids = {s.sid for s in sessions}
+    settled: set[int] = set()
+    for pid, where, started in processes:
+        shown, known = evidence.thread_of(pid, where, started, sessions)
+        if known:
+            settled.add(pid)
+        if shown in session_ids:
+            claims.setdefault(shown, set()).add(pid)
+    by_pid: dict[int, set[str]] = {}
+    for sid, pids in claims.items():
+        for pid in pids:
+            by_pid.setdefault(pid, set()).add(sid)
+    proven = {
+        sid: next(iter(pids))
+        for sid, pids in claims.items()
+        if len(pids) == 1 and by_pid[next(iter(pids))] == {sid}
+    }
+    by_start = _match_by_start(
+        [s for s in sessions if s.sid not in claims],
+        [p for p in processes if p[0] not in settled],
+    )
+    return {**by_start, **proven}
+
+
+def _markers(session: CodexSession) -> list[float]:
+    epochs: list[float] = []
+    try:
+        if session.started_at:
+            epochs.append(
+                datetime.fromisoformat(session.started_at.replace("Z", "+00:00")).timestamp()
+            )
+    except (TypeError, ValueError):
+        pass
+    for snapshot in config.current().home.glob(f"shell_snapshots/{session.sid}.*.sh"):
+        with contextlib.suppress(OSError):
+            epochs.append(snapshot.stat().st_mtime)
+    return epochs
+
+
+def _match_by_start(sessions: list[CodexSession], processes: list[Process]) -> dict[str, int]:
+    window = config.current().start_window
+    by_session: dict[str, set[int]] = {}
+    by_pid: dict[int, set[str]] = {}
+    for session in sessions:
+        if not session.cwd:
+            continue
+        cwd, marks = str(Path(session.cwd).resolve()), _markers(session)
+        for pid, where, started in processes:
+            if where == cwd and any(-CLOCK_TOLERANCE <= mark - started <= window for mark in marks):
+                by_session.setdefault(session.sid, set()).add(pid)
+                by_pid.setdefault(pid, set()).add(session.sid)
+    return {
+        sid: next(iter(pids))
+        for sid, pids in by_session.items()
+        if len(pids) == 1 and by_pid[next(iter(pids))] == {sid}
+    }
 
 
 def live_pid(session: CodexSession) -> int | None:
@@ -161,5 +240,5 @@ def live_pid(session: CodexSession) -> int | None:
 
 
 def held_pid(session: CodexSession) -> int | None:
-    """PID of any Codex process holding this thread's rollout, including ``codex exec``."""
+    """PID of the client mapped to this thread, by rollout or the documented daemon exception."""
     return match_clients(load_sessions(), codex_processes()).get(session.sid)

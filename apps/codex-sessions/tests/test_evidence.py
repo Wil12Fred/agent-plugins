@@ -94,6 +94,28 @@ def test_a_read_write_rollout_is_the_open_client(
     assert processes.match_clients([mine], [(PID, world.cwd, T - 4000.0)]) == {"a": PID}
 
 
+def test_a_plain_client_without_its_own_rollout_uses_old_evidence(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule: the shared app-server hides the rollout from a plain client, so answer evidence is
+    the one documented fallback that still identifies the interactive client."""
+    world.shows(ONE, TWO)
+    mine = world.thread("a", ONE, TWO)
+    monkeypatch.setattr(processes, "_rollouts", lambda pid: {})
+    assert processes.match_clients([mine], [(PID, world.cwd, T - 4000.0)]) == {"a": PID}
+
+
+def test_a_rollout_held_only_by_the_daemon_is_not_client_liveness(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule: the app-server may retain a rollout after its client closes; its PID is never typed
+    into or reported as an open interactive session."""
+    mine = world.thread("a", ONE, TWO)
+    monkeypatch.setattr(processes, "_rollouts", lambda pid: {"a": 1.0})
+    monkeypatch.setattr(processes, "_command_line", lambda pid: ["codex", "app-server", "--listen"])
+    assert processes.match_clients([mine], [(PID, world.cwd, T - 4000.0)]) == {}
+
+
 @pytest.mark.parametrize(
     "answers",
     [
