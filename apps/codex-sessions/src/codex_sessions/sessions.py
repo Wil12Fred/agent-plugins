@@ -23,7 +23,7 @@ from codex_sessions.drive import (
 from codex_sessions.listing import list_sessions
 from codex_sessions.processes import (
     Process,
-    live_pid,
+    held_pid as live_pid,
     match_clients,
 )
 from codex_sessions.saved import archive_session

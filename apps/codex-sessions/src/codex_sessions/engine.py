@@ -118,7 +118,9 @@ class CodexEngine:
     def stop(self, sid: str) -> tuple[bool, str] | None:
         if processes.interrupt_run(sid):
             return True, "SIGINT"
-        pid = self.live_pid(sid)
+        session, _ = sessions.resolve_session(sid)
+        held = processes.held_pid(session) if session else None
+        pid = processes.terminal_pid(held) if held else None
         return self.interrupt(pid) if pid else None
 
     def interrupt(self, pid: int) -> tuple[bool, str]:

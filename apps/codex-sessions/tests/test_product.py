@@ -122,6 +122,21 @@ def test_unmatched_clients_do_not_make_every_old_thread_look_idle(
     assert row["pid"] is None and row["status"] == "closed"
 
 
+def test_a_working_exec_is_open_but_never_typed_into(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule: ``codex exec`` owns an open rollout while it runs, but has no terminal. A send must
+    refuse as busy instead of trying terminal injection or starting a conflicting resume."""
+    clients = [(77, "/tmp", 1.0)]
+    monkeypatch.setattr(processes, "codex_processes", lambda: clients)
+    session = codex.find_session(ONE)
+    monkeypatch.setattr(processes, "_rollouts", lambda pid: {ONE: 1.0})
+    monkeypatch.setattr(processes, "_command_line", lambda pid: ["codex", "exec", "resume", ONE])
+    assert processes.held_pid(session) == 77 and processes.live_pid(session) is None
+    code, text = drive.dispatch(ONE, "wait")
+    assert code == drive.UNFINISHED and "busy" in text.lower()
+
+
 def test_the_engine_says_what_it_needs(monkeypatch: pytest.MonkeyPatch) -> None:
     """Rule: the contract's keys; satisfied follows the machine. Control: both values."""
     from codex_sessions import engine

@@ -101,6 +101,22 @@ def interrupt_run(sid: str) -> bool:
     return stopped
 
 
+def _command_line(pid: int) -> list[str]:
+    try:
+        return [
+            arg.decode(errors="replace")
+            for arg in Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+            if arg
+        ]
+    except OSError:
+        return []
+
+
+def terminal_pid(pid: int) -> int | None:
+    """Return ``pid`` only when it is a client with a terminal to type into."""
+    return None if "exec" in _command_line(pid)[1:] else pid
+
+
 def match_clients(sessions: list[CodexSession], processes: list[Process]) -> dict[str, int]:
     """Map only rollout files held read-write by Codex processes to their displayed thread.
 
@@ -135,9 +151,15 @@ def match_clients(sessions: list[CodexSession], processes: list[Process]) -> dic
 
 
 def live_pid(session: CodexSession) -> int | None:
-    """PID of the Codex process that has this thread's rollout open, if any.
+    """PID of the terminal Codex client that has this thread's rollout open, if any.
 
     A thread open in a terminal is locked by that client: ``codex exec resume`` on it fails with
     ``thread-store conflict``. The caller must type into the terminal instead.
     """
+    pid = held_pid(session)
+    return terminal_pid(pid) if pid else None
+
+
+def held_pid(session: CodexSession) -> int | None:
+    """PID of any Codex process holding this thread's rollout, including ``codex exec``."""
     return match_clients(load_sessions(), codex_processes()).get(session.sid)

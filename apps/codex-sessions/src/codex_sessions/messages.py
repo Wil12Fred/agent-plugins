@@ -32,6 +32,7 @@ ES: Mapping[str, str] = {
     "codex.progress": "⏳ Codex sigue trabajando. Último avance ({when}):\n{note}",
     "codex.no_answer": "(no hay respuesta previa en esa sesión)",
     "codex.not_typed": "No pude inyectar en la sesión Codex viva: {info}",
+    "codex.busy": "Codex está ocupado en otro proceso; espera a que termine.",
     "codex.archived": "📦 Sesión `{short}` archivada (el transcript no se borró).",
     "codex.renamed": "✏️ La sesión `{short}` ahora se llama «{name}».",
     "codex.not_renamed": "Codex no renombró `{short}`: {why}",
