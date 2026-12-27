@@ -160,7 +160,9 @@ export type MachineSession = {
 export type Needs = { kind: string; text: string; since: number | null; open: boolean; /** The questions it asks, when they can be answered from here. */ form?: Form | null; /** The call it asks permission for, when that can be answered from here. */ permission?: Permission | null };
 /** `id`: the call's; an answer for another one is refused. `text`: what it would do, in a line. */
 export type Permission = { id: string; tool: string; text: string };
-export type FormQuestion = { header?: string; question: string; multi: boolean; options: { label: string; description?: string }[] };
+/** `other: false`: a menu the program draws itself, read off its screen, which brings its own rows and
+ * takes no words of one's own. */
+export type FormQuestion = { header?: string; question: string; multi: boolean; options: { label: string; description?: string }[]; other?: boolean };
 /** `id`: an answer to another one is refused. */
 export type Form = { id: string; questions: FormQuestion[] };
 /** One for each question, in order: the options chosen, by their place, and one's own words. */

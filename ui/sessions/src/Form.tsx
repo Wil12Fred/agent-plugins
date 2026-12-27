@@ -67,7 +67,7 @@ export function FormView({ form, sending, problem, onSend }: { form: Form; sendi
               </Text>
               {question.multi ? <Text style={styles.about}>Choose one or more.</Text> : null}
               {question.options.map((one, index) => option(one.label, one.description || "", draft.choices.includes(index), () => change(at, picked(question, draft, index))))}
-              {option("Other", "", draft.other, () => change(at, picked(question, draft, "other")))}
+              {question.other === false ? null : option("Other", "", draft.other, () => change(at, picked(question, draft, "other")))}
               {draft.other ? (
                 <TextInput
                   style={styles.field}
