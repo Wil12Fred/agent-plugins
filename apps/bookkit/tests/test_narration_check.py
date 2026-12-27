@@ -10,6 +10,7 @@ import shutil
 import sys
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any
 
 import pytest
 from conftest import edit
@@ -18,7 +19,7 @@ from test_audio import FAKE
 from test_cli import run
 from test_narration import N1, narrate, source
 
-from bookkit import audio, narration, narration_check, spoken
+from bookkit import audience, audio, narration, narration_check, spoken
 from bookkit.book import read
 from bookkit.rules import check
 
@@ -369,21 +370,110 @@ def test_the_sample_command_needs_out(
     assert out.is_file()
 
 
-def test_an_audiences_view_is_read_as_written(copy_book: Copy) -> None:
-    """A narration may say what only some may hear and carries no audience, so a view of a
-    book that declares audiences leaves it out; the whole book plays it."""
-    from bookkit.audience import view
+B1 = "01-basics.md"
 
+
+def tell(book: Path, entries: dict[str, str], lang: str = "en") -> None:
+    """Narrate sections of the support book, each stamped with its source in the whole book."""
+    found = {s.locator: s for s in spoken.narration_sources(read(book), lang)}
+    out = ["<!-- a note for the narrator only -->\n"]
+    for anchor, words in entries.items():
+        item = found[f"{B1}#{anchor}"]
+        out.append(
+            f'{"#" * item.level} <a id="{anchor}"></a>Title {anchor}\n'
+            f"<!-- source: {item.source} words: {item.words} -->\n\n{words}\n"
+        )
+    file = narration.path(book, lang, B1)
+    file.parent.mkdir(parents=True, exist_ok=True)
+    file.write_text("\n".join(out), encoding="utf-8")
+
+
+def read_aloud(book: Any, lang: str = "en") -> str:
+    return "\n".join(c.text for c in spoken.speak(book, lang).chapters)
+
+
+def test_an_audiences_view_plays_what_narrates_only_what_it_holds(copy_book: Copy) -> None:
+    """Rule: a view plays the narration of each section it holds whole, in each language, and
+    holds nothing of the others: no word, no title, no comment. A narration carries no
+    audience, so one of a section the reader does not see may not reach them."""
     book = copy_book("support")
-    first = spoken.narration_sources(read(book))[0]
-    chapter, _, anchor = first.locator.partition("#")
-    file = narration.path(book, "en", chapter)
-    file.parent.mkdir(parents=True)
-    file.write_text(
-        f'{"#" * first.level} <a id="{anchor}"></a>Title\n'
-        f"<!-- source: {first.source} words: {first.words} -->\n\nOnly narrated.\n",
-        encoding="utf-8",
+    for lang in ("en", "es"):
+        tell(book, {"1.1": f"Open words {lang}.", "1.2": f"Staff words {lang}."}, lang)
+    assert check(read(book)).problems == []
+    with audience.view(read(book), "client") as shown:
+        for lang in ("en", "es"):
+            assert f"Open words {lang}." in read_aloud(shown, lang)
+            kept = narration.path(shown.path, lang, B1).read_text(encoding="utf-8")
+            assert "Staff" not in kept and "Title 1.2" not in kept and "note" not in kept
+    with audience.view(read(book), "staff") as shown:
+        assert "Open words en." in read_aloud(shown) and "Staff words en." in read_aloud(shown)
+
+
+def test_a_view_leaves_out_the_narration_of_a_section_it_cuts(copy_book: Copy) -> None:
+    """Rule: a section that lost a block to the audience is read as written: its narration
+    explains the block too. Control: a reader of the whole section hears it."""
+    book = copy_book("support")
+    edit(book / B1, "id: def-account\n", "id: def-account\naudience: staff\n")
+    edit(
+        book / "translations" / "es" / B1, "id: def-account\n", "id: def-account\naudience: staff\n"
     )
-    assert "Only narrated." in spoken.speak(read(book)).chapters[0].text
-    with view(read(book), "client") as shown:
-        assert "Only narrated." not in "".join(c.text for c in spoken.speak(shown).chapters)
+    tell(book, {"1.1": "An account is explained here."})
+    assert check(read(book)).problems == []
+    with audience.view(read(book), "client") as shown:
+        assert "explained here" not in read_aloud(shown)
+        assert not (shown.path / narration.FOLDER).exists()
+    with audience.view(read(book), "staff") as shown:
+        assert "explained here" in read_aloud(shown)
+
+
+def test_a_view_drops_the_mark_of_an_exercise_it_hides(copy_book: Copy) -> None:
+    """Rule: a mark placing a hidden exercise goes with it: its id would name it, and the
+    view's own check would refuse it. Control: the mark of one it sees stays, in its place."""
+    book = copy_book("support")
+    tell(
+        book,
+        {"1.1": "First.\n\n[[exercise ex-sign-in]]\n\n[[exercise ex-reset-for-client]]\n\nLast."},
+    )
+    with audience.view(read(book), "client") as shown:
+        kept = narration.path(shown.path, "en", B1).read_text(encoding="utf-8")
+        assert "[[exercise ex-sign-in]]" in kept and "ex-reset-for-client" not in kept
+        said = read_aloud(shown)
+        assert said.index("First.") < said.index("What does a client sign in") < said.index("Last.")
+
+
+def test_a_view_plays_no_stale_narration(copy_book: Copy) -> None:
+    """Rule: an entry the whole book does not play is not played in a view."""
+    book = copy_book("support")
+    tell(book, {"1.1": "Old words."})
+    edit(book / B1, "ask the\nstudio for help", "ask the\nstudio for some help")
+    with audience.view(read(book), "client") as shown:
+        assert "Old words." not in read_aloud(shown)
+
+
+# --- runs in another language ----------------------------------------------------------------
+
+
+def test_warnings_are_of_what_is_heard(copy_book: Copy) -> None:
+    """Rule: a run that looks written in another language is a warning where a voice reads it:
+    in the narration that is played, at its line, and no longer in the text it replaced; an
+    exercise's stays, since it is read either way. A warning does not fail the report."""
+    book = copy_book("good")
+    edit(book / N1, "stands for fifty.", "stands for fifty. Esto es para que los niños lo vean.")
+    before = spoken.speak(read(book)).maybe
+    assert [(u.where.split(":")[0], u.reading) for u in before] == [(N1, "es")]
+    file = narrate(book, "First words here.\nPero esto es para los niños.")
+    found = spoken.speak(read(book)).maybe
+    line = file.read_text(encoding="utf-8").splitlines().index("Pero esto es para los niños.") + 1
+    assert [(u.where, u.locator) for u in found] == [(f"narration/en/{N1}:{line}", f"{N1}#1.1")]
+    report = narration_check.check(read(book), "en")
+    assert [p.rule for p in report.warnings if p.rule == "narration-lang"] == ["narration-lang"]
+    assert "narration-lang" not in {p.rule for p in report.problems}
+    narrate(book, 'First words here. <span lang="es">Pero esto es para los niños.</span>')
+    assert spoken.speak(read(book)).maybe == []
+
+
+def test_a_variable_named_y_is_not_spanish() -> None:
+    """Rule: two different words of the other language, not one twice: a narrated formula
+    ("x plus y times y prime") was called Spanish. Control: a Spanish run still is."""
+    assert spoken.other_language("equals 2 x plus y plus x times y prime", "en") == []
+    assert spoken.other_language("esto es para los niños", "en") != []

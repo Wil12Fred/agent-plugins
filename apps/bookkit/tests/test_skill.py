@@ -5,6 +5,7 @@ each shown to fail on a mutation of ``tests/fixtures/books/skills`` beside its c
 from __future__ import annotations
 
 import importlib.util
+import json
 import re
 import shutil
 from collections.abc import Callable
@@ -285,6 +286,37 @@ def test_check_fails_naming_each_difference(
     assert code != 0
     assert any(line.startswith(f"DIFF {expected}") for line in text.splitlines()), text
     assert files(out) == before
+
+
+def test_check_shows_a_short_diff_of_each_file_that_differs(
+    capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    """Rule: under each ``DIFF differs`` line, what is there (-) and what the book gives (+),
+    cut when long, so a reviewer tells a hand edit from a stale file without a write; files
+    that are equal, missing or extra have none, and a change of line endings is named."""
+    out = tmp_path / "out"
+    export(capsys, out)
+    main = out / REVIEW / "SKILL.md"
+    edit(main, "Fetch the change", "Fetch the change by hand")
+    code, text = run(capsys, "skill", str(BOOK), "--out", str(out), "--check")
+    assert code == 7
+    lines = text.splitlines()
+    at = lines.index(f"DIFF differs: {REVIEW}/SKILL.md")
+    shown = [x for x in lines[at + 1 :] if x.startswith("    ")]
+    assert any(x.startswith("    -") and "Fetch the change by hand" in x for x in shown)
+    assert any(x.startswith("    +") and "Fetch the change" in x for x in shown)
+    code, text = run(capsys, "--json", "skill", str(BOOK), "--out", str(out), "--check")
+    assert list(json.JSONDecoder().raw_decode(text)[0]["data"]["diffs"]) == [f"{REVIEW}/SKILL.md"]
+
+    export(capsys, out)
+    body = main.read_bytes()
+    main.write_bytes(body.replace(b"\n", b"\r\n"))
+    code, text = run(capsys, "skill", str(BOOK), "--out", str(out), "--check")
+    assert code == 7 and "    (only line endings or the final newline differ)" in text
+    main.write_bytes(body + b"".join(b"extra %d\n\n" % n for n in range(40)))
+    code, text = run(capsys, "skill", str(BOOK), "--out", str(out), "--check")
+    cut = [x for x in text.splitlines() if x.startswith("    ")]
+    assert len(cut) == 21 and "more line(s)" in cut[-1]
 
 
 def test_a_folder_without_the_marker_is_refused_and_left_as_it_is(

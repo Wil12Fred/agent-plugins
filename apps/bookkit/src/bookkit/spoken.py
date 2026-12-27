@@ -340,8 +340,8 @@ _CHUNK = re.compile(r"[^.!?:;\"“”«»()*_\n]+")
 
 def other_language(text: str, lang: str) -> list[tuple[str, str]]:
     """The runs of ``text`` (between punctuation, quotes and emphasis) that look written in
-    the other of English and Spanish: three words or more, two of them the other's and none
-    ``lang``'s. A guess for a writer to look at, never a reading."""
+    the other of English and Spanish: three words or more, two different ones the other's and
+    none ``lang``'s. A guess for a writer to look at, never a reading."""
     if lang not in _ONLY:
         return []
     other = "es" if lang == "en" else "en"
@@ -350,7 +350,7 @@ def other_language(text: str, lang: str) -> list[tuple[str, str]]:
         words = [w.lower() for w in re.findall(r"[A-Za-zÀ-ÿ']+", m.group(0))]
         if len(words) < 3:
             continue
-        theirs = sum(w in _ONLY[other] for w in words)
+        theirs = len({w for w in words if w in _ONLY[other]})  # "x plus y times y": one word
         if theirs >= 2 and not any(w in _ONLY[lang] for w in words):
             found.append((other, " ".join(m.group(0).split())))
     return found
@@ -589,6 +589,8 @@ class _Reader:
         self.field_lang: str | None = None
         """The language of the typed block being read, when the book gives its kind one."""
         self.maybe: list[Unsaid] = []
+        self.maybe_exercise: list[bool] = []
+        """For each of :attr:`maybe`, whether it is in an exercise."""
         self.depth = 0
         """How deep in :meth:`markdown`: 1 is the chapter's own text, more a block's field."""
         self.parts: list[tuple[str, str]] = []
@@ -666,6 +668,11 @@ class _Reader:
         self.unsaid.append(Unsaid(f"{self.shown}:{line}", self.locator, kind, text, reading, why))
         self.unsaid_exercise.append(self.reading_exercise is not None)
 
+    def doubt(self, item: Unsaid) -> None:
+        """A warning about the text being read (:attr:`Spoken.maybe`)."""
+        self.maybe.append(item)
+        self.maybe_exercise.append(self.reading_exercise is not None)
+
     # inline ------------------------------------------------------------------------------
 
     def formula(self, text: str, line: int, kind: str = "span") -> str:
@@ -713,7 +720,7 @@ class _Reader:
             for guess, run in other_language(
                 CODE_SPAN.sub(" ", LANG_SPAN.sub(" ", text)), self.lang
             ):
-                self.maybe.append(
+                self.doubt(
                     Unsaid(
                         f"{self.shown}:{self._line_of(run.split()[0], line)}",
                         self.locator,
@@ -769,7 +776,7 @@ class _Reader:
         text = self.terms_in(text, keep, line)
         if not self.silenced > self.floor:
             for broken in broken_by_ipa(text, self.words):
-                self.maybe.append(
+                self.doubt(
                     Unsaid(
                         f"{self.shown}:{line}",
                         self.locator,
@@ -1477,7 +1484,8 @@ def _narrate(
     """Replace, in ``reader``'s parts, the reading of each section with a fresh entry by the
     entry's words: its title under the book's label, its paragraphs, its section's exercises
     where its marks put them (the rest after it). What the replaced text could not say is
-    no longer unsaid; an exercise's still is."""
+    no longer unsaid, nor a warning; an exercise's still is, and the entry's own runs in
+    another language are warnings of the narration's file."""
     where = f"{narration.FOLDER}/{found.lang}/{told.file}"
     for line, problem in told.problems:
         found.narration.append(
@@ -1526,6 +1534,28 @@ def _narrate(
     ]
     reader.unsaid = [u for u, _e in keep]
     reader.unsaid_exercise = [e for _u, e in keep]
+    reader.maybe = [
+        u
+        for u, e in zip(reader.maybe, reader.maybe_exercise, strict=True)
+        if e or u.locator not in fresh
+    ]
+    for locator, entry in fresh.items():
+        reader.maybe += _unmarked(entry, locator, where, found.lang)
+
+
+def _unmarked(entry: narration.Entry, locator: str, where: str, lang: str) -> list[Unsaid]:
+    """The runs of a narration that look written in another language and are not marked."""
+    out: list[Unsaid] = []
+    for text in (entry.title, *(p for p in entry.paragraphs if not p.startswith("[["))):
+        for guess, run in other_language(LANG_SPAN.sub(" ", text), lang):
+            start = run.split()[0]
+            line = next(
+                (n for n, written in entry.lines if written in text and start in written),
+                entry.line,
+            )
+            reason = f'looks {guess}: mark it <span lang="{guess}">...</span>'
+            out.append(Unsaid(f"{where}:{line}", locator, "lang", run, guess, reason))
+    return out
 
 
 def _told(

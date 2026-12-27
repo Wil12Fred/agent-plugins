@@ -225,11 +225,14 @@ def check(book: Book, lang: str, chapter: str | None = None) -> Report:
 
     replaced = {s.locator: s for s in narration_sources(book, lang, chapter)}
     report = Report(book.meta.id, lang)
+    said = speak(book, lang, chapter=chapter)
     report.unsaid = [
-        u
-        for u in speak(book, lang, chapter=chapter).unsaid
-        if chapter is None or u.locator.partition("#")[0] == chapter
+        u for u in said.unsaid if chapter is None or u.locator.partition("#")[0] == chapter
     ]
+    for run in said.maybe:  # the book's own are spoken-check's; these are the narrator's
+        if run.where.startswith(f"{narration.FOLDER}/"):
+            message = f"{run.text!r} {run.reason}"
+            report.warnings.append(Problem(run.where, "narration-lang", message))
     for file in _files(book, lang, chapter):
         report.problems += _form(book, lang, file)
         for entry in file.told.entries.values():

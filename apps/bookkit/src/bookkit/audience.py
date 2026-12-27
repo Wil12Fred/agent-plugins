@@ -37,6 +37,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from bookkit import narration
 from bookkit.book import (
     AUDIENCE_START,
     AUDIENCES,
@@ -449,7 +450,8 @@ def restrict(book: Book, audience: str, into: Path) -> Book:
     if not chapter_files(into):
         shutil.rmtree(into)
         raise Restricted(f"nothing in {book.meta.id} is for the audience {audience}")
-    held = "".join(_text_of(target) for _, _, _, target, _ in folders)
+    told = {lang: _narrations(book, seen, audience, into, lang) for *_, lang in folders}
+    held = "".join(_text_of(target) + told[lang] for _, _, _, target, lang in folders)
     (into / META_FILE).write_text(_meta(book, seen.knows[audience], held), encoding="utf-8")
     visible = {loc for loc, who in seen.nodes.items() if audience in who}
     if (book.path / CONCEPT_MAP).is_file():
@@ -473,7 +475,8 @@ def restrict(book: Book, audience: str, into: Path) -> Book:
     for lang, hints in book.hints.items():
         _dump(into / "hints" / f"{lang}.json", {k: v for k, v in hints.items() if k in visible})
     for _, _, _, target, lang in folders:
-        _spoken_map(book.path / SPOKEN / f"{lang}.json", into / SPOKEN / f"{lang}.json", target)
+        words = SPOKEN + f"/{lang}.json"
+        _spoken_map(book.path / words, into / words, _text_of(target) + told[lang])
     if (book.path / CONTENTS).is_file():
         shutil.copyfile(book.path / CONTENTS, into / CONTENTS)  # its Studied marks
     contents.write(read(into))
@@ -483,6 +486,42 @@ def restrict(book: Book, audience: str, into: Path) -> Book:
     if not again.ok:  # a restriction must never break a book that passed: a bug, not a book
         raise BookProblems(f"{book.meta.id} ({audience})", again.problems)
     return found
+
+
+def _narrations(book: Book, seen: Visibility, audience: str, into: Path, lang: str) -> str:
+    """Write the narration of ``lang`` a view keeps, and return its text. A narration carries
+    no audience, so an entry is kept only where the view holds everything it narrates: its
+    stamp is the source of the section as the view has it (:func:`narration.sources`). One
+    whose section lost a block or the whole of its text is left out, and what is left is read
+    as written. A mark placing an exercise the audience does not see goes; so do comments."""
+    folder = into if lang == book.meta.language else into / book.translation_folders[lang]
+    kept: list[str] = []
+    for path in chapter_files(folder):
+        told = narration.read(narration.path(book.path, lang, path.name))
+        sources = narration.sources(path.read_text(encoding="utf-8"))
+        entries: list[str] = []
+        for entry in told.entries.values():
+            if not entry.source or sources.get(entry.anchor) != (entry.level, entry.source):
+                continue
+            shown = {
+                block.id
+                for block in book.blocks
+                if block.locator == f"{path.name}#{entry.anchor}" and audience in seen.block(block)
+            }
+            body = [
+                p
+                for p in entry.paragraphs
+                if (mark := narration.ONE.match(p)) is None or mark.group(1) in shown
+            ]
+            heading = f'{"#" * entry.level} <a id="{entry.anchor}"></a>{entry.title}'
+            stamp = f"<!-- source: {entry.source} words: {entry.words} -->"
+            entries.append("\n\n".join([f"{heading}\n{stamp}", *body]) + "\n")
+        if entries:
+            target = narration.path(into, lang, path.name)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text("\n".join(entries), encoding="utf-8")
+            kept += entries
+    return "".join(kept)
 
 
 def _toml(value: Any) -> str:
@@ -599,8 +638,8 @@ def _dump(target: Path, data: dict[str, Any]) -> None:
     target.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 
-def _spoken_map(source: Path, target: Path, chapters: Path) -> None:
-    """A language's spoken map, with only the entries its restricted text holds: a key is the
+def _spoken_map(source: Path, target: Path, text: str) -> None:
+    """A language's spoken map, with only the entries ``text``, the view's, holds: a key is the
     text it gives words to, so one from a section the audience does not see would show it."""
     if not source.is_file():
         return
@@ -611,7 +650,6 @@ def _spoken_map(source: Path, target: Path, chapters: Path) -> None:
     if not isinstance(data, dict):
         _dump(target, {})  # unreadable: the restricted view reads it as empty
         return
-    text = _text_of(chapters)
     _dump(target, {k: v for k, v in data.items() if isinstance(k, str) and k in text})
 
 

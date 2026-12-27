@@ -862,8 +862,16 @@ source_words, ratio}], problems, warnings, missing, unsaid}]}`, `state` being `f
 `stale`, `unstamped` or `unknown`; the outer `problems` are the files of no language or
 chapter of the book, reported when neither `--lang` nor `--chapter` is given.
 
-An audience's view (*Audiences*) of a book that declares audiences leaves its narrations
-out: with `--audience` such a book is read as written.
+A run of a narration that looks written in the other of English and Spanish and is not marked
+is a warning (`narration-lang`), as `spoken-check`'s `MAYBE` is for the text; the text a
+narration replaced has no such warning, since nobody hears it.
+
+An audience's view (*Audiences*) plays the narration of each section it holds whole. A
+narration carries no audience, so the test is its stamp: an entry stays when the section as
+the view has it is the one it was written from, and goes when the reader does not see the
+section or a block of it (an exercise aside: it is not narrated, and a mark placing a hidden
+one goes); that section is then read as written. What the words of a narration say beyond
+their section is the narrator's to keep out, as with prose (*Not done*).
 
 ## Audio
 
@@ -993,7 +1001,8 @@ repository's: it is never written, removed or compared. A folder of a skill's na
 and nothing is written; a folder of another name, or marked by another book, is never
 touched. `--check` writes nothing: it renders in memory and exits non-zero naming each file
 in `SKILL.md` or `references/` that differs, is missing or is extra, and each stale marked folder (`DIFF stale: ...`), the
-gate a repository runs on its committed skills. Paths are the arguments', never the working
+gate a repository runs on its committed skills. Under each file that differs it shows a diff of at most 20 lines, `-` what is
+there and `+` what the book gives (`diffs`, by path, with `--json`). Paths are the arguments', never the working
 directory's.
 
 `check` holds each declaration (rule ids above): the name's shape and uniqueness; a
@@ -1142,7 +1151,7 @@ read with `safe_load` only).
 
 ## Tests
 
-696 offline tests: every rule refused on a mutation of the good fixture book
+702 offline tests: every rule refused on a mutation of the good fixture book
 (`tests/fixtures/books/good` has every block kind and a figure spec; `bad-exercise` breaks
 four rules at once), the EPUB checks each shown to fail, the bundle against its schema,
 scaffolding and the MCP round trip, the read-only server a host mounts, the spoken rules on the owner's examples in both

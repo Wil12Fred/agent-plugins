@@ -624,7 +624,8 @@ def skill_command(
         typer.Option(
             "--check",
             help="Write nothing: compare <out> with what would be written, and exit non-zero "
-            "naming every differing, missing, extra or stale file.",
+            "naming every differing, missing, extra or stale file, with a short diff of each "
+            "that differs (- there, + from the book).",
         ),
     ] = False,
 ) -> None:
@@ -636,14 +637,23 @@ def skill_command(
     prune = name is None
     if check_only:
         differences = skill.compare(out, rendered, books, prune=prune)
-        lines = [f"DIFF {d}" for d in differences]
+        diffs = skill.differences(out, rendered)
+        lines = []
+        for d in differences:
+            lines.append(f"DIFF {d}")
+            lines += [f"    {line}" for line in diffs.get(d.removeprefix("differs: "), [])]
         lines.append(
             f"{len(rendered)} skill(s) in {out}: "
             + (f"{len(differences)} difference(s)" if differences else "up to date")
         )
         failed = [f"{out}"] if differences else []
         _report(
-            {"out": str(out), "skills": [r.name for r in rendered], "differences": differences},
+            {
+                "out": str(out),
+                "skills": [r.name for r in rendered],
+                "differences": differences,
+                "diffs": diffs,
+            },
             "\n".join(lines),
             failed,
         )
