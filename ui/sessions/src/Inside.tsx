@@ -12,7 +12,7 @@ import { Panel } from "./Panels";
 
 const LOOK_MS = 3000;
 /** Drawn as chat-ui's steps are, not the text marks ▸ ✓ ✗ –, which change with the font. */
-const MARK: Record<string, IconName> = { running: "play", done: "check", failed: "close", stopped: "dash" };
+const MARK: Record<string, IconName> = { running: "running", done: "check", failed: "fail", stopped: "dash" };
 
 /** A state's icon, in the danger colour when it failed; nothing for a state it has no icon of. */
 function Mark({ state, size }: { state: string; size: number }) {

@@ -43,6 +43,10 @@ const STROKES = {
   record: '<circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="2.5"/>',
   hand: '<path d="M8 12.5V6a1.5 1.5 0 0 1 3 0v5.5"/><path d="M11 11V4.5a1.5 1.5 0 0 1 3 0V11"/><path d="M14 11V6a1.5 1.5 0 0 1 3 0v8"/><path d="M17 9.5a1.5 1.5 0 0 1 3 0V14a7 7 0 0 1-7 7h-1a6.5 6.5 0 0 1-5.4-2.9L4.2 15.6a1.5 1.5 0 0 1 2.4-1.8L8 15.5V12.5"/>',
   radio: '<circle cx="12" cy="12" r="8"/>',
+  // A step's state, told by shape and not colour alone (WCAG 1.4.1): an open ring going round, a ring
+  // with a cross; done and stopped are `check` and `dash`.
+  running: '<path d="M12 3.5a8.5 8.5 0 1 1-8.5 8.5"/>',
+  fail: '<circle cx="12" cy="12" r="8.5"/><path d="M8.75 8.75l6.5 6.5M15.25 8.75l-6.5 6.5"/>',
   radioOn: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="1.8" stroke-width="3.6"/>',
 };
 

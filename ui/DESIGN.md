@@ -63,7 +63,9 @@ and is agreed with the other app's session first (`make ui-check` here, `make ap
   `text`, `muted`, `accent` and `onAccent` on their own grounds do.
 - **The same meaning gets the same icon everywhere**: `voice` (waveform) for voice mode and for what was
   spoken, `mic` for recording a voice note and for unmuting, `micOff` for muting, `close` to close or
-  remove, `file` for an attached file, `book` for a book's place, `hand` for what a session waits for.
+  remove, `file` for an attached file, `book` for a book's place, `hand` for what a session waits for, and
+  a step's state as `running` (an open ring), `check` (done), `fail` (a ring with a cross) and `dash`
+  (stopped): told apart by shape, not colour alone (WCAG 1.4.1), so `close` and `play` are not reused for them.
 
 ## 4. Placement
 

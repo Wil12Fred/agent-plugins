@@ -114,7 +114,7 @@ export type StepState = "running" | "done" | "failed" | "stopped";
 export type StepView = { key: string; text: string; words?: boolean; state: StepState };
 
 /** Drawn, not the text marks ▸ ✓ ✗ –: those change with the font, and a phone may draw them as emoji. */
-const MARK: Record<StepState, IconName> = { running: "play", done: "check", failed: "close", stopped: "dash" };
+const MARK: Record<StepState, IconName> = { running: "running", done: "check", failed: "fail", stopped: "dash" };
 
 /** "Working… 12s": the word, the dots that move, and what comes after them. A reader is told the word
  * when it appears, and nothing at each second. */
