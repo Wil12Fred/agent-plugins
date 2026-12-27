@@ -80,6 +80,10 @@ class CodexEngine:
         session, _ = sessions.resolve_session(sid)
         return sessions.live_pid(session) if session else None
 
+    def live_pids(self) -> dict[str, int]:
+        """Threads whose rollout is held read-write, for listings and lifecycle events."""
+        return processes.match_clients(transcripts.load_sessions(), processes.codex_processes())
+
     def dispatch(
         self,
         sid: str,

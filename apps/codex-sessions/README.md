@@ -39,8 +39,8 @@ Option → environment → `$XDG_CONFIG_HOME/codex-sessions/config.toml` (or the
 | `timeout` | `CODEX_SESSIONS_TIMEOUT` | `900` | seconds a `codex exec` may take |
 | `wait` | `CODEX_SESSIONS_WAIT` | `900` | seconds to wait for an open session |
 | `poll` | `CODEX_SESSIONS_POLL` | `3` | seconds between looks |
-| `start_window` | `CODEX_SESSIONS_START_WINDOW` | `120` | how late a client marks its session |
-| `active_window` | `CODEX_SESSIONS_ACTIVE_WINDOW` | `10` | how recent a transcript counts as busy |
+| `start_window` | `CODEX_SESSIONS_START_WINDOW` | `120` | legacy compatibility setting; it does not decide whether a thread is open |
+| `active_window` | `CODEX_SESSIONS_ACTIVE_WINDOW` | `10` | activity fallback for details; it does not decide whether a thread is open or busy in a row |
 | `worker_ready_wait` | `CODEX_SESSIONS_WORKER_READY_WAIT` | `20` | how long a launched worker may take to take a prompt |
 | `reply_language` | `CODEX_SESSIONS_REPLY_LANGUAGE` | | asks `send` and `new` for a language |
 | `reply_suffix` | `CODEX_SESSIONS_REPLY_SUFFIX` | | added to every instruction |
@@ -173,10 +173,36 @@ transcripts of a machine): 192 transcripts, 1 GB, were listed in 2.3 s and are i
 on 2026-12-26). One that never says something, as one opened by an agent with no prompt a person
 wrote, is still read through from that end.
 
-A client that could be two sessions, or a session that could be two clients, is never typed
-into or ended: the pid would be a guess.
+### Open, busy, idle and closed
 
-A client is paired with its thread by the answers it showed: it logs each one's time and size under
-its pid, and the transcript has the same. Only a client that showed nothing yet is paired by when
-it started. After `/resume` inside a client, the new thread is known once it has answered twice; after
-`/new`, the client is nobody's until then.
+The only source of whether a thread is open, and of the PID offered for it, is the kernel's file
+descriptor table. A thread is **open** when a running Codex process has its
+`sessions/.../rollout-<timestamp>-<sid>.jsonl` file in `/proc/<pid>/fd`, and the corresponding
+`/proc/<pid>/fdinfo/<fd>` access mode is read-write (`O_RDWR`). A read-only descriptor held by an
+editor or an inspection tool does not count. A process that has gone away while `/proc` is read is
+ignored. **Busy** means open plus the turn state in Codex's turn log; **idle** means open with no
+running turn; **closed** means no process holds the rollout, regardless of its age.
+
+Codex 0.177.4 was measured before this definition was implemented:
+
+| Case | Observation |
+| --- | --- |
+| New interactive client before its first message | No rollout is held, so no thread is listed. |
+| First answer | Its rollout is held read-write. |
+| `/new`, before the new answer | The old rollout remains held. |
+| `/new`, after the new answer | Both rollouts remain held at least 20 seconds. |
+| Client closed | Neither rollout remains held. |
+| `codex exec`, during / after its turn | Its rollout is held read-write during the turn, then no process holds it. |
+| 11 current interactive clients | 11 of 11 mapped to one read-write rollout each; each matched its `resume` argument and worker record. None of the other 95 threads was held. |
+| `/resume` to another thread; client with subagents | Not measured in the throwaway run. The unit contract excludes child rollouts from the displayed root. |
+
+One client can hold more than one root rollout after `/new`, but it displays and accepts input for
+only one. The matcher chooses that root from the newest answer the client displayed, using
+`evidence.py`; if that does not distinguish roots, it uses the newest rollout write. A tie gets no
+PID. A rollout whose `attached_thread_parent_id` or `thread_spawn_edges` identifies it as a child is
+not a second displayed session. Those tables describe parentage, not liveness.
+
+Codex's `state_5.sqlite` `threads` table has no active or PID column. Its app-server
+`ThreadStatus` (`notLoaded`, `idle`, `systemError`, `active`) is local to the server connection:
+an independently started app-server reported `notLoaded` for all 100 threads, including the 11
+held by other Codex processes. It cannot replace `/proc` for cross-process liveness.

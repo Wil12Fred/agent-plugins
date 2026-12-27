@@ -130,14 +130,9 @@ def tmux_ops() -> Tmux:
     )
 
 
-def clients(record: Record | None = None) -> dict[str, int]:
+def clients() -> dict[str, int]:
     """``{thread id: pid}`` of every interactive Codex that can only be that thread's."""
-    records = {}
-    if record and (sid := str(record.get("sid") or "")):
-        records[sid] = record
-    return processes.match_clients(
-        transcripts.load_sessions(), processes.codex_processes(), records=records
-    )
+    return processes.match_clients(transcripts.load_sessions(), processes.codex_processes())
 
 
 def command_line(pid: int) -> list[str]:
@@ -359,7 +354,7 @@ def plan(spec: CodexWorker, record: Record, *, recent: bool) -> Plan:
     dropped = None
     if recorded and not thread_exists(recorded):
         dropped, recorded = recorded, None
-    live = clients(record)
+    live = clients()
     if not tmux.exists(spec.session):
         how = f"resuming thread {recorded}" if recorded else "with a new thread"
         return _held(live, recorded, None) or Plan(

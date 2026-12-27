@@ -22,7 +22,6 @@ from codex_sessions.drive import (
 )
 from codex_sessions.listing import list_sessions
 from codex_sessions.processes import (
-    CLOCK_TOLERANCE,
     Process,
     live_pid,
     match_clients,
@@ -65,7 +64,6 @@ def __getattr__(name: str) -> Any:
 
 
 __all__ = [
-    "CLOCK_TOLERANCE",
     "COMPOSER",
     "FOLLOW_UP_RE",
     "SID_TOKEN_RE",

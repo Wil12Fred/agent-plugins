@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import subprocess
 import tomllib
-from datetime import datetime
 from importlib.metadata import entry_points
 from pathlib import Path
 from types import SimpleNamespace
@@ -97,18 +96,14 @@ def test_a_listing_never_shows_a_pid_that_live_pid_refuses(
     clients: list[tuple[int, str, float]] = []
     monkeypatch.setattr(processes, "codex_processes", lambda: clients)
     monkeypatch.setattr(listing, "codex_processes", lambda: clients)
-    file = home / "sessions" / f"rollout-{ONE}.jsonl"
-    file.write_text(file.read_text().replace('"cwd"', '"timestamp": "2026-12-01T10:00:00Z", "cwd"'))
     session = codex.find_session(ONE)
-    assert session.started_at and session.cwd
-    started = datetime.fromisoformat(session.started_at.replace("Z", "+00:00")).timestamp()
-    for start in (started + 5000, started):
-        clients[:] = [(77, str(Path(session.cwd).resolve()), start)]
-        [row] = listing.list_sessions(all_projects=True, active_window=0)
-        assert row["pid"] == processes.live_pid(session)
-        assert row["pid"] == (77 if start == started else None)
-        assert row["opening"] and row["opening"] == session.first_user
-        assert row["status"] == ("idle" if row["pid"] else "closed")
+    assert session.cwd
+    clients[:] = [(77, str(Path(session.cwd).resolve()), 1.0)]
+    monkeypatch.setattr(processes, "_rollouts", lambda pid: {ONE: 1.0})
+    [row] = listing.list_sessions(all_projects=True, active_window=0)
+    assert row["pid"] == processes.live_pid(session) == 77
+    assert row["opening"] and row["opening"] == session.first_user
+    assert row["status"] == "idle"
     clients.clear()
     [row] = listing.list_sessions(all_projects=True, active_window=0)
     assert row["status"] == "closed"
@@ -260,15 +255,12 @@ class TestCommand:
         assert code == drive.UNFINISHED and "still working" in text and "done" not in text
 
 
-def test_the_start_window_is_configuration(home: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_an_old_unheld_thread_is_closed_regardless_of_age(home: Path) -> None:
+    """Rule: age never makes a thread open; only a held rollout does."""
     found = codex.CodexSession(
-        "a", Path("/x"), "/tmp", "2026-01-01T00:01:00+00:00", None, None, "", "", 0.0
+        "a", Path("/x"), "/tmp", "2020-01-01T00:01:00+00:00", None, None, "", "", 0.0
     )
-    start = processes._markers(found)[0] - 60
-    cwd = str(Path("/tmp").resolve())
-    assert processes.match_clients([found], [(1, cwd, start)]) == {"a": 1}
-    monkeypatch.setenv("CODEX_SESSIONS_START_WINDOW", "30")
-    assert processes.match_clients([found], [(1, cwd, start)]) == {}
+    assert processes.match_clients([found], [(1, "/tmp", 1.0)]) == {}
 
 
 def test_the_old_constants_follow_the_settings(monkeypatch: pytest.MonkeyPatch) -> None:
