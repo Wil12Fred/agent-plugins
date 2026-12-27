@@ -15,6 +15,7 @@ a symbol it leaves behind is reported as not said.
 from __future__ import annotations
 
 import re
+import unicodedata
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 
@@ -556,6 +557,20 @@ def _decimal_commas(text: str) -> str:
     return re.sub(r"(?<![\w.,])(\d+),(?!\d{3}(?!\d)(?<!\b0,\d{3}))(\d+)(?![\w,]|\.\d)", mark, text)
 
 
+ACCENTED = re.compile(
+    r"(?<![^\W_])(?:[ᾱŷ]|[α-ω][\u0302\u0304]|[a-zA-Z][\u0302\u0304](?!_))(?![^\W_])(?:_(\d+))?"
+)
+"""A letter with a bar or a hat over it, an average or an estimate: ``ᾱ_t``, ``ε̂``, ``x̄``."""
+
+
+def _accent(m: re.Match[str]) -> str:
+    """``ᾱ`` as ``α_bar``, which has a reading."""
+    marked = unicodedata.normalize("NFD", m.group(0))
+    below = f"_{{{m.group(1)}}}" if m.group(1) else ""
+    return f"{marked[:1]}_{'hat' if marked[1:2] == HAT else 'bar'}{below}"
+
+
+HAT = "\u0302"
 GROUPED = re.compile(r"(?<![\w)\]])\(([^()\[\]{}]*)")
 OPERATED = re.compile(r"\s[-−+*/×·÷]\s")
 
@@ -1147,7 +1162,7 @@ class _Speaker:
         text = node.text.replace("_", "")
         if text.endswith("%"):
             return f"{self._num(Node('num', text[:-1]))} {self.w('percent')}"
-        text = text.replace(COMMA, ",")
+        text = text.replace(COMMA, ".")
         m = re.fullmatch(r"([\d.]+)[eE]([-+]?)(\d+)", text)
         if m:
             sign = f"{self.w('-')} " if m.group(2) == "-" else ""
@@ -1503,7 +1518,7 @@ def say(formula: str, lang: str, *, partial: bool = False) -> Said:
         return Said(_path(text, lang), True)
     if TILDED.fullmatch(text) and not _mathword(text[1:]):
         return Said(f"{_pick(TILDE, lang)} {text[1:]}", True)
-    text = _thousands_grouped(text)
+    text = _thousands_grouped(ACCENTED.sub(_accent, text))
     if lang == "es":
         text = _decimal_commas(text)
     try:
@@ -1543,6 +1558,7 @@ def _coded(prose: str, lang: str) -> str:
     if lang not in LANGS:
         return prose
     dot = word("point", lang)
+    prose = re.sub(rf"(\d){COMMA}(?=\d)", rf"\1 {dot} ", prose)
     return CODE.sub(lambda m: " ".join(dot if c == "." else c for c in m.group(0)), prose)
 
 
@@ -1617,7 +1633,7 @@ _SYMBOL_WORDS: dict[str, tuple[str, str]] = {
 
 _CALLED = "|".join(sorted((re.escape(f) for f in FUNCTIONS if f.isalnum()), key=len)[::-1])
 STRONG = re.compile(
-    r"[\^=<>≤≥≈≠→±×∞∑∫√∇∂∈∉⊆⊂⊇⊃∪∩∀∃¬∧∨⌊⌋⌈⌉≪≫∖{}]|[α-ωΑ-Ω]|[a-zA-Z0-9]_[\w{(]|(?<!\w)[a-zA-Z]'"
+    r"[\^=<>≤≥≈≠→±×∞∑∫√∇∂∈∉⊆⊂⊇⊃∪∩∀∃¬∧∨⌊⌋⌈⌉≪≫∖{}]|[α-ωΑ-Ωᾱŷ]|(?<!\w)[a-zA-Z][\u0302\u0304]|[a-zA-Z0-9]_[\w{(]|(?<!\w)[a-zA-Z]'"
     rf"|[{_SUP_CHARS}{_SUB_CHARS}]|\d\(|~(?=\d)|(?<!\w)(?:[a-zA-Z]|\d+)!|\)!"
     r"|^\|{1,2}(?=[^\s|])|(?<=[^\s|])\|{1,2}$|\w·\w"  # |w|, ||x||, a·b; a spaced · is prose
     rf"|(?<![\w.])(?:[a-zA-Z]|{_CALLED})\(|^-\d|\w\*{{1,2}}\w"
@@ -2010,6 +2026,7 @@ def say_prose(
         if _certain(prose[slice(*piece)])
         and (said := _between(prose[slice(*piece)], lang)).confident
     }
+    text = _decimal_commas(prose) if lang == "es" else prose  # as long as the prose
     spans = sorted(known + [(a, b, "") for a, b in [*runs, *beside]])
     out: list[str] = []
     found: list[tuple[str, Said]] = []
@@ -2031,11 +2048,11 @@ def say_prose(
             out += [f" {word('*', lang)} ", said.text]  # a product of two formulas
             last = end
             continue
-        out += [_coded(_minus(prose[last:start], lang), lang), said.text]
+        out += [_coded(_minus(text[last:start], lang), lang), said.text]
         _leftover(prose[last:start], found)
         _unread_dot(prose, last, start, bool(last), True, found)
         last = end
-    out.append(_coded(_minus(prose[last:], lang), lang))
+    out.append(_coded(_minus(text[last:], lang), lang))
     _leftover(prose[last:], found)
     _unread_dot(prose, last, len(prose), bool(last), False, found)
     return "".join(out), found

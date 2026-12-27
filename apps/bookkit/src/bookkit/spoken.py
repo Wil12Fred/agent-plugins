@@ -385,6 +385,8 @@ class Spoken:
     lang: str
     chapters: list[SpokenChapter] = field(default_factory=list)
     unsaid: list[Unsaid] = field(default_factory=list)
+    unsaid_exercises: list[Unsaid] = field(default_factory=list)
+    """Those of :attr:`unsaid` in an exercise, which no narration replaces."""
     maybe: list[Unsaid] = field(default_factory=list)
     """Warnings, never counted as unsaid: a run that looks written in another language and is
     not marked as such (kind ``lang``, ``reading`` the language guessed), and a sentence that
@@ -1521,6 +1523,9 @@ def speak(
             )
         )
         found.unsaid += reader.unsaid
+        found.unsaid_exercises += [
+            u for u, e in zip(reader.unsaid, reader.unsaid_exercise, strict=True) if e
+        ]
         found.maybe += reader.maybe
     return found
 

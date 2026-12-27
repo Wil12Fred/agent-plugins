@@ -169,6 +169,10 @@ class Report:
     missing: list[str] = field(default_factory=list)
     """Headings without an entry, read as written."""
     unsaid: list[Unsaid] = field(default_factory=list)
+    """What the spoken text cannot say and a narration of its section would answer."""
+    unsaid_exercises: list[Unsaid] = field(default_factory=list)
+    """What it cannot say in an exercise, which is never narrated: the book's to put right
+    (``spoken-check`` fails on it), so counted and no failure here."""
 
     @property
     def ok(self) -> bool:
@@ -183,6 +187,7 @@ class Report:
             "warnings": [p.as_dict() for p in self.warnings],
             "missing": self.missing,
             "unsaid": [u.as_dict() for u in self.unsaid],
+            "unsaid_exercises": [u.as_dict() for u in self.unsaid_exercises],
         }
 
     def lines(self) -> list[str]:
@@ -199,6 +204,12 @@ class Report:
             f"{self.book} ({self.lang}): {len(self.entries)} narrated, {len(self.missing)} not, "
             f"{len(self.problems)} error(s), {len(self.unsaid)} unsaid, "
             f"{len(self.warnings)} warning(s)"
+            + (
+                f"; {len(self.unsaid_exercises)} unsaid in exercises, the book's: "
+                "bookkit spoken-check"
+                if self.unsaid_exercises
+                else ""
+            )
         )
         return out
 
@@ -226,9 +237,9 @@ def check(book: Book, lang: str, chapter: str | None = None) -> Report:
     replaced = {s.locator: s for s in narration_sources(book, lang, chapter)}
     report = Report(book.meta.id, lang)
     said = speak(book, lang, chapter=chapter)
-    report.unsaid = [
-        u for u in said.unsaid if chapter is None or u.locator.partition("#")[0] == chapter
-    ]
+    here = [u for u in said.unsaid if chapter is None or u.locator.partition("#")[0] == chapter]
+    report.unsaid = [u for u in here if u not in said.unsaid_exercises]
+    report.unsaid_exercises = [u for u in here if u in said.unsaid_exercises]
     for run in said.maybe:  # the book's own are spoken-check's; these are the narrator's
         if run.where.startswith(f"{narration.FOLDER}/"):
             message = f"{run.text!r} {run.reason}"

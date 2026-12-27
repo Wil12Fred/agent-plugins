@@ -801,12 +801,12 @@ emphasis, two of them words only the other language uses often and none of the s
 
 **Numbers and codes in a formula or in prose.** A `%` after a number is "percent" / "por
 ciento", and a modulo only between two operands (`17 % 5`, `n % 2`). In Spanish `0,5` is one
-number, not a list; `f(1,2)`, `(0,1)` and `1,2,3` stay lists. A classification's code, one letter
+number, "0 punto 5" as `0.5` is, in prose too, not a list; `f(1,2)`, `(0,1)` and `1,2,3` stay lists. A classification's code, one letter
 and digits (`J1100`, `Z00.00`, `S72.001A`), is said character by character, unless the spoken
 map gives it words. A path from the root is said with its slashes and dots (`/cart/checkout` is
 "slash cart slash checkout"), whole, before a shorter key of the map inside it; one closed by a
 slash is left, since `/det/` may be a transcription. `~all` is "tilde all", `~50` and `~n`
-"approximately". Thousands in a calculation between brackets, `(720,000 - 300,000)`, are numbers.
+"approximately". `ᾱ`, `x̄` and `ε̂` are "alpha bar", "x bar" and "epsilon hat". Thousands in a calculation between brackets, `(720,000 - 300,000)`, are numbers.
 
 ### Narration
 
@@ -866,12 +866,14 @@ Freshness is a report.
   2.5 is a warning, outside 0.5 to 4 an error; a source under 50 words may have a narration
   up to 50 words longer whatever the ratio, as a heading alone still needs a sentence. The
   limits are first guesses, to be set by measured narrations;
-- every item of `spoken-check`, narrated section or not, an error;
+- every item of `spoken-check` outside the exercises, narrated section or not, an error; those
+  in an exercise, which no narration replaces, are the book's to put right: counted, no error;
 - the headings without an entry (`missing`), which are read as written: listed, no error.
 
 It checks every language unless `--lang` names one, and exits non-zero on an error. `--json`
 gives `{book, problems, languages: [{lang, ok, entries: [{locator, state, words,
-source_words, ratio}], problems, warnings, missing, unsaid}]}`, `state` being `fresh`,
+source_words, ratio}], problems, warnings, missing, unsaid,
+unsaid_exercises}]}`, `state` being `fresh`,
 `stale`, `unstamped` or `unknown`; the outer `problems` are the files of no language or
 chapter of the book, reported when neither `--lang` nor `--chapter` is given.
 
@@ -1164,7 +1166,7 @@ read with `safe_load` only).
 
 ## Tests
 
-704 offline tests: every rule refused on a mutation of the good fixture book
+705 offline tests: every rule refused on a mutation of the good fixture book
 (`tests/fixtures/books/good` has every block kind and a figure spec; `bad-exercise` breaks
 four rules at once), the EPUB checks each shown to fail, the bundle against its schema,
 scaffolding and the MCP round trip, the read-only server a host mounts, the spoken rules on the owner's examples in both

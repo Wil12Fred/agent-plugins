@@ -523,18 +523,20 @@ def test_a_percent_sign_is_modulo_only_between_two_operands(text: str, es: str, 
 @pytest.mark.parametrize(
     ("text", "said"),
     [
-        ("entre 0,5 % y 2 %", "entre 0,5 % y 2 %"),
+        ("entre 0,5 % y 2 %", "entre 0 punto 5 % y 2 %"),
         ("hasta el 5 % o más", "hasta el 5 % o más"),
-        ("3 + 0,5 = 3,5 %", "3 más 0,5 es igual a 3,5 por ciento"),
-        ("(0,5 + 1)/2", "la cantidad 0,5 más 1, entre 2"),
-        ("x = 0,125", "x es igual a 0,125"),
+        ("3 + 0,5 = 3,5 %", "3 más 0 punto 5 es igual a 3 punto 5 por ciento"),
+        ("(0,5 + 1)/2", "la cantidad 0 punto 5 más 1, entre 2"),
+        ("x = 0,125", "x es igual a 0 punto 125"),
         ("x = 90,000", "x es igual a 90000"),
         ("f(1,2)", "f de 1, 2"),
+        ("mide 1,70 m, y 1,500 pesa", "mide 1 punto 70 m, y 1,500 pesa"),
+        ("las aristas (1,2) y [0,2)", "las aristas (1,2) y [0,2)"),
         ("x = 1,2,3", "x es igual a 1, 2, 3"),
     ],
 )
 def test_a_spanish_decimal_comma_is_one_number(text: str, said: str) -> None:
-    """Rule: "0,5" in a Spanish formula is one number, never "0, 5" with a pause; a comma that
+    """Rule: "0,5" in Spanish is one number, "0 punto 5" as 0.5 is, never "0, 5"; a comma that
     parts arguments or a list still does, and one of thousands is still dropped."""
     assert say_prose(text, "es")[0] == said
 
@@ -591,3 +593,16 @@ def test_a_calculation_after_a_number_keeps_its_brackets() -> None:
     other; a voice pauses at the bracket. Control: after a word it is read as before."""
     assert say_prose("is 2.00 (0.025 × 80).", "en")[0] == "is 2.00 (0.025 times 80)."
     assert say_prose("the total (3 + 2) is", "en")[0] == "the total 3 plus 2 is"
+
+
+def test_a_letter_with_a_bar_or_a_hat_is_said() -> None:
+    """Rule: the mark over a letter is read ("alpha bar"); a voice says nothing for it, and
+    no narration could clear it. Control: an accented word is prose."""
+    assert say_prose("Compute x_t from ᾱ_t and compare", "en")[0] == (
+        "Compute x sub t from alpha bar sub t and compare"
+    )
+    assert say("ᾱ_t", "es").text == "alfa barra subíndice t"
+    assert say("ᾱ_500", "es").text == "alfa barra subíndice 500"
+    assert say("ε\u0302 = 0.5", "en") == Said("epsilon hat equals 0.5", True)
+    assert say_prose("the mean x\u0304 is", "en")[0] == "the mean x bar is"
+    assert say_prose("él está aquí", "es")[0] == "él está aquí"

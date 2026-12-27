@@ -255,7 +255,9 @@ def test_one_chapters_report_is_the_whole_ones_part(copy_book: Copy) -> None:
     alone = narration_check.check(read(book), "en", N1)
     assert alone.entries == whole.entries and alone.warnings == whole.warnings
     assert alone.unsaid == [u for u in whole.unsaid if u.locator.startswith(f"{N1}#")]
-    assert alone.unsaid and len(alone.unsaid) < len(whole.unsaid)
+    others = [u for u in whole.unsaid_exercises if u.locator.startswith(f"{N1}#")]
+    assert alone.unsaid_exercises == others and alone.unsaid
+    assert len(others) < len(whole.unsaid_exercises)
 
 
 # --- the command ---------------------------------------------------------------------------
@@ -477,3 +479,23 @@ def test_a_variable_named_y_is_not_spanish() -> None:
     ("x plus y times y prime") was called Spanish. Control: a Spanish run still is."""
     assert spoken.other_language("equals 2 x plus y plus x times y prime", "en") == []
     assert spoken.other_language("esto es para los niños", "en") != []
+
+
+def test_what_an_exercise_cannot_say_is_the_books(copy_book: Copy) -> None:
+    """Rule: an unsaid item inside an exercise is counted, not a failure: no narration can
+    answer it, and a writer's batch failed on it. ``spoken-check`` still lists it. Control:
+    one in the section's text fails."""
+    book = copy_book("support")
+    edit(book / B1, "prompt: What does a client sign in with?", "prompt: What is `x @@ y`?")
+    found = spoken.speak(read(book))
+    assert (
+        [u.locator for u in found.unsaid]
+        == [f"{B1}#1.1"]
+        == [u.locator for u in found.unsaid_exercises]
+    )
+    report = narration_check.check(read(book), "en")
+    assert report.ok and report.unsaid == [] and len(report.unsaid_exercises) == 1
+    assert "1 unsaid in exercises" in report.lines()[-1]
+    edit(book / B1, "A client signs in with", "A client signs `x @@ y` in with")
+    report = narration_check.check(read(book), "en")
+    assert not report.ok and len(report.unsaid) == 1
