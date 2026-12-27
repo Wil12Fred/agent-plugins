@@ -85,9 +85,7 @@ def menu_on_screen(shown: str | None) -> dict[str, Any] | None:
         elif not rows and not told and EDGE.match(line):
             pass  # an empty line or a rule between the rows and the footer
         elif (
-            line.strip()
-            and line.startswith((" " * 4, "\t"))
-            and not line.lstrip().startswith("│")
+            line.strip() and line.startswith((" " * 4, "\t")) and not line.lstrip().startswith("│")
         ):
             told.append(line.strip())
         else:
@@ -195,9 +193,12 @@ def _kept(sid: str) -> dict[str, Any] | None:
     return call if isinstance(call, dict) and call.get("id") else None
 
 
-def pending(sid: str, lines: Sequence[str]) -> dict[str, Any] | None:
+def pending(sid: str, lines: Sequence[str] | None = None) -> dict[str, Any] | None:
     """``{id, questions: [{header, question, multi, options: [{label, description}]}]}``: the form
     that a session has open, given the end of its transcript."""
+    if lines is None:
+        path = transcripts.find_session(sid)
+        lines = transcripts.tail(path) if path else []
     written, ended = _read(lines)
     call = _kept(sid)
     return _form(call) if call and str(call["id"]) not in ended else written

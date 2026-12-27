@@ -159,10 +159,10 @@ def _tail(path: Path, most: int = TAIL) -> list[str]:
         return []
 
 
-def given_name(path: Path) -> str:
+def given_name(path: Path, lines: Sequence[str] | None = None) -> str:
     """The name a saved session was given (``/rename``, ``--name``), which Claude Code writes
     again as the transcript grows; ``""`` when it was given none."""
-    for line in reversed(_tail(path)):
+    for line in reversed(lines if lines is not None else _tail(path)):
         if '"custom-title"' not in line:
             continue
         try:
@@ -185,8 +185,10 @@ def _compacts_at(model: str) -> int | None:
     return found if isinstance(found, int) and found > 0 else None
 
 
-def held(path: Path) -> Held:
+def held(path: Path, lines: Sequence[str] | None = None) -> Held:
     """The last call's model and tokens, a subagent's aside, looked for from the end back."""
+    if lines is not None:
+        return _held(list(lines))
     most = TAIL
     while not (found := _held(_tail(path, most))).model:
         if most >= MOST_TAIL or most >= _size(path):

@@ -128,14 +128,18 @@ def _state(sid: str) -> dict[str, Any] | None:
     return next((d for d in live.session_files() if d.get("sessionId") == sid), None)
 
 
-def asking(sid: str, state: dict[str, Any] | None = None) -> dict[str, str] | None:
+def asking(
+    sid: str,
+    state: dict[str, Any] | None = None,
+    lines: Sequence[str] | None = None,
+) -> dict[str, str] | None:
     """The call the session ``sid`` asks permission for now, when that prompt can be answered from
     here; ``None`` otherwise."""
     state = state if state is not None else _state(sid)
     if not state or state.get("status") != live.WAITING or state.get("waitingFor") != ASKING:
         return None
     path = transcripts.find_session(sid)
-    found = pending(transcripts.tail(path)) if path else None
+    found = pending(lines if lines is not None else transcripts.tail(path)) if path else None
     pid = state.get("pid")
     if found is None and isinstance(pid, int):
         return on_screen(terminals.screen(pid))

@@ -20,7 +20,7 @@ from typing import Any
 import terminals
 from opscore.said import Said, said
 
-from claude_sessions import live
+from claude_sessions import live, transcripts
 from claude_sessions.tmuxworker import footer_mode, normalise, screen
 
 OFFERED = ("manual", "acceptEdits", "plan", "auto")
@@ -68,12 +68,16 @@ def _noted(lines: Sequence[str]) -> str | None:
     return None
 
 
-def mode(pid: int, lines: Sequence[str]) -> dict[str, Any] | None:
+def mode(pid: int, lines: Sequence[str] | None = None) -> dict[str, Any] | None:
     """``{now, offered}`` for a running session; ``None`` when it cannot be told. With a terminal
     that cannot be read, ``now`` is the mode of its last prompt, nothing is ``offered`` and
     ``why`` says so."""
     if now := _shown(pid):
         return {"now": now, "offered": list(OFFERED)}
+    if lines is None:
+        state = next((d for d in live.session_files() if d.get("pid") == pid), None)
+        path = transcripts.find_session(str(state.get("sessionId") or "")) if state else None
+        lines = transcripts.tail(path) if path else []
     noted = _noted(lines)
     return {"now": noted, "offered": [], "why": UNREAD} if noted else None
 

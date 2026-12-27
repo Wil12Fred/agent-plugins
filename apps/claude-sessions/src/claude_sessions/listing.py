@@ -59,12 +59,12 @@ def _row(
     }
 
 
-def _needs(state: dict[str, Any]) -> dict[str, Any] | None:
+def _needs(state: dict[str, Any], lines: list[str] | None = None) -> dict[str, Any] | None:
     """What a running session needs of a person, with the call it asks permission for when that
     can be answered from here (:mod:`claude_sessions.permissions`)."""
     needs = live.needs(state)
     if needs and needs["open"] and needs["kind"] == "permission":
-        call = permissions.asking(str(state.get("sessionId") or ""), state)
+        call = permissions.asking(str(state.get("sessionId") or ""), state, lines)
         return {**needs, "permission": call} if call else needs
     return needs
 
@@ -128,21 +128,17 @@ def list_sessions(
     rows: list[dict[str, Any]] = []
     want = str((project or Path.cwd()).resolve())
 
-    agents = live.agents()
     states = live.session_files()
-    asked = {d.get("sessionId"): _needs(d) for d in states}
-    # Its turn is over and a command it left goes on: `claude agents` calls that busy, and then a
-    # session that only watches something looks at work for hours, with nothing to stop.
-    resting = {d.get("sessionId") for d in states if d.get("status") == "shell"}
-    # And one whose turn is over while a subagent of its goes on is `busy` in its own file.
-    resting |= {
-        sid
-        for d in states
-        if d.get("status") == "busy"
-        and (sid := d.get("sessionId"))
-        and (path := transcripts.find_session(str(sid)))
-        and transcripts.turn_over(transcripts.tail(path))
-    }
+    agents = live.agents()
+    tails: dict[str, list[str]] = {}
+
+    def tail_for(sid: str, path: Path | None = None) -> list[str]:
+        if sid not in tails:
+            found = path or transcripts.find_session(sid)
+            tails[sid] = transcripts.tail(found) if found else []
+        return tails[sid]
+
+    state_by_sid = {str(d["sessionId"]): d for d in states if d.get("sessionId")}
     for agent in sorted(agents, key=lambda a: a.get("startedAt", 0), reverse=True):
         if agent.get("kind") != "interactive":
             continue
@@ -155,10 +151,19 @@ def list_sessions(
             continue
         if sid in archived and not agent.get("pid"):
             continue
+        found = transcripts.find_session(sid)
+        lines = tail_for(sid, found)
+        state = state_by_sid.get(sid)
+        # Its turn is over and a command it left goes on: `claude agents` calls that busy, and a
+        # session that only watches something looks at work for hours, with nothing to stop.
+        # And one whose turn is over while a subagent of its goes on is `busy` in its own file.
+        idle = bool(state and state.get("status") == "shell") or bool(
+            state and state.get("status") == "busy" and transcripts.turn_over(lines)
+        )
         rows.append(
             _row(
                 sid,
-                status="idle" if sid in resting else agent.get("status", "?"),
+                status="idle" if idle else agent.get("status", "?"),
                 started=(
                     time.strftime("%m-%d %H:%M", time.localtime(started_ms)) if started_ms else "?"
                 ),
@@ -167,10 +172,8 @@ def list_sessions(
                 pid=agent.get("pid"),
                 name=str(agent.get("name") or ""),
                 updated_at=_transcript_mtime(sid, cwd),
-                held=noted.held(found)
-                if (found := transcripts.find_session(sid))
-                else noted.Held(),
-                needs=asked.get(sid),
+                held=noted.held(found, lines) if found else noted.Held(),
+                needs=_needs(state, lines) if state else None,
                 opening=transcripts.first_prompt(found) if found else "",
                 running=inside.running(sid) if agent.get("pid") else None,
             )
@@ -203,6 +206,8 @@ def list_sessions(
             continue
         if sid in live_ids:
             continue
+        lines = tail_for(sid, path)
+        state = behind.get(sid)
         rows.append(
             _row(
                 sid,
@@ -214,10 +219,10 @@ def list_sessions(
                 or "(untitled)",
                 project=transcripts.session_cwd(path) or "",
                 pid=pids.get(sid),
-                name=noted.given_name(path),
+                name=noted.given_name(path, lines),
                 updated_at=_said_or_written(path),
-                held=noted.held(path),
-                needs=asked.get(sid),
+                held=noted.held(path, lines),
+                needs=_needs(state, lines) if state else None,
                 opening=transcripts.first_prompt(path),
             )
         )
@@ -234,21 +239,24 @@ def archived_rows(limit: int = 10) -> list[dict[str, Any]]:
     titles = transcripts.history_titles()
     files = [f for f in paths.PROJECTS.glob("*/*.jsonl") if f.stem in archived]
     files.sort(key=lambda p: p.stat().st_mtime, reverse=True)
-    return [
-        _row(
-            path.stem,
-            status="archived",
-            started=time.strftime("%m-%d %H:%M", time.localtime(path.stat().st_mtime)),
-            title=titles.get(path.stem)
-            or transcripts.ai_title(path)
-            or transcripts.first_prompt(path)
-            or "(untitled)",
-            project=transcripts.session_cwd(path) or "",
-            pid=None,
-            name=noted.given_name(path),
-            updated_at=_said_or_written(path),
-            held=noted.held(path),
-            opening=transcripts.first_prompt(path),
+    rows = []
+    for path in files[:limit]:
+        lines = transcripts.tail(path)
+        rows.append(
+            _row(
+                path.stem,
+                status="archived",
+                started=time.strftime("%m-%d %H:%M", time.localtime(path.stat().st_mtime)),
+                title=titles.get(path.stem)
+                or transcripts.ai_title(path)
+                or transcripts.first_prompt(path)
+                or "(untitled)",
+                project=transcripts.session_cwd(path) or "",
+                pid=None,
+                name=noted.given_name(path, lines),
+                updated_at=_said_or_written(path),
+                held=noted.held(path, lines),
+                opening=transcripts.first_prompt(path),
+            )
         )
-        for path in files[:limit]
-    ]
+    return rows
