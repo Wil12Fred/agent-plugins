@@ -878,6 +878,45 @@ test.describe.serial("a chat from start to forgotten", () => {
     await page.unroute("**/v1/sessions/bbbb2222-y/answer");
   });
 
+  test("z2m. a menu the program draws itself is offered as its form: its rows, and words only where it has a row for them", async () => {
+    const menu = (other: boolean) => ({
+      id: "menu-0123456789ab",
+      questions: [{ header: "Model switch", question: "Switch to the other model and keep going?", multi: false, other, options: [{ label: "Switch automatically", description: "Without asking from now on" }, { label: "Stay on this model", description: "Ask me each time" }] }],
+    });
+    let shown = menu(true);
+    const told = () => ({ running: false, since: "t1", steps: [], needs: { kind: "answer", text: "", since: 1, open: true, form: shown } });
+    await page.route("**/v1/sessions/bbbb2222-y/activity", (route) => route.fulfill({ contentType: "text/event-stream", headers: { "Access-Control-Allow-Origin": "*" }, body: `event: activity\ndata: ${JSON.stringify(told())}\n\n` }));
+    const sent: unknown[] = [];
+    await page.route("**/v1/sessions/bbbb2222-y/answer", async (route) => {
+      if (route.request().method() === "OPTIONS") return route.fallback();
+      sent.push(route.request().postDataJSON());
+      await route.fulfill({ headers: { "Access-Control-Allow-Origin": "*" }, json: { result: "Chosen." } });
+    });
+    await settle(page);
+    await page.getByRole("button", { name: /^write tests, codex, / }).click();
+    // Not "answer it in its terminal": the menu itself, heading, words and rows.
+    await expect(page.getByText("Switch to the other model and keep going?")).toBeVisible();
+    await expect(page.getByText("Answer it on the server, in its terminal", { exact: false })).toHaveCount(0);
+    await expect(page.getByRole("radio", { name: /^Stay on this model/ })).toBeVisible();
+    // Its row for one's own words is the form's Other.
+    await expect(page.getByRole("radio", { name: "Other" })).toBeVisible();
+    await page.getByRole("radio", { name: /^Stay on this model/ }).click();
+    await page.getByRole("button", { name: "Send the answer" }).click();
+    await expect.poll(() => sent).toEqual([{ id: "menu-0123456789ab", answers: [{ choices: [1], text: "" }] }]);
+    await settle(page);
+    await page.goBack();
+    // Control: a menu with no such row has no Other.
+    shown = { ...menu(false), id: "menu-ba9876543210" };
+    await settle(page);
+    await page.getByRole("button", { name: /^write tests, codex, / }).click();
+    await expect(page.getByRole("radio", { name: /^Switch automatically/ })).toBeVisible();
+    await expect(page.getByRole("radio", { name: "Other" })).toHaveCount(0);
+    await settle(page);
+    await page.goBack();
+    await page.unroute("**/v1/sessions/bbbb2222-y/activity");
+    await page.unroute("**/v1/sessions/bbbb2222-y/answer");
+  });
+
   test("z5. the closed ones are asked for with one tap; one opened here or with a draft stays, and a draft is there on coming back", async () => {
     await page.route("**/v1/sessions", async (route) => {
       const answer = await route.fetch();
