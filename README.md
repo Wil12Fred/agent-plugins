@@ -43,6 +43,7 @@ ui/                        what people see, in TypeScript (`ui/README.md`)
 └── chat-ui/               the parts of a chat any app can use
 workers/chat/              the session behind a chat that only talks
 workers/ui-ux/             a front end's UI/UX agent, one session per front end (ui-review's method)
+workers/bookkit/           the session that owns apps/bookkit and apps/mathspeech
 
 apps/                      services and CLIs, sharing `opscore`
 ├── opscore/               errors, output, secrets, env, guard, http, sql guard

@@ -1,0 +1,18 @@
+# The owner of `apps/bookkit` as a worker of the session manager (`apps/agent-sessions`): one
+# session, started by name:
+#
+#   agent-sessions workers start --profile bookkit --confirm-prod-write
+#
+# What this machine must add, and nothing here names: this file among the project's routes in
+# ~/.config/agent-sessions/projects.toml, the servers of the `books` and `sessions` capabilities,
+# and a local note with the names, paths and branches of this machine.
+
+[profile.bookkit]
+agent = "{project}/workers/bookkit"    # by folder: one agents_dir serves every project of a machine
+engine = "claude"
+enabled = false                        # started by name, never by the service on its own
+instances = 1                          # one owner
+terminal = "tmux"
+cwd = "{project}"                      # to read; it edits only in worktrees of its own
+permission_mode = "auto"
+plugin_dirs = ["{project}/plugins/agent-toolkit"]

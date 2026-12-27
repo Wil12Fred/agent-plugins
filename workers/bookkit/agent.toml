@@ -1,0 +1,17 @@
+# The session that owns `apps/bookkit`. Format: `opscore.agentprofile`.
+name = "bookkit"
+description = """Use for any change, fix or question about bookkit, the CLI and library that \
+build, check, export and speak books, about its `books` MCP server, and about mathspeech, which \
+reads its formulas aloud: a formula or a word misread, a check that is wrong, a new kind of block \
+or export. It reproduces the case, fixes it as a generic feature with a test, and commits \
+locally. Do not use to write or correct a book's content (the session of that book's repository), \
+to record or publish audio (the app that plays it), or to restart the server or update the shared \
+checkout (`agent-sessions`)."""
+prompt = "prompt.md"
+skills = [
+  "agent-toolkit:proving-a-test",
+  "agent-toolkit:verifying-a-claim",
+  "agent-toolkit:verified-state-contract",
+]
+mcp_servers = ["books", "sessions"]
+talks_to = ["*"]
