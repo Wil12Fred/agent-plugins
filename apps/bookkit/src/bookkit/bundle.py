@@ -108,8 +108,9 @@ def _block(block: Block, book: Book) -> dict[str, Any]:
 
 class _Who:
     """Each part's ``audiences`` in a book that declares them: who may see it, in the book's
-    order. A view restricted to one audience names only the audiences it knows (itself and
-    those it includes): what the others may see is none of its business."""
+    order; and its ``lowest_audience``, the one of them that includes no other (None when
+    there is not one). A view restricted to one audience names only the audiences it knows
+    (itself and those it includes): what the others may see is none of its business."""
 
     def __init__(self, book: Book) -> None:
         self.seen = Visibility(book)
@@ -117,7 +118,9 @@ class _Who:
 
     def __call__(self, item: dict[str, Any], seen: frozenset[str]) -> dict[str, Any]:
         if self.seen.declared:
-            item["audiences"] = self.seen.listed(seen if self.knows is None else seen & self.knows)
+            shown = seen if self.knows is None else seen & self.knows
+            item["audiences"] = self.seen.listed(shown)
+            item["lowest_audience"] = self.seen.lowest(shown)
         return item
 
     def node(self, item: dict[str, Any], node: Node) -> dict[str, Any]:

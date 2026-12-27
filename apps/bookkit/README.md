@@ -458,7 +458,11 @@ public).
 
 **The bundle** of a book that declares audiences records, on every outline node, typed
 block, concept (whoever sees one of its sections) and translated node and block, its
-`audiences`: who may see it, in the book's order, so an application can filter; `book`
+`audiences`: who may see it, in the book's order, so an application can filter, and its
+`lowest_audience`: the one of them that includes no other, so an application whose readers
+climb the audiences in order can label a lesson with the step that opens it. It is null when
+there is not exactly one (a part both a client and an unrelated partner see), and only a
+label: the permission is `audiences`. `book`
 carries `audiences` (id, title, description, includes). A view's bundle adds
 `"audience": "<id>"` and names only the audiences it knows, so a staff bundle still says,
 for each part, whether a client may see it. The whole bundle holds everything: give an
@@ -819,8 +823,8 @@ spoken       optional, `export --spoken`: {lang: {chapters: [file, text], unsaid
 audience     optional, `export --audience`: the audience the bundle holds
 ```
 
-In a book that declares audiences, `book.audiences`, and an `audiences` list on each outline
-node, concept, block and translated node and block (*Audiences*).
+In a book that declares audiences, `book.audiences`, and an `audiences` list and a
+`lowest_audience` on each outline node, concept, block and translated node and block (*Audiences*).
 
 A node's `text` is its heading line up to the next heading, byte for byte but for its
 audience mark: the mark is who may read the section, given in `audiences`, not text a reader
@@ -1038,7 +1042,7 @@ read with `safe_load` only).
 
 ## Tests
 
-609 offline tests: every rule refused on a mutation of the good fixture book
+619 offline tests: every rule refused on a mutation of the good fixture book
 (`tests/fixtures/books/good` has every block kind and a figure spec; `bad-exercise` breaks
 four rules at once), the EPUB checks each shown to fail, the bundle against its schema,
 scaffolding and the MCP round trip, the read-only server a host mounts, the spoken rules on the owner's examples in both

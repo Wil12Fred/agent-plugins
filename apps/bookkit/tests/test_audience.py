@@ -444,6 +444,41 @@ def test_the_bundle_records_who_may_see_each_part() -> None:
     assert data["translations"]["es"]["outline"][3]["audiences"] == ["cs", "dev"]
 
 
+def test_each_part_names_its_lowest_audience_and_never_guesses() -> None:
+    """Rule: ``lowest_audience`` is the one audience of a part that includes no other of
+    them, on every kind of part and in a translation; null where an unrelated audience sees
+    it too, since neither comes first. Taking the first declared would label those client."""
+    data = bundle.export(support())
+    assert bundle.validate(data) == []
+    nodes = {n["locator"]: n for n in data["outline"]}
+    assert nodes[f"{B1}#1.2.1"]["lowest_audience"] == "cs"
+    blocks = {b["id"]: b["lowest_audience"] for b in data["blocks"]}
+    assert blocks["ex-reset-for-client"] == "staff"
+    concepts = {c["id"]: c["lowest_audience"] for c in data["concepts"]}
+    assert concepts["tables"] == "dev"
+    assert data["translations"]["es"]["outline"][3]["lowest_audience"] == "cs"
+    everyone = nodes[f"{B1}#1"]
+    assert {"client", "partner"} <= set(everyone["audiences"])
+    assert everyone["lowest_audience"] is None
+    parts = [*data["outline"], *data["concepts"], *data["blocks"]]
+    for text in data["translations"].values():
+        parts += [*text["outline"], *text["blocks"]]
+    for part in parts:
+        assert part["lowest_audience"] is None or part["lowest_audience"] in part["audiences"]
+
+
+def test_a_view_names_the_lowest_audience_among_those_it_knows() -> None:
+    """Rule: a view's ``lowest_audience`` is one its reader knows, so it tells nothing of the
+    others: staff, who does not know partner, sees client first where the whole bundle has
+    null; and a book without audiences carries no such field."""
+    staff = bundle.export(support(), audience="staff")
+    first = {n["locator"]: n["lowest_audience"] for n in staff["outline"]}
+    assert first[f"{B1}#1"] == "client"
+    assert set(first.values()) <= {"client", "staff"}
+    public = bundle.export(read(FIXTURES / "good"))
+    assert not any("lowest_audience" in n or "audiences" in n for n in public["outline"])
+
+
 @pytest.mark.parametrize("who", sorted(SECRETS))
 def test_a_bundle_for_one_audience_holds_only_what_it_may_see(who: str) -> None:
     """Rule: ``export --audience`` (with the spoken text) holds nothing outside it, names it,

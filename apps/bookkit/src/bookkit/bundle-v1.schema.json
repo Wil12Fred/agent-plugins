@@ -149,7 +149,8 @@
           "title": {"type": ["string", "null"]},
           "level": {"type": ["string", "null"]},
           "sections": {"type": "array", "minItems": 1, "items": {"$ref": "#/definitions/locator"}},
-          "audiences": {"$ref": "#/definitions/audiences"}
+          "audiences": {"$ref": "#/definitions/audiences"},
+          "lowest_audience": {"$ref": "#/definitions/lowest_audience"}
         }
       }
     },
@@ -180,7 +181,8 @@
                 "locator": {"$ref": "#/definitions/locator"},
                 "title": {"type": "string", "minLength": 1},
                 "text": {"type": "string"},
-                "audiences": {"$ref": "#/definitions/audiences"}
+                "audiences": {"$ref": "#/definitions/audiences"},
+                "lowest_audience": {"$ref": "#/definitions/lowest_audience"}
               }
             }
           },
@@ -242,6 +244,10 @@
     "locator": {"type": "string", "pattern": "^\\d\\d-[a-z0-9-]+\\.md#\\d+(\\.\\d+){0,3}$"},
     "text": {"type": "string", "minLength": 1},
     "audience": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$"},
+    "lowest_audience": {
+      "description": "In a book that declares audiences: the one of this part's audiences that includes no other of them, for a label; null when there is not exactly one. Who may see the part is audiences.",
+      "anyOf": [{"type": "null"}, {"$ref": "#/definitions/audience"}]
+    },
     "audiences": {
       "description": "In a book that declares audiences: who may see this, in the book's order (in a view restricted to one audience, only those it knows).",
       "type": "array",
@@ -279,7 +285,8 @@
         "title": {"type": "string", "minLength": 1},
         "parent": {"anyOf": [{"type": "null"}, {"$ref": "#/definitions/locator"}]},
         "text": {"type": "string", "minLength": 1},
-        "audiences": {"$ref": "#/definitions/audiences"}
+        "audiences": {"$ref": "#/definitions/audiences"},
+        "lowest_audience": {"$ref": "#/definitions/lowest_audience"}
       }
     },
     "block": {
@@ -292,7 +299,8 @@
         "locator": {"$ref": "#/definitions/locator"},
         "fields": {"type": "object"},
         "declared": {"type": "object", "minProperties": 1, "description": "The fields the book declares for this kind (book.block_fields), apart from the kind's own."},
-        "audiences": {"$ref": "#/definitions/audiences"}
+        "audiences": {"$ref": "#/definitions/audiences"},
+        "lowest_audience": {"$ref": "#/definitions/lowest_audience"}
       },
       "oneOf": [
         {"properties": {"kind": {"const": "definition"}, "fields": {"$ref": "#/definitions/definition"}}},

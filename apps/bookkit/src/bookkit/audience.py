@@ -147,6 +147,13 @@ class Visibility:
         """``seen`` in the book's order of audiences."""
         return [a for a in self.ids if a in seen]
 
+    def lowest(self, seen: frozenset[str]) -> str | None:
+        """The audience of ``seen`` that includes no other of them: where a reader who climbs
+        the audiences meets the part first. ``None`` when several do (the audiences are not
+        one chain there) or nobody sees it: never a guess."""
+        found = [a for a in self.listed(seen) if not (self.knows[a] - {a}) & seen]
+        return found[0] if len(found) == 1 else None
+
     def require(self, audience: str) -> Audience:
         found = next((a for a in self.audiences if a.id == audience), None)
         if found is None:
