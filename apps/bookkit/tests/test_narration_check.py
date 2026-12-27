@@ -250,6 +250,8 @@ def test_what_cannot_be_said_fails_until_it_is_narrated(copy_book: Copy) -> None
 def test_one_chapters_report_is_the_whole_ones_part(copy_book: Copy) -> None:
     """``--chapter`` reads that chapter alone, faster; it must not read it differently."""
     book = copy_book("good")
+    second = next(book.glob("02-*.md"))
+    second.write_text(second.read_text(encoding="utf-8") + "\nAnd `x @@ y`.\n", encoding="utf-8")
     narrate(book, body(book, 0.7))
     whole = narration_check.check(read(book), "en")
     alone = narration_check.check(read(book), "en", N1)
@@ -257,7 +259,7 @@ def test_one_chapters_report_is_the_whole_ones_part(copy_book: Copy) -> None:
     assert alone.unsaid == [u for u in whole.unsaid if u.locator.startswith(f"{N1}#")]
     others = [u for u in whole.unsaid_exercises if u.locator.startswith(f"{N1}#")]
     assert alone.unsaid_exercises == others and alone.unsaid
-    assert len(others) < len(whole.unsaid_exercises)
+    assert len(alone.unsaid) < len(whole.unsaid)
 
 
 # --- the command ---------------------------------------------------------------------------

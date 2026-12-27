@@ -44,12 +44,12 @@ def test_a_chapter_is_read_section_by_section_with_each_exercise_answered_in_pla
     assert "Answers and solutions" not in whole
     assert place.endswith(
         "Hint: Count the places from the right.\n\nThe answer is option B. The 5 is in the "
-        "tens place, so it stands for 5 x 10 equals 50.\n"
+        "tens place, so it stands for 5 times 10 equals 50.\n"
     )
     assert "Exercise 1 point 2." not in place  # 1.2's exercise and answer are 1.2's
     assert spoken.plain_text(found[2].marked).endswith(
-        "Hint: Do the multiplication first.\n\nThe answer is options A and C. 2 plus 3 x 4 is "
-        "20; the other two are 14.\n"
+        "Hint: Do the multiplication first.\n\nThe answer is options A and C. "
+        "the quantity 2 plus 3, times 4 is 20; the other two are 14.\n"
     )
 
 

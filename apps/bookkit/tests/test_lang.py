@@ -161,7 +161,7 @@ def test_a_kind_the_book_reads_in_english_is_english_in_the_translation(
     )
     assert rules(book) == []
     parts = pairs(spoken.segments(chapter(book, "es").marked, "es"))
-    assert ("en", "Calcula 2 plus 3 x 4.") in parts  # its formula in English too
+    assert ("en", "Calcula 2 plus 3 times 4.") in parts  # its formula in English too
     ejemplo = next(k for k, (_, text) in enumerate(parts) if text.endswith("Ejemplo."))
     assert parts[ejemplo][0] == "es" and parts[ejemplo + 1][0] == "en"
     assert ("es", "Solución. Primero la multiplicación,") in parts

@@ -79,7 +79,6 @@ GREEK_ES = {
     "alpha": "alfa",
     "epsilon": "épsilon",
     "lambda": "lambda",
-    "mu": "mi",
     "nu": "ni",
     "xi": "xi",
     "upsilon": "ípsilon",
@@ -108,6 +107,9 @@ _W: dict[str, tuple[str, str]] = {
     ">=": ("is greater than or equal to", "es mayor o igual que"),
     "!=": ("is not equal to", "es distinto de"),
     "≈": ("is approximately", "es aproximadamente"),
+    "∼": ("is distributed as", "se distribuye como"),
+    "¦": ("given", "dado"),
+    "⨯": ("by", "por"),
     "->": ("goes to", "va a"),
     "->lim": ("tends to", "tiende a"),
     "->ptr": ("arrow", "flecha"),
@@ -346,7 +348,26 @@ NAMES: dict[str, tuple[str, str]] = {
 """Names with a reading of their own when they stand alone."""
 
 RELATIONS = frozenset(
-    {"=", "==", "<", ">", "<=", ">=", "!=", "≈", "->", "=>", "<=>", "∈", "∉", ":=", "+=", "-="}
+    {
+        "=",
+        "==",
+        "<",
+        ">",
+        "<=",
+        ">=",
+        "!=",
+        "≈",
+        "∼",
+        "¦",
+        "->",
+        "=>",
+        "<=>",
+        "∈",
+        "∉",
+        ":=",
+        "+=",
+        "-=",
+    }
     | {"*=", "/=", "<<", ">>", "|->", "=/=>", "->+", "->-", "≪", "≫", "⊆", "⊂", "⊇", "⊃"}
     | {"∧", "∨", "->lim", "->ptr", ".."}
 )
@@ -360,7 +381,7 @@ EXPECTATION: dict[str, tuple[str, str]] = {
     "Pr": ("the probability of", "la probabilidad de"),
 }
 """``E[X]``: an operator on a random variable, not an index."""
-MULTIPLICATIVE = frozenset({"*", "/", "÷", "//", "%", "mod", "&", "."})
+MULTIPLICATIVE = frozenset({"⨯", "*", "/", "÷", "//", "%", "mod", "&", "."})
 WORD_SUBSCRIPTS = frozenset(
     {"hat", "bar", "tilde", "star", "new", "old", "min", "max", "prev", "next", "opt"}
 )
@@ -423,6 +444,9 @@ _OPERATORS = sorted(
         *"+-*/^=<>()[]{},|!_'%;",
         *_ALIASES,
         "±",
+        "∼",
+        "¦",
+        "⨯",
         "÷",
         "≈",
         "∈",
@@ -520,6 +544,82 @@ def _identifier(text: str) -> bool:
     return len(parts[0]) > 1 and len(parts[1]) > 1
 
 
+SIZE_OR_TIMES = re.compile(
+    r"(?<=[\d)%]) x (?=[\d(]|sqrt\(|SE\b)|(?<=[\d)%])x(?=\d+(?:[.,]\d+)?(?:x\d|\s*[=+]))"
+)
+REGION = re.compile(r"(?:[\d.,()%\s+\-*/=^x±×√$€]|sqrt|SE\b)*")
+DISTRIBUTED = re.compile(
+    r"~(?=\s*(?:N|Normal|Bin(?:omial)?|Pois(?:son)?|Exp(?:onential)?|U|Unif(?:orm)?|t|Beta|Gamma|"
+    r"Ber(?:noulli)?|Geom(?:etric)?|Dir(?:ichlet)?|Cat(?:egorical)?|chi2?|F)(?:_\w+)?\s*\()"
+)
+GIVEN = re.compile(
+    r"(?<![A-Za-z])((?:P|Pr|p|q|E|H|I|Var|Cov|sd)(?:_\w+)?[(\[][^()\[\]|]*)\|([^()\[\]|]*[)\]])"
+)
+EVENT = re.compile(
+    r"\bPr?\((?=[^()]*\s(?:and|or|not|given|y|o|no|dado)\s)[\w\s,'^]{1,60}\)"
+    r"|(?<![A-Za-z])[A-Za-z]\w*[(\[][^()\[\]¦]{1,60}¦[^()\[\]¦]{1,60}[)\]]"
+)
+"""``P(A and B)``, ``P(y = 1 | group)``: the probability of an event, one formula."""
+WITHOUT = "s\u0131n"
+"""The Spanish word "sin" in an event (``P(sin lluvia)``), which is no sine."""
+OF = "d\u0435"
+"""The Spanish word "de" in an event, which is no differential of e."""
+
+
+def _signs(text: str, lang: str) -> str:
+    """``text``, as long as it was, with the signs that stand for others written as they are
+    meant: ``+-`` as ``±``; an ``x`` between numbers as a product, or as the "by" of a size
+    (``a 2 x 2 table``); ``X ~ N(0, 1)`` as "is distributed as"; ``P(A | B)`` as "given"."""
+
+    def times(m: re.Match[str]) -> str:
+        before = text[: m.start()]
+        if re.search(r"(?:int|∫|sum|∑|prod|∏)_?\S*$", before):
+            return m.group(0)  # int_0^2 x (2x - 1) dx: x is the variable
+        group = re.search(r"\(([^()]*)\)$", before)
+        if group and re.search(r",\s|[^\W\d_]{3,}\s+[^\W\d_]{3,}", group.group(1)):
+            return m.group(0)  # a tuple, or words in brackets
+        left = REGION.match(before[::-1].replace("trqs", "    ").replace("ES", "  "))
+        right = REGION.match(text, m.end())
+        assert left and right  # an empty match is one
+        around = text[m.start() - left.end() : right.end()]
+        sums = re.search(r"\d[.,]\d|[=+/^%±√]|sqrt|SE|\s-\s", around)
+        bare = before[-1:].isdigit() and text[m.end()].isdigit() and not sums
+        return m.group(0).replace("x", "⨯" if bare and lang != "es" else "×")
+
+    if "x" in text:
+        text = SIZE_OR_TIMES.sub(times, text)
+    text = re.sub(r"(?<=[\w)%])(\s)\+-(?=\s?[\w.(])", r"\1± ", text)
+    text = DISTRIBUTED.sub("∼", text)
+    if lang == "es":
+        text = re.sub(
+            r"\bPr?\([^()]*\)",
+            lambda m: re.sub(
+                r"\bsin(?= ([^\W\d_]{3,}))",
+                lambda s: s.group(0) if _mathword(s.group(1)) else WITHOUT,
+                re.sub(r"(?<=[^\W\d_]\s)de(?=\s[^\W\d_]{2,})", OF, m.group(0)),
+            ),
+            text,
+        )
+    return GIVEN.sub(r"\1¦\2", text)
+
+
+def _unsigned(text: str) -> str:
+    """The marks no formula took, as they were written."""
+    for mark, sign in (
+        (OF, "de"),
+        (WITHOUT, "sin"),
+        ("∼", "~"),
+        ("¦", "|"),
+        ("⨯", "x"),
+        (THOUSAND, "."),
+        (COMMA, ","),
+    ):
+        text = text.replace(mark, sign)
+    return text
+
+
+THOUSAND = "\u066c"
+"""The dot of a Spanish thousand (``2.000``), where the text writes decimals with a comma."""
 COMMA = "\u066b"
 """A decimal comma, once :func:`_decimal_commas` has told it from a list's."""
 SHARE = r"[wpvm]/[wpvm](?!\w)"
@@ -566,7 +666,17 @@ def _decimal_commas(text: str) -> str:
                 return m.group(0)
         return f"{m.group(1)}{COMMA}{m.group(2)}"
 
-    return re.sub(r"(?<![\w.,])(\d+),(?!\d{3}(?!\d)(?<!\b0,\d{3}))(\d+)(?![\w,]|\.\d)", mark, text)
+    marked = re.sub(
+        r"(?<![\w.,])(\d+),(?!\d{3}(?!\d)(?<!\b0,\d{3}))(\d+)(?![\w,]|\.\d)", mark, text
+    )
+    if COMMA not in marked or re.search(r"(?<![\w.,])[1-9]\d{0,2},000(?!\d)", marked):
+        return marked  # "2,131" alone, or beside "8,000", is of thousands
+    marked = re.sub(r"(?<![\w.,])(\d{1,3}),(\d{3})(?![\w,]|\.\d)", mark, marked)
+    return re.sub(
+        r"(?<![\w.,])[1-9]\d{0,2}(?:\.\d{3})+(?![\w.]\w|,\d)",
+        lambda m: m.group(0).replace(".", THOUSAND),
+        marked,
+    )
 
 
 ACCENTED = re.compile(
@@ -739,7 +849,9 @@ def tokens(text: str) -> list[Tok]:
             kind, value = "sub", m.group(0).translate(SUBSCRIPTS)
         elif m and m.re in (NUMBER, THOUSANDS):
             kind, value = "num", m.group(0).replace(",", "")
-            if m.re is NUMBER and (rest := re.compile(rf"{COMMA}\d+").match(text, m.end())):
+            if m.re is NUMBER and (more := re.compile(rf"(?:{THOUSAND}\d+)+").match(text, m.end())):
+                value, m = value + more.group(0).replace(THOUSAND, ""), more
+            if m.re is not THOUSANDS and (rest := re.compile(rf"{COMMA}\d+").match(text, m.end())):
                 value, m = value + rest.group(0), rest
             if _is_percent(text, m.end()):
                 value, m = f"{value}%", re.compile(r"\s?%").match(text, m.end()) or m
@@ -780,6 +892,8 @@ class Node:
         product with an explicit operator, a relation, a signed term."""
         if self.kind == "group":
             return self.kids[0].compound
+        if self.kind == "rel" and self.ops == ["¦"]:
+            return False  # P of A given B
         if self.kind in ("add", "rel", "neg", "big", "seq"):
             return True
         if self.kind == "mul":
@@ -1595,9 +1709,9 @@ LOGS = frozenset({"log", "ln", "lg", "log2", "log10"})
 """``n log n`` is read by the rules, as ``O(n log n)`` is: the same words in both."""
 
 
-def say(formula: str, lang: str, *, partial: bool = False) -> Said:
+def say(formula: str, lang: str, *, partial: bool = False, marked: bool = False) -> Said:
     """Read ``formula`` in ``lang``. ``partial`` accepts a relation with nothing on its right
-    (``Φ =`` before prose goes on)."""
+    (``Φ =`` before prose goes on). ``marked`` says its signs are already the ones meant."""
     text = formula.strip()
     if text.endswith(".") and not text.endswith("..."):
         text = text[:-1].rstrip()
@@ -1616,10 +1730,13 @@ def say(formula: str, lang: str, *, partial: bool = False) -> Said:
         if partial and lone in RELATIONS:  # prose: `a` = `b`
             return Said(word(lone, lang), True)
         return Said(_pick(LONE.get(lone, BARE.get(lone, _W[lone])), lang), True)
+    if not marked and (signed := _signs(text, lang)) != text:
+        said = say(signed, lang, partial=partial, marked=True)
+        return said if said.confident else say(text, lang, partial=partial, marked=True)
     text = ONE_SIDED.sub(lambda m: f"->{m.group(2)} {m.group(1)}", text)
     if (FILE_NAME.search(text) and not FIELDS.fullmatch(text)) or "://" in text:
         return Said(_fallback(text, lang), False, "a file name or a URL")
-    if not partial and _wordy(text) and formulas(text) != [(0, len(text))]:
+    if not partial and _wordy(EVENT.sub("P", text)) and formulas(text) != [(0, len(text))]:
         return _as_prose(text, lang)  # K_n has (n-1)!/2: words around formulas
     if CODE.fullmatch(text):
         return Said(_coded(text, lang), True)
@@ -1650,13 +1767,15 @@ def say(formula: str, lang: str, *, partial: bool = False) -> Said:
                     )
                 ),
                 lang,
-            ),
+            )
+            .replace(WITHOUT, "sin")
+            .replace(OF, "de"),
             True,
         )
     except _Unsaid as exc:
-        return Said(_fallback(text.replace(COMMA, ","), lang), False, str(exc))
+        return Said(_fallback(_unsigned(text), lang), False, str(exc))
     except (IndexError, KeyError, ValueError, AttributeError) as exc:
-        return Said(_fallback(text.replace(COMMA, ","), lang), False, f"no rule: {exc}")
+        return Said(_fallback(_unsigned(text), lang), False, f"no rule: {exc}")
 
 
 CODE = re.compile(r"(?<![\w.\-/])[A-Z](?:\d{4}|\d[0-9A-Z]\.[0-9A-Z]{1,4})(?![\w\-/]|\.\w)")
@@ -1731,7 +1850,7 @@ def _coded(prose: str, lang: str) -> str:
     if lang not in LANGS:
         return prose
     dot = word("point", lang)
-    prose = re.sub(rf"(\d){COMMA}(?=\d)", rf"\1 {dot} ", prose)
+    prose = _unsigned(re.sub(rf"(\d){COMMA}(?=\d)", rf"\1 {dot} ", prose))
     return CODE.sub(lambda m: " ".join(dot if c == "." else c for c in m.group(0)), prose)
 
 
@@ -1806,7 +1925,7 @@ _SYMBOL_WORDS: dict[str, tuple[str, str]] = {
 
 _CALLED = "|".join(sorted((re.escape(f) for f in FUNCTIONS if f.isalnum()), key=len)[::-1])
 STRONG = re.compile(
-    r"[\^=<>≤≥≈≠→±×∞∑∫√∇∂∈∉⊆⊂⊇⊃∪∩∀∃¬∧∨⌊⌋⌈⌉≪≫∖{}]|[α-ωΑ-Ωᾱŷ]|(?<!\w)[a-zA-Z][\u0302\u0304]|[a-zA-Z0-9]_[\w{(]|(?<!\w)[a-zA-Z]'(?!(?:s|(?<=[Ii]')(?:m|d|ll|ve))(?![\w'(]))"
+    r"[\^=<>≤≥≈∼¦≠→±×⨯∞∑∫√∇∂∈∉⊆⊂⊇⊃∪∩∀∃¬∧∨⌊⌋⌈⌉≪≫∖{}]|[α-ωΑ-Ωᾱŷ]|(?<!\w)[a-zA-Z][\u0302\u0304]|[a-zA-Z0-9]_[\w{(]|(?<!\w)[a-zA-Z]'(?!(?:s|(?<=[Ii]')(?:m|d|ll|ve))(?![\w'(]))"
     rf"|[{_SUP_CHARS}{_SUB_CHARS}]|\d\(|~(?=\d)|(?<!\w)(?:[a-zA-Z]|\d+)!|\)!"
     r"|^\|{1,2}(?=[^\s|])|(?<=[^\s|])\|{1,2}$|\w·\w"  # |w|, ||x||, a·b; a spaced · is prose
     rf"|(?<![\w.])(?:[a-zA-Z]|{_CALLED})\(|^-\d|\w\*{{1,2}}\w"
@@ -1823,7 +1942,7 @@ WEAK = re.compile(
 QUOTES = "\"'“”‘’«»"
 ARTICLES = frozenset({"a", "A", "I", "y", "o", "e", "u"})
 JOINING = frozenset(
-    {"=", "==", "+", "*", "×", "<", ">", "<=", ">=", "≤", "≥", "≠", "!=", "≈", ":="}
+    {"±", "∼", "⨯", "=", "==", "+", "*", "×", "<", ">", "<=", ">=", "≤", "≥", "≠", "!=", "≈", ":="}
     | {"−", "+=", "-=", "*=", "->", "→", "∈", "∉", "⊆", "⊂", "∪", "∩", "<<", ">>", "^", "⇒", "=>"}
 )
 """Operators that make the words on both sides of them math: ``y = mx + b``,
@@ -1854,6 +1973,10 @@ def formulas(prose: str) -> list[tuple[int, int]]:
         (m.start(), m.end(), m.group(0))
         for m in re.finditer(r"(?:[^\s)]|\)(?!-[A-Za-z]{2}))+\)?|\S+", prose)
     ]  # O(n)-time: the formula, then "-time"
+    for m in EVENT.finditer(prose):
+        inside = [k for k, (a, b, _) in enumerate(words) if a < m.end() and m.start() < b]
+        a, b = words[inside[0]][0], words[inside[-1]][1]
+        words[inside[0] : inside[-1] + 1] = [(a, b, prose[a:b])]
     for k in range(len(words) - 1, 0, -1):  # "0.4 %" is one word, a quantity
         (a, b, number), (_, end, sign) = words[k - 1], words[k]
         if sign[0] == "%" and number[-1].isdigit() and _is_percent(prose, b, prose=True):
@@ -2170,15 +2293,31 @@ def say_prose(
     An IPA transcription between slashes is not read (:func:`without_ipa`)."""
     words = words or {}
     prose = without_ipa(prose, words)
+    signed = _signs(prose, lang) if lang in LANGS else prose  # as long as the prose
+    while True:  # a sign that leaves its formula unread is read as it was written
+        text, found, failed = _say_signed(prose, signed, lang, words)
+        before = signed
+        for a, b in failed:
+            signed = signed[:a] + prose[a:b] + signed[b:]
+        if signed == before:
+            return text, found
+
+
+def _say_signed(
+    prose: str, signed: str, lang: str, words: Mapping[str, str]
+) -> tuple[str, list[tuple[str, Said]], list[tuple[int, int]]]:
+    """:func:`say_prose` of ``prose`` with its signs marked in ``signed``, and where the
+    formulas are that it could not read."""
     if lang in LANGS:  # a path is read whole, before a shorter key inside it
         own = {m: _path(m, lang) for m in PATH.findall(prose)}
         own |= {m.group(0): f"{m.group(1)} sharp" for m in SHARP.finditer(prose)}
         own |= {m.group(0): say(m.group(0), lang).text for m in TEMPLATE.finditer(prose)}
         words = {**own, **words}
     known = _known(prose, words)
+    text = _decimal_commas(signed) if lang == "es" else signed  # and so is this
     every = [
         (a, b)
-        for run in formulas(prose)
+        for run in formulas(signed)
         for a, b in (
             _conjoined(prose, *run) if lang == "es" and prose[slice(*run)] not in words else [run]
         )
@@ -2199,13 +2338,12 @@ def say_prose(
         for run in every
         if run not in runs
         for piece in _around(prose, *run, known)
-        if _certain(prose[slice(*piece)])
-        and (said := _between(prose[slice(*piece)], lang)).confident
+        if _certain(text[slice(*piece)]) and (said := _between(text[slice(*piece)], lang)).confident
     }
-    text = _decimal_commas(prose) if lang == "es" else prose  # as long as the prose
     spans = sorted(known + [(a, b, "") for a, b in [*runs, *beside]])
     out: list[str] = []
     found: list[tuple[str, Said]] = []
+    failed: list[tuple[int, int]] = []
     last = 0
     for start, end, key in spans:
         formula = prose[start:end]
@@ -2216,10 +2354,12 @@ def say_prose(
         elif (start, end) in beside:
             said = beside[start, end]
         else:
-            said = say(formula, lang, partial=True)
+            said = say(text[start:end], lang, partial=True, marked=True)
             if re.fullmatch(r"\([^()]*\)", formula) and re.search(r"\d\s$", prose[last:start]):
                 said = Said(f"({said.text})", said.confident, said.reason)  # 2.00 (0.025 × 80)
         found.append((formula, said))
+        if not said.confident:
+            failed.append((start, end))
         if last and prose[last:start].strip() == "·" and lang in LANGS:
             out += [f" {word('*', lang)} ", said.text]  # a product of two formulas
             last = end
@@ -2231,7 +2371,12 @@ def say_prose(
     out.append(_coded(_minus(text[last:], lang), lang))
     _leftover(prose[last:], found)
     _unread_dot(prose, last, len(prose), bool(last), False, found)
-    return "".join(out), found
+    failed += [
+        (m.start(), m.end())
+        for m in re.finditer("¦", signed)
+        if not any(a <= m.start() < b for a, b, _ in spans)
+    ]
+    return "".join(out), found, failed
 
 
 def _around(

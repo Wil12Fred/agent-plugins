@@ -530,7 +530,7 @@ def test_a_percent_sign_is_modulo_only_between_two_operands(text: str, es: str, 
         ("x = 0,125", "x es igual a 0 punto 125"),
         ("x = 90,000", "x es igual a 90000"),
         ("f(1,2)", "f de 1, 2"),
-        ("mide 1,70 m, y 1,500 pesa", "mide 1 punto 70 m, y 1,500 pesa"),
+        ("mide 1,70 m, y 1,2,3", "mide 1 punto 70 m, y 1,2,3"),
         ("las aristas (1,2) y [0,2)", "las aristas (1,2) y [0,2)"),
         ("x = 1,2,3", "x es igual a 1, 2, 3"),
     ],
@@ -707,3 +707,83 @@ def test_a_comparison_is_not_a_generic_type() -> None:
     assert "is less than" in say("a<b, c>d", "en").text
     for text in ("i<n && j>m", "0<x", "<b>hi</b>", r"\\g<name>", "Hello<br>"):
         assert " of " not in say(text, "en").text
+
+
+@pytest.mark.parametrize(
+    ("text", "en", "es"),
+    [
+        ("30 +- 2 x 5.3 h", "30 plus or minus 2 times 5.3 h", "30 más o menos 2 por 5 punto 3 h"),
+        ("a 2 x 2 table", "a 2 by 2 table", "a 2 por 2 table"),
+        (
+            "X ~ N(0, 1) here",
+            "X is distributed as N of 0, 1 here",
+            "X se distribuye como N de 0, 1 here",
+        ),
+        ("is P(A | B).", "is P of A given B.", "is P de A dado B."),
+        ("is P(A and B), so", "is P of A and B, so", "is P de A and B, so"),
+        ("about ~50 of", "about approximately 50 of", "about aproximadamente 50 of"),
+    ],
+)
+def test_the_signs_of_statistics(text: str, en: str, es: str) -> None:
+    """Rule: "+-" is "plus or minus", an x between numbers a product or a size, "~" before a
+    distribution "is distributed as", a bar inside P( ) "given", and an event keeps both its
+    brackets ("P A and B)"). Control: "~" before a number is still approximate."""
+    assert say_prose(text, "en")[0] == en
+    assert say_prose(text, "es")[0] == es
+
+
+def test_a_variable_x_is_not_a_product() -> None:
+    """The control of the product: an x that is a name, and a bar of absolute value."""
+    assert say("f(x) = 2 x", "en").text == "f of x equals 2 x"
+    assert say_prose("the value x 3 times", "en")[0] == "the value x 3 times"
+    assert "given" not in say("f(|x|)", "en").text + say("open(A | B)", "en").text
+
+
+def test_a_comma_of_three_decimals_is_read_by_its_text() -> None:
+    """Rule: in Spanish text that writes decimals with a comma "2,131" is one, and "2.000" is
+    two thousand: a t value was said "2131". Control: alone, or where decimals have a point,
+    it is of thousands, as the English edition writes them."""
+    assert say_prose("15 gl: 996,5 ± 2,131 × 1,5", "es")[0] == (
+        "15 gl: 996 punto 5 más o menos 2 punto 131 por 1 punto 5"
+    )
+    assert say_prose("2.000 × 0,0015 = 3", "es")[0] == "2000 por 0 punto 0015 es igual a 3"
+    assert say_prose("x = 2,131", "es")[0] == "x es igual a 2131"
+
+
+def test_mu_is_mu_in_spanish() -> None:
+    """Rule: "mi" is heard as the possessive."""
+    assert say("N(mu, sigma)", "es").text == "N de mu, sigma"
+
+
+@pytest.mark.parametrize(
+    ("text", "lang", "said"),
+    [
+        (
+            "int_0^2 x (2x - x^2) dx",
+            "en",
+            "the integral from 0 to 2 of x times the quantity 2 x minus x squared, d x",
+        ),
+        ("(a / N) x (a - 1)", "en", "the quantity a over N, times the quantity a minus 1"),
+        (
+            "P(sin lluvia y sin atasco) = 0,3",
+            "es",
+            "P de sin lluvia y sin atasco es igual a 0 punto 3",
+        ),
+        ("P(datos así de extremos | H0)", "es", "P de datos así de extremos dado H 0"),
+        ("sin(x)", "es", "el seno de x"),
+        ("5,080 / 8,000 = 0,635", "es", "5080 entre 8000 es igual a 0 punto 635"),
+    ],
+)
+def test_a_sign_meant_another_way_is_left_as_it_was(text: str, lang: str, said: str) -> None:
+    """Rule: what looks like the signs of statistics and is not: the variable x after an
+    integral's limits, a product of fractions (no size), the Spanish word "sin", and commas
+    of thousands beside a decimal one. Each was read wrong while the signs were added."""
+    assert say(text, lang).text == said
+
+
+def test_a_probability_in_prose_keeps_its_condition_whole() -> None:
+    """Rule: "P(y = 1 | group) equal across" lost its bar, being cut into words."""
+    said = say_prose("is P(y = 1 | group) equal across", "en")[0]
+    assert "given group" in said and ")" not in said
+    kept = "is (charges - contractual adjustments) x 100"
+    assert say_prose(kept, "en")[0] == kept

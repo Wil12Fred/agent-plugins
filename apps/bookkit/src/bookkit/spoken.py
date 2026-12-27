@@ -231,6 +231,21 @@ CUT_FROM, CUT_BELOW = 20, 0.6
 """A paragraph of this many words or more, and the part of them its spoken block has at
 least: of some 350 in real books, those under it had all lost a part of the text."""
 
+
+def _undoubled(m: re.Match[str], kept: list[str]) -> str:
+    """A span's reading put back, without the words the prose has just said: "the power set
+    `P(S)`" is not "the power set the power set of S", nor "the `|A|`" "the the size of A"."""
+    said = kept[int(m.group(1))]
+    lead = re.match(r"(?i)(the|el|la) (?=\w)", said)
+    before = m.string[: m.start()].rstrip().lower()
+    if not lead:
+        return said
+    of = re.match(r"((?:the|el|la) \w+(?: \w+){0,2}) (?=(?:of|de)\b)", said)
+    if of and re.search(rf"(?<!\w){re.escape(of.group(1).lower())}$", before):
+        return said[of.end() :]
+    return said[lead.end() :] if re.search(rf"(?<!\w){lead.group(1).lower()}$", before) else said
+
+
 OPEN, SEP, CLOSE = "\ue010", "\ue011", "\ue012"
 MOPEN, MCLOSE = "\ue013", "\ue014"
 """A mention: a word talked about as a word (*use* "an" *before a vowel*), said in its
@@ -806,7 +821,7 @@ class _Reader:
             if not said.confident:
                 self.miss(line, "formula", formula, said)
         while "\ue000" in text:
-            text = re.sub("\ue000(\\d+)\ue001", lambda m: kept[int(m.group(1))], text)
+            text = re.sub("\ue000(\\d+)\ue001", lambda m: _undoubled(m, kept), text)
         return " ".join(text.split())
 
     def sentence(self, text: str, line: int) -> str:

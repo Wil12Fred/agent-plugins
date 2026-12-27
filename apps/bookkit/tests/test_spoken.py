@@ -593,3 +593,13 @@ def test_a_spoken_block_that_cuts_its_paragraph_is_a_warning(
         assert [u.kind for u in found.maybe] == kinds
         assert [u.locator for u in found.maybe] == ["01-numbers.md#1.1"] * len(kinds)
         edit(book / "01-numbers.md", text, line)
+
+
+def test_a_reading_does_not_repeat_the_words_before_it() -> None:
+    """Rule: "the power set `P(S)`" was said "the power set the power set of S", and "the
+    `len(A)`" "the the length of A". Control: other words before it are not touched."""
+    words = {"P(S)": "the power set of S"}
+    reader = spoken._Reader("en", words, "x.md", "x.md", 1)
+    assert reader.inline("The power set `P(S)` is", 1) == "The power set of S is"
+    assert reader.inline("each of the `len(A)` items", 1) == "each of the length of A items"
+    assert reader.inline("the set `P(S)` is", 1) == "the set the power set of S is"
