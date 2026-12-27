@@ -275,18 +275,24 @@ mode = "auto"
 
     over, claude, codex = make("codex")
     over.store.remember_worker("p", {"sid": "claude-sid"}, "claude")
-    claude.outcome = Outcome("idle", "running")
+    codex.outcome = Outcome("relaunch", "absent")
+    claude.outcome = Outcome("inject", "live and idle")
+    planned = over.routes.workers(over.store.instances())["p"]
+    assert over.delivery._running_route(planned).runtime is claude
     assert over.delivery.ensure()["p"] == "idle"
     assert ("ensure", False) not in codex.calls and ("ensure", False) in claude.calls
 
     stopped, claude, codex = make("claude")
     stopped.store.remember_worker("p", {"sid": "codex-old"}, "codex")
+    claude.outcome = Outcome("relaunch", "absent")
+    codex.outcome = Outcome("relaunch", "absent")
     assert stopped.delivery.ensure()["p"] == "idle"
     assert ("ensure", False) in claude.calls and ("ensure", False) not in codex.calls
 
     back, claude, codex = make("claude")
     back.store.remember_worker("p", {"sid": "codex-sid"}, "codex")
-    codex.outcome = Outcome("idle", "running")
+    claude.outcome = Outcome("relaunch", "absent")
+    codex.outcome = Outcome("inject", "live and idle")
     assert back.delivery.ensure()["p"] == "idle"
     assert ("ensure", False) not in claude.calls and ("ensure", False) in codex.calls
 

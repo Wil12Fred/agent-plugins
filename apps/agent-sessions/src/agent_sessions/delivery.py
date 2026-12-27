@@ -158,7 +158,7 @@ class Delivery:
                     exc,
                 )
                 continue
-            if state.action in {"idle", "busy", "conflict"}:
+            if state.action in {"inject", "idle", "busy", "conflict"}:
                 return replace(
                     candidate,
                     via=planned.via,
