@@ -799,6 +799,12 @@ does list, as `MAYBE` and without failing, a run in English or Spanish text that
 written in the other and is not marked: three words or more between punctuation, quotes or
 emphasis, two of them words only the other language uses often and none of the section's.
 
+**Numbers and codes in a formula or in prose.** A `%` after a number is "percent" / "por
+ciento", and a modulo only between two operands (`17 % 5`, `n % 2`). In Spanish `0,5` is one
+number, not a list; `f(1,2)`, `(0,1)` and `1,2,3` stay lists. A classification's code, one letter
+and digits (`J1100`, `Z00.00`, `S72.001A`), is said character by character, unless the spoken
+map gives it words.
+
 ### Narration
 
 A section read as written is not a section explained: a narration rewrites it for the ear,

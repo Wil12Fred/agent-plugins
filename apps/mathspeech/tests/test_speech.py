@@ -496,3 +496,59 @@ def test_a_sentence_that_needs_its_transcription_is_found(prose: str, found: lis
     """Rule: taking a transcription out may take a sentence's noun ("Short and have no
     mark."): the place is listed, so a writer gives it words."""
     assert broken_by_ipa(prose, {"/ɪd/": "id"}) == found
+
+
+@pytest.mark.parametrize(
+    ("text", "es", "en"),
+    [
+        (
+            "16.5 / 2 = 8 %",
+            "16 punto 5 entre 2 es igual a 8 por ciento",
+            "16.5 over 2 equals 8 percent",
+        ),
+        ("10 % + 5 %", "10 por ciento más 5 por ciento", "10 percent plus 5 percent"),
+        ("-7 % 3 = 2", "menos 7 módulo 3 es igual a 2", "minus 7 mod 3 equals 2"),
+        ("n % 2 == 0", "n módulo 2 es igual a 0", "n mod 2 equals 0"),
+        ("5 % - 10 %", "5 % - 10 %", "5 % - 10 %"),
+        ("0.4 % w/w of it", "0.4 % w/w of it", "0.4 % w/w of it"),
+    ],
+)
+def test_a_percent_sign_is_modulo_only_between_two_operands(text: str, es: str, en: str) -> None:
+    """Rule: "%" after a number is a percentage unless an operand follows it, spaced as the
+    one before; "= 16,5 %" was said "módulo". Prose keeps its sign, which a voice reads."""
+    assert say_prose(text, "es")[0] == es
+    assert say_prose(text, "en")[0] == en
+
+
+@pytest.mark.parametrize(
+    ("text", "said"),
+    [
+        ("entre 0,5 % y 2 %", "entre 0,5 % y 2 %"),
+        ("hasta el 5 % o más", "hasta el 5 % o más"),
+        ("3 + 0,5 = 3,5 %", "3 más 0,5 es igual a 3,5 por ciento"),
+        ("(0,5 + 1)/2", "la cantidad 0,5 más 1, entre 2"),
+        ("x = 0,125", "x es igual a 0,125"),
+        ("x = 90,000", "x es igual a 90000"),
+        ("f(1,2)", "f de 1, 2"),
+        ("x = 1,2,3", "x es igual a 1, 2, 3"),
+    ],
+)
+def test_a_spanish_decimal_comma_is_one_number(text: str, said: str) -> None:
+    """Rule: "0,5" in a Spanish formula is one number, never "0, 5" with a pause; a comma that
+    parts arguments or a list still does, and one of thousands is still dropped."""
+    assert say_prose(text, "es")[0] == said
+
+
+@pytest.mark.parametrize(
+    ("text", "said"),
+    [
+        ("code J1100 is", "code J 1 1 0 0 is"),
+        ("Z00.00, S72.001A.", "Z 0 0 point 0 0, S 7 2 point 0 0 1 A."),
+        ("H2O at A4, V1.0, AB1234, T1110.003", "H2O at A4, V1.0, AB1234, T1110.003"),
+    ],
+)
+def test_a_classifications_code_is_said_by_character(text: str, said: str) -> None:
+    """Rule: a letter and digits of a code's shape are said one by one (a voice says "J eleven
+    hundred"); other names with digits are left. The spoken map's own form comes first."""
+    assert say_prose(text, "en")[0] == said
+    assert say_prose("code J1100", "en", {"J1100": "dexamethasone"})[0] == "code dexamethasone"

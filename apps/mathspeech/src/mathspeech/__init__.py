@@ -151,6 +151,7 @@ _W: dict[str, tuple[str, str]] = {
     "//": ("integer-divided by", "en división entera entre"),
     "%": ("mod", "módulo"),
     "mod": ("mod", "módulo"),
+    "percent": ("percent", "por ciento"),
     "&": ("bitwise and", "y bit a bit"),
     ".": ("dot", "punto"),
     "maps": ("{f} maps {a} to {b}", "{f} va de {a} a {b}"),
@@ -506,6 +507,55 @@ def _identifier(text: str) -> bool:
     return len(parts[0]) > 1 and len(parts[1]) > 1
 
 
+COMMA = "\u066b"
+"""A decimal comma, once :func:`_decimal_commas` has told it from a list's."""
+SHARE = r"[wpvm]/[wpvm](?!\w)"
+"""``w/w``, ``p/p``, ``w/v``: what a concentration is a percentage of."""
+MODULO = re.compile(
+    rf"(?P<left>\s*)%(?P<right>\s*)(?!\(?{SHARE})(?=-?[\w$]|\((?![^()]*[^\W\d_]{{3}}))"
+)
+
+
+def _is_percent(text: str, at: int, *, prose: bool = False) -> bool:
+    """Whether the ``%`` after the number that ends at ``at`` is a percentage: ``5 %``,
+    ``0.4 % w/w``, ``95% 5.99``. It is a modulo only between two operands, spaced on both
+    sides or on neither (``17 % 5``, ``17%n``). In prose a lone Spanish "y", "o", "a", "e" or
+    "u" after it is a word, not an operand (``entre 5 % y 10 %``)."""
+    if not re.match(r"\s?%", text[at:]):
+        return False
+    m = MODULO.match(text, at)
+    if not m or (not m.group("left") and m.group("right")):
+        return True
+    return prose and re.match(r"[yoaeu](?!\w)", text[m.end() :]) is not None
+
+
+def _decimal_commas(text: str) -> str:
+    """A Spanish formula with its decimal commas marked (``16,5 / 2``). In a call, an index,
+    a set or brackets of numbers alone (``f(1,2)``, ``(0,1)``) a comma parts two items, as in
+    a longer list (``1,2,3``)."""
+    opened: list[int] = []
+    inside: dict[int, int] = {}
+    for i, c in enumerate(text):
+        if c in "([{":
+            opened.append(i)
+        elif c in ")]}" and opened:
+            opened.pop()
+        elif c == "," and opened:
+            inside[i] = opened[-1]
+
+    def mark(m: re.Match[str]) -> str:
+        comma = m.end(1)
+        if comma in inside:
+            at = inside[comma]
+            content = re.split(r"[()\[\]{}]", text[at + 1 :])[0]
+            called = at > 0 and (text[at - 1].isalnum() or text[at - 1] in "_)]")
+            if text[at] != "(" or called or re.fullmatch(r"[-\d.,\s]+", content):
+                return m.group(0)
+        return f"{m.group(1)}{COMMA}{m.group(2)}"
+
+    return re.sub(r"(?<![\w.,])(\d+),(?!\d{3}(?!\d)(?<!\b0,\d{3}))(\d+)(?![\w,]|\.\d)", mark, text)
+
+
 def tokens(text: str) -> list[Tok]:
     found: list[Tok] = []
     i = 0
@@ -561,6 +611,10 @@ def tokens(text: str) -> list[Tok]:
             kind, value = "sub", m.group(0).translate(SUBSCRIPTS)
         elif m and m.re in (NUMBER, THOUSANDS):
             kind, value = "num", m.group(0).replace(",", "")
+            if m.re is NUMBER and (rest := re.compile(rf"{COMMA}\d+").match(text, m.end())):
+                value, m = value + rest.group(0), rest
+            if _is_percent(text, m.end()):
+                value, m = f"{value}%", re.compile(r"\s?%").match(text, m.end()) or m
         elif m:
             kind, value = "name", m.group(0)
         else:
@@ -1070,6 +1124,9 @@ class _Speaker:
 
     def _num(self, node: Node) -> str:
         text = node.text.replace("_", "")
+        if text.endswith("%"):
+            return f"{self._num(Node('num', text[:-1]))} {self.w('percent')}"
+        text = text.replace(COMMA, ",")
         m = re.fullmatch(r"([\d.]+)[eE]([-+]?)(\d+)", text)
         if m:
             sign = f"{self.w('-')} " if m.group(2) == "-" else ""
@@ -1419,13 +1476,30 @@ def say(formula: str, lang: str, *, partial: bool = False) -> Said:
         return Said(_fallback(text, lang), False, "a file name or a URL")
     if not partial and _wordy(text) and formulas(text) != [(0, len(text))]:
         return _as_prose(text, lang)  # K_n has (n-1)!/2: words around formulas
+    if CODE.fullmatch(text):
+        return Said(_coded(text, lang), True)
+    if lang == "es":
+        text = _decimal_commas(text)
     try:
         tree = _Parser(tokens(text), partial).parse()
         return Said(_contract(_tidy(_ends(_Speaker(lang)(tree), lang)), lang), True)
     except _Unsaid as exc:
-        return Said(_fallback(text, lang), False, str(exc))
+        return Said(_fallback(text.replace(COMMA, ","), lang), False, str(exc))
     except (IndexError, KeyError, ValueError, AttributeError) as exc:
-        return Said(_fallback(text, lang), False, f"no rule: {exc}")
+        return Said(_fallback(text.replace(COMMA, ","), lang), False, f"no rule: {exc}")
+
+
+CODE = re.compile(r"(?<![\w.\-/])[A-Z](?:\d{4}|\d[0-9A-Z]\.[0-9A-Z]{1,4})(?![\w\-/]|\.\w)")
+"""A classification's code, a letter and digits (``J1100``, ``Z00.00``, ``S72.001A``)."""
+
+
+def _coded(prose: str, lang: str) -> str:
+    """``prose`` with each code character by character: a voice reads ``J1100`` as a letter
+    and a thousand and one hundred."""
+    if lang not in LANGS:
+        return prose
+    dot = word("point", lang)
+    return CODE.sub(lambda m: " ".join(dot if c == "." else c for c in m.group(0)), prose)
 
 
 PROSE_WORD = re.compile(r"[a-záéíóúüñ]{3,}[.,;:!?]?")
@@ -1509,7 +1583,7 @@ STRONG = re.compile(
 )
 """A word that is certainly a formula, or part of one."""
 WEAK = re.compile(
-    r"(?:\d+(?:[.,]\d+)?[a-zA-Z]?|[a-zA-Z]\d{0,2}|\d+/\d+|log2?|ln|sin|cos|exp|sqrt|lim|sum|mod|"
+    r"(?:\d+(?:[.,]\d+)?(?:[a-zA-Z]|\s%)?|[a-zA-Z]\d{0,2}|\d+/\d+|log2?|ln|sin|cos|exp|sqrt|lim|sum|mod|"
     r"[-−+*/%&·]|\.\.\.|…|[()]+)"
 )
 """A word a formula may hold that prose holds too: a number, one letter, an operator."""
@@ -1547,6 +1621,10 @@ def formulas(prose: str) -> list[tuple[int, int]]:
         (m.start(), m.end(), m.group(0))
         for m in re.finditer(r"(?:[^\s)]|\)(?!-[A-Za-z]{2}))+\)?|\S+", prose)
     ]  # O(n)-time: the formula, then "-time"
+    for k in range(len(words) - 1, 0, -1):  # "0.4 %" is one word, a quantity
+        (a, b, number), (_, end, sign) = words[k - 1], words[k]
+        if sign[0] == "%" and number[-1].isdigit() and _is_percent(prose, b, prose=True):
+            words[k - 1 : k + 1] = [(a, end, prose[a:end])]
     kinds = [_kind(w) for _, _, w in words]
     for k, (_, _, w) in enumerate(words):
         if kinds[k] or not _ident(w):
@@ -1588,8 +1666,8 @@ def formulas(prose: str) -> list[tuple[int, int]]:
     return runs
 
 
-RANGE = re.compile(r"\.\d+ [-–] \.\d+")
-"""``.128 - .191``: from one to the other (the end of an address), not a subtraction."""
+RANGE = re.compile(r"\.\d+ [-–] \.\d+|\d+(?:[.,]\d+)?(?: ?%)? [-–] \d+(?:[.,]\d+)? ?%")
+"""``.128 - .191``, ``5 % - 10 %``: from one to the other, not a subtraction."""
 
 
 def _opening(words: list[tuple[int, int, str]], a: int, b: int, floor: int) -> int:
@@ -1901,11 +1979,11 @@ def say_prose(
             out += [f" {word('*', lang)} ", said.text]  # a product of two formulas
             last = end
             continue
-        out += [_minus(prose[last:start], lang), said.text]
+        out += [_coded(_minus(prose[last:start], lang), lang), said.text]
         _leftover(prose[last:start], found)
         _unread_dot(prose, last, start, bool(last), True, found)
         last = end
-    out.append(_minus(prose[last:], lang))
+    out.append(_coded(_minus(prose[last:], lang), lang))
     _leftover(prose[last:], found)
     _unread_dot(prose, last, len(prose), bool(last), False, found)
     return "".join(out), found
