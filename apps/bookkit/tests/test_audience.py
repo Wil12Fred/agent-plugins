@@ -529,6 +529,25 @@ def test_a_view_is_read_aloud_as_the_book_is(copy_book: Callable[[str], Path]) -
     assert bundle.validate(bundle.export(read(book), audience="staff")) == []
 
 
+def test_a_view_keeps_only_the_spoken_terms_its_text_holds(
+    copy_book: Callable[[str], Path],
+) -> None:
+    """Rule: ``[spoken] terms`` reach a view only where its text has the word: one from a
+    hidden section would name what the reader may not know. Control: a word it reads stays."""
+    book = copy_book("support")
+    edit(
+        book / "book.toml",
+        "[translations]",
+        '[spoken]\nterms = { es = ["settlement", "password"] }\n\n[translations]',
+    )
+    assert check(read(book)).problems == []
+    with audience.view(read(book), "client") as shown:
+        assert shown.meta.spoken_terms == (("es", "password"),)
+        assert "settlement" not in (shown.path / "book.toml").read_text(encoding="utf-8")
+    with audience.view(read(book), "partner") as shown:
+        assert ("es", "settlement") in shown.meta.spoken_terms
+
+
 def test_a_bundle_for_staff_lets_an_app_filter_down_to_client() -> None:
     """Rule: a staff view keeps, for each part, whether client may see it too."""
     data = bundle.export(support(), audience="staff")

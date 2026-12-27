@@ -33,7 +33,7 @@ from typing import Any, NamedTuple
 from urllib.parse import urlparse
 
 import yaml  # type: ignore[import-untyped]
-from mathspeech import LANGS, Said, say, say_prose
+from mathspeech import LANGS, Said, broken_by_ipa, say, say_prose
 
 from bookkit import narration
 from bookkit.book import (
@@ -67,7 +67,7 @@ NUMBER_HEADERS = frozenset({"#", "no.", "no", "nº", "n.º", "núm.", "num."})
 """A table's number column, read as "Number"."""
 EMPHASIS = (
     re.compile(r"(\*\*)(?=[^\s*])([^*]*?[^\s*])\*\*"),
-    re.compile(r"(\*)(?=[^\s*])([^*]*?[^\s*])\*"),
+    re.compile(r"(\*)(?=[^\s*])([^*]*?[^\s*(\[])\*"),
     re.compile(r"(__?)(?=[^\s_])([^_]*?[^\s_])\1"),
 )
 """Strong, then emphasis, then either with underscores: each pass strips the innermost."""
@@ -383,8 +383,9 @@ class Spoken:
     chapters: list[SpokenChapter] = field(default_factory=list)
     unsaid: list[Unsaid] = field(default_factory=list)
     maybe: list[Unsaid] = field(default_factory=list)
-    """Runs that look written in another language and are not marked as such: a warning
-    (kind ``lang``, ``reading`` the language guessed), never counted as unsaid."""
+    """Warnings, never counted as unsaid: a run that looks written in another language and is
+    not marked as such (kind ``lang``, ``reading`` the language guessed), and a sentence that
+    needs the transcription not read (kind ``ipa``)."""
     narration: list[dict[str, str]] = field(default_factory=list)
     """Each narration entry: its ``locator`` and ``state``, ``played``, ``stale`` (its
     section changed since it was stamped), ``unstamped`` or ``unknown`` (no such heading),
@@ -580,6 +581,8 @@ class _Reader:
         """Every text of the book's own copy of the typed block being read."""
         self.maps: dict[str, dict[str, str]] = {}
         """Each language's spoken map: a run in another language is read by its own first."""
+        self.terms: tuple[tuple[str, str], ...] = ()
+        """``[spoken] terms``: ``(language, term)``, words read in it wherever they stand."""
         self.mention_emphasis = False
         """``[spoken] mention = "emphasis"``: a single emphasised word is a mention."""
         """``[spoken] lang``: the language a kind's text fields are read in."""
@@ -666,13 +669,31 @@ class _Reader:
     # inline ------------------------------------------------------------------------------
 
     def formula(self, text: str, line: int, kind: str = "span") -> str:
-        """One code span or literal answer: the map's words, else the rules'."""
+        """One code span or literal answer: the map's words, else the rules'; one the book
+        declares (``[spoken] terms``) in its term's language."""
         if text in self.words:
             return self.words[text]
+        term = next((t for t in self.terms if t[1] == text and t[0] != self.lang), None)
+        if term:
+            return self.in_lang(term[0], lambda: self.formula(text, line, kind))
         said = say(text, self.lang)
         if not said.confident:
             self.miss(line, kind, text, said)
         return said.text
+
+    def terms_in(self, text: str, keep: Callable[[str], str], line: int) -> str:
+        """``text`` with each term the book declares for another language kept as a run read
+        in it: whole words, exactly as declared, the longest first; one the spoken map has
+        words for is the map's."""
+        terms = {t: lang for lang, t in self.terms if lang != self.lang and t not in self.words}
+        if not terms:
+            return text
+        longest = "|".join(re.escape(t) for t in sorted(terms, key=len, reverse=True))
+        return re.sub(
+            rf"(?<![\w.-])(?:{longest})(?![\w-]|\.\w)",
+            lambda m: keep(self.in_lang(terms[m.group(0)], lambda: self.inline(m.group(0), line))),
+            text,
+        )
 
     def inline(self, text: str, line: int) -> str:
         """A run of Markdown prose as plain words."""
@@ -745,6 +766,20 @@ class _Reader:
                 lambda m: keep(f"{MOPEN}{m.group(1) or m.group(2)}{MCLOSE}"), text
             )
         text = _emphasis(text)
+        text = self.terms_in(text, keep, line)
+        if not self.silenced > self.floor:
+            for broken in broken_by_ipa(text, self.words):
+                self.maybe.append(
+                    Unsaid(
+                        f"{self.shown}:{line}",
+                        self.locator,
+                        "ipa",
+                        re.sub("\ue000\\d+\ue001", "…", broken),
+                        "",
+                        "a transcription is not read, and its sentence needs it: give the "
+                        "sentence a spoken block, or the transcription words in the map",
+                    )
+                )
         text, found = say_prose(text, self.lang, self.words)
         for formula, said in found:
             if not said.confident:
@@ -1244,18 +1279,31 @@ def _exercise_id(lines: list[str]) -> str:
     return ""
 
 
+_BEFORE_EMPHASIS = "([{\"'“‘«¿¡—–-/*>\ue001"
+_AFTER_EMPHASIS = ".,;:!?…)]}\"'”’»—–-/*<\ue000"
+"""What may stand outside an underscore's emphasis, beside a space."""
+
+
 def _emphasis(text: str) -> str:
     """``text`` without its emphasis marks, innermost first: ``*cheap**er** (than)*`` is
     "cheaper (than)", ``***Have** you?*`` "Have you?". A star inside a word marks emphasis
     unless a digit is next to it or it holds one character between two (``x**2 and y**2``
-    and ``a*b*c`` are math); an underscore marks it only at a word's edge."""
+    and ``a*b*c`` are math), or a star opens on a formula (``S*(x) = V*(x)``); an underscore
+    marks it only with a space or prose's punctuation outside it (``∑_(i,j) w_(i,j)`` holds
+    subscripts)."""
 
     def strip(m: re.Match[str]) -> str:
         mark, inner, whole = m.group(1), m.group(2), m.string
         before = whole[m.start() - 1] if m.start() else " "
         after = whole[m.end()] if m.end() < len(whole) else " "
         if mark[0] == "_":
-            return m.group(0) if before.isalnum() or after.isalnum() else inner
+            opens = before.isspace() or before in _BEFORE_EMPHASIS
+            closes = after.isspace() or after in _AFTER_EMPHASIS
+            return inner if opens and closes else m.group(0)  # ∑_(i,j) w_(i,j): subscripts
+        if mark == "*" and (before == "^" or (before.isalnum() and inner[0] in "(,;:.)]=+-−/<>")):
+            return m.group(0)  # S*(x) = V*(x), x^*(t): a star of the formula's
+        if before.isalnum() and after.isalnum() and mark == "*" and " " in inner:
+            return m.group(0)  # a*b + c*d: two products
         if before.isdigit() or after.isdigit():
             return m.group(0)
         if (before.isalnum() and inner[0].isdigit()) or (after.isalnum() and inner[-1].isdigit()):
@@ -1396,6 +1444,7 @@ def speak(
         reader.mention_emphasis = book.meta.spoken_mention == "emphasis"
         reader.original = original
         reader.maps = maps
+        reader.terms = book.meta.spoken_terms
         reader.shapes = {s.id: s for s in book.meta.shapes}
         whole = path.read_text(encoding="utf-8")
         front = front_matter(whole)  # never read aloud

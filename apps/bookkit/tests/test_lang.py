@@ -281,6 +281,11 @@ def test_without_untranslated_a_translation_is_read_in_its_language(
         ('lang = { sample = "en" }', "'sample' is not a kind of block"),
         ('lang = { example = "English" }', "'English' is not a language tag"),
         ('voice = "x"', "unknown key spoken.'voice'"),
+        ('terms = ["while"]', "spoken.terms must be a table of language = list"),
+        ('terms = { english = ["while"] }', "'english' is not a language tag"),
+        ('terms = { en = "while" }', "spoken.terms.en must be a list of non-empty text"),
+        ('terms = { en = ["while "] }', "without spaces around it"),
+        ('terms = { en = ["while"], es = ["while"] }', "'while' is in both en and es"),
     ],
 )
 def test_a_spoken_table_out_of_shape_is_refused(
@@ -290,6 +295,28 @@ def test_a_spoken_table_out_of_shape_is_refused(
     with (book / "book.toml").open("a", encoding="utf-8") as toml:
         toml.write(f"\n[spoken]\n{table}\n")
     assert said in messages(book)
+
+
+def test_a_declared_term_is_read_in_its_language(copy_book: Callable[[str], Path]) -> None:
+    """``[spoken] terms``: code words and product names inside Spanish are read in English,
+    in prose and as a whole code span, only as declared; the spoken map still wins."""
+    book = copy_book("good")
+    line = "Escribe `node.next` o while en Toolbox, no whiles ni `prev.next`; usa merge."
+    edit(book / ES1, ES_LINE, f"{ES_LINE}\n{line}")
+    before = pairs(spoken.segments(chapter(book, "es").marked, "es"))
+    assert {lang for lang, _ in before} == {"es"}  # control: nothing is guessed
+    english = chapter(book).marked
+    with (book / "book.toml").open("a", encoding="utf-8") as toml:
+        toml.write('\n[spoken]\nterms = { en = ["node.next", "while", "Toolbox", "merge"] }\n')
+    (book / "spoken").mkdir(exist_ok=True)
+    (book / "spoken/es.json").write_text('{"merge": "fusiona"}', encoding="utf-8")
+    assert rules(book) == []
+    parts = pairs(spoken.segments(chapter(book, "es").marked, "es"))
+    assert [t for lang, t in parts if lang == "en"] == ["node dot next", "while", "Toolbox,"]
+    assert any(
+        lang == "es" and "no whiles ni prev punto next; usa fusiona." in t for lang, t in parts
+    )
+    assert chapter(book).marked == english  # the book's own language: as before
 
 
 # --- the marks ---------------------------------------------------------------------------

@@ -452,7 +452,7 @@ MCP) works on the book as that audience may read it: the book is written to a te
 folder without the chapters, sections and typed blocks it does not see (nor the `spoken`
 block that speaks for a hidden typed block), in the book and every translation, with the
 concept map, hints and spoken map (whose keys are text) cut to what is left, its `[spoken]`
-table kept (a view is said as the book is), the contents regenerated, and `book.toml` naming only titles and descriptions of audiences it knows; that
+table kept (a view is said as the book is; of its `terms`, those the text left holds), the contents regenerated, and `book.toml` naming only titles and descriptions of audiences it knows; that
 book must pass its check, so nothing it holds links out. Only a book that passes its check
 is restricted. The EPUB of a view is `<id>-<audience>.epub`, titled *Title (Audience
 title)*. An id the book does not declare is refused (exit 4); a public book is given whole,
@@ -628,7 +628,9 @@ are said:
 1. by the book's **spoken map**, `spoken/<lang>.json`, one per language (the book's own and
    each translation's): `{"exact text": "words"}`, the key a code span's text without its
    backticks, or text in prose as written, found wherever it stands as whole words. A code
-   span's key is matched whole, never inside a longer span;
+   span's key is matched whole, never inside a longer span, and a key that starts or ends
+   with a number never inside a longer decimal (`.5` is not found in `0.5`); a formula's key
+   written without its text's `_` and `*` is found too;
 2. else by the rules ([mathspeech](../mathspeech/README.md)), deterministic, in English and Spanish:
 
 | written | English | Spanish |
@@ -647,7 +649,14 @@ are said:
 | `sum_{i=1}^{n} a_i`, `lim_{x->0} f(x)`, `dL/dv` | the sum from i equals 1 to n of a sub i, the limit as x tends to 0 of f of x, the derivative of L with respect to v | la suma desde i igual a 1 hasta n de …, el límite cuando x tiende a 0 de …, la derivada de L respecto de v |
 | `[0, 1)`, `(a, b)`, `α`, `±`, `∞` | the interval from 0, included, to 1, excluded; the pair a, b; alpha; plus or minus; infinity | el intervalo de 0, incluido, a 1, excluido; el par a, b; alfa; más o menos; infinito |
 | `node.next`, `find_min()`, `__hash__`, `count += 1` | node dot next, find min, dunder hash, count is increased by 1 | node punto next, … |
-| `1,000`, `1.5` | 1000, 1.5 | 1000, 1 punto 5 |
+| `∇f`, `∇_x f` | the gradient of f, the gradient with respect to x of f | el gradiente de f, el gradiente respecto de x de f |
+| `1,000`, `1.5`, `.5` | 1000, 1.5, point 5 | 1000, 1 punto 5, punto 5 |
+
+In prose, `−` (U+2212) is always a minus, a spaced `·` is *times* between math and a
+separator between words (beside one formula only, it is **unsaid**), `x[n]` is *x at n*
+(`note[3]` stays), `a[l..r]` *a at l to r*, `w*` *w star*, and a Spanish *y* or *o* before a bracket joins two formulas
+(`O(n) y (n - 1)`). Stars and underscores that belong to formulas (`a*b + c*d`,
+`∑_(i,j) w_(i,j)`) are not taken for emphasis.
 
 A span of plain words (`hash table`) is read as it is, and one of words around formulas
 (`K_n has (n-1)!/2`) as prose. A span the rules cannot read with confidence (a file name, a
@@ -737,6 +746,19 @@ translation's. The book's own spoken text does not change. A heading or block is
 by its locator, a block by its kind and id. It is off by default: a Spanish heading
 identical to the English one (*Variables*) would be read in English.
 
+Code words and product names inside another language's text are read in theirs when the
+book lists them, by language:
+
+```toml
+[spoken]
+terms = { en = ["pull request", "while", "node.next"] }
+```
+
+A term is read in its language wherever a text in another one holds it exactly as written,
+as whole words of prose or as a whole code span; the spoken map's words for it win. There is
+no list of its own: nothing is read so unless the book declares it. `check` refuses a
+language that is not a tag, a value that is not a list of text, and a term in two languages.
+
 The spoken text reads each run with that language's rules, labels and spoken map (`O(n)` in
 an English run is *big O of n*, and `=` is the English map's *means* where the Spanish map
 says *significa*) and keeps where each
@@ -768,6 +790,9 @@ read: a voice would say it letter by letter. The word it transcribes stays; a pa
 holding one goes whole, and so do the places it leaves in a list (`forms: /a/, /b/ and /c/.`
 is read *forms.*). A span is a transcription when it holds a letter only IPA uses, so `/t/`,
 `and/or` and a path are read as before; one the spoken map has a key for is read the map's way.
+A sentence whose noun is the transcription loses it (*Short /ɪ/ and /ʊ/ have no mark*):
+`spoken-check` lists it as `MAYBE`, without failing, for the writer to give it a `spoken`
+block or the transcription its words in the map.
 
 Which runs are in another language is said by these marks, never guessed. `spoken-check`
 does list, as `MAYBE` and without failing, a run in English or Spanish text that looks
@@ -1117,7 +1142,7 @@ read with `safe_load` only).
 
 ## Tests
 
-680 offline tests: every rule refused on a mutation of the good fixture book
+696 offline tests: every rule refused on a mutation of the good fixture book
 (`tests/fixtures/books/good` has every block kind and a figure spec; `bad-exercise` breaks
 four rules at once), the EPUB checks each shown to fail, the bundle against its schema,
 scaffolding and the MCP round trip, the read-only server a host mounts, the spoken rules on the owner's examples in both
@@ -1157,4 +1182,5 @@ output and red on an edit, a missing, an extra file and a stale folder, a folder
 marker refused, and every kind and a translation rendered; and narrations
 (`tests/test_narration.py`, `tests/test_narration_check.py`): what is played and what is not,
 each form rule refused beside a narration that passes, a stale entry that passes `check` and
-fails the report, each length limit on both sides, and a sample said by a fake voice.
+fails the report, each length limit on both sides, and a sample said by a fake voice; and declared terms, emphasis
+beside formulas and a sentence that needs its transcription, each beside its control.

@@ -531,3 +531,46 @@ def test_a_formula_line_is_read_column_by_column(copy_book: Callable[[str], Path
         "sigmoid of z equals 1 over the quantity 1 plus z; range (0, 1).\n"
         "form: y equals m x plus c." in text
     )
+
+
+# --- emphasis and the formulas it stands beside ------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("prose", "said"),
+    [
+        ("∑_(i,j) w_(i,j) = 1", "the sum over the pair i, j of w sub the pair i, j equals 1"),
+        ("so a*b + c*d here", "so a times b plus c times d here"),
+        # Control: marks of emphasis go, beside punctuation and inside a word.
+        ("an _important_ (_very_) word", "an important (very) word"),
+        ("**Precision (*exactness*) = TP / n**: so", "Precision exactness equals TP over n: so"),
+        ("*It was late**;** we left.*", "It was late; we left."),
+        ("*two words*, **bold** and cheap*er*", "two words, bold and cheaper"),
+    ],
+)
+def test_emphasis_leaves_a_formula_its_signs(prose: str, said: str) -> None:
+    """Rule: a pair of underscores or stars two formulas share is not emphasis: stripped, a
+    product was read "ab plus cd" and nothing reported it."""
+    reader = spoken._Reader("en", {}, "x.md", "x.md", 1)
+    assert reader.inline(prose, 1) == said
+    assert reader.unsaid == []
+
+
+@pytest.mark.parametrize("prose", ["Then S*(x) = V*(x) holds", "Then x^*(t) and y^*(t) hold"])
+def test_a_formula_s_star_is_never_dropped_in_silence(prose: str) -> None:
+    """Rule: a star the rules cannot read is listed, never taken as emphasis."""
+    reader = spoken._Reader("en", {}, "x.md", "x.md", 1)
+    said = reader.inline(prose, 1)
+    assert "star" in said or reader.unsaid
+
+
+def test_a_sentence_that_needs_a_transcription_is_a_warning(
+    copy_book: Callable[[str], Path],
+) -> None:
+    """``spoken-check`` lists as MAYBE, without failing, a sentence left without its noun."""
+    book = copy_book("good")
+    line = "A digit's value depends on its place: in `352` the `5` stands for fifty."
+    edit(book / "01-numbers.md", line, f"{line}\nShort /ɪ/ and /ʊ/ have no mark.")
+    found = spoken.speak(read(book))
+    assert [(u.kind, u.locator) for u in found.maybe] == [("ipa", "01-numbers.md#1.1")]
+    assert not [u for u in found.unsaid if "ɪ" in u.text]

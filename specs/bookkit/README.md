@@ -3,14 +3,6 @@
 Status: living list, kept by the session that owns `apps/bookkit`. What lands moves to
 [`apps/bookkit/README.md`](../../apps/bookkit/README.md) and leaves this file.
 
-## In progress
-
-- **Reading fixes** (branch `bookkit-reading-fixes`), landed as one batch because each changes
-  the spoken text and makes recorded audio stale: formulas (emphasis marks inside one, the
-  Unicode minus, a gradient's subscript, a middle dot, brackets, the Spanish "y"), answers
-  such as `.5`, a sentence broken by a dropped transcription, and code words a book declares
-  to be read in another language.
-
 ## Pending
 
 - `skill --check` prints a short diff for each file that differs, not only its name.

@@ -434,7 +434,6 @@ def restrict(book: Book, audience: str, into: Path) -> Book:
     seen = Visibility(book)
     seen.require(audience)
     into.mkdir(parents=True)
-    (into / META_FILE).write_text(_meta(book, seen.knows[audience]), encoding="utf-8")
     folders = [("", book.text, book.path, into, book.meta.language)]
     for lang, text in sorted(book.translations.items()):
         where = book.translation_folders[lang]
@@ -450,6 +449,8 @@ def restrict(book: Book, audience: str, into: Path) -> Book:
     if not chapter_files(into):
         shutil.rmtree(into)
         raise Restricted(f"nothing in {book.meta.id} is for the audience {audience}")
+    held = "".join(_text_of(target) for _, _, _, target, _ in folders)
+    (into / META_FILE).write_text(_meta(book, seen.knows[audience], held), encoding="utf-8")
     visible = {loc for loc, who in seen.nodes.items() if audience in who}
     if (book.path / CONCEPT_MAP).is_file():
         concepts: dict[str, Any] = {}
@@ -493,9 +494,10 @@ def _toml(value: Any) -> str:
     return json.dumps(value, ensure_ascii=False)
 
 
-def _meta(book: Book, knows: frozenset[str]) -> str:
+def _meta(book: Book, knows: frozenset[str], held: str = "") -> str:
     """``book.toml`` of a view: the book's, but for an audience it does not know only the id
-    (a visible mark may still name it), never its title or description."""
+    (a visible mark may still name it), never its title or description; and only the spoken
+    terms that ``held``, the view's text, has: another would show a word of a hidden part."""
     meta = book.meta
     # a level's texts name no secret: they are the book's, for every reader
     levels = [
@@ -510,7 +512,11 @@ def _meta(book: Book, knows: frozenset[str]) -> str:
     # no ``retired``: it may name what the audience does not see, and a view is never edited
     if not meta.require_hint:  # its exercises without a hint are the book's, and pass
         lines += ["", "[require]", "hint = false"]
-    if meta.spoken_lang or meta.spoken_mention or meta.spoken_untranslated:
+    terms: dict[str, list[str]] = {}
+    for lang, term in meta.spoken_terms:
+        if term in held:
+            terms.setdefault(lang, []).append(term)
+    if meta.spoken_lang or meta.spoken_mention or meta.spoken_untranslated or terms:
         lines += ["", "[spoken]"]  # how the voice reads what is left: a kind and a language
         if meta.spoken_lang:
             lines.append(f"lang = {_toml(dict(meta.spoken_lang))}")
@@ -518,6 +524,8 @@ def _meta(book: Book, knows: frozenset[str]) -> str:
             lines.append(f"mention = {_toml(meta.spoken_mention)}")
         if meta.spoken_untranslated:
             lines.append("untranslated = true")
+        if terms:
+            lines.append(f"terms = {_toml(terms)}")
     if meta.translations is not None:
         lines += ["", "[translations]"]
         lines += [f"{lang} = {_toml(folder)}" for lang, folder in meta.translations]
