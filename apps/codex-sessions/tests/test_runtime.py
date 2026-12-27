@@ -256,6 +256,7 @@ def test_inspecting_an_idle_real_worker_returns_inject(machine: Machine, spec: C
     """Rule: an idle live Codex worker is still live; the manager must not relaunch it."""
     running_worker(machine, spec)
     assert RUNTIME.inspect(spec, {}).action == "inject"
+    assert RUNTIME.live(spec, {})
 
 
 def test_a_pane_without_a_composer_needs_a_person(machine: Machine, spec: CodexWorker) -> None:

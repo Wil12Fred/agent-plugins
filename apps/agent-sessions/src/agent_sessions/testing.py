@@ -462,6 +462,7 @@ def check_worker(
     assert runtime.same(spec, runtime.parse(dict(raw), "here")[0]), "equal keys share a worker"
     assert not runtime.same(spec, runtime.parse(dict(other), "here")[0]), "these must not"
     assert isinstance(runtime.summary(spec), dict), "summary must be a dict"
+    assert callable(getattr(runtime, "live", None)), "worker runtime must report liveness"
     assert not runtime.owns({}, UNKNOWN), "an empty record owns nothing"
     try:
         runtime.parse(dict(invalid), "HERE")

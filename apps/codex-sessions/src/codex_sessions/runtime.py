@@ -720,6 +720,13 @@ class CodexRuntime:
             return _failed(spec, decided.reason, action="conflict")
         return Outcome(decided.action, decided.reason)
 
+    def live(self, spec: CodexWorker, record: Record) -> bool:
+        """Whether Codex itself has a process in the named tmux session."""
+        if spec.headless:
+            return False
+        decided = plan(spec, record, recent=False)
+        return bool(decided.pid) or decided.action in {"inject", "busy", "conflict"}
+
     def restart(
         self, spec: CodexWorker, record: Record, *, wait: float, fresh: bool = False
     ) -> Outcome:

@@ -848,6 +848,12 @@ def test_inspecting_a_background_worker_runs_nothing(bg: Background) -> None:
     assert RUNTIME.inspect(bg.spec, {}).action == "wake" and bg.run == []
 
 
+def test_a_real_claude_runtime_reports_a_worker_in_tmux_as_live(world: World) -> None:
+    """Rule: the manager must keep a live Claude worker on Claude regardless of plan choice."""
+    world.ours("dontAsk")
+    assert RUNTIME.live(world.spec, world.record)
+
+
 def test_the_transcript_mode_is_the_last_one_recorded(tmp_path: Path) -> None:
     """Rule: the mode the worker is in now is the LAST permissionMode of its transcript."""
     path = tmp_path / "t.jsonl"
