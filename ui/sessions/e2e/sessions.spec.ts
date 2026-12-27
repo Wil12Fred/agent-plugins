@@ -610,8 +610,14 @@ test.describe.serial("a chat from start to forgotten", () => {
 
   test("u2. voice mode: a spoken turn is heard, checked, sent, and its answer read aloud", async () => {
     // The fake microphone says one turn: quiet, a tone, then quiet that ends it.
-    const spoken = () => commands().filter((c) => c[0] === "speak").length;
-    const spokenBefore = spoken();
+    // The server caches WAVs by their text, language, and command. Count the browser's audio
+    // request instead of the fake command: a repeated suite run may legitimately serve the cache.
+    let spoken = 0;
+    page.on("request", (request) => {
+      const path = new URL(request.url()).pathname;
+      if (request.method() === "GET" && /^\/v1\/speech\/[0-9a-f]{32}$/.test(path)) spoken += 1;
+    });
+    const spokenBefore = spoken;
     await page.getByRole("button", { name: "Attach", exact: true }).click();
     await page.getByRole("menuitem", { name: "Voice mode" }).click();
     await expect(page.getByLabel("Reply")).toHaveCount(0);
@@ -621,7 +627,7 @@ test.describe.serial("a chat from start to forgotten", () => {
     await expect.poll(() => commands().filter((c) => c.includes("send")).at(-1)?.at(-1)).toContain("hello from the recording");
     await expect(page.getByText("answered: hello from the recording", { exact: false })).toBeVisible({ timeout: 20_000 });
     // The answer goes to the server's voice to be read aloud.
-    await expect.poll(spoken, { timeout: 15_000 }).toBeGreaterThan(spokenBefore);
+    await expect.poll(() => spoken, { timeout: 15_000 }).toBeGreaterThan(spokenBefore);
     await page.getByRole("button", { name: "End voice mode and type" }).click();
     await expect(page.getByLabel("Reply")).toBeVisible();
   });
@@ -1371,11 +1377,16 @@ test.describe.serial("a chat from start to forgotten", () => {
     await expect(page.getByText("On it.")).toBeVisible();
     await expect(page.getByText(/Request interrupted/)).toHaveCount(0);
     await expect(page.getByText("Interrupted", { exact: true })).toHaveCount(1);
-    // On the message it stopped, and not on the one after it: the control.
-    const stopped = await page.getByText("check the usage boxes").boundingBox();
-    const mark = await page.getByText("Interrupted", { exact: true }).boundingBox();
-    const next = await page.getByText("fix the bubble first").boundingBox();
-    expect(stopped && mark && next && stopped.y < mark.y && mark.y < next.y).toBe(true);
+    // On the message it stopped, and not on the one after it: wait for FlatList's layout and
+    // scroll frame before reading coordinates; visibility alone does not promise either.
+    await expect.poll(async () => {
+      const [stopped, mark, next] = await Promise.all([
+        page.getByText("check the usage boxes").boundingBox(),
+        page.getByText("Interrupted", { exact: true }).boundingBox(),
+        page.getByText("fix the bubble first").boundingBox(),
+      ]);
+      return Boolean(stopped && mark && next && stopped.y < mark.y && mark.y < next.y);
+    }).toBe(true);
     await page.unroute("**/v1/sessions/dddd4444-w/history");
     await page.goBack();
     await settle(page);
