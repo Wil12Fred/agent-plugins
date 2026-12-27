@@ -132,6 +132,22 @@ does not say); `sessions history <id>` prints what was said: `user`, `assistant`
 `sessions inside <id> <one>` looks at one. A row's `parent` is the session that opened it, and
 nothing is kept to know it: Codex says it of its subagents, and one that an agent opened with the `sessions` tool says it in its
 own first message, in the transcript its engine keeps (`opener` too). One opened with a command, `sessions new` included, has none.
+
+**Subsessions in the list.** A non-empty `parent` is the proof that a row is a subsession. The
+Sessions app nests it under that parent and removes it from the main Active list and its count,
+whether the parent is open or closed. When the parent is not in the returned rows, the child is
+kept only in **Active and closed** and search, labelled `Opened by another session`; it is never
+silently dropped. If no parent can be established, the row is an ordinary session. The source
+currently named `opened_by.py` is the only persisted opener marker in this package; there is no
+`openers.py` on `origin/main`.
+
+We measured the local Codex state database before relying on any additional field. `threads.source`,
+`originator` and `thread_source` distinguish clients in some cases (`cli`, `exec`, `codex-tui`,
+`codex_exec`, `user`, `subagent`) but do not distinguish a `codex exec` started by a session from
+one started by a person, a worker, or a tutoring-app chat. `thread_spawn_edges` and
+`threads.attached_thread_parent_id` do identify a child: the observed 66 edges had 41 open and 25
+closed. Therefore the engine's existing `parent` field is the contract; no new field is required
+from `codex-sessions`.
 `sessions models --engine <e> --cwd <folder>` lists what a session there can run on, this machine's own models included, and
 which it gets when nobody chooses. `sessions skills --engine <e> --cwd <folder>` lists what a session there can be asked for by name, and what to type for it.
 `sessions send --model <m>` lets a closed session go on with another model; an open one is refused and

@@ -1172,6 +1172,8 @@ test.describe.serial("a chat from start to forgotten", () => {
       const answer = await route.fetch();
       const told = await answer.json();
       for (const one of told.sessions) if (one.sid === "dddd4444-w") one.parent = "aaaa1111-x";
+      const child = told.sessions.find((one: { sid: string }) => one.sid === "dddd4444-w");
+      if (child) told.sessions.push({ ...child, sid: "eeee4444-z", short: "eeee4444", title: "orphan child", parent: "gone1111-x", status: "busy" });
       await route.fulfill({ response: answer, json: told });
     });
     await show(page, "Archived");
@@ -1179,6 +1181,11 @@ test.describe.serial("a chat from start to forgotten", () => {
     const mother = page.getByRole("button", { name: /^fix the build, / });
     await expect(mother).toBeVisible();
     await expect(page.getByRole("button", { name: /^left open, / })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /^orphan child, / })).toHaveCount(0);
+    await page.getByLabel("Search").fill("orphan child");
+    await expect(page.getByRole("button", { name: /^orphan child, / })).toBeVisible();
+    await expect(page.getByText(/Opened by another session/)).toBeVisible();
+    await page.getByLabel("Search").fill("");
     await settle(page);
     await mother.click();
     const line = page.getByRole("button", { name: "Running: 1 subagent" });

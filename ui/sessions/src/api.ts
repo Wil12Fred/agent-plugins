@@ -138,7 +138,7 @@ export type MachineSession = {
   context_window?: number | null;
   updated_at: number | null;
   parent: string | null;
-  /** The sessions it opened, as the app nests them: they are not in the list. */
+  /** The sessions it opened, as the app nests them; an opener-unknown child is kept in the complete list. */
   opened?: MachineSession[];
   /** It runs in a terminal on the server. */
   open?: boolean;
