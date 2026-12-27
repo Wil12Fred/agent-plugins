@@ -299,7 +299,7 @@ def test_a_transcript_is_parsed_again_only_when_it_changes(
     path = tmp_path / "a.jsonl"
     path.write_text("1")
     calls: list[Path] = []
-    monkeypatch.setattr(transcripts, "parse_session", lambda p: calls.append(p))
+    monkeypatch.setattr(transcripts, "scan_session", lambda p: calls.append(p))
     transcripts._parsed(path)
     transcripts._parsed(path)
     assert len(calls) == 1

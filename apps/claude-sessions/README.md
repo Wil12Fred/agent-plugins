@@ -84,6 +84,10 @@ Only what its transcript says since its process began is read, found by halving 
 timestamps: ten live sessions took 1.06 s to read whole and take 0.16 s so (measured on
 2026-12-24), which is what the list pays for it.
 
+**Its title** (`transcripts.ai_title`) is the last `ai-title` record, read back from the end of
+the transcript: 110 titles took 0.5 s to read whole and take 0.12 s so (measured on 2026-12-26),
+nearly all of it the transcripts that have none, which are still read through.
+
 **What a session needs of a person** (`live.needs`). A row, and `activity`, carry `needs`:
 `{kind, text, since, open}`, or `null` when nothing is known to be needed. `kind` is `permission`,
 `answer` or `dialog`; `text` is known only for a background session; `open` says that a prompt is on

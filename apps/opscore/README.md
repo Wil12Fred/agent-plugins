@@ -12,6 +12,7 @@ What every read-only operations tool in this repository needs, written once.
 | `guard` | a confirmation gate that names what a write actually touches, because a wrong-but-scary warning teaches people to skim |
 | `agentprofile` | an agent profile written once (`agent.toml` + `prompt.md`) for every engine to translate at launch; a capability the deployment does not map is refused, never started empty |
 | `jsonschema` | JSON Schema draft-07 without a dependency: check a schema (what it cannot honour is refused, never ignored), validate an answer, read a partial one as it streams |
+| `jsonl` | a JSONL file read from either end, only the lines holding a mark, so a reader stops where it has its answer: a transcript of hundreds of megabytes is read for the few lines a listing wants |
 | `sse` | server-sent events: parse a byte stream, write `event:`/`data:` frames, keep a stream alive with `: ping` |
 
 It exists because the alternative was three copies. Extracted from the Slack

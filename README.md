@@ -87,13 +87,13 @@ apps/                      services and CLIs, sharing `opscore`
 | `apps/slack-app` | 39 |
 | `apps/slack-bridge` | 265 unit + 26 integration (parity with the code before the split, standalone, e2e) |
 | `apps/agent-sessions` | 565 + 3 integration |
-| `apps/claude-sessions` | 489 + 7 integration |
-| `apps/codex-sessions` | 218 + 4 integration |
+| `apps/claude-sessions` | 496 + 7 integration |
+| `apps/codex-sessions` | 251 + 4 integration |
 | `apps/terminals` | 55 + 3 integration |
 | `apps/tests` (`make layers`) | 123 |
 | `apps/mcp-hub` | 31 + 1 integration |
 | `apps/cloudprobe` | 86 |
-| `apps/opscore` | 242 |
+| `apps/opscore` | 290 |
 | `apps/gpull` | 10 |
 | `apps/totalpass` | 102 + 4 integration |
 | `apps/transbank-sandbox` | 72 + 4 integration |

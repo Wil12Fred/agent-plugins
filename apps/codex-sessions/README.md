@@ -165,6 +165,14 @@ reported as a warning. `mcp_servers = { <capability> = <url> }` maps the capabil
 | `runtime` | the worker plugin, under the `agent_sessions.workers` entry point as `codex` |
 | `structured` | a headless keyed turn: its `codex exec` command, its JSONL read as `start`, `json.delta`, `usage`; failures as contract codes |
 
+A listed session is read from the two ends of its transcript (`transcripts.scan_session`): its
+description and first prompt from the start, its answer, context, folder and model from the end
+back, and only the lines that could say one are parsed. Field for field it is what reading every
+line gives (`parse_session`, kept as the reference the tests hold it to, and agreed on all 234
+transcripts of a machine): 192 transcripts, 1 GB, were listed in 2.3 s and are in 0.09 s (measured
+on 2026-12-26). One that never says something, as one opened by an agent with no prompt a person
+wrote, is still read through from that end.
+
 A client that could be two sessions, or a session that could be two clients, is never typed
 into or ended: the pid would be a guess.
 
