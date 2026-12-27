@@ -12,12 +12,12 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from logging import Logger, getLogger
 from threading import Lock
 from typing import Any
 
-from agent_sessions import items
+from agent_sessions import items, liveness
 from agent_sessions.alerts import ALERT, AlertEvent
 from agent_sessions.notices import Notices
 from agent_sessions.ports import Channel, Outcome
@@ -66,11 +66,17 @@ class Delivery:
             self.logger.error("alert %s in %s: no route watches it", event.kind, event.channel)
             self._record_failure(event.kind, event.key, why)
             return "error"
-        worker = self.routes.workers(
-            self.store.instances(), self.store.engines()
-        ).get(route.session, route.worker)
+        planned = self.routes.workers(self.store.instances()).get(route.session, route.worker)
+        probe = liveness.find(self.routes, self.store, planned)
+        worker = probe.worker or planned
         with self._lock:
             self.store.enqueue(worker.session, self._entry(event, channel))
+            if not probe.readable:
+                self.logger.warning(
+                    "worker %r: %s; prompt kept queued", worker.session, probe.reason
+                )
+                self._tell_unsaved()
+                return "queued"
             with self.store.worker_lock(worker.session, wait=False) as held:
                 done = self._deliver(worker) if held else self._elsewhere(worker.session)
             self._tell_unsaved()
@@ -92,7 +98,16 @@ class Delivery:
 
     def drain(self) -> dict[str, str]:
         """Offer every queued prompt to its worker once; ``{worker: outcome}``."""
-        workers = self.routes.workers(self.store.instances(), self.store.engines())
+        workers = self.routes.workers(self.store.instances())
+        probes = {
+            name: liveness.find(self.routes, self.store, worker)
+            for name, worker in workers.items()
+        }
+        workers = {
+            name: probes[name].worker or worker
+            for name, worker in workers.items()
+            if probes[name].readable
+        }
         out: dict[str, str] = {}
         with self._lock:
             self.store.flush()
@@ -100,7 +115,12 @@ class Delivery:
         for name in self.store.pending_names():
             route = workers.get(name)
             if route is None:
-                self.logger.error("pending prompts for %r, which no route names: kept", name)
+                probe = probes.get(name)
+                self.logger.error(
+                    "pending prompts for %r kept: %s",
+                    name,
+                    probe.reason if probe is not None else "which no route names",
+                )
                 continue
             with self._lock, self.store.worker_lock(name, wait=False) as held:
                 out[name] = self._deliver(route) if held else self._elsewhere(name)
@@ -116,7 +136,12 @@ class Delivery:
         """
         out: dict[str, str] = {}
         for name, planned in self.routes.workers(self.store.instances()).items():
-            route = self._running_route(planned) or planned
+            probe = liveness.find(self.routes, self.store, planned)
+            if not probe.readable:
+                self.logger.warning("worker %r: %s; not launched", name, probe.reason)
+                out[name] = "unknown"
+                continue
+            route = probe.worker or planned
             if not route.enabled or route.by_name:
                 continue
             with self._lock, self.store.worker_lock(name, wait=False) as held:
@@ -130,43 +155,6 @@ class Delivery:
             self.logger.info("worker %r on start: %s — %s", name, outcome.action, outcome.reason)
             out[name] = outcome.action
         return out
-
-    def _running_route(self, planned: Worker) -> Worker | None:
-        """Return the engine that already owns a session, if any.
-
-        A persisted engine is only a hint: a worker may have been stopped, or a process may
-        have been started on the other engine. Inspecting every engine under the worker lock
-        keeps a relaunch from creating a second conversation.
-        """
-        profile = self.routes.profiles.get(planned.profile)
-        if profile is None:
-            return None
-        for engine in profile.engines:
-            candidate = profile.instance(planned.session, engine)
-            record = self.store.worker_record(
-                planned.session,
-                engine,
-                default_engine=profile.engine,
-            )
-            try:
-                state = candidate.runtime.inspect(candidate.spec, record)
-            except Exception as exc:  # noqa: BLE001 - one engine must not stop the service
-                self.logger.warning(
-                    "worker %r: could not inspect %s while choosing an engine: %s",
-                    planned.session,
-                    engine,
-                    exc,
-                )
-                continue
-            if state.action in {"inject", "idle", "busy", "conflict"}:
-                return replace(
-                    candidate,
-                    via=planned.via,
-                    enabled=planned.enabled,
-                    by_name=planned.by_name,
-                    engine_reason=planned.engine_reason,
-                )
-        return None
 
     # --- the hand-over --------------------------------------------------------
     def _deliver(self, route: Worker) -> str:

@@ -277,8 +277,6 @@ mode = "auto"
     over.store.remember_worker("p", {"sid": "claude-sid"}, "claude")
     codex.outcome = Outcome("relaunch", "absent")
     claude.outcome = Outcome("inject", "live and idle")
-    planned = over.routes.workers(over.store.instances())["p"]
-    assert over.delivery._running_route(planned).runtime is claude
     assert over.delivery.ensure()["p"] == "idle"
     assert ("ensure", False) not in codex.calls and ("ensure", False) in claude.calls
 

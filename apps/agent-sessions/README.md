@@ -90,6 +90,12 @@ failed validation. Unknown keys in an alternative table are refused. Codex alter
 restrict one MCP server with `[profile.<name>.codex.mcp_servers.<server>]` and
 `enabled_tools`/`disabled_tools`; these become `mcp_servers.<server>.*` launch overrides.
 
+Liveness is decided in one place for every worker operation: while the named tmux session exists
+and an engine process is running in it, that engine owns the worker, regardless of its current
+action or plan limit. Status reports that live engine separately from the engine a later start
+would choose. If liveness cannot be read, no other engine is launched and the operation reports
+the uncertainty. An explicit restart engine may override this ownership.
+
 A session of a profile with several is started only by its name — never by `workers start` alone
 nor when the service comes up — and is counted however it is started. It is remembered once it
 started, so `status`, `restart` and `doctor` know it; `workers forget --session <name>` drops one

@@ -12,7 +12,7 @@ from opscore.errors import ValidationError
 from opscore.guard import Consequence
 from opscore.output import get_output
 
-from agent_sessions import cli_common, core, engine_limit
+from agent_sessions import cli_common, core, engine_limit, liveness
 from agent_sessions import routes as routes_mod
 from agent_sessions import settings as settings_mod
 from agent_sessions.cli_common import ConfirmOption, DryRunOption, JsonOption, json_after, permitted
@@ -46,11 +46,30 @@ def _store(settings: Settings, routes: Routes) -> AlertStore:
 
 def _known(routes: Routes, store: AlertStore) -> dict[str, Worker]:
     """Every session there is to manage, those started by name from a profile included."""
-    known = routes.workers(store.instances(), store.engines())
+    known = routes.workers(store.instances())
     for name, worker in list(known.items()):
+        profile = routes.profiles.get(worker.profile)
+        current = store.engines().get(name)
+        if profile is not None and current and current not in profile.engines:
+            known.pop(name)
+            continue
+        probe = liveness.find(routes, store, worker)
+        if probe.worker is not None:
+            plan = routes.planned.get(worker.profile)
+            known[name] = replace(
+                probe.worker,
+                by_name=worker.by_name,
+                engine_reason=(
+                    f"live on {probe.worker.runtime.key}; next start would choose "
+                    f"{plan.engine}" if plan is not None else "live"
+                ),
+            )
+            continue
+        if not probe.readable:
+            known[name] = replace(worker, engine_reason=f"{probe.reason}; no launch")
+            continue
         plan = routes.planned.get(worker.profile)
         current = store.engines().get(name)
-        profile = routes.profiles.get(worker.profile)
         if (
             plan is not None
             and current
@@ -79,18 +98,16 @@ def _running(
     ago = store.since_launch(worker.session)
     if ago is not None and 0 <= ago < grace:
         return True
-    try:
-        step = worker.runtime.inspect(
-            worker.spec,
-            store.worker_record(
-                worker.session,
-                worker.runtime.key,
-                default_engine=default_engine,
-            ),
-        )
-    except Exception:  # noqa: BLE001 - one that cannot be read counts as up: never one too many
-        return True
-    return step.action != "launch"
+    live, readable, _ = liveness.probe(
+        worker.runtime,
+        worker.spec,
+        store.worker_record(
+            worker.session,
+            worker.runtime.key,
+            default_engine=default_engine,
+        ),
+    )
+    return live or not readable
 
 
 def inspect(route: Worker, store: AlertStore, default_engine: str = "") -> dict[str, Any]:
@@ -306,6 +323,19 @@ def start(
     rows = []
     for name in chosen:
         route = known[name]
+        probe = liveness.find(routes, store, route)
+        if not probe.readable:
+            outcome = Outcome("error", f"worker liveness unknown: {probe.reason}")
+            rows.append(
+                {
+                    "worker": name,
+                    "ok": False,
+                    "action": outcome.action,
+                    "reason": outcome.reason,
+                    "advice": "try again when worker liveness can be read",
+                }
+            )
+            continue
         # Counting and launching under one lock per profile: two starts at once would both
         # find room for one more.
         held = store.profile_lock(capped) if capped else nullcontext()
@@ -413,6 +443,9 @@ def restart(
     fresh: Annotated[
         bool, typer.Option("--fresh", help="Start an empty conversation instead.")
     ] = False,
+    engine: Annotated[
+        str | None, typer.Option("--engine", help="Explicitly restart on this engine.")
+    ] = None,
     dry_run: DryRunOption = False,
     confirm: ConfirmOption = False,
     json_mode: JsonOption = False,
@@ -428,6 +461,11 @@ def restart(
     route = known.get(name)
     if route is None:
         raise ValidationError(f"{name!r} is not a worker; known: {sorted(known)}")
+    if engine is not None:
+        profile = routes.profiles.get(route.profile)
+        if profile is None or engine not in profile.engines:
+            raise ValidationError(f"worker {name!r} has no launch keys for engine {engine!r}")
+        route = profile.instance(name, engine)
     if fresh and not getattr(route.runtime, "restarts_fresh", False):
         raise ValidationError(f"worker {name!r} cannot be restarted with --fresh")
     store = _store(settings, routes)

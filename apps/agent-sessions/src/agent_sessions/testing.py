@@ -186,6 +186,9 @@ class FakeWorker:
     def inspect(self, spec: FakeSpec, record: Record) -> Outcome:
         return self.outcome
 
+    def live(self, spec: FakeSpec, record: Record) -> bool:
+        return self.outcome.action in {"inject", "idle", "busy", "conflict"}
+
     def restart(self, spec: FakeSpec, record: Record, *, wait: float) -> Outcome:
         return self.restarted
 
