@@ -724,8 +724,8 @@ untranslated = true
 
 and in each translation a heading's title, a typed block's text field (an option, a hint,
 a solution, an accepted answer, a figure's caption or alt, a declared kind's field, its
-title) or a shaped object's text left exactly as the book has it is read in the book's
-language; what it did translate, and the labels (*Ejercicio*, *Pista:*), stay in the
+title, an entity's name, alias or attribute value) or a shaped object's text left exactly as
+the book has it is read in the book's language; what it did translate, and the labels (*Ejercicio*, *Pista:*), stay in the
 translation's. The book's own spoken text does not change. A heading or block is matched
 by its locator, a block by its kind and id. It is off by default: a Spanish heading
 identical to the English one (*Variables*) would be read in English.

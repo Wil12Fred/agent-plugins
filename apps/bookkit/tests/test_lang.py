@@ -206,6 +206,45 @@ def test_text_a_translation_leaves_as_the_book_s_is_read_in_the_book_s_language(
     )  # the book itself is unchanged
 
 
+ENTITY = """
+```entity
+id: digit
+type: word
+name: "digit"
+text: "{text}"
+attrs: {{"examples": ["The digit 5 stands for fifty."], "register": "neutral"}}
+source: ["https://example.org/digits"]
+checked: 2026-12-24
+```
+"""
+
+
+def test_an_entity_s_name_and_attributes_left_as_the_book_s_are_read_in_its_language(
+    copy_book: Callable[[str], Path],
+) -> None:
+    """An entity's name, aliases and attribute values left as the book has them are the
+    book's text too: with ``[spoken] untranslated`` they are read in English, its translated
+    text in Spanish."""
+    book = copy_book("good")
+    with (book / "book.toml").open("a", encoding="utf-8") as toml:
+        toml.write(
+            '\n[[entity_types]]\nid = "word"\ntitle = "Word"\n'
+            'attrs = { "examples" = "list", "register" = "text" }\n'
+            "\n[spoken]\nuntranslated = true\n"
+        )
+    for path, text in (
+        ("01-numbers.md", "A sign for a number."),
+        (ES1, "Un signo para un número."),
+    ):
+        with (book / path).open("a", encoding="utf-8") as chapter_file:
+            chapter_file.write(ENTITY.format(text=text))
+    assert rules(book) == []
+    parts = pairs(spoken.segments(chapter(book, "es").marked, "es"))
+    said = " ".join(text for lang, text in parts if lang == "en")
+    assert "digit" in said and "The digit 5 stands for fifty" in said and "neutral" in said
+    assert any(lang == "es" and "Un signo para un número" in text for lang, text in parts)
+
+
 def test_a_run_in_another_language_is_read_by_that_language_s_map(
     copy_book: Callable[[str], Path],
 ) -> None:

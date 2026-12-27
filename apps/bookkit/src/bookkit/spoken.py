@@ -1062,9 +1062,9 @@ class _Reader:
         f, s = self.field, self.inline
         said: list[str] = []
         if kind == "entity":
-            said.append(f"{s(str(data.get('name', '')), line)}.")
+            said.append(f"{self.kept(str(data.get('name', '')), line)}.")
             said.append(f(data.get("text"), line))
-            aliases = [s(str(a), line) for a in data.get("aliases") or []]
+            aliases = [self.kept(str(a), line) for a in data.get("aliases") or []]
             if aliases:
                 said.append(self.label("also", text=_series(aliases, self.label("and"))))
             attrs = data.get("attrs") or {}
@@ -1149,10 +1149,15 @@ class _Reader:
         if isinstance(value, list) and any(isinstance(v, dict) for v in value):
             return ". ".join(self._value(v, line) for v in value)
         if isinstance(value, list):
-            return _series([self.inline(str(v), line) for v in value], self.label("and"))
+            return _series([self.kept(str(v), line) for v in value], self.label("and"))
         if isinstance(value, str) and len(value) == 10 and value[4] == "-" and value[7] == "-":
             return self._date(value)
-        return self.inline(str(value), line)
+        return self.kept(str(value), line)
+
+    def kept(self, text: str, line: int) -> str:
+        """A name, an alias or an attribute's value: in the book's language when the
+        translation left it as the book has it (``[spoken] untranslated``), like a field."""
+        return self.as_book(text, self.copied, lambda: self.inline(text, line))
 
     def _date(self, text: str) -> str:
         """``2026-11-30`` as words: a date is never read as a subtraction."""
