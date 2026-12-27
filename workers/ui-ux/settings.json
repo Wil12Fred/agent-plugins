@@ -7,7 +7,7 @@
       "Grep",
       "Glob",
       "Skill",
-      "Write(/var/tmp/ui-ux/**)",
+      "Write(//var/tmp/ui-ux/**)",
       "mcp__books__*",
       "mcp__sessions__*"
     ],
