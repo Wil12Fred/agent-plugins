@@ -382,25 +382,6 @@ function LimitBox({ styles, engine, box, onPress, inBar = false }: { styles: Sty
 /** The engines whose plans the list shows, in this order. */
 const ENGINES = ["claude", "codex"] as const;
 
-/** The plan's limits on a line of their own over the search, where they go when the letters are too
- * large for the bar: status, not a choice of chats. Centred
- * while they fit and scrolled sideways when more sensors come, never on a second line. Each box is as
- * wide as the others, so the line looks centred whatever its numbers. While the server is first asked
- * a box holds a dash, so nothing moves when it answers; a server that shows none has no line. */
-function LimitsLine({ styles, plan, onOpen }: { styles: Styles; plan: ReturnType<typeof usePlanLimits>; onOpen: (engine: "claude" | "codex") => void }) {
-  if (!limitsShown(plan)) return null;
-  return (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.limitsRow} testID="limits-line">
-      <LimitBoxes styles={styles} plan={plan} onOpen={onOpen} />
-    </ScrollView>
-  );
-}
-
-/** Whether there are limits to show: being read for the first time, or some read. */
-function limitsShown(plan: ReturnType<typeof usePlanLimits>): boolean {
-  return !plan.none && (plan.reading || ENGINES.some((engine) => boxFor(plan.limits, engine, plan.now)));
-}
-
 /** The engines' boxes, in the bar or on a line: a dash in each while the server is first asked. */
 function LimitBoxes({ styles, plan, onOpen, inBar = false }: { styles: Styles; plan: ReturnType<typeof usePlanLimits>; onOpen: (engine: "claude" | "codex") => void; inBar?: boolean }) {
   return (
@@ -567,9 +548,6 @@ function ChatsView({
   const [filters, setFilters] = useState<Filters>(ALL);
   const [panel, setPanel] = useState<"filters" | "new" | "more" | "limits:claude" | "limits:codex" | null>(null);
   const plan = usePlanLimits(connection);
-  // In the bar beside + and ⋮, which saves a line over the search; on that line again when the
-  // letters are larger than the boxes may grow, where the title would be cut (UI/UX review, 2026-12-27).
-  const limitsInBar = fontScale <= MOST_SCALE;
   const [sessions, setSessions] = useState<MachineSession[] | null>(null);
   const [problem, setProblem] = useState("");
   const [loading, setLoading] = useState(false);
@@ -653,7 +631,7 @@ function ChatsView({
 
   return (
     <View style={{ flex: 1 }}>
-      <AppBar title={archived ? "Archived" : "Chats"} beside={sessions && limitsInBar ? <LimitBoxes styles={styles} plan={plan} onOpen={(engine) => setPanel(`limits:${engine}`)} inBar /> : null} right={<>
+      <AppBar title={archived ? "Archived" : "Chats"} beside={sessions ? <LimitBoxes styles={styles} plan={plan} onOpen={(engine) => setPanel(`limits:${engine}`)} inBar /> : null} right={<>
         <AppBarButton icon="plus" accessibilityLabel="New" onPress={() => setPanel("new")} testID="header-new" />
         <AppBarButton icon="more" accessibilityLabel="More options" onPress={() => setPanel("more")} testID="header-more" />
       </>} />
@@ -701,7 +679,6 @@ function ChatsView({
       {/* What chooses the chats stays over them: only the chats are pulled to be read again. */}
       <View style={{ paddingHorizontal: 16, paddingTop: 16, paddingBottom: 8, gap: 8 }} testID="list-top">
         {notice ? <Text style={styles.notice} numberOfLines={3} ellipsizeMode="tail">{notice}</Text> : null}
-        {sessions && !limitsInBar ? <LimitsLine styles={styles} plan={plan} onOpen={(engine) => setPanel(`limits:${engine}`)} /> : null}
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <TextInput
             style={[styles.field, { flex: 1 }]}
@@ -2237,7 +2214,6 @@ function makeStyles(c: Palette) {
     stopped: { ...LINE.caption, color: c.muted, marginTop: SPACE.xxs, paddingHorizontal: SPACE.xs },
     countLine: { flexDirection: "row" },
     barBox: { minWidth: TOUCH.min + SPACE.m, paddingHorizontal: SPACE.xs, marginRight: SPACE.xs },
-    limitsRow: { flexGrow: 1, justifyContent: "center", alignItems: "center", columnGap: SPACE.s },
     // Like StudyTutor's practice table: a rounded cell, the number above, its word under it in muted.
     // 1 + 2 + 17 + 13 + 2 + 1 = 36.
     countBox: { minWidth: 2 * TOUCH.compact, minHeight: TOUCH.compact, paddingHorizontal: SPACE.s, paddingVertical: SPACE.xxs, alignItems: "center", justifyContent: "center", borderRadius: RADIUS.s, borderWidth: 1, borderColor: c.border, backgroundColor: c.card },

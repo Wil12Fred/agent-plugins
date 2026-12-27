@@ -11,10 +11,13 @@ workspace, and checked by `make ui-check`.
 How both apps on chat-ui look and behave (tokens, components to reuse, icons, placement, images, review):
 [`DESIGN.md`](DESIGN.md).
 
-The top bar is shared: `chat-ui`'s `AppBar` owns the title, optional Back, beside slot and trailing
-actions. `AppBarButton` gives every icon action a 48-point target, a spoken label and a pressed
-state. Sessions uses it on the chats list and every child screen; the list's plan-limit boxes use
-the beside slot and move to their own line above the filters when they no longer fit.
+The top bar is shared: `chat-ui`'s `AppBar` owns the title, optional Back, beside slot, trailing
+actions and optional `below` slot. `titleLines` requests the title's line count (default 1), while
+font scale above `MOST_SCALE` permits two lines; `besideDrops` (default true) moves `beside` below
+the title row above that scale (`dropAbove`, default `MOST_SCALE`) or below 320 dp. `AppBarButton` gives every icon action a 48-point
+target, a spoken label, a pressed state and an optional `focusRef`. Sessions uses it on the chats
+list and every child screen; the list's plan-limit boxes use the beside slot and AppBar moves them
+to their own row when they no longer fit.
 
 ```
 phone / browser ──token──► sessions-api ──► agent-sessions (a command)       every session
@@ -30,8 +33,8 @@ phone / browser ──token──► sessions-api ──► agent-sessions (a co
   StudyTutor's practice cells, how much of each plan is used (the most used window), Claude's edged in
   its brick red and ChatGPT's in black or white by the theme; each at least 60 wide, all as wide as each
   other. A dash while the server is first asked, none when it shows none, a tap opens the limits. Above
-  the largest letters they grow to (`MOST_SCALE`) they go back to a line of their own over the search,
-  where the title would otherwise be cut. What a box is called holds its word: ChatGPT, not Codex. The
+  the largest letters they grow to (`MOST_SCALE`) AppBar moves them to a leading row under the title,
+  where the title gets room for a second line. What a box is called holds its word: ChatGPT, not Codex. The
   server asks Claude Code for them, some 4 s, and nothing keeps them.
 - **Under the filter, one control** the whole width, "87 closed | 5 active", that shows only those. A
   search or the archived list says its count there instead.
@@ -110,7 +113,9 @@ control. A height is its text and padding added up, never a number written by ha
 is, is a sum of them said where it is. Text in a sized control takes `TIGHT_TEXT` (on Android, font padding
 otherwise sets it low) and grows no more than `MOST_SCALE`. The list's limit boxes and closed/active control
 are made this way; `TYPE` names the app-bar title (20/26 bold at a root, 17/22 semibold beside Back),
-and `APP_BAR_HEIGHT` is `TOUCH.min + SPACE.s`. The rest of the app moves to it one screen at a time.
+and `APP_BAR_HEIGHT` is `TOUCH.min + SPACE.s`. AppBar's `below` slot sits under its row(s), above the
+hairline; its heading is aria level 1 at a root and 2 beside Back. The rest of the app moves to it one
+screen at a time.
 
 ## Using `chat-ui` in another app
 
