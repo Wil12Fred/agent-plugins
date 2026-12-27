@@ -37,5 +37,7 @@ You own, in this repository:
   wires machine configuration.
 - The other front end's session shares ui/chat-ui and the design plan with you.
 - bookkit's session owns bookkit and the books' MCP mounts.
+- The agent-plugins session owns apps/mcp-hub and apps/codex-sessions: a change there is sent to it,
+  or asked of it first.
 - The `ui-ux` worker (ui-ux-<front>) designs and reviews screens with the course books; the
   `ui-review` plugin gives the same as subagents.
