@@ -81,9 +81,6 @@ function Root() {
   const [modelsError, setModelsError] = useState("");
   const [stack, setStack] = useState<View_[]>([{ name: "chats" }]);
   const view = top(stack);
-  // However it was opened: a tap, a notification, just started.
-  const front = view.name === "session" ? view.session.sid : view.name === "chat" ? view.chat.sid : "";
-  if (front) openedHere.add(front);
   const depth = useRef(stack.length);
   depth.current = stack.length;
   const onWeb = Platform.OS === "web" && typeof window !== "undefined";
@@ -231,7 +228,6 @@ function Root() {
               forgetDrafts();
               forgetQueues();
               forgetAttachments();
-              openedHere.clear();
             }
             await saveConnection(saved);
             setConnection(saved);
@@ -578,9 +574,6 @@ function draftLine(session: MachineSession): string {
   return draftOf(key).replace(/\s+/g, " ").trim() || (files ? `${files} ${files === 1 ? "file" : "files"}` : "");
 }
 
-/** The sessions opened here since the app started: they stay in the list though they are closed. */
-const openedHere = new Set<string>();
-
 function ChatsView({
   styles,
   connection,
@@ -681,13 +674,12 @@ function ChatsView({
   const rows = useMemo(() => rowsOf(nested(sessions || [])), [sessions]);
   const searching = search.trim() !== "";
   useQueuesVersion();
-  const stays = (session: MachineSession) => openedHere.has(session.sid) || draftLine(session) !== "" || queueLine(session.sid) !== null;
   // A search looks through them all.
-  const looked = searching ? rows : shownOnes === "active" ? rows.filter((row) => isActive(row, stays)) : shownOnes === "closed" ? rows.filter((row) => !isActive(row, stays)) : rows;
+  const looked = searching ? rows : shownOnes === "active" ? rows.filter(isActive) : shownOnes === "closed" ? rows.filter((row) => !isActive(row)) : rows;
   const shown = looked.filter((row) => passes(row, filters) && matchesSearch({ title: row.heading, project: row.project, name: row.under, sid: row.session.sid, engine: row.agent }, search));
   /** Closed ones and active ones that the other filters let through: what the two buttons show. */
-  const closed = archived || searching ? 0 : rows.filter((row) => passes(row, filters) && !isActive(row, stays)).length;
-  const active = archived || searching ? 0 : rows.filter((row) => passes(row, filters) && isActive(row, stays)).length;
+  const closed = archived || searching ? 0 : rows.filter((row) => passes(row, filters) && !isActive(row)).length;
+  const active = archived || searching ? 0 : rows.filter((row) => passes(row, filters) && isActive(row)).length;
   const chosen = howMany(filters) + (archived ? 1 : 0);
   const narrowed = howMany(filters) > 0 || searching;
   const through = (list: typeof rows) => list.filter((row) => passes(row, filters)).length;
@@ -739,7 +731,7 @@ function ChatsView({
           filters={filters}
           onChange={setFilters}
           shown={shownOnes}
-          counts={archived ? (sessions ? { archived: through(rows) } : {}) : { active: through(rows.filter((row) => isActive(row, stays))), closed: through(rows.filter((row) => !isActive(row, stays))), all: through(rows) }}
+          counts={archived ? (sessions ? { archived: through(rows) } : {}) : { active: through(rows.filter(isActive)), closed: through(rows.filter((row) => !isActive(row))), all: through(rows) }}
           count={sessions ? shown.length : undefined}
           onShown={setShownOnes}
           onClose={() => setPanel(null)} /> : null}

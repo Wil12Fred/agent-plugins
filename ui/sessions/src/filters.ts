@@ -28,10 +28,11 @@ export function statusOf(session: { status: string; chat?: object | null }): str
   return session.chat && session.status === "closed" ? "idle" : session.status;
 }
 
-/** Whether a row is there without asking for the closed ones: it is not closed, it needs somebody,
- * or it was opened here or has a draft (`stays`): what one has just read does not vanish. */
-export function isActive<S extends Session>(row: Row<S>, stays: (session: S) => boolean): boolean {
-  return statusOf(row.session) !== "closed" || Boolean(row.session.needs) || stays(row.session);
+/** Whether a row belongs to Active. A closed row stays Closed even when it needs somebody or has
+ * unsent work; those details keep it available in the complete list, but must not contradict the
+ * status shown on the row or the two counts. */
+export function isActive<S extends Session>(row: Row<S>): boolean {
+  return statusOf(row.session) !== "closed";
 }
 
 type Session = { sid: string; short: string; engine: string; name?: string | null; title?: string | null; project: string | null; model: string | null; status: string; app?: string | null; updated_at: number | null; parent?: string | null; needs?: object | null; chat?: object | null };

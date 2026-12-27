@@ -917,7 +917,7 @@ test.describe.serial("a chat from start to forgotten", () => {
     await page.unroute("**/v1/sessions/bbbb2222-y/answer");
   });
 
-  test("z5. the closed ones are asked for with one tap; one opened here or with a draft stays, and a draft is there on coming back", async () => {
+  test("z5. the closed ones are asked for with one tap; opening one does not make it Active, and a draft is there on coming back", async () => {
     await page.route("**/v1/sessions", async (route) => {
       const answer = await route.fetch();
       const told = await answer.json();
@@ -938,7 +938,7 @@ test.describe.serial("a chat from start to forgotten", () => {
     await expect(old).toHaveCount(3);
     await expect(closedOnes).toBeChecked();
     await expect(page.getByRole("button", { name: "write tests, codex, idle" })).toHaveCount(0);
-    // Read and left: it stays, also when the closed ones are hidden again.
+    // Read and left: it remains Closed when the Active tab is selected.
     await settle(page);
     await page.getByRole("button", { name: /^old thing 1, / }).click();
     const reply = page.getByLabel("Reply");
@@ -946,9 +946,9 @@ test.describe.serial("a chat from start to forgotten", () => {
     await settle(page);
     await page.goBack();
     await page.getByRole("radio", { name: /^\d+ active$/ }).click();
-    await expect(old).toHaveCount(1);
+    await expect(old).toHaveCount(0);
     await expect(page.getByRole("button", { name: "write tests, codex, idle" })).toBeVisible();
-    await expect(page.getByRole("radio", { name: "2 closed" })).toBeVisible();
+    await expect(page.getByRole("radio", { name: "3 closed" })).toBeVisible();
     // A search looks through them all, and offers no link.
     await page.getByLabel("Search", { exact: true }).fill("old thing");
     await expect(old).toHaveCount(3);
