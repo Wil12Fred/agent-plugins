@@ -17,15 +17,15 @@ Apple's HIG and WCAG 2.2 (sources at the end). It is a draft until both apps' se
   Sessions' `src/palette.ts`. Both hand `ChatTheme` the ten `ChatColors` (`text`, `muted`, `card`,
   `sunken`, `border`, `accent`, `onAccent`, `danger`, `mine`, `onMine`). A chat-ui part paints only those
   ten. Nowhere else in an app is a hex value or colour name written.
-- **Type**: the system font. In a sized control the text takes a `LINE` step. Elsewhere, body text is 15
-  to 16 and secondary text 13 to 14, and the user's font size is followed (capped at `MOST_SCALE` only in
-  a sized control).
+- **Type**: the system font. Text inside a sized control takes a `LINE` step, which is where the letter
+  sizes are named. Text that flows, outside a sized control, is not capped and follows the user's font
+  size. `MOST_SCALE` applies only in a sized control.
 
 What the apps still disagree on, to be moved one screen at a time (not all at once):
 
 | Thing | Sessions | StudyTutor | Converge on |
 |---|---|---|---|
-| Sizes | tokens (limits line, closed/active control) and hand-written figures elsewhere | hand-written figures (kit `button` 48 tall, radius 8, padding 10/14) | the `theme.tsx` tokens |
+| Sizes | tokens (the plan's limits line over the search, the closed/active control) and hand-written figures elsewhere | hand-written figures (kit `button` 48 tall, radius 8, padding 10/14) | the `theme.tsx` tokens |
 | Button | its own Pressables per screen | `ui/kit` `Button` (filled or ghost, optional icon, `right`) | one shared `Button` in chat-ui, not built yet |
 | Checkbox | `Form.tsx` text marks ☑ ☐ ◉ ○ | `ui/select` `SelectControl`, drawn (kit `Check` uses it) | the drawn one, or the Icon's `box` / `boxChecked` |
 | Field | its own | kit `Field` | one shared field, not built yet |
@@ -75,7 +75,7 @@ The platforms agree, so both apps do this on Android, iOS and the web:
   puts "a primary action like Done" on the trailing side.
 - **The composer**: + (attach, and what else can go with a message) is leading. Then the field, then
   at the trailing end the microphone, and Send last. While an answer comes in, Stop takes Send's place,
-  never both at once. This is how ChatGPT, Gemini, WhatsApp and Telegram place them. Voice mode's own
+  never both at once. Common messaging apps place them so. Voice mode's own
   button (Talk, the waveform) is trailing as well, beside the composer or inside it before Send.
 - **Close** of a sheet, a dialog or a full-screen viewer is the top trailing corner, an Icon `close`
   with "Close" as its name.
@@ -116,8 +116,6 @@ The platforms agree, so both apps do this on Android, iOS and the web:
 - Dialog buttons end-aligned: https://raw.githubusercontent.com/material-components/material-components-android/master/docs/components/Dialog.md ; dismissive left of confirming: https://m2.material.io/components/dialogs
 - 48 dp touch target: https://support.google.com/accessibility/android/answer/7101858
 - Apple alerts (default trailing, Cancel leading): https://developer.apple.com/design/human-interface-guidelines/alerts ; toolbars (primary action trailing): https://developer.apple.com/design/human-interface-guidelines/toolbars ; 44 pt: https://developer.apple.com/design/human-interface-guidelines/buttons
-- Composer: WhatsApp https://faq.whatsapp.com/657157755756612/ ; Telegram https://core.telegram.org/blackberry/chat-voice ; ChatGPT (voice to the right of dictation) https://help.openai.com/en/articles/12168547-voice-dictation-faq ; Gemini https://support.google.com/gemini/answer/14554984
 - WCAG 2.2: target size https://www.w3.org/WAI/WCAG22/Understanding/target-size-minimum.html ; non-text contrast https://www.w3.org/WAI/WCAG22/Understanding/non-text-contrast.html ; name, role, value https://www.w3.org/WAI/WCAG22/Understanding/name-role-value.html ; label in name https://www.w3.org/WAI/WCAG22/Understanding/label-in-name.html
-- Emoji read by name, drawn by each system: https://adrianroselli.com/2016/12/accessible-emoji-tweaked.html ; https://www.boia.org/blog/emojis-and-web-accessibility-best-practices
 - Expo: `@expo/vector-icons` not recommended https://docs.expo.dev/guides/icons/ ; expo-image formats and SVG on iOS https://docs.expo.dev/versions/latest/sdk/image/ ; SVG for icons https://web.dev/learn/design/icons
-- Sets considered and not taken (each would bring react-native-svg and a package; Metro does not tree-shake a barrel import): Lucide (ISC) https://lucide.dev/guide/packages/lucide-react-native ; Phosphor (MIT) https://github.com/duongdev/phosphor-react-native ; Tabler (MIT) https://github.com/tabler/tabler-icons. If a drawing is copied from one of them into `STROKES`, its licence notice goes with it.
+- Icon packages were considered and not taken: each would bring react-native-svg and a package, and Metro does not tree-shake an import of the whole set. If a drawing is copied from a permissively licensed set into `STROKES`, its licence notice goes with it.
