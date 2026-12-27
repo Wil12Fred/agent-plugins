@@ -448,8 +448,8 @@ that declares no audiences is public: everything in it is for everyone, as befor
 MCP) works on the book as that audience may read it: the book is written to a temporary
 folder without the chapters, sections and typed blocks it does not see (nor the `spoken`
 block that speaks for a hidden typed block), in the book and every translation, with the
-concept map, hints and spoken map (whose keys are text) cut to what is left, the contents
-regenerated, and `book.toml` naming only titles and descriptions of audiences it knows; that
+concept map, hints and spoken map (whose keys are text) cut to what is left, its `[spoken]`
+table kept (a view is said as the book is), the contents regenerated, and `book.toml` naming only titles and descriptions of audiences it knows; that
 book must pass its check, so nothing it holds links out. Only a book that passes its check
 is restricted. The EPUB of a view is `<id>-<audience>.epub`, titled *Title (Audience
 title)*. An id the book does not declare is refused (exit 4); a public book is given whole,
@@ -812,7 +812,8 @@ build reproducible.
 ```
 format "bookkit.bundle", version 1
 book         id, title, language, version, levels, description, author, entity_types?,
-             block_fields?, block_types?, exercise_types?, level_texts?, retired?
+             block_fields?, block_types?, exercise_types?, level_texts?, retired?,
+             spoken_lang?, spoken_mention?
 chapters     file, number, title, preamble, front_matter (optional: the file's front matter)
 outline      locator, file, anchor, depth, title (no * or `), parent, text
 concepts     id, title, level, sections
@@ -1042,7 +1043,7 @@ read with `safe_load` only).
 
 ## Tests
 
-619 offline tests: every rule refused on a mutation of the good fixture book
+620 offline tests: every rule refused on a mutation of the good fixture book
 (`tests/fixtures/books/good` has every block kind and a figure spec; `bad-exercise` breaks
 four rules at once), the EPUB checks each shown to fail, the bundle against its schema,
 scaffolding and the MCP round trip, the read-only server a host mounts, the spoken rules on the owner's examples in both

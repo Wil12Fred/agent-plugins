@@ -496,6 +496,39 @@ def test_a_bundle_for_one_audience_holds_only_what_it_may_see(who: str) -> None:
         assert who in node["audiences"] and set(node["audiences"]) <= set(known)
 
 
+def test_a_view_is_read_aloud_as_the_book_is(copy_book: Callable[[str], Path]) -> None:
+    """Rule: a view keeps ``[spoken]``, so each section it holds whole is said as in the book,
+    run by run, in every language. A view that lost the table said an English definition
+    with the Spanish voice. Control: without the table the same sections are said otherwise."""
+    book = copy_book("support")
+
+    def said(of: Any) -> dict[tuple[str, str], str]:
+        return {
+            (lang, s.locator): s.text_sha256
+            for lang in spoken.languages(of)
+            for s in spoken.sections(spoken.speak(of, lang), of)
+        }
+
+    plain = said(read(book))
+    edit(
+        book / "book.toml",
+        "[translations]",
+        '[spoken]\nlang = { definition = "es" }\nmention = "emphasis"\nuntranslated = true\n\n'
+        "[translations]",
+    )
+    whole = said(read(book))
+    with audience.view(read(book), "dev") as shown:
+        assert shown.meta.spoken_lang == (("definition", "es"),)
+        assert shown.meta.spoken_mention == "emphasis" and shown.meta.spoken_untranslated
+        seen = said(shown)
+    whole_sections = {(lang, f"{B1}#{n}") for lang in ("en", "es") for n in ("1.1", "1.2")}
+    assert whole_sections <= set(seen)
+    for key in whole_sections:
+        assert seen[key] == whole[key], key
+    assert any(plain[key] != whole[key] for key in whole_sections)
+    assert bundle.validate(bundle.export(read(book), audience="staff")) == []
+
+
 def test_a_bundle_for_staff_lets_an_app_filter_down_to_client() -> None:
     """Rule: a staff view keeps, for each part, whether client may see it too."""
     data = bundle.export(support(), audience="staff")

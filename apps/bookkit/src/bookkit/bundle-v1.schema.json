@@ -21,6 +21,16 @@
         "levels": {"type": "array", "items": {"type": "string", "minLength": 1}, "uniqueItems": true},
         "description": {"type": "string"},
         "author": {"type": "string"},
+        "spoken_lang": {
+          "description": "book.toml [spoken] lang: a kind of block and the language its text fields are read in.",
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": {"$ref": "#/definitions/text"}
+        },
+        "spoken_mention": {
+          "description": "book.toml [spoken] mention: one emphasised word is a word talked about as a word.",
+          "enum": ["emphasis"]
+        },
         "audiences": {
           "description": "book.toml [[audiences]], in order (in a view restricted to one audience, only those it knows).",
           "type": "array",

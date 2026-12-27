@@ -510,6 +510,14 @@ def _meta(book: Book, knows: frozenset[str]) -> str:
     # no ``retired``: it may name what the audience does not see, and a view is never edited
     if not meta.require_hint:  # its exercises without a hint are the book's, and pass
         lines += ["", "[require]", "hint = false"]
+    if meta.spoken_lang or meta.spoken_mention or meta.spoken_untranslated:
+        lines += ["", "[spoken]"]  # how the voice reads what is left: a kind and a language
+        if meta.spoken_lang:
+            lines.append(f"lang = {_toml(dict(meta.spoken_lang))}")
+        if meta.spoken_mention:
+            lines.append(f"mention = {_toml(meta.spoken_mention)}")
+        if meta.spoken_untranslated:
+            lines.append("untranslated = true")
     if meta.translations is not None:
         lines += ["", "[translations]"]
         lines += [f"{lang} = {_toml(folder)}" for lang, folder in meta.translations]
