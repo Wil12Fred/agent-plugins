@@ -11,10 +11,8 @@
 # ~/.config/agent-sessions/projects.toml, and the servers of the `books` and `sessions`
 # capabilities (the mcp-hub mount of the course books, and its /sessions/mcp).
 
-agents_dir = "{project}/workers"
-
 [profile.ui-ux]
-agent = "ui-ux"                        # its prompt, skills and servers: workers/ui-ux/agent.toml
+agent = "{project}/workers/ui-ux"      # by folder: one agents_dir serves every project of a machine, and it is not this one's
 engine = "claude"
 enabled = false                        # started by name, never by the service on its own
 instances = 3                          # the most live front ends at once
