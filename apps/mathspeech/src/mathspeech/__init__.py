@@ -188,6 +188,8 @@ _W: dict[str, tuple[str, str]] = {
     "list": ("the list", "la lista"),
     "empty-list": ("the empty list", "la lista vacía"),
     "set": ("the set", "el conjunto"),
+    "braces": ("braces", "llaves"),
+    "template": ("double braces", "llaves dobles"),
     "empty-set": ("the empty set", "el conjunto vacío"),
     "matrix": ("the matrix with rows", "la matriz de filas"),
     "and": ("and", "y"),
@@ -1139,8 +1141,10 @@ def _is_variable(text: str) -> bool:
 
 
 class _Speaker:
-    def __init__(self, lang: str, *, applies: bool = False) -> None:
+    def __init__(self, lang: str, *, applies: bool = False, braces: bool = False) -> None:
         self.lang = lang
+        self.braces = braces
+        """In code a brace opens a block or an initialiser, not a set."""
         self.applies = applies
         """In the lambda calculus a term beside another is applied to it, not multiplied."""
 
@@ -1366,7 +1370,11 @@ class _Speaker:
 
     def _set(self, node: Node) -> str:
         if not node.kids:
-            return self.w("empty-set")
+            return self.w("braces" if self.braces else "empty-set")
+        first = node.kids[0]
+        named = len(node.kids) == 1 and first.kind == "name" and "." in first.text  # {case.d}
+        if self.braces or named:
+            return f"{self.w('braces')} {', '.join(self(i) for i in node.kids)}"
         if node.ops == [":"] and len(node.kids) == 2:
             a, b = (self(k) for k in node.kids)
             return self.w("such-that").format(a=a, b=b)
@@ -1518,6 +1526,9 @@ def say(formula: str, lang: str, *, partial: bool = False) -> Said:
     if lang not in LANGS:
         return Said(text, False, f"no rules for the language {lang!r}")
     text = re.sub(r"\)-(?=[A-Za-z]{2,}\b)", ") ", text)  # O(n)-time: O(n) time
+    if template := TEMPLATE.fullmatch(text):
+        parts = [say(p, lang).text for p in template.group(1).split("|")]
+        return Said(f"{word('template', lang)} {', '.join(parts)}", True)
     if _plain(text):
         return Said(re.sub(r"(?<=[a-z])(?=[A-Z][a-z])", " ", text), True)
     lone = _ALIASES.get(text, text)
@@ -1536,6 +1547,10 @@ def say(formula: str, lang: str, *, partial: bool = False) -> Said:
         return Said(_path(text, lang), True)
     if not partial and (path := _with_paths(text, lang)) is not None:
         return Said(path, True)
+    sharp = SHARP.sub(r"\1 sharp", text)
+    if sharp != text:
+        inner = say(sharp, lang, partial=partial)
+        return inner if inner.confident else Said(sharp, SHARP.fullmatch(text) is not None)
     if TILDED.fullmatch(text) and not _mathword(text[1:]):
         return Said(f"{_pick(TILDE, lang)} {text[1:]}", True)
     text = _thousands_grouped(ACCENTED.sub(_accent, text))
@@ -1545,7 +1560,18 @@ def say(formula: str, lang: str, *, partial: bool = False) -> Said:
     try:
         tree = _Parser(tokens(text), partial).parse()
         return Said(
-            _contract(_tidy(_ends(_Speaker(lang, applies=applies)(tree), lang)), lang), True
+            _contract(
+                _tidy(
+                    _ends(
+                        _Speaker(
+                            lang, applies=applies, braces=CODE_BRACES.search(text) is not None
+                        )(tree),
+                        lang,
+                    )
+                ),
+                lang,
+            ),
+            True,
         )
     except _Unsaid as exc:
         return Said(_fallback(text.replace(COMMA, ","), lang), False, str(exc))
@@ -1563,6 +1589,11 @@ PATH = re.compile(
 )
 """A path from the root (``/cart/checkout``, ``/etc/hosts``), whose slashes a voice skips.
 One closed by a slash is not: ``/det/`` may be a transcription."""
+SHARP = re.compile(r"(?<![\w#])([CF])#(?![\w#])")
+"""``C#``, ``F#``: the languages, "C sharp"; never the ``#`` a map reads as "hash"."""
+TEMPLATE = re.compile(r"\{\{\s*([A-Za-z.][^{},;]*?)\s*\}\}")
+"""``{{ review.text }}``: a template's place for a value, not a set of a set."""
+CODE_BRACES = re.compile(r"\{[^{}]*;|\)\s*\{(?:\s|$)|\b(?:new|with|do|int|double|float|using)\b")
 TILDED = re.compile(r"~[A-Za-z]{2,}")
 TILDE = ("tilde", "virgulilla")
 """``~all``, ``~ana``: a sign before a name. ``~50`` and ``~n`` are "approximately"."""
@@ -2060,7 +2091,10 @@ def say_prose(
     words = words or {}
     prose = without_ipa(prose, words)
     if lang in LANGS:  # a path is read whole, before a shorter key inside it
-        words = {**{m: _path(m, lang) for m in PATH.findall(prose)}, **words}
+        own = {m: _path(m, lang) for m in PATH.findall(prose)}
+        own |= {m.group(0): f"{m.group(1)} sharp" for m in SHARP.finditer(prose)}
+        own |= {m.group(0): say(m.group(0), lang).text for m in TEMPLATE.finditer(prose)}
+        words = {**own, **words}
     known = _known(prose, words)
     every = [
         (a, b)

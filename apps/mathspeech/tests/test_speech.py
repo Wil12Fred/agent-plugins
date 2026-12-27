@@ -647,3 +647,28 @@ def test_code_in_a_span_is_not_multiplied_or_divided(code: str, en: str) -> None
     applied: "if (i < n)" was said "if times the quantity". Control: a formula written in a
     span, as books write them, is still one."""
     assert say(code, "en") == Said(en, True)
+
+
+def test_c_sharp_is_said_by_its_name() -> None:
+    """Rule: "C#" is "C sharp", in prose and in a span; a map's "#" was read inside it
+    ("Chash"). Control: the "#" alone is still the map's, and a map's "C#" wins."""
+    words = {"#": "almohadilla"}
+    said = say_prose("en Java, C#, F# y el signo #", "es", words)[0]
+    assert said == "en Java, C sharp, F sharp y el signo almohadilla"
+    assert say("C#", "en") == Said("C sharp", True)
+    assert say_prose("in C# here", "en", {"C#": "see sharp"})[0] == "in see sharp here"
+
+
+def test_a_brace_of_code_is_not_a_set() -> None:
+    """Rule: a template's double braces, a block and an initialiser are braces ("the set the
+    set review"). Control: a set of numbers, and one of sets, are still sets."""
+    assert say("{{ review.text }}", "es").text == "llaves dobles review punto text"
+    assert say("{{ the user name }}", "en").text == "double braces the user name"
+    assert say("{{ name|safe }}", "en").text == "double braces name, safe"
+    assert say_prose("With {{ review.text }} the page", "en")[0] == (
+        "With double braces review dot text the page"
+    )
+    assert "the set" not in say("if (a >= b) { x = x + 1; }", "en").text
+    assert say("n = {case.n}", "en").text == "n equals braces case dot n"
+    assert say("{1, 2, 3}", "en").text == "the set 1, 2, 3"
+    assert "the set the set" in say("{{1, 2}, {3}}", "en").text
