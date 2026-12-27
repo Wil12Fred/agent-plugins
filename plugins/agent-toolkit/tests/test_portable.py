@@ -364,3 +364,21 @@ def test_a_usage_error_exits_two_rather_than_crashing() -> None:
 
     assert result.returncode == 2
     assert "Traceback" not in result.stdout + result.stderr
+
+
+def test_a_copy_in_an_agents_worktree_or_cache_is_not_a_candidate(tmp_path: Path) -> None:
+    """Rule: `.claude/worktrees/` and `.work/` hold copies of the project and of its
+    dependencies, never code of its own, so nothing there is a candidate. Control: the same
+    file in `src/` is."""
+    root = project(
+        tmp_path,
+        **{
+            ".claude__worktrees__fix__src__helper.py": GENERIC,
+            ".work__codex__cache__helper.py": GENERIC,
+            "src__helper.py": GENERIC,
+        },
+    )
+
+    result = portable.survey(root)
+
+    assert [c.path for c in result.candidates] == ["src/helper.py"]

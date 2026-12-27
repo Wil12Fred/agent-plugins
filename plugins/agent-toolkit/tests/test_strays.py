@@ -183,3 +183,17 @@ def test_a_repository_with_nowhere_to_hide_reports_nothing(tmp_path: Path) -> No
     write(tmp_path / "controllers" / "lesson.js", "module.exports = {}\n")
 
     assert strays.find(tmp_path) == []
+
+
+def test_the_agents_worktrees_notes_and_caches_are_not_strays(repo: Path) -> None:
+    """Rule: a script in `.claude/worktrees/` or `.work/` is a copy or a session's note, not
+    one the project keeps, even when the whole repository is swept. Control: the same script in
+    `docs/` is a stray."""
+    write(repo / ".claude" / "worktrees" / "fix" / "docs" / "tool.py")
+    write(repo / ".work" / "codex" / "run.sh")
+    write(repo / "docs" / "tool.py")
+
+    swept = paths(strays.find(repo, search=["."]))
+
+    assert "docs/tool.py" in swept
+    assert not {p for p in swept if p.startswith((".claude/", ".work/"))}

@@ -132,3 +132,16 @@ def test_a_file_that_is_not_svg_is_refused(tmp_path: Path) -> None:
 
     with pytest.raises((ValidationError, ET.ParseError)):
         svgsprite.combine([bad], tmp_path / "sprite.svg")
+
+
+def test_css_never_collects_from_other_sessions_worktrees_or_caches(tmp_path: Path) -> None:
+    """Rule: shifting the colours of `.` rewrites this branch's CSS, never that of another
+    session's worktree in `.claude/worktrees/` or a cache in `.work/`. Control: the project's
+    own stylesheet is collected."""
+    for place in ("ui", ".claude/worktrees/other/ui", ".work/codex/cache"):
+        (tmp_path / place).mkdir(parents=True)
+        (tmp_path / place / "x.css").write_text(".a{color:#3366cc}", encoding="utf-8")
+
+    found = [p.relative_to(tmp_path).as_posix() for p in css.collect([tmp_path])]
+
+    assert found == ["ui/x.css"]

@@ -238,3 +238,18 @@ def test_only_comments_are_weighed_in_source_not_identifiers(tmp_path: Path) -> 
     assert "castellano" in prose
     assert "get_user_by_id" not in prose
     assert rules.language_of(prose)[0] == "spanish"
+
+
+def test_the_agents_worktrees_notes_and_caches_are_not_weighed(tmp_path: Path) -> None:
+    """Rule: `.claude/worktrees/` and `.work/` at the root hold copies (worktrees, caches), so
+    they are not the project. Found by review: a worktree there reported each violation
+    twice, and a cache's files filled the bounded walk before the sources. Control: the same
+    file in the project, and in a `worktrees` folder elsewhere, is reported."""
+    declare(tmp_path, LANGUAGE_RULE)
+    for place in (".claude/worktrees/fix/docs", ".work/codex/cache", "docs", "docs/worktrees"):
+        (tmp_path / place).mkdir(parents=True)
+        (tmp_path / place / "es.md").write_text(SPANISH, encoding="utf-8")
+
+    result = rules.check(tmp_path, rules.load(tmp_path))
+
+    assert sorted(v.path for v in result.violations) == ["docs/es.md", "docs/worktrees/es.md"]

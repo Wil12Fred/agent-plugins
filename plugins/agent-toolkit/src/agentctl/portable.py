@@ -50,6 +50,8 @@ from dataclasses import dataclass, field
 from fnmatch import fnmatch
 from pathlib import Path
 
+from agentctl.detect import is_agent_work, walk_files
+
 DECLARATION_FILES = (".agent-rules.toml", ".agentrules.toml")
 
 CODE_SUFFIXES = frozenset(
@@ -318,11 +320,13 @@ def survey(
     scanned = 0
     fingerprints = _fingerprints(target) if target else {}
 
-    for path in sorted(root.rglob("*")):
+    for path in walk_files(root, SKIP_DIRECTORIES):
         if not path.is_file() or path.suffix not in CODE_SUFFIXES:
             continue
         relative = path.relative_to(root).as_posix()
-        if SKIP_DIRECTORIES.intersection(Path(relative).parts):
+        if SKIP_DIRECTORIES.intersection(Path(relative).parts) or is_agent_work(
+            Path(relative).parts
+        ):
             continue
         if any(fnmatch(relative, pattern_) for pattern_ in exclude):
             continue
@@ -430,10 +434,11 @@ def _fingerprints(target: Path) -> dict[str, str]:
     index: dict[str, str] = {}
     if not target.is_dir():
         return index
-    for path in target.rglob("*"):
+    for path in walk_files(target, SKIP_DIRECTORIES):
         if not path.is_file() or path.suffix not in CODE_SUFFIXES:
             continue
-        if SKIP_DIRECTORIES.intersection(path.relative_to(target).parts):
+        parts = path.relative_to(target).parts
+        if SKIP_DIRECTORIES.intersection(parts) or is_agent_work(parts):
             continue
         try:
             index.setdefault(

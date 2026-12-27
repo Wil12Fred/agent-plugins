@@ -242,3 +242,27 @@ def test_content_roots_exclude_a_directory_that_is_the_code_root(tmp_path: Path)
     write(tmp_path / "docs" / "a.md", "# a\n")
 
     assert detect.content_roots(tmp_path) == ("docs",)
+
+
+def test_a_worktree_or_a_note_of_an_agent_is_no_evidence(repo: Path) -> None:
+    """Rule: what sits in `.claude/worktrees/` or `.work/` is a copy or a session's note, so it
+    says nothing of what the project adopted. Control: the same file in a `worktrees` folder of
+    the project's own is evidence."""
+    block = "# queue\n\n## Verified state\n\n```yaml\nx: 1\n```\n"
+    write(repo / ".claude" / "worktrees" / "fix" / "docs" / "queue.md", block)
+    write(repo / ".work" / "codex" / "queue.md", block)
+    assert practice(repo, "verified-state").evidence == ()
+    write(repo / "docs" / "worktrees" / "queue.md", block)
+    assert practice(repo, "verified-state").evidence == ("docs/worktrees/queue.md",)
+
+
+def test_a_claude_folder_holding_only_worktrees_is_no_agent_tooling(repo: Path) -> None:
+    """Rule: `.claude/` holding only the sessions' `worktrees/` and Claude Code's own
+    `settings.local.json` is not tooling the project ships. Found by review: one session's
+    worktree made a plain service report agent tooling. Control: the same `.claude/` with a
+    skill of the project's own is."""
+    write(repo / ".claude" / "worktrees" / "fix" / "README.md", "copy\n")
+    write(repo / ".claude" / "settings.local.json", "{}\n")
+    assert not practice(repo, "agent-tooling").adopted
+    write(repo / ".claude" / "skills" / "x" / "SKILL.md", "---\nname: x\n---\n")
+    assert practice(repo, "agent-tooling").evidence == (".claude",)

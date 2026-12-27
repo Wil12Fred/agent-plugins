@@ -32,7 +32,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
-from agentctl.detect import SKIP_DIRECTORIES, code_roots, content_roots
+from agentctl.detect import SKIP_DIRECTORIES, code_roots, content_roots, is_agent_work
 
 EXECUTABLE_SUFFIXES = frozenset(
     {".py", ".sh", ".bash", ".zsh", ".mjs", ".cjs", ".js", ".rb", ".pl"}
@@ -112,7 +112,9 @@ def _walk(root: Path, directory: str) -> Iterable[Path]:
             if entry.is_symlink():
                 continue
             if entry.is_dir():
-                if entry.name not in SKIP_DIRECTORIES:
+                if entry.name not in SKIP_DIRECTORIES and not is_agent_work(
+                    entry.relative_to(root).parts
+                ):
                     stack.append(entry)
             elif entry.suffix in EXECUTABLE_SUFFIXES:
                 yield entry

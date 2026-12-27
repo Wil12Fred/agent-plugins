@@ -44,6 +44,7 @@ from dataclasses import dataclass, field
 from fnmatch import fnmatch
 from pathlib import Path
 
+from agentctl.detect import is_agent_work, walk_files
 from agentctl.errors import ValidationError
 
 DECLARATION_FILES = (".agent-rules.toml", ".agentrules.toml")
@@ -521,12 +522,13 @@ def _text_files(root: Path, *, limit: int = 20_000) -> list[Path]:
     read as a complete one.
     """
     found: list[Path] = []
-    for path in sorted(root.rglob("*")):
+    for path in walk_files(root, _SKIP_DIRECTORIES):
         if len(found) >= limit:
             break
         if not path.is_file() or path.suffix not in _TEXT_SUFFIXES:
             continue
-        if _SKIP_DIRECTORIES.intersection(path.relative_to(root).parts):
+        parts = path.relative_to(root).parts
+        if _SKIP_DIRECTORIES.intersection(parts) or is_agent_work(parts):
             continue
         found.append(path)
     return found

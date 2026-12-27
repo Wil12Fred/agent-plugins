@@ -18,6 +18,7 @@ with nothing.
 
 from __future__ import annotations
 
+import os
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -39,6 +40,35 @@ SKIP_DIRECTORIES = frozenset(
     }
 )
 """Directories whose contents say nothing about what the project adopted."""
+
+AGENT_WORK = ((".work",), (".claude", "worktrees"))
+"""Where the `placing-agent-work` skill puts sessions' notes and caches, and their worktrees, at a
+repository's root: copies of the project and of its dependencies, never the project. Walked,
+a worktree reports every finding twice and a cache fills a bounded walk before the sources."""
+
+
+def is_agent_work(parts: tuple[str, ...]) -> bool:
+    """Whether a path, as parts relative to the repository's root, is in :data:`AGENT_WORK`."""
+    return any(parts[: len(prefix)] == prefix for prefix in AGENT_WORK)
+
+
+def walk_files(root: Path, skip: frozenset[str]) -> list[Path]:
+    """Every file under ``root``, sorted, never entering a directory named in ``skip`` or in
+    :data:`AGENT_WORK`, nor a link to one. Pruned as it walks, not filtered after: a cache of
+    two hundred thousand files costs nothing, where ``rglob`` would list and sort them all."""
+    found: list[Path] = []
+    for current, directories, files in os.walk(root):
+        here = Path(current)
+        directories[:] = [
+            name
+            for name in directories
+            if name not in skip
+            and not (here / name).is_symlink()
+            and not is_agent_work((here / name).relative_to(root).parts)
+        ]
+        found.extend(here / name for name in files)
+    return sorted(found)
+
 
 CODE_DIRECTORIES = ("src", "lib", "app", "packages", "cmd", "internal", "pkg")
 """Conventional homes for source, when a project keeps them in one."""
@@ -91,6 +121,21 @@ class Practice:
         }
 
 
+LOCAL_STATE = frozenset({"settings.local.json"})
+"""What Claude Code writes into ``.claude/`` on its own, for one person: not tooling either."""
+
+
+def _only_agent_work(folder: Path) -> bool:
+    """Whether ``folder`` holds nothing but :data:`AGENT_WORK` and :data:`LOCAL_STATE`
+    (``.claude`` with only ``worktrees/`` and a local settings file)."""
+    try:
+        names = {entry.name for entry in folder.iterdir()}
+    except OSError:
+        return False
+    own = {name for name in names if not is_agent_work((folder.name, name))} - LOCAL_STATE
+    return bool(names) and not own
+
+
 def _exists(root: Path, *candidates: str) -> tuple[str, ...]:
     """Which of these relative paths exist. Order preserved, duplicates dropped."""
     found: list[str] = []
@@ -118,7 +163,11 @@ def _iter_files(root: Path, *, limit: int = 20_000) -> Iterable[Path]:
             continue
         for entry in entries:
             if entry.is_dir():
-                if entry.name not in SKIP_DIRECTORIES and not entry.is_symlink():
+                if (
+                    entry.name not in SKIP_DIRECTORIES
+                    and not entry.is_symlink()
+                    and not is_agent_work(entry.relative_to(root).parts)
+                ):
                     stack.append(entry)
                 continue
             seen += 1
@@ -206,6 +255,9 @@ def _agent_tooling(root: Path) -> Practice:
     evidence = _exists(
         root, ".claude", ".codex", ".agents", "skills", ".claude-plugin", "plugins", "AGENTS.md"
     )
+    if ".claude" in evidence and _only_agent_work(root / ".claude"):
+        # Sessions' worktrees (`placing-agent-work`) are not tooling the project ships.
+        evidence = tuple(found for found in evidence if found != ".claude")
     return Practice(
         name="agent-tooling",
         adopted=bool(evidence),

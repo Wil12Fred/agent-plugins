@@ -15,7 +15,7 @@ branch. The row on main tracks the proposal's status on main.
 | `feat/alternative-covered` | idea | Declare which primary-engine restrictions an alternative covers externally, validate the declaration, and report it when selecting the alternative. See the [Agent Sessions guide](../../apps/agent-sessions/README.md). |
 | `feat/app-channel-activity` | done | Expose turn activity, describe the running turn when a key is busy, and let clients follow it. See the [App Channel contract](../app-channel/README.md). |
 | `feat/starting-a-repository` | done | Add a skill for choosing the audience and language of a repository and writing its initial rules and docs. See the [agent toolkit](../../plugins/agent-toolkit/README.md). |
-| `feat/where-agents-work` | idea | Add a skill that locates worktrees, local notes, delegated task files, and caches. See the [agent toolkit](../../plugins/agent-toolkit/README.md). |
+| `feat/where-agents-work` | done | Add a skill that locates worktrees, local notes, delegated task files, and caches. See the [agent toolkit](../../plugins/agent-toolkit/README.md). |
 | `finish/slack-scope` | idea | Complete per-client session and event scoping and reconcile the changes with main. See the [Sessions API guide](../../apps/sessions-api/README.md) and the separate [Agent Store proposal](../agent-store/README.md). |
 | `spec/session-sandbox` | idea | Define per-session isolation, approval boundaries, and how permissions carry across supported engines. |
 | `workers/agent-plugins` | idea | Define the repository maintainer's worker profile and responsibilities. See [Agents and workers](../agents-and-workers/README.md). |

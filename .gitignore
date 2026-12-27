@@ -11,3 +11,7 @@ __pycache__/
 # a clone should install the versions that were tested, not whatever resolves
 # today. The default run being green on this machine says nothing about a clone
 # that resolved a different httpx.
+
+# Where agents work (the `placing-agent-work` skill): worktrees, and notes and caches.
+.claude/worktrees/
+.work/

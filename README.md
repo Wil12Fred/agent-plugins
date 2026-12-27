@@ -12,7 +12,7 @@ tools/skillcheck.py             both vendors' plugin rules; skills route, link a
 
 plugins/agent-toolkit/     Claude Code and Codex (Codex: skills and MCP, not the subagents or hook)
 ├── src/agentctl/          the CLI and the MCP server
-├── skills/                11 skills — SKILL.md, so Claude Code, Codex, Gemini and Cursor all read them
+├── skills/                12 skills — SKILL.md, so Claude Code, Codex, Gemini and Cursor all read them
 ├── agents/                3 subagents — Claude Code only
 ├── hooks/                 a SessionStart hook: injects the project's agent registry, if it has one
 ├── examples/              an agent registry for a fictitious project
@@ -83,7 +83,7 @@ apps/                      services and CLIs, sharing `opscore`
 
 | Package | Tests |
 |---|---|
-| `plugins/agent-toolkit` | 341 |
+| `plugins/agent-toolkit` | 349 |
 | `apps/slack-app` | 39 |
 | `apps/slack-bridge` | 265 unit + 26 integration (parity with the code before the split, standalone, e2e) |
 | `apps/agent-sessions` | 703 + 3 integration |

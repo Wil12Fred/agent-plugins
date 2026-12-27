@@ -25,6 +25,8 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from agentctl.detect import walk_files
+
 HEX_RE = re.compile(r"#([0-9a-fA-F]{8}|[0-9a-fA-F]{6}|[0-9a-fA-F]{3})\b")
 
 GRAY_SATURATION_MAX = 0.08
@@ -84,11 +86,12 @@ class HueShift:
 
 
 def collect(paths: list[Path]) -> list[Path]:
-    """Every ``*.css`` under the given files/directories, recursively."""
+    """Every ``*.css`` under the given files/directories, recursively; never in other sessions'
+    worktrees or caches (``.claude/worktrees/``, ``.work/``), whose branches are not this one."""
     files: list[Path] = []
     for path in paths:
         if path.is_dir():
-            files.extend(sorted(path.rglob("*.css")))
+            files.extend(found for found in walk_files(path, frozenset()) if found.suffix == ".css")
         elif path.suffix == ".css" and path.is_file():
             files.append(path)
     return files
