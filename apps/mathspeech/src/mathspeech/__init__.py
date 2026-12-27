@@ -153,6 +153,10 @@ _W: dict[str, tuple[str, str]] = {
     "%": ("mod", "módulo"),
     "mod": ("mod", "módulo"),
     "percent": ("percent", "por ciento"),
+    "launched": ("launched with", "lanzado con"),
+    "reference": ("reference", "referencia"),
+    "pointer": ("pointer", "puntero"),
+    "array": ("array", "arreglo"),
     "applied": ("applied to", "aplicado a"),
     "&": ("bitwise and", "y bit a bit"),
     ".": ("dot", "punto"),
@@ -600,6 +604,74 @@ def _thousands_grouped(text: str) -> str:
     )
 
 
+GENERIC = re.compile(r"[A-Za-z_](?:[\w.]|::)*(?<=[A-Za-z0-9])<")
+LAUNCH = re.compile(r"([A-Za-z_]\w*)<<<([^<>]+)>>>")
+"""``kernel<<<blocks, threads>>>(x)``: CUDA's launch of a kernel."""
+ARGUMENT = re.compile(r"[\w\s:,.*&\[\]]*")
+_TAGS = "a b i p em br hr li ol ul td th tr div img code span strong button"
+TAGS = frozenset(_TAGS.split())
+"""What an HTML tag holds: ``Hello<br>`` is no generic."""
+
+
+def _generic(text: str, at: int) -> str:
+    """The generic type that starts at ``at`` (``Map<String, List<int>>``), with a pointer or
+    reference sign after it; ``""`` for anything else, a comparison (``a<b``) among them."""
+    launch = LAUNCH.match(text, at)
+    if launch:
+        return launch.group(0)
+    head = GENERIC.match(text, at)
+    if not head or text[head.end() : head.end() + 1].isspace():
+        return ""
+    depth, k = 1, head.end()
+    while k < len(text) and depth:
+        depth += {"<": 1, ">": -1}.get(text[k], 0)
+        k += 1
+    inside = text[head.end() : k - 1]
+    if depth or inside in TAGS or not ARGUMENT.fullmatch(re.sub(r"[<>]", "", inside)):
+        return ""
+    if re.match(r"[\w=]|\s*(?:[<>=]|[-+/]\s|\d)", text[k:]):
+        return ""  # a<b, c>d: two comparisons
+    sign = re.match(r"[&*]+(?=\s|[),;]|$)", text[k:])
+    return text[at : k + (sign.end() if sign else 0)]
+
+
+def _say_type(text: str, lang: str) -> str:
+    """A type in words: ``Map<String, int>`` is "Map of String and int", ``float*`` "float
+    pointer"."""
+    text = text.strip()
+    launch = LAUNCH.fullmatch(text)
+    if launch:
+        return (
+            f"{speak_name(launch.group(1), lang)} {word('launched', lang)} "
+            f"{_and([say(a, lang).text for a in launch.group(2).split(',')], lang)}"
+        )
+    for sign, key in (("&&", "reference"), ("&", "reference"), ("*", "pointer"), ("[]", "array")):
+        if text.endswith(sign):
+            return f"{_say_type(text[: -len(sign)], lang)} {word(key, lang)}"
+    if not text.endswith(">"):
+        return " ".join(
+            w if w[0].isdigit() else speak_name(w, lang)
+            for w in re.sub(r"::|\.\.\.", " ", text).split()
+        )
+    name, _, inside = text[:-1].partition("<")
+    parts, depth = [""], 0
+    for c in inside:
+        depth += {"<": 1, ">": -1}.get(c, 0)
+        if c == "," and not depth:
+            parts.append("")
+        else:
+            parts[-1] += c
+    said = _and([s for p in parts if (s := _say_type(p, lang))], lang)
+    head = _say_type(name, lang)
+    return f"{head} {word('of', lang)} {said}" if said else head
+
+
+def _and(items: list[str], lang: str) -> str:
+    """``a, b and c``."""
+    joined = {"es": "y"}.get(lang, "and")
+    return f" {joined} ".join(filter(None, [", ".join(items[:-1]), *items[-1:]]))
+
+
 def tokens(text: str) -> list[Tok]:
     found: list[Tok] = []
     i = 0
@@ -627,6 +699,12 @@ def tokens(text: str) -> list[Tok]:
             found.append(Tok("name", "log*", spaced))
             spaced = False
             i += 4
+            continue
+        generic = None if prev and (prev.isalnum() or prev in "_\\?</.:") else _generic(text, i)
+        if generic:
+            found.append(Tok("name", generic, spaced))
+            spaced = False
+            i += len(generic)
             continue
         short = None if prev.isalnum() or prev == "_" else CONTRACTED.match(text, i)
         if short:
@@ -1461,6 +1539,8 @@ def speak_name(text: str, lang: str) -> str:
     next", ``find_min`` as "find min", ``OrderedDict`` as "Ordered Dict"."""
     if text in NAMES:
         return _pick(NAMES[text], lang)
+    if "<" in text:
+        return _say_type(text, lang)
     dunder = re.fullmatch(r"__(\w+?)__", text)
     if dunder:
         return word("dunder", lang).format(name=speak_name(dunder.group(1), lang))

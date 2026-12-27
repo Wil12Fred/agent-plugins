@@ -672,3 +672,38 @@ def test_a_brace_of_code_is_not_a_set() -> None:
     assert say("n = {case.n}", "en").text == "n equals braces case dot n"
     assert say("{1, 2, 3}", "en").text == "the set 1, 2, 3"
     assert "the set the set" in say("{{1, 2}, {3}}", "en").text
+
+
+@pytest.mark.parametrize(
+    ("code", "en", "es"),
+    [
+        ("List<int>", "List of int", "List de int"),
+        ("Map<String, Integer>", "Map of String and Integer", "Map de String y Integer"),
+        ("std::vector<double>", "std vector of double", "std vector de double"),
+        ("vector<vector<int>>", "vector of vector of int", "vector de vector de int"),
+        (
+            "const vector<int>& v",
+            "const vector of int reference v",
+            "const vector de int referencia v",
+        ),
+        ("greater<>", "greater", "greater"),
+        (
+            "k<<<blocks, threads>>>(x)",
+            "k launched with blocks and threads of x",
+            "k lanzado con blocks y threads de x",
+        ),
+    ],
+)
+def test_a_generic_type_is_not_a_comparison(code: str, en: str, es: str) -> None:
+    """Rule: "List<int>" was said "List less than int greater than"."""
+    assert say(code, "en") == Said(en, True)
+    assert say(code, "es") == Said(es, True)
+
+
+def test_a_comparison_is_not_a_generic_type() -> None:
+    """The control: signs between quantities, tags and named groups are not types."""
+    assert say("a<b", "en").text == "a is less than b"
+    assert say("a < b", "en").text == "a is less than b"
+    assert "is less than" in say("a<b, c>d", "en").text
+    for text in ("i<n && j>m", "0<x", "<b>hi</b>", r"\\g<name>", "Hello<br>"):
+        assert " of " not in say(text, "en").text

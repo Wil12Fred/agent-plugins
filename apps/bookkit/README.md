@@ -811,7 +811,8 @@ slash is left, since `/det/` may be a transcription. `~all` is "tilde all", `~50
 "approximately". `ᾱ`, `x̄` and `ε̂` are "alpha bar", "x bar" and "epsilon hat". In a code span, a path or a type is said with its slashes
 (`GET /orders/7`, `application/json`), nothing multiplies a keyword (`if (i < n)`), and a lambda
 term is "applied to" the one after it; a formula in a span is still read as one. `C#` is "C sharp"; `{{ name }}` is "double braces
-name", and the braces of a block are braces, not a set. Thousands in a calculation between brackets, `(720,000 - 300,000)`, are numbers.
+name", and the braces of a block are braces, not a set. A generic type is said with "of" (`Map<String, int>`, "Map of
+String and int"). Thousands in a calculation between brackets, `(720,000 - 300,000)`, are numbers.
 
 ### Narration
 
