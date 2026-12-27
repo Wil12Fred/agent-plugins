@@ -17,7 +17,9 @@ export type LimitShown = { window: string; text: string; level: Level; stale: bo
 export const FIVE_HOURS_FIRST = 90;
 const STALE_SECONDS: Record<string, number> = { "5h": 30 * 60, week: 6 * 3600 };
 
-const ENGINE: Record<string, string> = { claude: "Claude", codex: "Codex" };
+/** Each engine by the name its box shows (its plan's), so that what is heard holds what is seen
+ * (WCAG 2.5.3): Codex's plan is ChatGPT's. */
+const ENGINE: Record<string, string> = { claude: "Claude", codex: "ChatGPT" };
 const WINDOW: Record<string, string> = { "5h": "5-hour", week: "weekly" };
 
 export function levelOf(percent: number): Level {

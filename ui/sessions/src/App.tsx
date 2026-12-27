@@ -348,16 +348,19 @@ const HEADER_BUTTON = 48;
 /** The title stays in the middle: both sides are as wide as the wider one, `buttons` buttons. A right
  * side too wide for that, `rightButtons`, is its own width: the title then gives way, off the middle,
  * rather than to nothing on a phone. */
-function Header({ styles, title, left, right, buttons = 1, rightButtons }: { styles: Styles; title: string; left?: React.ReactNode; right?: React.ReactNode; buttons?: number; rightButtons?: number }) {
+/** The bar of a screen. Centred title between two sides of a set width; or, `leading`, the title at
+ * the start (where a root screen has no Back) and the right side as wide as what it holds, so that the
+ * plan's limits fit beside + and ⋮ (UI/UX review and the owner's choice, 2026-12-27). */
+function Header({ styles, title, left, right, buttons = 1, rightButtons, leading = false }: { styles: Styles; title: string; left?: React.ReactNode; right?: React.ReactNode; buttons?: number; rightButtons?: number; leading?: boolean }) {
   const side = { width: HEADER_BUTTON * buttons };
   const rightSide = rightButtons ? { width: HEADER_BUTTON * rightButtons } : side;
   return (
     <View style={styles.header}>
-      <View style={[styles.headerSide, side]}>{left}</View>
-      <Text style={styles.headerTitle} numberOfLines={1} ellipsizeMode="tail" accessibilityRole="header">
+      {leading ? null : <View style={[styles.headerSide, side]}>{left}</View>}
+      <Text style={[styles.headerTitle, leading && styles.headerTitleLeading]} numberOfLines={1} ellipsizeMode="tail" accessibilityRole="header">
         {title}
       </Text>
-      <View style={[styles.headerSide, rightSide, { justifyContent: "flex-end" }]}>{right}</View>
+      <View style={[styles.headerSide, !leading && rightSide, { justifyContent: "flex-end" }]}>{right}</View>
     </View>
   );
 }
@@ -403,11 +406,11 @@ const ENGINE_WORD: Record<string, string> = { claude: "claude", codex: "chatgpt"
 /** An engine's box in the list: its plan's most used window, the number in its level's colour, the
  * engine's word under it, the box edged in the engine's colour. A tap opens the limits. Nothing when
  * the server shows no limit of it. */
-function LimitBox({ styles, engine, box, onPress }: { styles: Styles; engine: "claude" | "codex"; box: ReturnType<typeof boxFor>; onPress: () => void }) {
+function LimitBox({ styles, engine, box, onPress, inBar = false }: { styles: Styles; engine: "claude" | "codex"; box: ReturnType<typeof boxFor>; onPress: () => void; inBar?: boolean }) {
   if (!box) return null;
   const colour = box.level === "critical" ? styles.error.color : box.level === "warning" ? styles.warn.color : styles.countFigure.color;
   return (
-    <Pressable style={[styles.countBox, { borderColor: engine === "claude" ? styles.claudeEdge.color : styles.codexEdge.color }, box.stale && { opacity: 0.6 }]} onPress={onPress} hitSlop={COMPACT_SLOP} accessibilityRole="button" accessibilityLabel={box.label} testID={`box-${engine}`}>
+    <Pressable style={[styles.countBox, inBar && styles.barBox, { borderColor: engine === "claude" ? styles.claudeEdge.color : styles.codexEdge.color }, box.stale && { opacity: 0.6 }]} onPress={onPress} hitSlop={inBar ? { top: COMPACT_SLOP, bottom: COMPACT_SLOP } : COMPACT_SLOP} accessibilityRole="button" accessibilityLabel={box.label} testID={`box-${engine}`}>
       <Text style={[styles.countFigure, { color: colour }]} numberOfLines={1} maxFontSizeMultiplier={MOST_SCALE}>{box.figure}</Text>
       <Text style={styles.countWord} numberOfLines={1} maxFontSizeMultiplier={MOST_SCALE}>{ENGINE_WORD[engine]}</Text>
     </Pressable>
@@ -417,26 +420,41 @@ function LimitBox({ styles, engine, box, onPress }: { styles: Styles; engine: "c
 /** The engines whose plans the list shows, in this order. */
 const ENGINES = ["claude", "codex"] as const;
 
-/** The plan's limits, a line of their own over the search: status, not a choice of chats. Centred
+/** The plan's limits on a line of their own over the search, where they go when the letters are too
+ * large for the bar: status, not a choice of chats. Centred
  * while they fit and scrolled sideways when more sensors come, never on a second line. Each box is as
  * wide as the others, so the line looks centred whatever its numbers. While the server is first asked
  * a box holds a dash, so nothing moves when it answers; a server that shows none has no line. */
 function LimitsLine({ styles, plan, onOpen }: { styles: Styles; plan: ReturnType<typeof usePlanLimits>; onOpen: (engine: "claude" | "codex") => void }) {
-  const boxes = ENGINES.map((engine) => [engine, boxFor(plan.limits, engine, plan.now)] as const);
-  if (plan.none || (!plan.reading && !boxes.some(([, box]) => box))) return null;
+  if (!limitsShown(plan)) return null;
   return (
     <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.limitsRow} testID="limits-line">
-      {boxes.map(([engine, box]) =>
-        box ? (
-          <LimitBox key={engine} styles={styles} engine={engine} box={box} onPress={() => onOpen(engine)} />
+      <LimitBoxes styles={styles} plan={plan} onOpen={onOpen} />
+    </ScrollView>
+  );
+}
+
+/** Whether there are limits to show: being read for the first time, or some read. */
+function limitsShown(plan: ReturnType<typeof usePlanLimits>): boolean {
+  return !plan.none && (plan.reading || ENGINES.some((engine) => boxFor(plan.limits, engine, plan.now)));
+}
+
+/** The engines' boxes, in the bar or on a line: a dash in each while the server is first asked. */
+function LimitBoxes({ styles, plan, onOpen, inBar = false }: { styles: Styles; plan: ReturnType<typeof usePlanLimits>; onOpen: (engine: "claude" | "codex") => void; inBar?: boolean }) {
+  return (
+    <>
+      {ENGINES.map((engine) => {
+        const box = boxFor(plan.limits, engine, plan.now);
+        return box ? (
+          <LimitBox key={engine} styles={styles} engine={engine} box={box} onPress={() => onOpen(engine)} inBar={inBar} />
         ) : plan.reading ? (
-          <View key={engine} style={styles.countBox} accessibilityLabel={`${ENGINE_WORD[engine]} limit, being read`} testID={`box-${engine}-reading`}>
+          <View key={engine} style={[styles.countBox, inBar && styles.barBox]} accessibilityLabel={`${ENGINE_WORD[engine]} limit, being read`} testID={`box-${engine}-reading`}>
             <Text style={[styles.countFigure, { color: styles.muted.color }]} maxFontSizeMultiplier={MOST_SCALE}>–</Text>
             <Text style={styles.countWord} numberOfLines={1} maxFontSizeMultiplier={MOST_SCALE}>{ENGINE_WORD[engine]}</Text>
           </View>
-        ) : null,
-      )}
-    </ScrollView>
+        ) : null;
+      })}
+    </>
   );
 }
 
@@ -595,6 +613,9 @@ function ChatsView({
   const [filters, setFilters] = useState<Filters>(ALL);
   const [panel, setPanel] = useState<"filters" | "new" | "more" | "limits:claude" | "limits:codex" | null>(null);
   const plan = usePlanLimits(connection);
+  // In the bar beside + and ⋮, which saves a line over the search; on that line again when the
+  // letters are larger than the boxes may grow, where the title would be cut (UI/UX review, 2026-12-27).
+  const limitsInBar = fontScale <= MOST_SCALE;
   const [sessions, setSessions] = useState<MachineSession[] | null>(null);
   const [problem, setProblem] = useState("");
   const [loading, setLoading] = useState(false);
@@ -679,7 +700,8 @@ function ChatsView({
 
   return (
     <View style={{ flex: 1 }}>
-      <Header styles={styles} title={archived ? "Archived" : "Chats"} buttons={2} right={<>
+      <Header styles={styles} title={archived ? "Archived" : "Chats"} leading right={<>
+        {sessions && limitsInBar ? <LimitBoxes styles={styles} plan={plan} onOpen={(engine) => setPanel(`limits:${engine}`)} inBar /> : null}
         <HeaderButton styles={styles} icon="plus" label="New" onPress={() => setPanel("new")} testID="header-new" />
         <HeaderButton styles={styles} icon="more" label="More options" onPress={() => setPanel("more")} testID="header-more" />
       </>} />
@@ -727,7 +749,7 @@ function ChatsView({
       {/* What chooses the chats stays over them: only the chats are pulled to be read again. */}
       <View style={{ paddingHorizontal: 16, paddingTop: 16, paddingBottom: 8, gap: 8 }} testID="list-top">
         {notice ? <Text style={styles.notice} numberOfLines={3} ellipsizeMode="tail">{notice}</Text> : null}
-        {sessions ? <LimitsLine styles={styles} plan={plan} onOpen={(engine) => setPanel(`limits:${engine}`)} /> : null}
+        {sessions && !limitsInBar ? <LimitsLine styles={styles} plan={plan} onOpen={(engine) => setPanel(`limits:${engine}`)} /> : null}
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <TextInput
             style={[styles.field, { flex: 1 }]}
@@ -2239,10 +2261,12 @@ function makeStyles(c: Palette) {
     warn: { color: c.warnText },
     section: { color: c.text, fontSize: 15, fontWeight: "700" },
     headerTitle: { flex: 1, textAlign: "center", fontSize: 17, fontWeight: "700", color: c.text },
+    headerTitleLeading: { textAlign: "left", paddingLeft: SPACE.m },
     link: { color: c.accent, fontSize: 16, fontWeight: "600" },
     form: { padding: 16, gap: 8 },
     label: { color: c.muted, fontSize: 13, fontWeight: "600", marginTop: 8 },
-    field: { backgroundColor: c.card, color: c.text, borderColor: c.border, borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, fontSize: 16 },
+    // Its edge in `muted`: `border` was 1.31:1 (light) and 1.25:1 (dark), and a field's edge needs 3:1 (WCAG 1.4.11).
+    field: { backgroundColor: c.card, color: c.text, borderColor: c.muted, borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, fontSize: 16 },
     button: { backgroundColor: c.accent, borderRadius: 10, paddingHorizontal: 18, paddingVertical: 12, alignItems: "center", alignSelf: "flex-end" },
     buttonText: { color: c.onAccent, fontSize: 16, fontWeight: "700" },
     menu: { position: "absolute", right: 12, minWidth: 180, maxWidth: 260, backgroundColor: c.card, borderColor: c.border, borderWidth: 1, borderRadius: 12, paddingVertical: 6, elevation: 8, boxShadow: "0 4px 16px rgba(0,0,0,0.25)" },
@@ -2270,6 +2294,7 @@ function makeStyles(c: Palette) {
     // As high as the boxes, which are their text and padding: nothing here sets a height.
     stopped: { ...LINE.caption, color: c.muted, marginTop: SPACE.xxs, paddingHorizontal: SPACE.xs },
     countLine: { flexDirection: "row" },
+    barBox: { minWidth: TOUCH.min + SPACE.m, paddingHorizontal: SPACE.xs, marginRight: SPACE.xs },
     limitsRow: { flexGrow: 1, justifyContent: "center", alignItems: "center", columnGap: SPACE.s },
     // Like StudyTutor's practice table: a rounded cell, the number above, its word under it in muted.
     // 1 + 2 + 17 + 13 + 2 + 1 = 36.

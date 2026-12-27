@@ -57,45 +57,72 @@ test.describe.serial("a chat from start to forgotten", () => {
     await page.getByRole("button", { name: "Connect" }).click();
     // One list from the start: the server's sessions are there already.
     await expect(page.getByRole("radio", { name: "3 active" })).toBeChecked();
-    // Over the search, a line of their own: each engine's plan used, edged in its colour. Under the
-    // filter, the one control that chooses the closed or the active ones. The count is the control's.
+    // In the bar, after the title and before + and ⋮: each engine's plan used, edged in its colour.
+    // Under the filter, the one control that chooses the closed or the active ones.
     await expect(page.getByTestId("box-chats")).toHaveCount(0);
     await expect(page.getByTestId("box-claude")).toHaveText("45%claude");
     await expect(page.getByTestId("box-codex")).toHaveText("8%chatgpt");
     await expect(page.getByTestId("box-claude")).toHaveCSS("border-top-color", "rgb(193, 95, 60)");
     await expect(page.getByTestId("box-codex")).toHaveCSS("border-top-color", "rgb(0, 0, 0)");
+    // What is heard holds what is seen (WCAG 2.5.3): the box says chatgpt, so does its name.
     await expect(page.getByRole("button", { name: /^Claude weekly limit: 45 percent used/ })).toBeVisible();
+    await expect(page.getByTestId("box-codex")).toHaveAccessibleName(/^ChatGPT /);
     await expect(page.getByRole("radiogroup", { name: "Show" })).toBeVisible();
-    // At a narrow phone and a wide one: the boxes centred on their line, the same size, side by side
-    // with nothing over another, over the search; the control under it the whole width. Before, they
-    // sat on the left of the control's line, of two widths, and did not look centred.
+    // No line of boxes over the search any more: the list starts a line higher.
+    await expect(page.getByTestId("limits-line")).toHaveCount(0);
+    // At a narrow phone and a wide one: title, claude, chatgpt, +, ⋮ in that order, nothing over
+    // another and nothing past the edge; the title whole; the boxes the same size, at least 60 x 36.
     const wide = page.viewportSize()!;
     const at = async (id: string) => (await page.getByTestId(id).boundingBox())!;
+    const title = page.getByRole("heading", { name: "Chats" });
     for (const width of [360, 412]) {
       await page.setViewportSize({ width, height: wide.height });
       await settle(page);
-      const [line, claude, codex, search, closed, active, top] = [await at("limits-line"), await at("box-claude"), await at("box-codex"), (await page.getByTestId("list-top").getByLabel("Search").boundingBox())!, await at("shown-closed"), await at("shown-active"), await at("list-top")];
-      const middle = (claude.x + codex.x + codex.width) / 2;
-      expect(Math.abs(middle - (line.x + line.width / 2))).toBeLessThanOrEqual(1);
-      expect(Math.abs(claude.width - codex.width)).toBeLessThanOrEqual(0.5);
-      expect(Math.abs(claude.height - codex.height)).toBeLessThanOrEqual(0.5);
+      const [name, claude, codex, add, more] = [(await title.boundingBox())!, await at("box-claude"), await at("box-codex"), await at("header-new"), await at("header-more")];
+      const row = [name, claude, codex, add, more];
+      for (let k = 1; k < row.length; k++) expect(row[k].x).toBeGreaterThanOrEqual(row[k - 1].x + row[k - 1].width - 0.5);
+      expect(more.x + more.width).toBeLessThanOrEqual(width);
+      // The title's words start SPACE.l from the edge: the bar's 4 and its own 12 in.
+      expect(name.x + (await title.evaluate((el) => parseFloat(getComputedStyle(el).paddingLeft)))).toBeGreaterThanOrEqual(15);
+      expect(await title.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+      expect(Math.abs(claude.width - codex.width)).toBeLessThanOrEqual(1);
       expect(Math.abs(claude.y - codex.y)).toBeLessThanOrEqual(0.5);
-      expect(codex.x).toBeGreaterThanOrEqual(claude.x + claude.width);
-      // Low: the figure over its word, tight, at the compact touch size.
+      expect(claude.width).toBeGreaterThanOrEqual(60);
       expect(Math.round(claude.height)).toBe(36);
-      expect(line.y + line.height).toBeLessThanOrEqual(search.y);
-      expect(search.y + search.height).toBeLessThanOrEqual(closed.y);
-      expect(Math.abs(closed.y - active.y)).toBeLessThanOrEqual(0.5);
-      // The control spans the list's width, within its padding.
-      expect(Math.abs(closed.x - (top.x + 16))).toBeLessThanOrEqual(4);
-      expect(Math.abs(active.x + active.width - (top.x + top.width - 16))).toBeLessThanOrEqual(4);
-      // Two boxes fit: the line does not scroll.
-      expect(await page.getByTestId("limits-line").evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+      // Inside the bar, centred on it with + and ⋮.
+      const bar = add.y + add.height / 2;
+      expect(Math.abs(claude.y + claude.height / 2 - bar)).toBeLessThanOrEqual(1);
+      expect(Math.abs(more.y + more.height / 2 - bar)).toBeLessThanOrEqual(1);
     }
+    await page.setViewportSize(wide);
+    // A field's edge is seen against what is around it, in light and dark (WCAG 1.4.11, 3:1). It
+    // was 1.31:1 and 1.25:1.
+    const edge = () =>
+      page.getByTestId("list-top").getByLabel("Search").evaluate((field) => {
+        const rgb = (c: string) => (c.match(/\d+(\.\d+)?/g) || []).slice(0, 3).map(Number);
+        const lum = ([r, g, b]: number[]) => {
+          const f = (v: number) => ((v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+          return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+        };
+        const ratio = (a: string, b: string) => {
+          const [x, y] = [lum(rgb(a)), lum(rgb(b))].sort((m, n) => n - m);
+          return (x + 0.05) / (y + 0.05);
+        };
+        let ground: Element | null = field.parentElement;
+        while (ground && getComputedStyle(ground).backgroundColor.replace(/\s/g, "") === "rgba(0,0,0,0)") ground = ground.parentElement;
+        const line = getComputedStyle(field).borderTopColor;
+        return Math.min(ratio(line, getComputedStyle(field).backgroundColor), ratio(line, getComputedStyle(ground || document.body).backgroundColor));
+      });
+    expect(await edge()).toBeGreaterThanOrEqual(3);
+    await page.emulateMedia({ colorScheme: "dark" });
+    await settle(page);
+    expect(await edge()).toBeGreaterThanOrEqual(3);
+    await page.emulateMedia({ colorScheme: "light" });
+    await settle(page);
     await page.setViewportSize(wide);
     // A tap on an engine's box opens its limits.
     await page.getByTestId("box-codex").click();
-    await expect(page.getByText("Codex · weekly")).toBeVisible();
+    await expect(page.getByText("ChatGPT · weekly")).toBeVisible();
     await page.getByRole("button", { name: "Close", exact: true }).click();
   });
 
@@ -1718,7 +1745,7 @@ test.describe.serial("a chat from start to forgotten", () => {
     await badge.click();
     await expect(page.getByRole("heading", { name: "Plan limits" })).toBeVisible();
     await expect(page.getByTestId("limit-claude.week")).toHaveAccessibleName(/^Claude · weekly\. 45% used\. Resets in .*\. As of 1 min ago\.$/);
-    await expect(page.getByTestId("limit-codex.5h")).toHaveAccessibleName("Codex · 5-hour. Reset since it was read. A new reading comes with its next answer.");
+    await expect(page.getByTestId("limit-codex.5h")).toHaveAccessibleName("ChatGPT · 5-hour. Reset since it was read. A new reading comes with its next answer.");
     await page.getByRole("button", { name: "Close", exact: true }).click();
     await settle(page);
     await page.goBack();
@@ -1726,7 +1753,7 @@ test.describe.serial("a chat from start to forgotten", () => {
     await page.getByRole("button", { name: /^write tests, codex, / }).click();
     const both = page.getByTestId("header-limit");
     await expect(both).toHaveText("8% wk · — 5h");
-    await expect(both).toHaveAccessibleName(/^Codex limits: weekly 8 percent used, normal, resets in (4 d 23 h|5 d); 5-hour reset, waiting for a new reading\. Double-tap for details\.$/);
+    await expect(both).toHaveAccessibleName(/^ChatGPT limits: weekly 8 percent used, normal, resets in (4 d 23 h|5 d); 5-hour reset, waiting for a new reading\. Double-tap for details\.$/);
     // It fits whole beside the menu, and the title is still there to read.
     const [wide, menu, title] = [(await both.boundingBox())!, (await page.getByRole("button", { name: "Session options" }).boundingBox())!, (await page.getByRole("heading", { name: /write tests/ }).first().boundingBox())!];
     expect(wide.x + wide.width).toBeLessThanOrEqual(menu.x + 1);
