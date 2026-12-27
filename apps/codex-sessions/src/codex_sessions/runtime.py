@@ -40,7 +40,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from opscore.errors import ConfigError
+from opscore.errors import BridgeError, ConfigError
 from opscore.said import Said, said
 from terminals import Tmux
 
@@ -54,6 +54,7 @@ from codex_sessions import (
     transcripts,
     workerspec,
 )
+from codex_sessions.state import thread_metadata
 from codex_sessions.workerspec import CodexWorker
 
 Record = Mapping[str, Any]
@@ -129,9 +130,14 @@ def tmux_ops() -> Tmux:
     )
 
 
-def clients() -> dict[str, int]:
+def clients(record: Record | None = None) -> dict[str, int]:
     """``{thread id: pid}`` of every interactive Codex that can only be that thread's."""
-    return processes.match_clients(transcripts.load_sessions(), processes.codex_processes())
+    records = {}
+    if record and (sid := str(record.get("sid") or "")):
+        records[sid] = record
+    return processes.match_clients(
+        transcripts.load_sessions(), processes.codex_processes(), records=records
+    )
 
 
 def command_line(pid: int) -> list[str]:
@@ -353,7 +359,7 @@ def plan(spec: CodexWorker, record: Record, *, recent: bool) -> Plan:
     dropped = None
     if recorded and not thread_exists(recorded):
         dropped, recorded = recorded, None
-    live = clients()
+    live = clients(record)
     if not tmux.exists(spec.session):
         how = f"resuming thread {recorded}" if recorded else "with a new thread"
         return _held(live, recorded, None) or Plan(
@@ -414,6 +420,17 @@ def _record(spec: CodexWorker, sid: str | None, pid: int | None) -> dict[str, An
         **({"sid": sid} if sid else {}),
         **({"proc": proc} if proc else {}),
     }
+
+
+def _name(spec: CodexWorker, sid: str | None) -> str:
+    """Give a newly discovered interactive thread its worker name in Codex's index."""
+    if not sid or thread_metadata().get(sid, {}).get("name") == spec.session:
+        return ""
+    try:
+        saved.rename(sid, spec.session)
+    except (BridgeError, OSError) as exc:
+        return f"could not name thread {sid[:8]} as {spec.session!r}: {exc}"
+    return ""
 
 
 def _changed(new: Record | None, old: Record) -> Record | None:
@@ -577,29 +594,32 @@ def _launch(spec: CodexWorker, record: Record, decided: Plan, prompt: str | None
         made = _changed(_record(spec, sid, pid), record)
         return Outcome("busy", started.info, made, launched=True, warnings=warnings)
     if prompt is None:
+        warning = _name(spec, sid)
         return Outcome(
             decided.action,
             f"{decided.reason} ({started.info})",
             _changed(_record(spec, sid, pid), record),
             launched=True,
-            warnings=warnings,
+            warnings=warnings + ((warning,) if warning else ()),
         )
     ok, info = type_into(pid, prompt)
-    made = _changed(_record(spec, _thread_of(pid, sid) if ok else sid, pid), record)
+    found = _thread_of(pid, sid) if ok else sid
+    warning = _name(spec, found)
+    made = _changed(_record(spec, found, pid), record)
     if not ok:
         return _failed(
             spec,
             f"launched, but typing failed: {info}",
             record=made,
             launched=True,
-            warnings=warnings,
+            warnings=warnings + ((warning,) if warning else ()),
         )
     return Outcome(
         decided.action,
         f"{decided.reason} ({started.info})",
         made,
         launched=True,
-        warnings=warnings,
+        warnings=warnings + ((warning,) if warning else ()),
     )
 
 
@@ -642,12 +662,23 @@ class CodexRuntime:
                 return _launch(spec, record, decided, prompt)
             ok, info = type_into(decided.pid, prompt)
             sid = _thread_of(decided.pid, decided.sid) if ok else decided.sid
+            warning = _name(spec, sid)
             new = _changed(_record(spec, sid, decided.pid), record)
         except (OSError, subprocess.SubprocessError) as exc:
             return _failed(spec, f"tmux worker failed: {exc}")
         if not ok:
-            return _failed(spec, f"inject failed: {info}", record=new)
-        return Outcome("inject", f"{decided.reason} ({info})", new)
+            return _failed(
+                spec,
+                f"inject failed: {info}",
+                record=new,
+                warnings=(warning,) if warning else (),
+            )
+        return Outcome(
+            "inject",
+            f"{decided.reason} ({info})",
+            new,
+            warnings=(warning,) if warning else (),
+        )
 
     def ensure(self, spec: CodexWorker, record: Record, *, recent: bool) -> Outcome:
         """Launch a worker that is not running, resuming its thread; report one that is. A

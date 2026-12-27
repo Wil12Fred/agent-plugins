@@ -93,7 +93,7 @@ def machine(monkeypatch: pytest.MonkeyPatch, spec: CodexWorker) -> Machine:
     m = Machine(FakeTmux())
     ticks = iter(range(10**6))
     monkeypatch.setattr(runtime, "tmux_ops", lambda: m.tmux)
-    monkeypatch.setattr(runtime, "clients", lambda: dict(m.live))
+    monkeypatch.setattr(runtime, "clients", lambda record=None: dict(m.live))
     monkeypatch.setattr(runtime, "command_line", m.command_line)
     monkeypatch.setattr(runtime, "children", lambda pid: m.kids.get(pid, []))
     monkeypatch.setattr(runtime, "started_at", lambda pid: 100.0)
@@ -195,6 +195,19 @@ def test_a_worker_started_with_other_options_is_told_apart(spec: CodexWorker) ->
     assert spec.started_with(["codex", *spec.launch_flags()])
     assert not spec.started_with(["codex", "--ask-for-approval", "on-request"])
     assert not spec.started_with(["codex", *spec.launch_flags(), "--search"])
+
+
+def test_a_discovered_thread_is_named_after_its_worker(
+    spec: CodexWorker, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule: an interactive worker's Codex thread is named at discovery, like Claude's launch.
+    Failure: Codex showed the first prompt as its title and sessions MCP could not identify the
+    worker by name until somebody manually used ``/rename``."""
+    named: list[tuple[str, str]] = []
+    monkeypatch.setattr(runtime, "thread_metadata", lambda: {})
+    monkeypatch.setattr(runtime.saved, "rename", lambda sid, name: named.append((sid, name)))
+    assert runtime._name(spec, THREAD) == ""
+    assert named == [(THREAD, "worker")]
 
 
 # --- the decision ------------------------------------------------------------

@@ -108,10 +108,23 @@ def test_a_listing_never_shows_a_pid_that_live_pid_refuses(
         assert row["pid"] == processes.live_pid(session)
         assert row["pid"] == (77 if start == started else None)
         assert row["opening"] and row["opening"] == session.first_user
-        assert row["status"] == "idle"  # an open client nobody could place: it may be this one
+        assert row["status"] == ("idle" if row["pid"] else "closed")
     clients.clear()
     [row] = listing.list_sessions(all_projects=True, active_window=0)
     assert row["status"] == "closed"
+
+
+def test_unmatched_clients_do_not_make_every_old_thread_look_idle(
+    home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule: an open client that cannot be placed leaves unrelated finished threads closed.
+    Failure: one ambiguous worker changed the status of all roughly ninety-five other rows to
+    idle, so the app displayed them as active."""
+    clients = [(77, "/tmp", 1.0)]
+    monkeypatch.setattr(processes, "codex_processes", lambda: clients)
+    monkeypatch.setattr(listing, "codex_processes", lambda: clients)
+    [row] = listing.list_sessions(all_projects=True, active_window=0)
+    assert row["pid"] is None and row["status"] == "closed"
 
 
 def test_the_engine_says_what_it_needs(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -40,7 +40,9 @@ def list_sessions(
     now = time.time()
     clients = codex_processes()
     matched = match_clients(load_sessions(), clients)
-    rest = "closed" if len(matched) >= len(clients) else "idle"
+    # An unmatched client is not evidence that every other old thread is open.  The old
+    # fallback made a folder with many workers look as if all its finished threads were active.
+    rest = "closed"
     return [
         {
             "engine": ENGINE_KEY,

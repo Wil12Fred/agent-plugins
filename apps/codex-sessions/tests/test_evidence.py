@@ -171,3 +171,26 @@ def test_without_a_readable_log_the_start_still_decides(world: World) -> None:
     (world.home / "logs_2.sqlite").write_bytes(b"not a database")
     mine = world.thread("a", ONE, TWO, start=T - 4000)
     assert processes.match_clients([mine], [(PID, world.cwd, T - 4001.0)]) == {"a": PID}
+
+
+def test_a_recorded_process_identity_matches_without_conversation_evidence(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule: the session manager's recorded process identity is authoritative while it lives.
+    Failure: a worker's own live thread was reported as not live because its answers had not yet
+    produced enough evidence to distinguish it from the other workers in the folder."""
+    mine = world.thread("a", start=T - 4000)
+    monkeypatch.setattr(processes, "process_identity", lambda pid: "saved-process")
+    assert processes.match_clients(
+        [mine], [(PID, world.cwd, T - 4000.0)], records={"a": {"sid": "a", "proc": "saved-process"}}
+    ) == {"a": PID}
+
+
+def test_a_client_resume_argument_names_its_thread(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule: Codex's own ``resume <sid>`` argument is a direct client/thread link, even before
+    the client has shown two answers."""
+    mine = world.thread("a", start=T - 4000)
+    monkeypatch.setattr(processes, "_command_line", lambda pid: ["codex", "resume", "a"])
+    assert processes.match_clients([mine], [(PID, world.cwd, T - 4000.0)]) == {"a": PID}
