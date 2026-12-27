@@ -1586,7 +1586,7 @@ def narration_sources(book: Book, lang: str | None = None) -> list[NarrationSour
             if said and level <= 2:  # the label is the player's, not the narration's
                 key = "chapter" if level == 1 else "section"
                 number = f" {labels['point']} ".join(anchor.split("."))
-                words -= len(labels[key].format(n=number, title="").split())
+                words -= len(labels[key].format(n=number, title="x").split()) - 1
             out.append(
                 NarrationSource(
                     locator, level, titles.get(locator, ""), digest, max(words, 0), marked, ids

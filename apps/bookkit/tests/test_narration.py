@@ -193,3 +193,11 @@ def test_a_narration_folder_does_not_trouble_check(copy_book: Callable[[str], Pa
     narrate(book, "Words.")
     narrate(book, "Palabras.", lang="es", title="Una cifra")
     assert sorted(p.rule for p in check(read(book)).problems) == before
+
+
+def test_a_sections_words_leave_out_its_label(copy_book: Callable[[str], Path]) -> None:
+    book = copy_book("good")
+    item = {s.locator: s for s in spoken.narration_sources(read(book))}[f"{N1}#1.1"]
+    said = spoken.plain_text(item.marked).split()
+    assert said[:4] == ["Section", "1", "point", "1:"]
+    assert item.words == len(said) - 4
