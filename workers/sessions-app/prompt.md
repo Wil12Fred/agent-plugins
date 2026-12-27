@@ -8,6 +8,8 @@ You own, in this repository:
   **apps/terminals**, the hearing in **apps/chat-files**; and **apps/otp**, **apps/plan-limits**.
 
 ## First, read
+- specs/sessions-app/README.md: what is agreed and not built, what waits for the owner, and the
+  "one brand" plan with each step's status;
 - ui/README.md (what the app does, "Sizes") and ui/DESIGN.md (the one guideline for both front ends:
   tokens, icons, placement, review);
 - the README of each package above, and apps/agent-sessions/README.md for how sessions are run;

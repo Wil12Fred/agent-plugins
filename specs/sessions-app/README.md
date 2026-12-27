@@ -55,3 +55,36 @@ that day), so they are asked for.
 
 - A form answered from the app: a refusal, one typed half way, and an editor's terminal have tests with a
   scripted command only.
+
+## One brand with the other front end (agreed 2026-12-27)
+
+Both front ends on chat-ui (the Sessions app and StudyTutor) read as one brand, and no front-end
+code or logic is written twice: what both draw lives once in `ui/chat-ui`; an app keeps only what is
+its own. Designed by the `ui-ux` worker from the course books, merged with both apps' inventories,
+and approved step by step by the owner. Each step is a branch, reviewed by the other front end's
+session (which runs its own checks), the owner's yes, then main; `ui/DESIGN.md` is amended in the
+same change. e2e in both apps at 360 and 412 wide, light and dark.
+
+The owner's choices: the plan's limit boxes in the header, on the right (`Chats [37% claude]
+[8% chatgpt] + ⋮`); StudyTutor's palette as the base for both (the app keeps its `claude` and `codex`
+edges); the person's own message solid accent; ⋮ opens a bottom sheet in both apps.
+
+| # | Step | Builds | Status |
+|---|---|---|---|
+| 0 | Sessions only: limit boxes in the bar, field edge ≥ 3:1, a box named as it reads | sessions-app | on main (4ad65c0) |
+| 1 | One palette, theme choice, useStyles, contrast pairs | StudyTutor's session | on main (d375f2a) |
+| 2 | Accessibility base: announce, moveFocus, web helpers, inert background | StudyTutor's session | to do |
+| 3 | `AppBar` and `AppBarButton`; Icon clock, filter, chevron; `TYPE`, `APP_BAR_HEIGHT`; titleLines, `beside` dropping at `dropAbove`, `below`, aria-level, focusRef | sessions-app | branch `one-brand-step3-appbar`, approved by StudyTutor's session; waits for the owner's yes |
+| 4 | Button, Field, Check/OptionRow (StudyTutor's kit); Segments, Chip | both | to do |
+| 5 | Sheet (StudyTutor's BottomSheet + Panel's onBack), Ask dialog, Row, Card | StudyTutor's session (Sheet, Row, Card), sessions-app (Ask) | to do |
+| 6 | State lines: Notice, Snackbar, Loading with words, LoadFailed with Retry, empty with its action, Blocking | StudyTutor's session | to do |
+| 7 | API helpers: normalizeBase, call with timeout and `{code, message, fix}`, the reconnecting follow | sessions-app | to do |
+| 8 | Formatting and state hooks: clock, duration/ago, formatMB; useDraft, useOneAtATime, ActivityLine, FontScaleProvider | both | to do |
+| 9 | (later) StudyTutor's WebRTC and pieces ears into chat-ui as `Ear` implementations | StudyTutor's session | proposed |
+
+What a step must not break in StudyTutor (its exercise formats, its sheets, its Listen player, its
+typed errors) is checked by its session on the step's branch. Only a device shows: the maker's font
+width, font padding in the 36 dp boxes, TalkBack's order and names, the gap between boxes for a
+finger, insets, how motion feels.
+
+Words: "Settings"; "More options" as ⋮'s name everywhere.
