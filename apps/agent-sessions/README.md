@@ -54,6 +54,48 @@ agent-sessions workers start --profile tech --session tech-T-101 --engine <other
 The state file remembers the engine a session runs on, so a later `start`, `status`, `restart`
 and `doctor` use the same one; moving a running session to another engine is refused.
 
+#### Choosing an engine by plan usage
+
+A profile may choose an alternative only when a new process is launched. `limit` is the percent
+of the default engine's highest plan window; at or above it, `alternative` is used when its own
+fresh usage is below 100%:
+
+```toml
+[profile.agent-sessions]
+engine = "claude"
+limit = 80
+
+[profile.agent-sessions.alternative]
+engine = "codex"
+model = "<model>"
+
+[profile.agent-sessions.codex]
+sandbox = "<sandbox>"
+approval = "<approval>"
+```
+
+Usage comes from `limits_command` (default `plan-limits --json list`) and remains valid until each
+window's `resets_at`; age alone does not make a reading stale. After reset, or when the command
+fails, times out or is not found, the default remains the safe choice and the reason is shown in
+`workers status` and the service log. An unknown alternative does not block a switch; only a
+known alternative at 100% does. The command is run once per launch decision and may be an
+absolute path.
+
+A running worker is never moved. Before launching, the service inspects both engines and keeps
+the one already running, even if the plan has changed. Each limited profile keeps one runtime
+record per engine, while a record from before this feature belongs to the default engine, so
+switching away and back resumes the corresponding conversation. A restriction the alternative
+cannot carry leaves that profile on its default and is logged; `routes check` reports it as a
+failed validation. Unknown keys in an alternative table are refused. Codex alternatives may
+restrict one MCP server with `[profile.<name>.codex.mcp_servers.<server>]` and
+`enabled_tools`/`disabled_tools`; these become `mcp_servers.<server>.*` launch overrides.
+
+Liveness is decided in one place for every worker operation: while the named tmux session exists
+and an engine process is running in it, that engine owns the worker, regardless of its current
+action or plan limit. Status reports that live engine separately from the engine a later start
+would choose. If liveness cannot be read, no other engine is launched and the operation reports
+the uncertainty. An explicit restart engine may override this ownership.
+
 A session of a profile with several is started only by its name — never by `workers start` alone
 nor when the service comes up — and is counted however it is started. It is remembered once it
 started, so `status`, `restart` and `doctor` know it; `workers forget --session <name>` drops one

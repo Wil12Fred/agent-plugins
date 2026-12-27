@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from logging import getLogger
 from pathlib import Path
 from typing import Any
 
+from agent_sessions import engine_limit
 from agent_sessions import routes as routes_mod
 from agent_sessions import settings as settings_mod
 from agent_sessions.alerts import Limits
@@ -92,7 +93,13 @@ def worker_of(routes: Routes, records: AlertStore) -> Callable[[str], str | None
 
     def find(sid: str) -> str | None:
         for name, route in sorted(routes.workers(records.instances(), records.engines()).items()):
-            if route.runtime.owns(records.worker_record(name), sid):
+            profile = routes.profiles.get(route.profile)
+            record = records.worker_record(
+                name,
+                route.runtime.key,
+                default_engine=profile.engine if profile is not None else "",
+            )
+            if route.runtime.owns(record, sid):
                 return name
         return None
 
@@ -164,6 +171,10 @@ def build(
     plugins = registry(settings, seams)
     settings = settings.with_channels(plugins.channels())
     routes = routes_mod.load(settings, plugins.workers())
+    routes = replace(
+        routes,
+        planned=engine_limit.choices(routes.profiles, settings["limits_command"]),
+    )
     routes_mod.check_via(routes, plugins.channels())
     records = store(settings, routes, seams)
     sessions = Sessions(

@@ -252,6 +252,13 @@ def test_a_turn_in_progress_keeps_the_prompt_queued(machine: Machine, spec: Code
     assert runtime.plan(spec, {}, recent=False).action == "inject"
 
 
+def test_inspecting_an_idle_real_worker_returns_inject(machine: Machine, spec: CodexWorker) -> None:
+    """Rule: an idle live Codex worker is still live; the manager must not relaunch it."""
+    running_worker(machine, spec)
+    assert RUNTIME.inspect(spec, {}).action == "inject"
+    assert RUNTIME.live(spec, {})
+
+
 def test_a_pane_without_a_composer_needs_a_person(machine: Machine, spec: CodexWorker) -> None:
     """Rule: a dialog hides the composer; typing into it would answer the dialog."""
     running_worker(machine, spec)

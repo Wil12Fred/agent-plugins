@@ -35,6 +35,7 @@ must not take the listener down, but it must not go unnoticed either.
 
 from __future__ import annotations
 
+import json
 import tomllib
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
@@ -61,7 +62,9 @@ AGENT_KEYS = frozenset({"agent", "mcp_servers"})
 profile, since the same agent runs on whichever engine starts it."""
 MOST_APP = 40
 """The longest name an application is given."""
-PROFILE_KEYS = frozenset({"engine", "instances", "cwd", "enabled", "app"}) | keyed_mod.KEYS
+PROFILE_KEYS = frozenset(
+    {"engine", "instances", "cwd", "enabled", "app", "limit", "alternative"}
+) | keyed_mod.KEYS
 """A profile's own keys; the rest are its runtime's."""
 WORKER_KEYS = frozenset({"session", "cwd", "worker"})
 """A route's keys that a profile holds instead, when the route names one."""
@@ -116,6 +119,7 @@ class Worker:
     by_name: bool = False
     """One of several sessions of a profile: started only when asked for by its name, and
     never more of them at once than the profile's ``instances``."""
+    engine_reason: str = ""
 
 
 @dataclass(frozen=True)
@@ -216,6 +220,7 @@ class Routes:
     profiles: Mapping[str, Profile] = field(default_factory=dict)
     agents_dir: Path | None = None
     """Where agent profiles are looked up by name."""
+    planned: Mapping[str, Any] = field(default_factory=dict)
 
     def find(self, channel: str, plugin: str) -> Route | None:
         """The route watching ``channel`` of that channel plugin, or ``None``."""
@@ -234,7 +239,9 @@ class Routes:
         for name, profile in sorted(self.profiles.items()):
             # A keyed profile's sessions are a channel's to start, one per key, never ours.
             single = name not in routed and profile.instances == 1 and profile.keyed is None
-            if single and (one := _usable(profile, name, chosen.get(name, ""))) is not None:
+            plan = self.planned.get(name)
+            selected = chosen.get(name, "") or getattr(plan, "engine", plan or "")
+            if single and (one := _usable(profile, name, selected)) is not None:
                 found.setdefault(name, one)
         for session, name in sorted((named or {}).items()):
             mine = self.profiles.get(name)
@@ -243,8 +250,25 @@ class Routes:
             if session in found or not mine.may_name(session):
                 continue
             # Started by name, so started by name only, whatever `instances` says now.
-            if (one := _usable(mine, session, chosen.get(session, ""))) is not None:
+            plan = self.planned.get(name)
+            selected = chosen.get(session, "") or getattr(plan, "engine", plan or "")
+            if (one := _usable(mine, session, selected)) is not None:
                 found[session] = replace(one, by_name=True)
+        for session, worker in list(found.items()):
+            plan = self.planned.get(worker.profile)
+            selected = chosen.get(session, "") or getattr(plan, "engine", plan or "")
+            if selected and selected != worker.runtime.key:
+                candidate = self.profiles.get(worker.profile)
+                if candidate is not None:
+                    found[session] = replace(
+                        candidate.instance(session, selected),
+                        by_name=worker.by_name,
+                        engine_reason=str(getattr(plan, "reason", "")),
+                    )
+            elif worker.profile in self.planned:
+                found[session] = replace(
+                    worker, engine_reason=str(getattr(plan, "reason", ""))
+                )
         return found
 
     @property
@@ -428,6 +452,12 @@ def check_unique(routes: tuple[Route, ...], source: str) -> None:
 
 # --- profiles ---------------------------------------------------------------
 @dataclass(frozen=True)
+class Alternative:
+    engine: str
+    model: str = ""
+
+
+@dataclass(frozen=True)
 class Profile:
     """A worker as declared once: the keys every route that names it is given."""
 
@@ -450,6 +480,9 @@ class Profile:
     app: str = ""
     """The application its sessions work for, in its own words: listings say it and can be asked
     for it. Nothing here knows any; ``""``: the profile does not say."""
+    limit: int | None = None
+    """Percent of the default engine's plan at which ``alternative`` is launched."""
+    alternative: Alternative | None = None
 
     @property
     def engine(self) -> str:
@@ -489,6 +522,8 @@ class Profile:
         elif offered is not None and not engine:
             return self.instance(session, model=offered.default)
         chosen = engine or self.engine
+        if not engine and self.alternative is not None and chosen != self.engine:
+            chosen = self.alternative.engine
         if chosen not in self.engines:
             raise ConfigError(
                 f"{self.where}: has no launch keys for engine {chosen!r}",
@@ -496,6 +531,9 @@ class Profile:
                 f"[profile.{self.name}.{chosen}]",
             )
         runtime, own = self.engines[chosen]
+        if not model and self.alternative is not None and chosen == self.alternative.engine:
+            model_key = str(getattr(runtime, "model_key", "") or "model")
+            extra[model_key] = self.alternative.model
         own = self._identified({**own, **extra}, session)
         spec, _ = runtime.parse({**own, "session": session}, f"{self.where} ({chosen})")
         several = self.instances > 1
@@ -541,6 +579,23 @@ def _enabled(value: Any, where: str) -> bool:
     if not isinstance(value, bool):
         raise ConfigError(f"{where}: key 'enabled' must be true or false, got {value!r}")
     return value
+
+
+def _limit(value: Any, where: str) -> int:
+    if not isinstance(value, int) or isinstance(value, bool) or not 1 <= value <= 100:
+        raise ConfigError(f"{where}: key 'limit' must be a whole number from 1 to 100")
+    return value
+
+
+def _alternative(value: Any, where: str) -> Alternative:
+    if not isinstance(value, Mapping):
+        raise ConfigError(f"{where}: key 'alternative' must be a table with engine and model")
+    engine, model = value.get("engine"), value.get("model", "")
+    if not isinstance(engine, str) or not engine.strip():
+        raise ConfigError(f"{where}: key 'alternative.engine' must be a non-empty string")
+    if not isinstance(model, str):
+        raise ConfigError(f"{where}: key 'alternative.model' must be a string")
+    return Alternative(engine.strip(), model)
 
 
 @dataclass(frozen=True)
@@ -593,6 +648,39 @@ def _agent_keys(raw: Mapping[str, Any], where: str, agents: Agents) -> dict[str,
     }
 
 
+def _mcp_tool_overrides(section: Mapping[str, Any], where: str) -> dict[str, Any]:
+    """Turn per-server tool restrictions into ``--config`` overrides."""
+    servers = section.get("mcp_servers")
+    if servers is None:
+        return dict(section)
+    if not isinstance(servers, Mapping):
+        raise ConfigError(f"{where}: key 'mcp_servers' must be a table")
+    overrides = list(section.get("config", ()))
+    if not isinstance(overrides, list | tuple) or not all(
+        isinstance(one, str) for one in overrides
+    ):
+        raise ConfigError(f"{where}: key 'config' must be a list of 'key=value' strings")
+    for name, server_values in servers.items():
+        if not isinstance(name, str) or not isinstance(server_values, Mapping):
+            raise ConfigError(f"{where}: key 'mcp_servers' must map names to tables")
+        unknown = sorted(set(server_values) - {"enabled_tools", "disabled_tools"})
+        if unknown:
+            raise ConfigError(
+                f"{where}: mcp_servers.{name}: unknown key {unknown[0]!r}",
+                detail="only enabled_tools and disabled_tools are supported",
+            )
+        for key in ("enabled_tools", "disabled_tools"):
+            if key not in server_values:
+                continue
+            tools = server_values[key]
+            if not isinstance(tools, list) or not all(isinstance(tool, str) for tool in tools):
+                raise ConfigError(f"{where}: mcp_servers.{name}.{key} must be a list of strings")
+            overrides.append(f"mcp_servers.{name}.{key}={json.dumps(tools)}")
+    converted = {**section, "config": overrides}
+    converted.pop("mcp_servers", None)
+    return converted
+
+
 def _profile(
     name: Any,
     raw: Any,
@@ -619,8 +707,12 @@ def _profile(
         )
     if "cwd" not in raw:
         raise ConfigError(f"{where}: missing required key 'cwd'")
+    limit = _limit(raw["limit"], where) if "limit" in raw else None
+    alternative = _alternative(raw["alternative"], where) if "alternative" in raw else None
+    if limit is not None and alternative is None:
+        raise ConfigError(f"{where}: key 'alternative' is required with 'limit'")
     agent = _agent_keys(raw, where, agents or Agents())
-    raw = {k: v for k, v in raw.items() if k not in AGENT_KEYS}
+    raw = {k: v for k, v in raw.items() if k not in AGENT_KEYS | {"limit", "alternative"}}
 
     def runs_agents(engine: WorkerRuntime) -> None:
         if agent and not engine.keys() >= AGENT_KEYS:
@@ -673,6 +765,8 @@ def _profile(
         engine = runtimes[key]
         runs_agents(engine)
         label = f"{where} ({key})"
+        if alternative is not None and key == alternative.engine:
+            section = _mcp_tool_overrides(section, label)
         mine = engine.keys() - ROUTE_KEYS
         if key == runtime.key and (twice := sorted(set(top) & set(section))):
             raise ConfigError(
@@ -684,7 +778,16 @@ def _profile(
                 f"{label}: key {inside[0]!r} belongs to the profile, not to one engine",
                 detail="the same agent runs on whichever engine starts it",
             )
-        warnings += [f"{label}: unknown key {k!r} ignored" for k in sorted(set(section) - mine)]
+        unknown = sorted(set(section) - mine)
+        if alternative is not None and key == alternative.engine and unknown:
+            raise ConfigError(
+                f"{label}: unknown key {unknown[0]!r}",
+                detail=(
+                    "unknown keys in an alternative are refused because they may "
+                    "weaken a restriction"
+                ),
+            )
+        warnings += [f"{label}: unknown key {k!r} ignored" for k in unknown]
         own = {**(top if key == runtime.key else {}), **section, **agent, "cwd": raw["cwd"]}
         own = {k: v for k, v in own.items() if k in mine | {"cwd"}}
         _, said = engine.parse({**own, "session": name}, label)
@@ -694,6 +797,31 @@ def _profile(
         own = {**top, **agent, "cwd": raw["cwd"]}
         _, said = runtime.parse({**own, "session": name}, where)
         engines[runtime.key], more = (runtime, own), [*more, *said]
+    if alternative is not None:
+        if alternative.engine not in engines:
+            warnings.append(
+                f"{where}: key 'alternative.engine' is {alternative.engine!r}; "
+                f"expected one of: {', '.join(sorted(engines))}; using {runtime.key}"
+            )
+            alternative = None
+            limit = None
+        else:
+            default_keys = set(engines[runtime.key][1]) - {"cwd", "session", "terminal"}
+            alternative_keys = set(engines[alternative.engine][1]) - {
+                "cwd",
+                "session",
+                "terminal",
+            }
+            missing = default_keys - alternative_keys
+            if "permission_mode" in missing and "approval" in alternative_keys:
+                missing.remove("permission_mode")
+            if missing:
+                warnings.append(
+                    f"{where}: alternative {alternative.engine!r} cannot carry "
+                    f"key {sorted(missing)[0]!r}; using {runtime.key}"
+                )
+                alternative = None
+                limit = None
     enabled = _enabled(raw.get("enabled", True), where)
     keys = {
         **engines[runtime.key][1],
@@ -712,6 +840,8 @@ def _profile(
         signer,
         keyed,
         _app(raw["app"], where) if "app" in raw else "",
+        limit,
+        alternative,
     )
     return profile, [*warnings, *more]
 

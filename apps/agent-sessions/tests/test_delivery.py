@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 from conftest import ALERT_TEXT, ALERTS, CONTROL, QA, TS, TS2, World, reply, route_toml, top
 
+from agent_sessions import engine_limit
 from agent_sessions.ports import Outcome
 from agent_sessions.testing import FakeChannel, FakeWorker, make_core
 
@@ -227,6 +228,71 @@ def test_on_start_every_worker_is_ensured_once(tmp_path: Path, project: Path) ->
     assert world.worker.calls == [("ensure", False)]
     assert world.core.store.worker_record("support-worker") == {"sid": "s"}
     assert world.core.delivery.recent("support-worker") and world.chat.posts == []
+
+
+def test_ensure_uses_the_plan_when_stopped_but_keeps_whichever_engine_is_running(
+    tmp_path: Path, project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule: a stopped worker follows the current plan, while a live old-engine worker is
+    reused; this prevents two conversations when usage moves back and forth."""
+    text = f'''
+[profile.p]
+cwd = "{project}"
+engine = "claude"
+mode = "strict"
+limit = 80
+
+[profile.p.alternative]
+engine = "codex"
+model = "model"
+
+[profile.p.codex]
+mode = "auto"
+'''
+
+    def make(choice: str) -> tuple[Any, Any, Any]:
+        claude, codex = FakeWorker("claude"), FakeWorker("codex")
+        folder = tmp_path / f"{choice}-{len(list(tmp_path.iterdir()))}"
+        folder.mkdir()
+        monkeypatch.setattr(
+            engine_limit,
+            "choices",
+            lambda profiles, command: {"p": engine_limit.Choice(choice, "test plan")},
+        )
+        route_file = folder / "routes.toml"
+        route_file.write_text(text)
+        core = make_core(
+            workers=[claude, codex],
+            channels=[FakeChannel()],
+            options={
+                "routes_file": str(route_file),
+                "state_file": str(folder / "alerts.json"),
+                "ledger_file": str(folder / "items.json"),
+                "control_channels": CONTROL,
+            },
+        )
+        return core, claude, codex
+
+    over, claude, codex = make("codex")
+    over.store.remember_worker("p", {"sid": "claude-sid"}, "claude")
+    codex.outcome = Outcome("relaunch", "absent")
+    claude.outcome = Outcome("inject", "live and idle")
+    assert over.delivery.ensure()["p"] == "idle"
+    assert ("ensure", False) not in codex.calls and ("ensure", False) in claude.calls
+
+    stopped, claude, codex = make("claude")
+    stopped.store.remember_worker("p", {"sid": "codex-old"}, "codex")
+    claude.outcome = Outcome("relaunch", "absent")
+    codex.outcome = Outcome("relaunch", "absent")
+    assert stopped.delivery.ensure()["p"] == "idle"
+    assert ("ensure", False) in claude.calls and ("ensure", False) not in codex.calls
+
+    back, claude, codex = make("claude")
+    back.store.remember_worker("p", {"sid": "codex-sid"}, "codex")
+    claude.outcome = Outcome("relaunch", "absent")
+    codex.outcome = Outcome("inject", "live and idle")
+    assert back.delivery.ensure()["p"] == "idle"
+    assert ("ensure", False) not in claude.calls and ("ensure", False) in codex.calls
 
 
 def test_a_worker_that_cannot_be_used_is_announced_on_start_once(world: World) -> None:

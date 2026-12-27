@@ -15,3 +15,12 @@ instances = 1
 terminal = "tmux"
 cwd = "{project}"
 permission_mode = "auto"
+limit = 80
+
+[profile.agent-sessions.alternative]
+engine = "codex"
+model = "gpt-5.6-luna"
+
+[profile.agent-sessions.codex]
+sandbox = "danger-full-access"
+approval = "on-request"

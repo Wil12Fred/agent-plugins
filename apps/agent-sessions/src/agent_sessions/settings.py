@@ -136,6 +136,12 @@ SETTINGS = (
         legacy.COMMAND,
     ),
     _s(
+        "limits_command",
+        words,
+        ("plan-limits", "--json", "list"),
+        "Command returning plan usage as JSON; unknown or stale usage keeps the default engine.",
+    ),
+    _s(
         "terminal_statuses",
         names,
         (),

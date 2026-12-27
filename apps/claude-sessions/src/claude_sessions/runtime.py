@@ -517,6 +517,13 @@ class ClaudeRuntime:
             return _failed(spec, decision.reason, action="conflict", warnings=warnings)
         return Outcome(decision.action, decision.reason, warnings=warnings)
 
+    def live(self, spec: ClaudeWorker, record: Record) -> bool:
+        """Whether this runtime has a process in the named tmux session."""
+        if spec.terminal != "tmux":
+            return False
+        decision = _decide_tmux(spec, record, recent=False)
+        return bool(decision.pid) or decision.action in {"inject", "busy", "conflict"}
+
     restarts_fresh = True
     """:meth:`restart` takes ``fresh``."""
 
