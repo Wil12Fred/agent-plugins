@@ -25,6 +25,22 @@ const STROKES = {
   gauge: '<path d="M4 16a8 8 0 0 1 16 0"/><path d="M12 16l4-5"/><circle cx="12" cy="16" r="1"/>',
   gaugeFull: '<path d="M4 16a8 8 0 0 1 16 0"/><path d="M12 16l6.5-2"/><circle cx="12" cy="16" r="1"/><path d="M12 20.5v.01"/>',
   more: '<circle cx="12" cy="5" r="0.9"/><circle cx="12" cy="12" r="0.9"/><circle cx="12" cy="19" r="0.9"/>',
+  // ui/DESIGN.md: a control's icon is one of these, never an emoji or a text mark.
+  mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0"/><path d="M12 17.5V21"/>',
+  micOff: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0"/><path d="M12 17.5V21"/><path d="M4 4l16 16"/>',
+  close: '<path d="M6 6l12 12M18 6L6 18"/>',
+  check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
+  dash: '<path d="M7 12h10"/>',
+  box: '<rect x="4" y="4" width="16" height="16" rx="3"/>',
+  boxChecked: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 12.2l2.8 2.8L16.5 9"/>',
+  book: '<path d="M12 6.5C10.5 5 8 4.5 4 4.5v14c4 0 6.5.5 8 2 1.5-1.5 4-2 8-2v-14c-4 0-6.5.5-8 2z"/><path d="M12 6.5v14"/>',
+  pause: '<path d="M8.5 5v14M15.5 5v14"/>',
+  previous: '<path d="M18 5.5v13l-9.5-6.5z"/><path d="M6 5v14"/>',
+  next: '<path d="M6 5.5v13l9.5-6.5z"/><path d="M18 5v14"/>',
+  replay: '<path d="M5 12a7 7 0 1 0 2.05-4.95"/><path d="M5 4v4h4"/>',
+  forward: '<path d="M19 12a7 7 0 1 1-2.05-4.95"/><path d="M19 4v4h-4"/>',
+  flag: '<path d="M5.5 21V4"/><path d="M5.5 4.5h12l-2.5 4 2.5 4h-12"/>',
+  record: '<circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="2.5"/>',
 };
 
 export type IconName = keyof typeof STROKES;

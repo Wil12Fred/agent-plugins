@@ -8,6 +8,9 @@ workspace, and checked by `make ui-check`.
 | [`chat-ui`](chat-ui) | the parts of a chat any app can use: the whole screen, messages, their pictures and recordings, formulas, the composer, files and voice notes, voice mode, the stream of an answer. Source only, linked as `file:`; it knows no app |
 | [`sessions`](sessions) | the Sessions app (Expo: Android and web), client of [`apps/sessions-api`](../apps/sessions-api) |
 
+How both apps on chat-ui look and behave (tokens, components to reuse, icons, placement, images, review):
+[`DESIGN.md`](DESIGN.md).
+
 ```
 phone / browser ──token──► sessions-api ──► agent-sessions (a command)       every session
                                        └──► app-channel (HTTP, loopback)     chats that only talk

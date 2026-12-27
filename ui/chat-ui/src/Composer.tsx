@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, type ComponentRef } from "react";
 import { ActivityIndicator, Keyboard, Modal, PixelRatio, Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 
 import { Icon, type IconName } from "./Icon";
-import { useChatStyles, type ChatColors } from "./theme";
+import { useChatColors, useChatStyles, type ChatColors } from "./theme";
 
 /** Something that goes with the message. */
 export type Attached = { key: string; name: string; note?: string; state: "sending" | "ready" | "failed" };
@@ -49,6 +49,7 @@ export type ComposerProps = {
 
 export function Composer({ value, onChange, onSend, onStop: stop, queues = false, label, placeholder, sendLabel = "Send", sendName, stopName, editable = true, blocked = false, maxLength, attached = [], onRemove, onRetry, actions = [], onRecord, model, roomy = false, recording }: ComposerProps) {
   const styles = useChatStyles(makeStyles);
+  const colors = useChatColors();
   const [adding, setAdding] = useState(false);
   const latest = useRef(value);
   latest.current = value;
@@ -92,7 +93,7 @@ export function Composer({ value, onChange, onSend, onStop: stop, queues = false
               ) : null}
               {onRemove ? (
                 <Pressable onPress={() => onRemove(one.key)} hitSlop={12} accessibilityRole="button" accessibilityLabel={`Remove ${one.name}`}>
-                  <Text style={styles.remove}>✕</Text>
+                  <Icon name="close" size={18} color={colors.muted} />
                 </Pressable>
               ) : null}
             </View>
@@ -151,7 +152,7 @@ export function Composer({ value, onChange, onSend, onStop: stop, queues = false
           <View style={styles.right} {...KEEPS_FOCUS}>
             {records ? (
               <Pressable style={[styles.add, !editable && styles.off]} disabled={!editable} onPress={onRecord} hitSlop={6} accessibilityRole="button" accessibilityLabel="Record a voice note">
-                <MicIcon />
+                <Icon name="mic" size={22} color={colors.accent} />
               </Pressable>
             ) : null}
             {onStop ? (
@@ -197,7 +198,8 @@ export function Composer({ value, onChange, onSend, onStop: stop, queues = false
   );
 }
 
-/* Drawn, so that they look the same on every phone: a letter such as 🎤 is each maker's own. */
+/* Drawn, so that it looks the same on every phone: a letter such as 🎤 is each maker's own. The
+ * microphone is the Icon's; the plane is drawn here until the Icon has one. */
 
 /** A paper plane. */
 function SendIcon() {
@@ -206,19 +208,6 @@ function SendIcon() {
     <View style={styles.plane}>
       <View style={styles.wing} />
       <View style={[styles.wing, styles.wingLow]} />
-    </View>
-  );
-}
-
-/** A microphone on its stand. */
-function MicIcon() {
-  const styles = useChatStyles(makeStyles);
-  return (
-    <View style={styles.mic}>
-      <View style={styles.micHead} />
-      <View style={styles.micCup} />
-      <View style={styles.micStem} />
-      <View style={styles.micFoot} />
     </View>
   );
 }
@@ -265,11 +254,6 @@ const makeStyles = (c: ChatColors) =>
     plane: { width: 20, height: 20, justifyContent: "center", gap: 2, marginLeft: 3 },
     wing: { width: 0, height: 0, borderLeftWidth: 20, borderLeftColor: "transparent", borderBottomWidth: 9, borderBottomColor: c.onAccent, transform: [{ scaleX: -1 }] },
     wingLow: { borderBottomWidth: 0, borderTopWidth: 9, borderTopColor: c.onAccent },
-    mic: { alignItems: "center", width: 20, height: 24 },
-    micHead: { width: 9, height: 14, borderRadius: 4.5, backgroundColor: c.accent },
-    micCup: { position: "absolute", top: 7, width: 16, height: 11, borderWidth: 2, borderTopWidth: 0, borderColor: c.accent, borderBottomLeftRadius: 8, borderBottomRightRadius: 8 },
-    micStem: { position: "absolute", top: 18, width: 2, height: 4, backgroundColor: c.accent },
-    micFoot: { position: "absolute", top: 21, width: 9, height: 2, borderRadius: 1, backgroundColor: c.accent },
     stop: { backgroundColor: c.danger },
     off: { opacity: 0.5 },
     add: { width: SIZE, height: SIZE, borderRadius: SIZE / 2, backgroundColor: c.sunken, alignItems: "center", justifyContent: "center" },
@@ -281,7 +265,6 @@ const makeStyles = (c: ChatColors) =>
     chipName: { color: c.text, fontSize: 14, fontWeight: "600" },
     note: { color: c.muted, fontSize: 13 },
     failed: { color: c.danger, fontSize: 13 },
-    remove: { color: c.muted, fontSize: 16 },
     retry: { color: c.accent, fontSize: 16, fontWeight: "600" },
     dot: { width: 12, height: 12, borderRadius: 6, backgroundColor: c.danger, alignSelf: "center" },
     recording: { flex: 1, color: c.text, fontSize: 16, alignSelf: "center" },
