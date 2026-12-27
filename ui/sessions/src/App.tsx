@@ -29,7 +29,7 @@ import { KeyboardAvoidingView, KeyboardProvider } from "react-native-keyboard-co
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { voiceApiOf, planLimits, speechParts, spokenSource, answerForm, answerPermission, changeMode, type FormAnswer, filesOf, switchSession, sessionModels, type SessionModels, actOn, listFolders, startSession, startState, renameSession, type Folder, forgetChat, sendState, sendToSession, listMachineSessions, watchSessions, listModels, machineHistory, normalizeBase, send, watchSession, type Activity, type Connection, type MachineSession, type Needs, type Permission, type Inside, listInside, type Said, type SessionAction, type Step } from "./api";
-import { patched, actionsFor, closingWords, modeChoices, modeWords, effortWord, offeredFor, shortModel, ago, answerOf, answered, arrived, standing, type Stood, foldersFor, matchesSearch, modelName, newKey, orderedModels, projectName, replyOf, sessionHeading, stepLine, stepsToShow, titleOf, type Chat, type Model, labelOf, findNested, insideLine, runningLine, sessionInLink, needWords, nested, withSkill, writtenOf } from "./logic";
+import { patched, actionsFor, closingWords, modeChoices, modeWords, effortWord, offeredFor, shortModel, ago, answerOf, answered, arrived, standing, type Stood, foldersFor, matchesSearch, modelName, newKey, orderedModels, projectName, replyOf, sessionHeading, stepLine, stepsToShow, titleOf, type Chat, type Model, labelOf, findNested, insideLine, runningLine, sessionInLink, needWords, needDetail, nested, withSkill, writtenOf } from "./logic";
 import { attachmentsLeft, forgetAttachments, useAttachments, useSendWhenDue } from "chat-ui/src/attachments";
 import { useVoice, VoiceBar, VOICE_ENGLISH, type Voice, type VoiceOptions } from "chat-ui/src/voice";
 import { draftOf, forgetDrafts, givenBack, keepDraft, useDraft } from "./drafts";
@@ -847,7 +847,7 @@ function ChatsView({
             contextGauge(session.context_tokens, session.context_window)?.text.replace(" tokens", ""),
           ];
           return (
-            <Pressable style={styles.row} onPress={() => onSession(session, item.heading)} accessibilityRole="button" accessibilityLabel={[item.heading, session.engine, status, session.needs ? needWords(session.needs.kind) : "", draft ? "draft" : "", queued?.text ?? "", within].filter(Boolean).join(", ")}>
+            <Pressable style={styles.row} onPress={() => onSession(session, item.heading)} accessibilityRole="button" accessibilityLabel={[item.heading, session.engine, status, session.needs ? `${needWords(session.needs.kind)}${needDetail(session.needs) ? `: ${needDetail(session.needs)}` : ""}` : "", draft ? "draft" : "", queued?.text ?? "", within].filter(Boolean).join(", ")}>
               <View style={{ flex: 1 }}>
                 <View style={{ flexDirection: "row", gap: 10 }}>
                   {session.status === "busy" ? (
@@ -906,7 +906,7 @@ function PermissionView({ styles, asked, busy, problem, onAnswer }: { styles: St
   return (
     <View style={{ gap: 8 }} testID="permission">
       <Text style={styles.text}>{asked.tool}</Text>
-      {asked.text ? <Text style={styles.asked} numberOfLines={4} selectable>{asked.text}</Text> : null}
+      {asked.text ? <Text style={styles.asked} selectable>{asked.text}</Text> : null}
       {problem ? <Text style={styles.error} accessibilityLiveRegion="polite">{problem}</Text> : null}
       <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 20 }}>
         <Link styles={styles} label="Deny" onPress={() => onAnswer(false)} disabled={busy} />
@@ -924,7 +924,7 @@ function Need({ styles, needs, lines }: { styles: Styles; needs: Needs; lines?: 
     <View style={styles.marked}>
       <Icon name="hand" size={LINE.label.lineHeight + SPACE.xs} color={styles.need.color} />
       <Text style={[styles.need, styles.markedText]} numberOfLines={lines} accessibilityLiveRegion="polite">
-        {`${needWords(needs.kind)}${needs.text ? `: ${needs.text}` : ""}`}
+        {`${needWords(needs.kind)}${needDetail(needs) ? `: ${needDetail(needs)}` : ""}`}
       </Text>
     </View>
   );
