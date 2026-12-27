@@ -1,0 +1,18 @@
+# This repository's maintainer as a worker of the session manager (`apps/agent-sessions`), started
+# by name, never by the service on its own:
+#
+#   agent-sessions workers start --profile agent-plugins --confirm-prod-write
+#
+# What this machine must add, and nothing here names: this file among the project's routes in
+# ~/.config/agent-sessions/projects.toml, the server of the `sessions` capability, and the local
+# note with this machine's paths (see prompt.md, "Where your state is").
+
+[profile.agent-plugins]
+agent = "{project}/workers/agent-plugins"   # by folder: one agents_dir serves every project of a machine
+engine = "claude"
+enabled = false                             # started by name
+instances = 1                               # one maintainer: two would race for the same branches
+terminal = "tmux"
+cwd = "{project}"
+permission_mode = "auto"                    # what it runs with today
+plugin_dirs = ["{project}/plugins/agent-toolkit"]   # its skills; the plugin is not enabled globally

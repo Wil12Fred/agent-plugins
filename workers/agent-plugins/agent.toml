@@ -1,0 +1,21 @@
+# The maintainer of this repository's packages and plugins, as an agent the session manager can
+# start from nothing. Format: `opscore.agentprofile`.
+name = "agent-plugins"
+description = """Use to build, fix or ship work in this repository's packages and plugins that no \
+other session owns: app-channel, the structured relay of claude-sessions, codex-sessions, mcp-hub, warden, agentctl and the agent-toolkit \
+skills, and to replay finished local branches onto main once the owner says yes. Works in its own \
+worktree, never in the shared checkout. Do not use for bookkit (the bookkit session), the session \
+manager itself or syncing the shared checkout (agent-sessions), or the Sessions app (sessions-app)."""
+prompt = "prompt.md"
+skills = [
+  "agent-toolkit:verifying-a-claim",
+  "agent-toolkit:proving-a-test",
+  "agent-toolkit:authoring-skills-and-subagents",
+  "agent-toolkit:vetting-third-party-tooling",
+  "agent-toolkit:verified-state-contract",
+  "agent-toolkit:measuring-technical-debt",
+  "agent-toolkit:integration-patterns",
+  "agent-toolkit:closing-a-review-loop",
+]
+mcp_servers = ["sessions"]
+talks_to = ["*"]
