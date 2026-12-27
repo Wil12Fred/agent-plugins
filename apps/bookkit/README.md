@@ -812,8 +812,8 @@ slash is left, since `/det/` may be a transcription. `~all` is "tilde all", `~50
 (`GET /orders/7`, `application/json`), nothing multiplies a keyword (`if (i < n)`), and a lambda
 term is "applied to" the one after it; a formula in a span is still read as one. `C#` is "C sharp"; `{{ name }}` is "double braces
 name", and the braces of a block are braces, not a set. A generic type is said with "of" (`Map<String, int>`, "Map of
-String and int"). `+-` is
-"plus or minus", an `x` between numbers "times" (or "by", in a size such as `2 x 2`), `~` before
+String and int"). `4.1e14` is
+"4.1 times 10 to the power 14" and `1e-6` "10 to the power minus 6". `+-` is "plus or minus", an `x` between numbers "times" (or "by", in a size such as `2 x 2`), `~` before
 a distribution "is distributed as", and `P(A | B)` "P of A given B". In Spanish text with decimal
 commas `2,131` is a decimal, unless a number such as `8,000` stands beside it. Thousands in a calculation between brackets, `(720,000 - 300,000)`, are numbers.
 

@@ -58,7 +58,7 @@ READINGS = [
     ("(x + h)^2", "the quantity x plus h, squared", "la cantidad x más h, al cuadrado"),
     ("n(n+1)/2", "n times the quantity n plus 1, over 2", "n por la cantidad n más 1, entre 2"),
     ("||grad f||", "the norm of the gradient of f", "la norma del gradiente de f"),
-    ("1e-3", "1 times 10 to the power minus 3", "1 por 10 elevado a menos 3"),
+    ("1e-3", "10 to the power minus 3", "10 elevado a menos 3"),
     ("a[i]", "a at i", "a en i"),
     ("node.next", "node dot next", "node punto next"),
     ("find_min()", "find min", "find min"),
@@ -732,6 +732,11 @@ def test_the_signs_of_statistics(text: str, en: str, es: str) -> None:
     assert say_prose(text, "es")[0] == es
 
 
+def test_a_product_with_a_power_of_ten_is_not_a_size() -> None:
+    """Rule: "2 x 1e6" is "2 times", not the "2 by" of a table."""
+    assert say("2 x 1e6", "en").text == "2 times 10 to the power 6"
+
+
 def test_a_variable_x_is_not_a_product() -> None:
     """The control of the product: an x that is a name, and a bar of absolute value."""
     assert say("f(x) = 2 x", "en").text == "f of x equals 2 x"
@@ -787,3 +792,37 @@ def test_a_probability_in_prose_keeps_its_condition_whole() -> None:
     assert "given group" in said and ")" not in said
     kept = "is (charges - contractual adjustments) x 100"
     assert say_prose(kept, "en")[0] == kept
+
+
+@pytest.mark.parametrize(
+    ("text", "en", "es"),
+    [
+        (
+            "about 4.1e14 here",
+            "about 4.1 times 10 to the power 14 here",
+            "about 4 punto 1 por 10 elevado a 14 here",
+        ),
+        (
+            "a step of 1e-6.",
+            "a step of 10 to the power minus 6.",
+            "a step of 10 elevado a menos 6.",
+        ),
+        (
+            "(error 3.70e-5) so",
+            "(error 3.70 times 10 to the power minus 5) so",
+            "(error 3 punto 70 por 10 elevado a menos 5) so",
+        ),
+        ("the part 2e, or 0x1e5", "the part 2e, or 0x1e5", "the part 2e, or 0x1e5"),
+    ],
+)
+def test_scientific_notation_is_read_alone_in_prose(text: str, en: str, es: str) -> None:
+    """Rule: "4.1e14" with no operator beside it was left to the voice as written. Control: a
+    label that ends in e, and a hexadecimal, are not numbers of that kind."""
+    assert say_prose(text, "en")[0] == en
+    assert say_prose(text, "es")[0] == es
+
+
+def test_scientific_notation_with_a_decimal_comma() -> None:
+    """Rule: "4,1e14" is one number in Spanish; it was said "4, 1 por 10 elevado a 14"."""
+    assert say("4,1e14", "es").text == "4 punto 1 por 10 elevado a 14"
+    assert say("f(4,1e5)", "es").text == "f de 4, 10 elevado a 5"

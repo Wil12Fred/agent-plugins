@@ -583,7 +583,8 @@ def _signs(text: str, lang: str) -> str:
         assert left and right  # an empty match is one
         around = text[m.start() - left.end() : right.end()]
         sums = re.search(r"\d[.,]\d|[=+/^%±√]|sqrt|SE|\s-\s", around)
-        bare = before[-1:].isdigit() and text[m.end()].isdigit() and not sums
+        power = re.match(r"[\d.]+[eE][-+]?\d", text[m.end() :])  # 2 x 1e6
+        bare = before[-1:].isdigit() and text[m.end()].isdigit() and not (sums or power)
         return m.group(0).replace("x", "⨯" if bare and lang != "es" else "×")
 
     if "x" in text:
@@ -667,7 +668,9 @@ def _decimal_commas(text: str) -> str:
         return f"{m.group(1)}{COMMA}{m.group(2)}"
 
     marked = re.sub(
-        r"(?<![\w.,])(\d+),(?!\d{3}(?!\d)(?<!\b0,\d{3}))(\d+)(?![\w,]|\.\d)", mark, text
+        r"(?<![\w.,])(\d+),(?!\d{3}(?!\d)(?<!\b0,\d{3}))(\d+)(?=[eE][-+]?\d|(?![\w,]|\.\d))",
+        mark,
+        text,
     )
     if COMMA not in marked or re.search(r"(?<![\w.,])[1-9]\d{0,2},000(?!\d)", marked):
         return marked  # "2,131" alone, or beside "8,000", is of thousands
@@ -851,7 +854,9 @@ def tokens(text: str) -> list[Tok]:
             kind, value = "num", m.group(0).replace(",", "")
             if m.re is NUMBER and (more := re.compile(rf"(?:{THOUSAND}\d+)+").match(text, m.end())):
                 value, m = value + more.group(0).replace(THOUSAND, ""), more
-            if m.re is not THOUSANDS and (rest := re.compile(rf"{COMMA}\d+").match(text, m.end())):
+            if m.re is not THOUSANDS and (
+                rest := re.compile(rf"{COMMA}\d+(?:[eE][-+]?\d+)?").match(text, m.end())
+            ):
                 value, m = value + rest.group(0), rest
             if _is_percent(text, m.end()):
                 value, m = f"{value}%", re.compile(r"\s?%").match(text, m.end()) or m
@@ -1376,7 +1381,10 @@ class _Speaker:
         m = re.fullmatch(r"([\d.]+)[eE]([-+]?)(\d+)", text)
         if m:
             sign = f"{self.w('-')} " if m.group(2) == "-" else ""
-            return f"{self._decimal(m.group(1))} {self.w('times10')} {sign}{int(m.group(3))}"
+            power = f"{self.w('times10')} {sign}{int(m.group(3))}"
+            if m.group(1) == "1":
+                return power[power.index("10") :]  # 1e-6: ten to the power minus six
+            return f"{self._decimal(m.group(1))} {power}"
         return self._decimal(text)
 
     def _decimal(self, text: str) -> str:
@@ -1844,12 +1852,17 @@ def _path(text: str, lang: str) -> str:
     return " ".join(said.split())
 
 
+SCIENTIFIC = re.compile(rf"(?<![\w.,/+-])\d+(?:[.{COMMA}]\d+)?[eE][-+]?\d+(?![\w/]|[.,-]\w)")
+"""A number in scientific notation (``4.1e14``) that prose has outside any formula."""
+
+
 def _coded(prose: str, lang: str) -> str:
     """``prose`` with each code character by character: a voice reads ``J1100`` as a letter
     and a thousand and one hundred."""
     if lang not in LANGS:
         return prose
     dot = word("point", lang)
+    prose = SCIENTIFIC.sub(lambda m: _Speaker(lang)(Node("num", m.group(0))), prose)
     prose = _unsigned(re.sub(rf"(\d){COMMA}(?=\d)", rf"\1 {dot} ", prose))
     return CODE.sub(lambda m: " ".join(dot if c == "." else c for c in m.group(0)), prose)
 
