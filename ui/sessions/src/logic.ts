@@ -273,6 +273,12 @@ export function needWords(kind: string): string {
   return kind === "permission" ? "Needs your approval" : kind === "answer" ? "Asks you something" : kind === "inside" ? "A session it opened needs you" : kind === "dialog" ? "A menu is open in its terminal" : "Waits for you";
 }
 
+/** The useful detail of a wait, including the call Codex puts outside `needs.text`. */
+export function needDetail(needs: { kind: string; text?: string | null; permission?: { tool?: string | null; text?: string | null } | null }): string {
+  if (needs.kind === "permission" && needs.permission) return [needs.permission.tool, needs.permission.text].filter(Boolean).join(": ");
+  return needs.text || "";
+}
+
 /** A model's name for the person: its label, or its id when it is none of the list. */
 export function labelOf(id: string, models: { id: string; label: string }[]): string {
   return models.find((one) => one.id === id)?.label || id;

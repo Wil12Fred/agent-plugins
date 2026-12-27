@@ -1,6 +1,6 @@
 /* What the sessions app decides by itself. */
 
-import { withStops, findNested, sessionInLink, actionsFor, closingWords, connectorNote, effortWord, offeredFor, shortModel, ago, answerOf, answered, arrived, standing, matchesSearch, newKey, projectName, orderedModels, replyOf, titleOf, type Model, stepLine, stepsToShow, sessionHeading, foldersFor, writtenOf, insideLine, runningLine, nested, formAnswers, picked, modeChoices, modeWords, type Draft } from "../logic";
+import { withStops, findNested, sessionInLink, actionsFor, closingWords, connectorNote, effortWord, offeredFor, shortModel, ago, answerOf, answered, arrived, standing, matchesSearch, newKey, projectName, orderedModels, replyOf, titleOf, type Model, stepLine, stepsToShow, sessionHeading, foldersFor, writtenOf, insideLine, runningLine, nested, formAnswers, picked, modeChoices, modeWords, needDetail, type Draft } from "../logic";
 import { SseDecoder } from "chat-ui/src/stream";
 
 it("a new chat has a new key the channel accepts", () => {
@@ -13,6 +13,12 @@ it("takes the reply from the answer, else its text", () => {
   expect(replyOf({ reply: "hi" }, "raw")).toBe("hi");
   expect(replyOf(null, "raw")).toBe("raw");
   expect(replyOf({ other: 1 })).toBe("");
+});
+
+it("shows a Codex permission's tool and full command in a waiting row", () => {
+  const command = "git worktree add -b codex/permissions .claude/worktrees/codex-permissions origin/main --with-a-long-option";
+  expect(needDetail({ kind: "permission", text: "", permission: { tool: "Shell", text: command } })).toBe(`Shell: ${command}`);
+  expect(needDetail({ kind: "answer", text: "Which part first?" })).toBe("Which part first?");
 });
 
 it("titles a chat by its first line, cut", () => {

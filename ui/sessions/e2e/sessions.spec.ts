@@ -759,24 +759,25 @@ test.describe.serial("a chat from start to forgotten", () => {
   });
 
   test("z. a session that waits for a person comes first, says what for, and is not written over", async () => {
+    const permission = { id: "toolu_list", tool: "Shell", text: "git worktree add -b codex/permissions .claude/worktrees/codex-permissions origin/main --with-a-long-option" };
     await page.route("**/v1/sessions", async (route) => {
       const answer = await route.fetch();
       const told = await answer.json();
-      for (const one of told.sessions) if (one.sid === "bbbb2222-y") one.needs = { kind: "permission", text: "approve Bash: make check", since: 1, open: true };
+      for (const one of told.sessions) if (one.sid === "bbbb2222-y") one.needs = { kind: "permission", text: "", since: 1, open: true, permission };
       await route.fulfill({ response: answer, json: told });
     });
+    await page.route("**/v1/sessions/bbbb2222-y/activity", (route) => route.fulfill({ contentType: "text/event-stream", headers: { "Access-Control-Allow-Origin": "*" }, body: `event: activity\ndata: ${JSON.stringify({ running: false, since: "t1", steps: [], needs: { kind: "permission", text: "", since: 1, open: true, permission } })}\n\n` }));
     await show(page, "Archived");
     await show(page, "Active");
     const rows = page.getByRole("button", { name: /, (claude|codex), \w+/ });
-    await expect(rows.first()).toHaveAccessibleName(/Needs your approval$/);
-    await expect(page.getByText("Needs your approval: approve Bash: make check")).toBeVisible();
+    await expect(rows.first()).toHaveAccessibleName(/Needs your approval: Shell: git worktree add/);
+    await expect(page.getByText("Needs your approval: Shell: git worktree add -b codex\/permissions .claude\/worktrees\/codex-permissions origin\/main --with-a-long-option")).toBeVisible();
     // The hand is drawn, not the emoji ✋.
     await expect(page.getByTestId("icon-hand").first()).toBeVisible();
     await expect(page.getByText(/✋/)).toHaveCount(0);
     await settle(page);
     await rows.first().click();
-    await expect(page.getByText("Answer it on the server, in its terminal", { exact: false })).toBeVisible();
-    await expect(page.getByText("It asks nothing", { exact: false })).toHaveCount(0);
+    await expect(page.getByTestId("permission")).toContainText("git worktree add -b codex/permissions");
     // What is written waits for it to be answered: it would be the answer, typed in now.
     await page.getByLabel("Reply").fill("yes");
     await expect(page.getByRole("button", { name: "Send" })).toHaveCount(0);
@@ -784,6 +785,7 @@ test.describe.serial("a chat from start to forgotten", () => {
     await page.getByLabel("Reply").fill("");
     await settle(page);
     await page.goBack();
+    await page.unroute("**/v1/sessions/bbbb2222-y/activity");
     await page.unroute("**/v1/sessions");
   });
 
@@ -1567,13 +1569,14 @@ test.describe.serial("a chat from start to forgotten", () => {
     // Measured on a phone (2026-12-24): only "Answer it on the server, in its terminal", and nothing
     // could be queued while it asked.
     const cors = { "Access-Control-Allow-Origin": "*" };
-    let asking: { id: string; tool: string; text: string } | null = { id: "toolu_ask", tool: "Bash", text: "make check --all" };
+    let asking: { id: string; tool: string; text: string } | null = { id: "toolu_ask", tool: "Shell", text: "git worktree add -b codex/permissions .claude/worktrees/codex-permissions origin/main --with-a-long-option\nReason: prepare the isolated worktree" };
     const answered: Array<{ id: string; allow: boolean }> = [];
     await page.route("**/v1/sessions/bbbb2222-y/activity", (route) => route.fulfill({ contentType: "text/event-stream", headers: cors, body: `event: activity\ndata: ${JSON.stringify({ running: false, since: "t1", steps: [], needs: asking ? { kind: "permission", text: "", since: 1, open: true, permission: asking } : null })}\n\n` }));
     await page.route("**/v1/sessions/bbbb2222-y/permission", (route) => {
       if (route.request().method() === "OPTIONS") return route.fallback();
       const body = route.request().postDataJSON() as { id: string; allow: boolean };
       answered.push(body);
+      if (body.id === "toolu_stale") return route.fulfill({ status: 409, headers: cors, json: { error: { code: "refused", message: "it is no longer asked" } } });
       return route.fulfill({ headers: cors, json: { sid: "bbbb2222-y", allowed: body.allow, result: body.allow ? "Allowed, this once." : "Refused. Tell it what to do instead." } });
     });
     const sent = (text: string) => commands().some((c) => c.includes("send") && c.at(-1) === text);
@@ -1582,8 +1585,9 @@ test.describe.serial("a chat from start to forgotten", () => {
     // What an earlier test left in line goes first: this one starts from an empty line.
     await expect(page.getByTestId("queued")).toHaveCount(0, { timeout: 30_000 });
     const card = page.getByTestId("permission");
-    await expect(card).toContainText("Bash");
-    await expect(card).toContainText("make check --all");
+    await expect(card).toContainText("Shell");
+    await expect(card).toContainText("git worktree add -b codex/permissions");
+    await expect(card).toContainText("Reason: prepare the isolated worktree");
     // Written meanwhile: it waits in line, and nothing goes while the question is open.
     await page.getByLabel("Reply").fill("then do the docs");
     await page.getByRole("button", { name: "Queue message" }).click();
@@ -1596,6 +1600,15 @@ test.describe.serial("a chat from start to forgotten", () => {
     expect(answered[0]).toEqual({ id: "toolu_ask", allow: false });
     await expect(page.getByTestId("permission")).toHaveCount(0);
     await expect(page.getByText("Refused. Tell it what to do instead.")).toBeVisible();
+    // An outdated answer is refused and told to the person; the prompt remains available.
+    asking = { id: "toolu_stale", tool: "Shell", text: "old command" };
+    await settle(page);
+    await page.goBack();
+    await settle(page);
+    await page.getByRole("button", { name: /^write tests, codex, / }).click();
+    await page.getByRole("button", { name: "Allow once: Shell" }).click();
+    await expect(page.getByText("it is no longer asked")).toBeVisible();
+    await expect(page.getByTestId("permission")).toBeVisible();
     // The next one, allowed once.
     asking = { id: "toolu_two", tool: "Write", text: "/p/notes.md" };
     await settle(page);
@@ -1604,8 +1617,8 @@ test.describe.serial("a chat from start to forgotten", () => {
     await page.getByRole("button", { name: /^write tests, codex, / }).click();
     await expect(page.getByTestId("permission")).toContainText("/p/notes.md");
     await page.getByRole("button", { name: "Allow once: Write" }).click();
-    await expect.poll(() => answered.length).toBe(2);
-    expect(answered[1]).toEqual({ id: "toolu_two", allow: true });
+    await expect.poll(() => answered.length).toBe(3);
+    expect(answered[2]).toEqual({ id: "toolu_two", allow: true });
     // Asked nothing any more: what waited goes by itself.
     asking = null;
     await expect.poll(() => sent("then do the docs"), { timeout: 30_000 }).toBe(true);

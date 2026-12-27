@@ -866,13 +866,13 @@ class SessionsApiTest(ServerCase):
         ):
             self.assertEqual(put("dddd4444-w", bad)[0], 400, bad)
 
-    def test_a_permission_is_allowed_or_refused_for_the_call_asked(self) -> None:
-        """Rule: what an open session asks permission for is answered from here (2026-12-24: only
-        in its terminal), for the call named, and an id is never read as an option. Controls: one
-        no longer asked is refused, and a bad body runs nothing."""
+    def test_a_codex_permission_is_allowed_or_refused_for_the_call_asked(self) -> None:
+        """Rule: a Codex session's open permission is answered from here for the call named, and
+        an id is never read as an option. Controls: one no longer asked is refused, and a bad body
+        runs nothing."""
 
         def post(body: object) -> tuple[int, dict[str, Any]]:
-            status, _, text = self.call("POST", "/v1/sessions/dddd4444-w/permission", body)
+            status, _, text = self.call("POST", "/v1/sessions/bbbb2222-y/permission", body)
             return status, json.loads(text)
 
         status, told = post({"id": "toolu_ask", "allow": True})
