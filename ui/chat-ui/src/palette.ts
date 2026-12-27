@@ -56,7 +56,8 @@ export type Palette = ChatColors & {
   /** A neutral line (offline when nothing is wrong); also the neutral progress bar. */
   info: string;
   infoBg: string;
-  /** `sunken` is `codeBg`. */
+  /** `sunken` is `codeBg`: set into a card. In light it is 1.01:1 against the ground, so it never sits
+   * on the ground itself. */
   codeBg: string;
   codeText: string;
   /** Long prose: muted and rule, a shade apart from the rest. `muted` is `proseMuted`. */

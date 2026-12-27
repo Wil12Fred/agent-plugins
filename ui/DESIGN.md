@@ -20,7 +20,7 @@ Apple's HIG and WCAG 2.2 (sources at the end). It is a draft until both apps' se
   and checks its own pairs with `failingPairs` too: StudyTutor its mastery bands and lesson states and
   react-navigation's theme (`src/theme/palette.ts`), Sessions its engines' edges `claude` and `codex`
   (`src/palette.ts`). What the person wrote is solid `accent` with `onAccent` text (`mine`, `onMine`);
-  what sits inside that bubble is in `onMine`, never a colour meant for a card. Words that warn are
+  what sits inside that bubble is in `onMine`, never a colour meant for a card. StudyTutor's role-play scene bubbles are the one exception: they carry verdict colours and a reading highlight tuned for a pale bubble, so the learner's line there is a tint with an accent edge, a name and an avatar. Words that warn are
   `warnText`; `warn` is a stroke. The choice of System, Light or Dark is `createTheme` (`appearance.tsx`):
   it hands the palette to `ChatTheme` and gives `useTheme` and `useStyles`; the app says where the
   choice is kept, if anywhere. A chat-ui part paints only the ten. Nowhere else in an app is a hex value
