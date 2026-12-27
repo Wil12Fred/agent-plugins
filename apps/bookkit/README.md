@@ -808,7 +808,9 @@ and digits (`J1100`, `Z00.00`, `S72.001A`), is said character by character, unle
 map gives it words. A path from the root is said with its slashes and dots (`/cart/checkout` is
 "slash cart slash checkout"), whole, before a shorter key of the map inside it; one closed by a
 slash is left, since `/det/` may be a transcription. `~all` is "tilde all", `~50` and `~n`
-"approximately". `ᾱ`, `x̄` and `ε̂` are "alpha bar", "x bar" and "epsilon hat". Thousands in a calculation between brackets, `(720,000 - 300,000)`, are numbers.
+"approximately". `ᾱ`, `x̄` and `ε̂` are "alpha bar", "x bar" and "epsilon hat". In a code span, a path or a type is said with its slashes
+(`GET /orders/7`, `application/json`), nothing multiplies a keyword (`if (i < n)`), and a lambda
+term is "applied to" the one after it; a formula in a span is still read as one. Thousands in a calculation between brackets, `(720,000 - 300,000)`, are numbers.
 
 ### Narration
 

@@ -153,6 +153,7 @@ _W: dict[str, tuple[str, str]] = {
     "%": ("mod", "módulo"),
     "mod": ("mod", "módulo"),
     "percent": ("percent", "por ciento"),
+    "applied": ("applied to", "aplicado a"),
     "&": ("bitwise and", "y bit a bit"),
     ".": ("dot", "punto"),
     "maps": ("{f} maps {a} to {b}", "{f} va de {a} a {b}"),
@@ -1138,8 +1139,10 @@ def _is_variable(text: str) -> bool:
 
 
 class _Speaker:
-    def __init__(self, lang: str) -> None:
+    def __init__(self, lang: str, *, applies: bool = False) -> None:
         self.lang = lang
+        self.applies = applies
+        """In the lambda calculus a term beside another is applied to it, not multiplied."""
 
     def w(self, key: str) -> str:
         return word(key, self.lang)
@@ -1257,6 +1260,8 @@ class _Speaker:
             known = FRACTIONS.get((kids[0].text, kids[1].text))
             if known:
                 return _pick(known, self.lang)
+        code = any(k.kind == "name" and k.text in CODE_WORDS for k in kids)  # if (a < b)
+        beside = self.w("applied") if self.applies else self.w("*")
         out = [self.factor(kids[0]) if len(kids) > 1 else self(kids[0])]
         for k, (op, kid) in enumerate(zip(ops, kids[1:], strict=True)):
             last = k == len(ops) - 1
@@ -1267,8 +1272,10 @@ class _Speaker:
                 out += [self.w(op), said]
             elif kid.kind == "name" and _is_differential(kid.text):
                 out.append(said)  # the dx of an integral
+            elif self.applies and kid.kind == "group":
+                out += [beside, said]
             elif _is_group(kid) or _is_group(kids[k]) or said.startswith(ARTICLED):
-                out += [self.w("*"), said]
+                out += [said] if code else [beside, said]
             else:
                 out.append(said)
         return " ".join(out)
@@ -1527,14 +1534,19 @@ def say(formula: str, lang: str, *, partial: bool = False) -> Said:
         return Said(_coded(text, lang), True)
     if PATH.fullmatch(text):
         return Said(_path(text, lang), True)
+    if not partial and (path := _with_paths(text, lang)) is not None:
+        return Said(path, True)
     if TILDED.fullmatch(text) and not _mathword(text[1:]):
         return Said(f"{_pick(TILDE, lang)} {text[1:]}", True)
     text = _thousands_grouped(ACCENTED.sub(_accent, text))
     if lang == "es":
         text = _decimal_commas(text)
+    applies = re.search(r"λ[a-z]\.", text) is not None
     try:
         tree = _Parser(tokens(text), partial).parse()
-        return Said(_contract(_tidy(_ends(_Speaker(lang)(tree), lang)), lang), True)
+        return Said(
+            _contract(_tidy(_ends(_Speaker(lang, applies=applies)(tree), lang)), lang), True
+        )
     except _Unsaid as exc:
         return Said(_fallback(text.replace(COMMA, ","), lang), False, str(exc))
     except (IndexError, KeyError, ValueError, AttributeError) as exc:
@@ -1555,6 +1567,45 @@ TILDED = re.compile(r"~[A-Za-z]{2,}")
 TILDE = ("tilde", "virgulilla")
 """``~all``, ``~ana``: a sign before a name. ``~50`` and ``~n`` are "approximately"."""
 SLASH = ("slash", "barra")
+
+
+_CODE_WORDS = (
+    "if elif else while for switch case return in not and or is def class import from as print "
+    "assert int float double bool char void auto const let var new await yield catch with "
+    "AS IN NOT AND OR CHECK KEY VALUES INTO WHERE HAVING ON SELECT UNIQUE USING OVER"
+)
+CODE_WORDS = frozenset(_CODE_WORDS.split())
+"""Words of a language that a bracket follows and that nothing multiplies."""
+PART = r"[A-Za-z0-9_.+{}-]*[A-Za-z0-9_}]"
+WORDS_PATH = re.compile(rf"/?{PART}(?:/{PART})+/?|/{PART}/?")
+
+
+def _is_words_path(token: str) -> bool:
+    """Whether a word of a code span is a path or a type (``src/lib``, ``/books/{id}``,
+    ``application/json``), not a quotient (``dy/dx``, ``n/2``, ``inf/inf``, ``sin/cos``)."""
+    if not WORDS_PATH.fullmatch(token):
+        return False
+    parts = token.strip("/").split("/")
+    if token[0] != "/" and any(
+        _mathword(p) or p == "inf" or re.fullmatch(r"[A-Za-z]?\d*|[\d.]+|d[A-Za-z]", p)
+        for p in parts[:2]
+    ):
+        return False
+    return re.match(r"[{.]?[A-Za-z][A-Za-z0-9_]", parts[0]) is not None
+
+
+def _with_paths(text: str, lang: str) -> str | None:
+    """A code span of words where one is a path (``GET /orders/7``, ``ls -l src/lib``), its
+    slashes said; ``None`` for any other, a formula among them."""
+    tokens_ = text.split()
+    if re.search(r"[=^<>()*×·≤≥|]|_\{|\s[-+/]\s", text) or not any(map(_is_words_path, tokens_)):
+        return None
+    return " ".join(
+        _path(re.sub(r"[{}]", "", t), lang)
+        if _is_words_path(t)
+        else (said.text if (said := say(t, lang)).confident else t)
+        for t in tokens_
+    )
 
 
 def _path(text: str, lang: str) -> str:

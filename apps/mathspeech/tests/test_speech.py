@@ -621,3 +621,29 @@ def test_a_contractions_apostrophe_is_never_a_prime(lang: str) -> None:
     prime = "prime" if lang == "en" else "prima"
     for formula in ("f'(x)", "f'g + fg'", "u'v + uv'", "(f' + g)", "s' = 2", "d' + 1"):
         assert prime in say(formula, lang).text
+
+
+@pytest.mark.parametrize(
+    ("code", "en"),
+    [
+        ("src/lib", "src slash lib"),
+        ("GET /orders/7", "GET slash orders slash 7"),
+        ("GET /books/{id}", "GET slash books slash id"),
+        ("application/json", "application slash json"),
+        ("if (i < n)", "if the quantity i is less than n"),
+        ("if len(w) > 3:", "if the length of w is greater than 3:"),
+        ("x in (1, 2)", "x in the pair 1, 2"),
+        ("(λx. λy. x) y", "the quantity lambda x dot lambda y dot x, applied to y"),
+        ("λf. λx. f (f x)", "lambda f dot lambda x dot f applied to f x"),
+        ("n/2", "n over 2"),
+        ("log_{10/9} n", "log base 10 over 9 of n"),
+        ("inf/inf", "infinity over infinity"),
+        ("n (n + 1) / 2", "n times the quantity n plus 1, over 2"),
+        ("w_j (x_j - m)", "w sub j times the quantity x sub j minus m"),
+    ],
+)
+def test_code_in_a_span_is_not_multiplied_or_divided(code: str, en: str) -> None:
+    """Rule: a path's slash is no division, nothing multiplies a keyword, and a lambda term is
+    applied: "if (i < n)" was said "if times the quantity". Control: a formula written in a
+    span, as books write them, is still one."""
+    assert say(code, "en") == Said(en, True)
