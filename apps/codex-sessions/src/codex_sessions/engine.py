@@ -18,6 +18,7 @@ from codex_sessions import (
     config,
     listing,
     messages,
+    permissions,
     processes,
     saved,
     sessions,
@@ -80,6 +81,10 @@ class CodexEngine:
         session, _ = sessions.resolve_session(sid)
         return sessions.live_pid(session) if session else None
 
+    def live_pids(self) -> dict[str, int]:
+        """Threads whose rollout is held read-write, for listings and lifecycle events."""
+        return processes.match_clients(transcripts.load_sessions(), processes.codex_processes())
+
     def dispatch(
         self,
         sid: str,
@@ -114,7 +119,9 @@ class CodexEngine:
     def stop(self, sid: str) -> tuple[bool, str] | None:
         if processes.interrupt_run(sid):
             return True, "SIGINT"
-        pid = self.live_pid(sid)
+        session, _ = sessions.resolve_session(sid)
+        held = processes.held_pid(session) if session else None
+        pid = processes.terminal_pid(held) if held else None
         return self.interrupt(pid) if pid else None
 
     def interrupt(self, pid: int) -> tuple[bool, str]:
@@ -129,6 +136,9 @@ class CodexEngine:
 
     def activity(self, sid: str) -> dict[str, Any]:
         return activity.activity(sid)
+
+    def answer_permission(self, sid: str, call: str, allow: bool) -> tuple[bool, str]:
+        return permissions.answer(sid, call, allow)
 
     def inside(self, sid: str) -> list[dict[str, Any]]:
         return activity.inside(sid)

@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from codex_sessions import drive, engine, transcripts
+from codex_sessions import drive, engine, processes, transcripts
 from codex_sessions import sessions as codex
 
 
@@ -262,25 +262,32 @@ def _at(sid: str, when: float, cwd: str = "/tmp") -> codex.CodexSession:
 
 
 class TestMatchClients:
-    """Rule: the pid is typed into and killed. Two clients a minute apart in one directory
-    both resolved to the first, so closing one session killed the other."""
+    """Rule: only a read-write rollout held by a process makes its thread open."""
 
     T = 1_000_000.0
 
     @pytest.fixture(autouse=True)
     def _home(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         monkeypatch.setenv("CODEX_HOME", str(tmp_path))
+        monkeypatch.setattr(processes, "_rollouts", lambda pid: {})
 
-    def test_one_session_one_client(self) -> None:
+    def test_one_session_one_client(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(processes, "_rollouts", lambda pid: {"a": 1.0})
         found = codex.match_clients([_at("a", self.T + 3)], [(1, "/tmp", self.T)])
         assert found == {"a": 1}
 
-    def test_distant_clients_are_told_apart(self) -> None:
+    def test_distant_clients_are_told_apart(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(
+            processes, "_rollouts", lambda pid: {"a": 1.0} if pid == 1 else {"b": 1.0}
+        )
         sessions = [_at("a", self.T + 3), _at("b", self.T + 603)]
         clients = [(1, "/tmp", self.T), (2, "/tmp", self.T + 600)]
         assert codex.match_clients(sessions, clients) == {"a": 1, "b": 2}
 
-    def test_two_clients_that_could_be_either_session_are_refused(self) -> None:
+    def test_two_clients_that_could_be_either_session_are_refused(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(processes, "_rollouts", lambda pid: {"a": 1.0, "b": 1.0})
         sessions = [_at("a", self.T + 3), _at("b", self.T + 63)]
         clients = [(1, "/tmp", self.T), (2, "/tmp", self.T + 60)]
         found = codex.match_clients(sessions, clients)
