@@ -325,6 +325,10 @@ def narration_source(
             f"words: {item.words} -->  exercises: {len(item.exercises)}"
         )
         lines.append(spoken.html_marks(item.marked))
+        if item.unread:
+            lines.append(
+                f"Not read aloud, for the narration to tell:\n{spoken.html_marks(item.unread)}"
+            )
         lines.append("")
     get_output().result(
         {

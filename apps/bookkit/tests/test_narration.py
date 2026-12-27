@@ -201,3 +201,81 @@ def test_a_sections_words_leave_out_its_label(copy_book: Callable[[str], Path]) 
     said = spoken.plain_text(item.marked).split()
     assert said[:4] == ["Section", "1", "point", "1:"]
     assert item.words == len(said) - 4
+
+
+LESSON = """```lesson
+id: lesson-place
+objective: Say what a place is worth.
+tags: [metadata]
+sections:
+  - kind: explain
+    heading: Places
+    body: Each place is worth ten times the next.
+    examples: [Fifty is five tens.]
+    ref: internal-ref
+  - {kind: check, heading: Now you, ref: other-ref}
+```
+"""
+DECLARED = """
+[[shapes]]
+id = "piece"
+translatable = ["heading", "body", "examples"]
+
+[shapes.fields]
+kind = "enum:explain,check"
+heading = "text"
+"body?" = "text"
+"examples?" = "list"
+ref = "text"
+
+[[block_fields]]
+kind = "lesson"
+fields = { tags = "list", sections = "list:piece" }
+translatable = ["sections"]
+"""
+
+
+def lesson_book(tmp_path: Path, after: str = "") -> Path:
+    book = tmp_path / "lessons"
+    book.mkdir()
+    (book / "book.toml").write_text(
+        'id = "lessons"\ntitle = "Lessons"\nlanguage = "en"\n' + DECLARED, encoding="utf-8"
+    )
+    (book / N1).write_text(
+        '# <a id="1"></a>1 Numbers\n\n## <a id="1.1"></a>1.1 Places\n\n' + LESSON + after,
+        encoding="utf-8",
+    )
+    return book
+
+
+def test_the_words_a_narration_replaces_include_what_the_voice_passes_over(tmp_path: Path) -> None:
+    """Rule: a lesson's declared sections are prose nobody hears, so a narration of the lesson
+    tells them: ``unread`` gives them and ``words`` counts them, translated text only (never a
+    reference or a tag). A narration of a 340-word lesson was measured against the 28 of its
+    objective. The reading itself, and the source hash, do not change."""
+    book = lesson_book(tmp_path)
+    found = {s.locator: s for s in spoken.narration_sources(read(book))}
+    item = found[f"{N1}#1.1"]
+    assert item.unread.splitlines() == [
+        "Places.",
+        "Each place is worth ten times the next.",
+        "Fifty is five tens.",
+        "Now you.",
+    ]
+    heard = "Places. Lesson. Say what a place is worth."
+    assert item.words == len(heard.split()) + len(item.unread.split())
+    assert "ten times" not in item.marked
+    assert "ten times" not in spoken.speak(read(book)).chapters[0].text
+    text = (book / N1).read_text(encoding="utf-8")
+    assert item.source == narration.sources(text)["1.1"][1]
+    assert found[f"{N1}#1"].unread == ""
+
+
+def test_a_block_with_its_spoken_words_has_nothing_unread(tmp_path: Path) -> None:
+    """Rule: a ``spoken`` block after the lesson is all there is to say of it: the count is of
+    those words, not of both."""
+    book = lesson_book(tmp_path, "\n```spoken\nA place is worth ten times the next one.\n```\n")
+    item = {s.locator: s for s in spoken.narration_sources(read(book))}[f"{N1}#1.1"]
+    assert item.unread == ""
+    heard = "Places. A place is worth ten times the next one."
+    assert item.words == len(heard.split())

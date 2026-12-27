@@ -369,6 +369,9 @@ class SpokenChapter:
     its first heading): an exercise's answer is a paragraph of its exercise's section."""
     kinds: list[str | None] = field(default_factory=list)
     """For each of :attr:`parts`, the id of the exercise it reads, ``None`` for the text."""
+    unread: list[tuple[str, str]] = field(default_factory=list)
+    """With ``narrate`` false: the prose the voice passes over that a narration must tell
+    (:meth:`_Reader.passed_over`), marked, each with its locator."""
 
     @property
     def name(self) -> str:
@@ -589,6 +592,10 @@ class _Reader:
         self.field_lang: str | None = None
         """The language of the typed block being read, when the book gives its kind one."""
         self.maybe: list[Unsaid] = []
+        self.unread: list[tuple[str, str]] | None = None
+        """What the voice passes over (:meth:`passed_over`), when it is asked for."""
+        self.prose_fields: dict[str, dict[str, Shape]] = {}
+        """For each kind, its declared fields that hold objects of translated text."""
         self.maybe_exercise: list[bool] = []
         """For each of :attr:`maybe`, whether it is in an exercise."""
         self.depth = 0
@@ -828,6 +835,36 @@ class _Reader:
 
         return LANG_SPAN.sub(one, _spoken_block(lines))
 
+    def passed_over(self, unit: _Unit) -> None:
+        """Gather the prose of a typed block that its reading leaves out: the texts a book
+        translates in the objects of a field it declares (a lesson's explained sections),
+        which are the reader app's to show. A narration replaces the whole block, so it tells
+        them too. Not an exercise's, never narrated, nor those of a block with a ``spoken``
+        block, whose words already are all there is to say of it."""
+        fields = self.prose_fields.get(unit.info) if unit.kind == "typed" else None
+        if self.unread is None or self.depth != 1 or not fields or unit.info == "exercise":
+            return
+        try:
+            data = yaml.safe_load("\n".join(unit.lines))
+        except yaml.YAMLError:
+            return
+        if not isinstance(data, dict):
+            return
+        said: list[str] = []
+        self.silenced += 1  # nobody hears it: nothing in it is unsaid
+        for name, form in fields.items():
+            value = data.get(name)
+            for item in value if isinstance(value, list) else [value]:
+                if isinstance(item, dict):
+                    for key in form.translatable:
+                        text = item.get(key)
+                        for one in text if isinstance(text, list) else [text]:
+                            if isinstance(one, str) and one.strip():
+                                said.append(self.field(one, unit.line))
+        self.silenced -= 1
+        if said:
+            self.unread.append((self.locator, "\n".join(said)))
+
     def _put(self, out: list[str], said: str, exercise: str | None = None) -> None:
         """A paragraph of the text, and, for the chapter's own (not a block's field), the
         section it is read in: what :func:`sections` groups."""
@@ -863,6 +900,7 @@ class _Reader:
                 self._put(out, self.spoken_block(units[k + 1].lines), exercise)
             else:
                 self._put(out, self._unit(unit), exercise)
+                self.passed_over(unit)
             answer, self.answering = self.answering, []
             for said in answer:
                 self._put(out, said, exercise)
@@ -1453,6 +1491,14 @@ def speak(
         reader.maps = maps
         reader.terms = book.meta.spoken_terms
         reader.shapes = {s.id: s for s in book.meta.shapes}
+        if not narrate:
+            reader.unread = []
+            for declared in book.meta.block_fields:
+                reader.prose_fields[declared.kind] = {
+                    name: form
+                    for name in declared.translatable
+                    if (form := reader.shapes.get(shaped(declared.fields.get(name, "")) or ""))
+                }
         whole = path.read_text(encoding="utf-8")
         front = front_matter(whole)  # never read aloud
         lines = whole[len(front.text) :].splitlines()
@@ -1471,6 +1517,7 @@ def speak(
                 marked,
                 reader.parts,
                 reader.part_exercise,
+                reader.unread or [],
             )
         )
         found.unsaid += reader.unsaid
@@ -1616,6 +1663,8 @@ class NarrationSource:
     words: int
     marked: str
     exercises: list[str]
+    unread: str = ""
+    """What its blocks say that the player passes over (marked): a narration tells it."""
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -1625,6 +1674,7 @@ class NarrationSource:
             "source": self.source,
             "words": self.words,
             "text": html_marks(self.marked),
+            "unread": html_marks(self.unread),
             "exercises": self.exercises,
         }
 
@@ -1673,9 +1723,18 @@ def narration_sources(
                 key = "chapter" if level == 1 else "section"
                 number = f" {labels['point']} ".join(anchor.split("."))
                 words -= len(labels[key].format(n=number, title="x").split()) - 1
+            unread = "\n".join(text for at, text in told.unread if at == locator)
+            words += len(plain_text(unread).split())
             out.append(
                 NarrationSource(
-                    locator, level, titles.get(locator, ""), digest, max(words, 0), marked, ids
+                    locator,
+                    level,
+                    titles.get(locator, ""),
+                    digest,
+                    max(words, 0),
+                    marked,
+                    ids,
+                    unread,
                 )
             )
     return out

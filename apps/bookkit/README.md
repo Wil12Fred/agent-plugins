@@ -833,7 +833,11 @@ nor one without a stamp: the section is read as written, so nothing out of date 
 `problem` in the file) as `narration`. `bookkit narration-source <book> [--lang]
 [--chapter]` gives, for each heading, the reading a narration replaces (runs as `<span
 lang>`), its `source`, its `words` (without the label) and its exercises' ids: what a
-narrator writes from and stamps with. A book without a `narration` folder is read as before.
+narrator writes from and stamps with. `unread` is prose the replaced blocks hold and the
+voice passes over: the texts a book translates in the objects of a field it declares (a
+lesson's explained sections, *Shapes*), which the narration tells, since nothing else will.
+`words` counts them, so an entry's length is measured against all it replaces. A block with a
+`spoken` block has none: those words are already all there is to say of it. A book without a `narration` folder is read as before.
 
 **`check` holds a narration's form** (rules `narration` and `lang-span`), since what is
 malformed is said wrong or never heard, with nothing to tell the writer: a file of a language
@@ -1151,7 +1155,7 @@ read with `safe_load` only).
 
 ## Tests
 
-702 offline tests: every rule refused on a mutation of the good fixture book
+704 offline tests: every rule refused on a mutation of the good fixture book
 (`tests/fixtures/books/good` has every block kind and a figure spec; `bad-exercise` breaks
 four rules at once), the EPUB checks each shown to fail, the bundle against its schema,
 scaffolding and the MCP round trip, the read-only server a host mounts, the spoken rules on the owner's examples in both
