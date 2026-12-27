@@ -227,6 +227,10 @@ class Unsaid:
         return f"{self.where} ({self.locator}) {self.kind}: {text}"
 
 
+CUT_FROM, CUT_BELOW = 20, 0.6
+"""A paragraph of this many words or more, and the part of them its spoken block has at
+least: of some 350 in real books, those under it had all lost a part of the text."""
+
 OPEN, SEP, CLOSE = "\ue010", "\ue011", "\ue012"
 MOPEN, MCLOSE = "\ue013", "\ue014"
 """A mention: a word talked about as a word (*use* "an" *before a vowel*), said in its
@@ -389,8 +393,9 @@ class Spoken:
     """Those of :attr:`unsaid` in an exercise, which no narration replaces."""
     maybe: list[Unsaid] = field(default_factory=list)
     """Warnings, never counted as unsaid: a run that looks written in another language and is
-    not marked as such (kind ``lang``, ``reading`` the language guessed), and a sentence that
-    needs the transcription not read (kind ``ipa``)."""
+    not marked as such (kind ``lang``, ``reading`` the language guessed), a sentence that
+    needs the transcription not read (kind ``ipa``), and a paragraph whose ``spoken`` block
+    says much less than it (kind ``spoken``)."""
     narration: list[dict[str, str]] = field(default_factory=list)
     """Each narration entry: its ``locator`` and ``state``, ``played``, ``stale`` (its
     section changed since it was stamped), ``unstamped`` or ``unknown`` (no such heading),
@@ -837,6 +842,21 @@ class _Reader:
 
         return LANG_SPAN.sub(one, _spoken_block(lines))
 
+    def _cut(self, unit: _Unit, spoken: _Unit) -> None:
+        """Warn of a spoken block that says much less than the paragraph it replaces: it was
+        written for a formula or a name in it, and the rest is heard by nobody. An empty one
+        silences the paragraph on purpose."""
+        if unit.kind != "para" or self.depth != 1:
+            return
+        text = " ".join(" ".join(unit.lines).split())
+        heard, written = len(" ".join(spoken.lines).split()), len(text.split())
+        if heard and written >= CUT_FROM and heard < CUT_BELOW * written:
+            why = (
+                f"its spoken block says {heard} words in place of these {written}: it "
+                "replaces the whole paragraph, so say all of it there"
+            )
+            self.doubt(Unsaid(f"{self.shown}:{unit.line}", self.locator, "spoken", text, "", why))
+
     def passed_over(self, unit: _Unit) -> None:
         """Gather the prose of a typed block that its reading leaves out: the texts a book
         translates in the objects of a field it declares (a lesson's explained sections),
@@ -899,6 +919,7 @@ class _Reader:
                 self.silenced += 1
                 self._unit(unit)
                 self.silenced -= 1
+                self._cut(unit, units[k + 1])
                 self._put(out, self.spoken_block(units[k + 1].lines), exercise)
             else:
                 self._put(out, self._unit(unit), exercise)

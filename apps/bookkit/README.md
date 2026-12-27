@@ -686,7 +686,9 @@ A function total that returns the sum of the list it is given.
 ```
 ````
 
-The spoken block replaces the reading of that one block; an empty one silences it. Without
+The spoken block replaces the reading of that one block; an empty one silences it. After a
+paragraph it replaces **all** of it, not the formula it was written for: one that says less than
+0.6 of the words of a paragraph of 20 or more is a `MAYBE` of `spoken-check`. Without
 one, a code block is read as *The book shows 3 lines of Python code here.* and is unsaid. A
 spoken block inside a typed block's text field speaks for the block before it there; one
 right after a typed block replaces its reading in place. A spoken block after an exercise
@@ -1166,7 +1168,7 @@ read with `safe_load` only).
 
 ## Tests
 
-705 offline tests: every rule refused on a mutation of the good fixture book
+706 offline tests: every rule refused on a mutation of the good fixture book
 (`tests/fixtures/books/good` has every block kind and a figure spec; `bad-exercise` breaks
 four rules at once), the EPUB checks each shown to fail, the bundle against its schema,
 scaffolding and the MCP round trip, the read-only server a host mounts, the spoken rules on the owner's examples in both

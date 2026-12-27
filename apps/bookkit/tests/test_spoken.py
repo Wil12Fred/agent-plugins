@@ -574,3 +574,22 @@ def test_a_sentence_that_needs_a_transcription_is_a_warning(
     found = spoken.speak(read(book))
     assert [(u.kind, u.locator) for u in found.maybe] == [("ipa", "01-numbers.md#1.1")]
     assert not [u for u in found.unsaid if "ɪ" in u.text]
+
+
+def test_a_spoken_block_that_cuts_its_paragraph_is_a_warning(
+    copy_book: Callable[[str], Path],
+) -> None:
+    """Rule: a spoken block replaces its whole paragraph, so one written for a formula in it
+    drops the rest in silence: MAYBE. A section of a book lost 77 words this way. Control:
+    one that says it all, and an empty one, which silences on purpose, are not listed."""
+    book = copy_book("good")
+    line = "A digit's value depends on its place: in `352` the `5` stands for fifty."
+    long = " ".join(["The width holds the content and the rest is added outside it."] * 3)
+    whole = long.replace("content", "text")
+    for block, kinds in (("Only this is said.", ["spoken"]), (whole, []), ("", [])):
+        text = f"{line}\n\n{long}\n\n```spoken\n{block}\n```\n"
+        edit(book / "01-numbers.md", line, text)
+        found = spoken.speak(read(book))
+        assert [u.kind for u in found.maybe] == kinds
+        assert [u.locator for u in found.maybe] == ["01-numbers.md#1.1"] * len(kinds)
+        edit(book / "01-numbers.md", text, line)
