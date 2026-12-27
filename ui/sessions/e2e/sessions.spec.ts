@@ -997,6 +997,8 @@ test.describe.serial("a chat from start to forgotten", () => {
     await settle(page);
     await page.goBack();
     await expect(page.getByText(/^Draft:/)).toHaveCount(0);
+    // The tab stays where it was left: the tests after this one start from Active.
+    await page.getByRole("radio", { name: /^\d+ active$/ }).click();
     await page.unroute("**/v1/sessions");
   });
 
