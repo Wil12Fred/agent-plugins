@@ -552,3 +552,42 @@ def test_a_classifications_code_is_said_by_character(text: str, said: str) -> No
     hundred"); other names with digits are left. The spoken map's own form comes first."""
     assert say_prose(text, "en")[0] == said
     assert say_prose("code J1100", "en", {"J1100": "dexamethasone"})[0] == "code dexamethasone"
+
+
+def test_thousands_in_a_calculation_between_brackets_are_one_number() -> None:
+    """Rule: "(720,000 - 300,000) / 300,000" was said "the pair 720, 000 minus…". Control: a
+    pair, an interval and a call's arguments keep their comma."""
+    text = "(720,000 - 300,000) / 300,000"
+    assert say(text, "en").text == "the quantity 720000 minus 300000, over 300000"
+    assert say("(1,100)", "en").text == "the pair 1, 100"
+    assert say("f(1,100)", "en").text == "f of 1, 100"
+
+
+def test_a_path_is_said_with_its_slashes() -> None:
+    """Rule: a voice skips a path's slashes, and the map's "/cart/" was read inside
+    "/cart/checkout" ("slashcheckout"). Control: a transcription, a unit and "and/or" are
+    left, and the map's key is still read where it stands alone."""
+    said = say_prose("Fetch /cart/checkout, /a-b and /etc/app.conf.", "en")[0]
+    assert said == "Fetch slash cart slash checkout, /a-b and slash etc slash app dot conf."
+    words = {"/cart/": "slash cart slash"}
+    assert say_prose("venv/bin and /bin", "en", words)[0] == "venv/bin and slash bin"
+    said = say_prose("/cart/ and /cart/checkout", "en", words)[0]
+    assert said == "slash cart slash and slash cart slash checkout"
+    assert "equals slash home slash ana" in say_prose("PWD=/home/ana", "en")[0]
+    assert say("/searching-for-parts", "es") == Said("barra searching-for-parts", True)
+    for left in ("said /det/ here", "at 5 km/h", "and/or", "sí/no", "see https://x.example/a/bc"):
+        assert say_prose(left, "en")[0] == left
+
+
+def test_a_tilde_before_a_name_is_a_tilde() -> None:
+    """Rule: "~all" is not "approximately all"; "~50" and "~n" still are approximate."""
+    assert say("~all", "en").text == "tilde all"
+    assert say("~50", "en").text == "approximately 50"
+    assert say("~n", "en").text == "approximately n"
+
+
+def test_a_calculation_after_a_number_keeps_its_brackets() -> None:
+    """Rule: "is 2.00 (0.025 × 80)" was said "2.00 0.025 times 80", one number run into the
+    other; a voice pauses at the bracket. Control: after a word it is read as before."""
+    assert say_prose("is 2.00 (0.025 × 80).", "en")[0] == "is 2.00 (0.025 times 80)."
+    assert say_prose("the total (3 + 2) is", "en")[0] == "the total 3 plus 2 is"

@@ -556,6 +556,27 @@ def _decimal_commas(text: str) -> str:
     return re.sub(r"(?<![\w.,])(\d+),(?!\d{3}(?!\d)(?<!\b0,\d{3}))(\d+)(?![\w,]|\.\d)", mark, text)
 
 
+GROUPED = re.compile(r"(?<![\w)\]])\(([^()\[\]{}]*)")
+OPERATED = re.compile(r"\s[-−+*/×·÷]\s")
+
+
+def _thousands_grouped(text: str) -> str:
+    """``text`` without the commas of thousands in a bracket that holds a calculation
+    (``(720,000 - 300,000) / 300,000``): there they part no items, as in ``(1,100)``."""
+    return GROUPED.sub(
+        lambda m: (
+            re.sub(
+                r"(?<![\d.,])[1-9]\d{0,2}(?:,\d{3})+(?![\d,])",
+                lambda n: n.group(0).replace(",", ""),
+                m.group(0),
+            )
+            if OPERATED.search(m.group(1))
+            else m.group(0)
+        ),
+        text,
+    )
+
+
 def tokens(text: str) -> list[Tok]:
     found: list[Tok] = []
     i = 0
@@ -1478,6 +1499,11 @@ def say(formula: str, lang: str, *, partial: bool = False) -> Said:
         return _as_prose(text, lang)  # K_n has (n-1)!/2: words around formulas
     if CODE.fullmatch(text):
         return Said(_coded(text, lang), True)
+    if PATH.fullmatch(text):
+        return Said(_path(text, lang), True)
+    if TILDED.fullmatch(text) and not _mathword(text[1:]):
+        return Said(f"{_pick(TILDE, lang)} {text[1:]}", True)
+    text = _thousands_grouped(text)
     if lang == "es":
         text = _decimal_commas(text)
     try:
@@ -1491,6 +1517,24 @@ def say(formula: str, lang: str, *, partial: bool = False) -> Said:
 
 CODE = re.compile(r"(?<![\w.\-/])[A-Z](?:\d{4}|\d[0-9A-Z]\.[0-9A-Z]{1,4})(?![\w\-/]|\.\w)")
 """A classification's code, a letter and digits (``J1100``, ``Z00.00``, ``S72.001A``)."""
+
+
+PATH = re.compile(
+    r"(?<![\w/.:~)\]}>*-])/(?=[A-Za-z][A-Za-z0-9])[A-Za-z0-9_.-]*[A-Za-z0-9_]"
+    r"(?:/[A-Za-z0-9_.-]*[A-Za-z0-9_])*(?![\w/(=?&*{<])"
+)
+"""A path from the root (``/cart/checkout``, ``/etc/hosts``), whose slashes a voice skips.
+One closed by a slash is not: ``/det/`` may be a transcription."""
+TILDED = re.compile(r"~[A-Za-z]{2,}")
+TILDE = ("tilde", "virgulilla")
+"""``~all``, ``~ana``: a sign before a name. ``~50`` and ``~n`` are "approximately"."""
+SLASH = ("slash", "barra")
+
+
+def _path(text: str, lang: str) -> str:
+    """A path with its slashes and dots in words."""
+    said = text.replace("/", f" {_pick(SLASH, lang)} ").replace(".", f" {word('.', lang)} ")
+    return " ".join(said.split())
 
 
 def _coded(prose: str, lang: str) -> str:
@@ -1814,6 +1858,8 @@ def _known(prose: str, words: Mapping[str, str]) -> list[tuple[int, int, str]]:
                 b < len(prose) and _wordish(prose[b]) and _wordish(key[-1])
             ):
                 continue
+            if a and _wordish(prose[a - 1]) and re.match(r"/\w\w", key):
+                continue  # the /bin of venv/bin: not a path from the root
             if _inside_number(prose, a, b):
                 continue
             if not any(a < y and x < b for x, y, _ in taken):
@@ -1935,6 +1981,8 @@ def say_prose(
     An IPA transcription between slashes is not read (:func:`without_ipa`)."""
     words = words or {}
     prose = without_ipa(prose, words)
+    if lang in LANGS:  # a path is read whole, before a shorter key inside it
+        words = {**{m: _path(m, lang) for m in PATH.findall(prose)}, **words}
     known = _known(prose, words)
     every = [
         (a, b)
@@ -1970,10 +2018,14 @@ def say_prose(
         formula = prose[start:end]
         if key or formula in words:
             said = Said(words[key or formula], True)
+            if prose[start - 1 : start] == "=" and PATH.fullmatch(formula):
+                said = Said(f" {said.text}", True)  # PWD=/home/ana: "equals slash home…"
         elif (start, end) in beside:
             said = beside[start, end]
         else:
             said = say(formula, lang, partial=True)
+            if re.fullmatch(r"\([^()]*\)", formula) and re.search(r"\d\s$", prose[last:start]):
+                said = Said(f"({said.text})", said.confident, said.reason)  # 2.00 (0.025 × 80)
         found.append((formula, said))
         if last and prose[last:start].strip() == "·" and lang in LANGS:
             out += [f" {word('*', lang)} ", said.text]  # a product of two formulas

@@ -803,7 +803,10 @@ emphasis, two of them words only the other language uses often and none of the s
 ciento", and a modulo only between two operands (`17 % 5`, `n % 2`). In Spanish `0,5` is one
 number, not a list; `f(1,2)`, `(0,1)` and `1,2,3` stay lists. A classification's code, one letter
 and digits (`J1100`, `Z00.00`, `S72.001A`), is said character by character, unless the spoken
-map gives it words.
+map gives it words. A path from the root is said with its slashes and dots (`/cart/checkout` is
+"slash cart slash checkout"), whole, before a shorter key of the map inside it; one closed by a
+slash is left, since `/det/` may be a transcription. `~all` is "tilde all", `~50` and `~n`
+"approximately". Thousands in a calculation between brackets, `(720,000 - 300,000)`, are numbers.
 
 ### Narration
 
