@@ -52,7 +52,7 @@ export function askedOf(title: string | null | undefined): string {
   if (/^<subagent_notification>/.test(asked)) return "A subagent's task";
   // A title is on one line: what went with the message begins where a line did.
   const wrote = writtenOf(asked.replace(/ ?(Attached (?:by the user|files, on this computer):) - /, "\n\n$1\n- ").trimStart());
-  return wrote.text.trim() || (wrote.files.length ? `📎 ${wrote.files.join(", ")}` : asked);
+  return wrote.text.trim() || (wrote.files.length ? `Attached: ${wrote.files.join(", ")}` : asked);
 }
 
 /** The sessions as rows: the ones that wait for a person first, then the newest. Whose each is, its worker declares (`app`): no application is

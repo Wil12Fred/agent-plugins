@@ -1,7 +1,7 @@
 /* What a session asks with a form: its questions, each with its options and room for one's own
  * words, answered all at once. It stands over the composer, where a message would go. */
 
-import { useChatStyles, type ChatColors } from "chat-ui";
+import { Icon, useChatColors, useChatStyles, type ChatColors } from "chat-ui";
 import { useEffect, useRef, useState, type ComponentRef } from "react";
 import { Keyboard, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
 
@@ -15,6 +15,7 @@ const NONE: Draft = { choices: [], other: false, text: "" };
 /** Give it the form's id as `key`: another form starts with nothing chosen. */
 export function FormView({ form, sending, problem, onSend }: { form: Form; sending: boolean; problem: string; onSend: (answers: FormAnswer[]) => void }) {
   const styles = useChatStyles(makeStyles);
+  const colors = useChatColors();
   const { height } = useWindowDimensions();
   // Where the keyboard is there is no room: without this it covered Send, and what was being written.
   const [keyboard, setKeyboard] = useState(0);
@@ -49,7 +50,9 @@ export function FormView({ form, sending, problem, onSend }: { form: Form; sendi
           const role = question.multi ? "checkbox" : "radio";
           const option = (name: string, about: string, on: boolean, press: () => void) => (
             <Pressable key={name} style={[styles.option, on && styles.on]} onPress={press} disabled={sending} accessibilityRole={role} accessibilityLabel={[name, about].filter(Boolean).join(". ")} accessibilityState={{ checked: on, disabled: sending }} aria-checked={on}>
-              <Text style={styles.mark}>{question.multi ? (on ? "☑" : "☐") : on ? "◉" : "○"}</Text>
+              <View style={styles.mark}>
+                <Icon name={question.multi ? (on ? "boxChecked" : "box") : on ? "radioOn" : "radio"} size={22} color={colors.accent} />
+              </View>
               <View style={styles.words}>
                 <Text style={styles.name}>{name}</Text>
                 {about ? <Text style={styles.about}>{about}</Text> : null}
@@ -108,7 +111,7 @@ const makeStyles = (c: ChatColors) =>
     asked: { color: c.text, fontSize: 16, lineHeight: 22, fontWeight: "600" },
     option: { flexDirection: "row", gap: 10, minHeight: 48, padding: 10, borderWidth: 1, borderColor: c.border, borderRadius: 10 },
     on: { borderColor: c.accent, backgroundColor: c.sunken },
-    mark: { color: c.accent, fontSize: 18, lineHeight: 22, width: 20, textAlign: "center" },
+    mark: { width: 22, height: 22 },
     words: { flex: 1 },
     name: { color: c.text, fontSize: 16, lineHeight: 22 },
     about: { color: c.muted, fontSize: 14 },

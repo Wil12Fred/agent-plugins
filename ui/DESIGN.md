@@ -27,9 +27,9 @@ What the apps still disagree on, to be moved one screen at a time (not all at on
 |---|---|---|---|
 | Sizes | tokens (the plan's limits line over the search, the closed/active control) and hand-written figures elsewhere | hand-written figures (kit `button` 48 tall, radius 8, padding 10/14) | the `theme.tsx` tokens |
 | Button | its own Pressables per screen | `ui/kit` `Button` (filled or ghost, optional icon, `right`) | one shared `Button` in chat-ui, not built yet |
-| Checkbox | `Form.tsx` text marks ☑ ☐ ◉ ○ | `ui/select` `SelectControl`, drawn (kit `Check` uses it) | the drawn one, or the Icon's `box` / `boxChecked` |
+| Checkbox | `Form.tsx` draws the Icon's `box` / `boxChecked` and `radio` / `radioOn` | `ui/select` `SelectControl`, drawn (kit `Check` uses it) | the drawn one, or the Icon's `box` / `boxChecked` |
 | Field | its own | kit `Field` | one shared field, not built yet |
-| Chips with ✕ | text `✕` | none | Icon `close` |
+| Chips with ✕ | Icon `close` | none | Icon `close` |
 
 ## 2. Components to reuse
 
@@ -63,7 +63,7 @@ and is agreed with the other app's session first (`make ui-check` here, `make ap
   `text`, `muted`, `accent` and `onAccent` on their own grounds do.
 - **The same meaning gets the same icon everywhere**: `voice` (waveform) for voice mode and for what was
   spoken, `mic` for recording a voice note and for unmuting, `micOff` for muting, `close` to close or
-  remove, `file` for an attached file, `book` for a book's place.
+  remove, `file` for an attached file, `book` for a book's place, `hand` for what a session waits for.
 
 ## 4. Placement
 

@@ -45,7 +45,7 @@ it("an answer is put on and taken off; a local model kept as a Claude session is
   expect(toggled(on, "origin", "").origin).toEqual([]);
   expect([agentOf("claude", "qwen3:30b"), agentOf("claude", null), agentOf("codex", "x")]).toEqual(["Local model", "Claude", "Codex"]);
   expect(askedOf("plain")).toBe("plain");
-  expect(askedOf("Attached by the user: - a recording (audio/mp4, 124 kB, 10 s) What is said")).toBe("📎 recording");
+  expect(askedOf("Attached by the user: - a recording (audio/mp4, 124 kB, 10 s) What is said")).toBe("Attached: recording");
   expect(askedOf("and this? Attached by the user: - a picture: @/home/u/shot.png")).toBe("and this?");
 });
 

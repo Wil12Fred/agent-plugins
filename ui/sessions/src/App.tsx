@@ -22,6 +22,8 @@ import {
   AccessibilityInfo,
   Switch,
   useWindowDimensions,
+  type StyleProp,
+  type TextStyle,
 } from "react-native";
 import { KeyboardAvoidingView, KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
@@ -748,13 +750,15 @@ function ChatsView({
             {QUESTIONS.flatMap(({ id }) =>
               filters[id].map((value) => (
                 <Pressable key={`${id}:${value}`} style={styles.chip} hitSlop={6} onPress={() => setFilters(toggled(filters, id, value))} accessibilityRole="button" accessibilityLabel={`Remove the filter ${labelFor(id, value)}`}>
-                  <Text style={styles.chipText} numberOfLines={1}>{`${labelFor(id, value)}  ✕`}</Text>
+                  <Text style={[styles.chipText, { flexShrink: 1 }]} numberOfLines={1}>{labelFor(id, value)}</Text>
+                  <Icon name="close" size={LINE.label.lineHeight} color={styles.chipText.color} />
                 </Pressable>
               )),
             )}
             {archived ? (
               <Pressable style={styles.chip} hitSlop={6} onPress={() => setShownOnes("active")} accessibilityRole="button" accessibilityLabel="Remove the filter Archived">
-                <Text style={styles.chipText}>Archived  ✕</Text>
+                <Text style={styles.chipText}>Archived</Text>
+                <Icon name="close" size={LINE.label.lineHeight} color={styles.chipText.color} />
               </Pressable>
             ) : null}
           </View>
@@ -900,11 +904,26 @@ function PermissionView({ styles, asked, busy, problem, onAnswer }: { styles: St
   );
 }
 
+/** What a session waits for: the hand, drawn (an emoji is each maker's own), then its words. */
 function Need({ styles, needs, lines }: { styles: Styles; needs: Needs; lines?: number }) {
   return (
-    <Text style={styles.need} numberOfLines={lines} accessibilityLiveRegion="polite">
-      {`✋ ${needWords(needs.kind)}${needs.text ? `: ${needs.text}` : ""}`}
-    </Text>
+    <View style={styles.marked}>
+      <Icon name="hand" size={LINE.label.lineHeight + SPACE.xs} color={styles.need.color} />
+      <Text style={[styles.need, styles.markedText]} numberOfLines={lines} accessibilityLiveRegion="polite">
+        {`${needWords(needs.kind)}${needs.text ? `: ${needs.text}` : ""}`}
+      </Text>
+    </View>
+  );
+}
+
+/** What went with a message: the file icon, then the names. */
+function Went({ names, style, color }: { names: string[]; style: StyleProp<TextStyle>; color: string }) {
+  if (!names.length) return null;
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.xs }}>
+      <Icon name="file" size={LINE.label.lineHeight} color={color} />
+      <Text style={[style, { flexShrink: 1 }]}>{names.join(", ")}</Text>
+    </View>
   );
 }
 
@@ -1197,7 +1216,7 @@ function QueuedBubble({ styles, item, place, now, onNow, onInto, onRemove }: { s
   return (
     <View style={[styles.queued, failed && styles.queuedFailed]} accessibilityLiveRegion={failed ? "polite" : undefined} testID="queued">
       <Text style={styles.text} selectable accessibilityLabel={`${failed ? "Message not sent" : `Queued message${place ? ` ${place}` : ""}`}: ${item.text}`}>{item.text}</Text>
-      {item.names.length ? <Text style={styles.muted}>{`📎 ${item.names.join(", ")}`}</Text> : null}
+      <Went names={item.names} style={styles.muted} color={styles.muted.color} />
       <Text style={[failed ? styles.danger : styles.muted, { fontSize: 13 }]}>{label}</Text>
       {item.state === "sending" ? null : (
         <View style={styles.queuedActions}>
@@ -1788,7 +1807,7 @@ function MachineSessionView({
               {pending === null || arrived(messages || [], stood.current, pending) ? null : (
                 <>
                   {beginsDay(messages || [], pendingAt) ? <Day at={pendingAt} /> : null}
-                  <Mine text={pending} time={saidAt(pendingAt, "mine")}>{pendingFiles.length ? <Text style={styles.sent}>{`📎 ${pendingFiles.join(", ")}`}</Text> : null}</Mine>
+                  <Mine text={pending} time={saidAt(pendingAt, "mine")}><Went names={pendingFiles} style={styles.sent} color={styles.sent.color} /></Mine>
                 </>
               )}
               {pending !== null || running ? (
@@ -1986,11 +2005,11 @@ const dayOver = (said: Said[]) => (item: Said, index: number) => (item.at && beg
 
 /** What the person wrote, and under it what went with it: the files' names when sent from here,
  * and how many pictures when they were pasted somewhere else, which have no name. */
-function Wrote({ styles, content, at, images = 0 }: { styles: Styles; content: string; at?: string; images?: number }) {
+function Wrote({ styles, content, at, images = 0, files = [] }: { styles: Styles; content: string; at?: string; images?: number; files?: string[] }) {
   const wrote = writtenOf(content);
   const pictures = images ? `${images} ${images === 1 ? "picture" : "pictures"}` : "";
-  const went = [...wrote.files, ...(pictures ? [pictures] : [])];
-  return <Mine text={wrote.text} time={saidAt(at, "mine")}>{went.length ? <Text style={styles.sent}>{`📎 ${went.join(", ")}`}</Text> : null}</Mine>;
+  const went = [...wrote.files, ...files, ...(pictures ? [pictures] : [])];
+  return <Mine text={wrote.text} time={saidAt(at, "mine")}><Went names={went} style={styles.sent} color={styles.sent.color} /></Mine>;
 }
 
 /** An answer heard: read in parts by the server's voice. */
@@ -2004,7 +2023,7 @@ function useDrawn(styles: Styles, connection: Connection) {
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
   const listen = useListening(connection);
   const drawn = (item: Said) => {
-    if (item.role === "user") return <Wrote styles={styles} content={item.content} at={item.at} images={item.images} />;
+    if (item.role === "user") return <Wrote styles={styles} content={item.content} at={item.at} images={item.images} files={item.files} />;
     if (item.role === "notice") return <Notice text={item.content} time={saidAt(item.at, "from")} />;
     if (item.role !== "agent") return <Theirs text={item.content} time={saidAt(item.at, "theirs")} tools listen={listen} />;
     const key = `${item.at} ${item.from} ${item.content}`;
@@ -2044,6 +2063,7 @@ function ChatView({
   const [messages, setMessages] = useState<Said[] | null>(opened.sid ? null : []);
   const [menu, setMenu] = useState(false);
   const [typed, setTyped] = useDraft(opened.key);
+  const [pendingFiles, setPendingFiles] = useState<string[]>([]);
   const [pending, setPending] = useState<string | null>(null);
   const [pendingAt, setPendingAt] = useState("");
   const [partial, setPartial] = useState("");
@@ -2078,13 +2098,14 @@ function ChatView({
     const text = written.trim();
     if (!(text || files.ids.length) || pending !== null) return;
     const ids = files.ids;
-    const wrote = [text, ...files.names.map((name) => `📎 ${name}`)].filter(Boolean).join("\n");
+    const names = files.names;
     const before = messages || [];
     const at = new Date().toISOString();
     const giveBack = files.take();
     setTyped("");
     setProblem("");
-    setPending(wrote);
+    setPending(text);
+    setPendingFiles(names);
     setPendingAt(at);
     setPartial("");
     setStage("");
@@ -2100,10 +2121,10 @@ function ChatView({
     setPending(null);
     setPartial("");
     if (outcome.ok) {
-      setMessages([...before, { role: "user", content: wrote, at }, { role: "assistant", content: replyOf(outcome.output, outcome.text), at: new Date().toISOString() }]);
+      setMessages([...before, { role: "user", content: text, at, files: names }, { role: "assistant", content: replyOf(outcome.output, outcome.text), at: new Date().toISOString() }]);
       setChat((now) => ({
         ...now,
-        title: before.length ? now.title : titleOf(text || wrote),
+        title: before.length ? now.title : titleOf(text || names.join(", ")),
         sid: outcome.sid || now.sid,
         ...(outcome.used ? { tokens: outcome.used.tokens, window: outcome.used.window } : {}),
       }));
@@ -2119,7 +2140,7 @@ function ChatView({
 
   const said = messages || [];
   const drawn = useDrawn(styles, connection);
-  const shown: Said[] = pending === null ? said : [...said, { role: "user", content: pending, at: pendingAt }];
+  const shown: Said[] = pending === null ? said : [...said, { role: "user", content: pending, at: pendingAt, files: pendingFiles }];
 
   async function forget() {
     if (!(await confirmed("Delete this chat?", `"${chat.title}"`, "Delete"))) return;
@@ -2242,7 +2263,7 @@ function makeStyles(c: Palette) {
     filterOn: { borderColor: c.accent },
     filterLine: { height: 2, borderRadius: 1, backgroundColor: c.text },
     filterLineOn: { backgroundColor: c.accent },
-    chip: { maxWidth: "100%", minHeight: 36, justifyContent: "center", paddingHorizontal: 12, borderRadius: 18, borderWidth: 1, borderColor: c.accent, backgroundColor: c.card },
+    chip: { maxWidth: "100%", minHeight: TOUCH.compact, flexDirection: "row", alignItems: "center", gap: SPACE.s, paddingHorizontal: SPACE.m, borderRadius: 18, borderWidth: 1, borderColor: c.accent, backgroundColor: c.card },
     chipText: { color: c.text, fontSize: 14 },
     row: { flexDirection: "row", alignItems: "center", backgroundColor: c.card, borderRadius: 12, borderWidth: 1, borderColor: c.border, padding: 14, gap: 12 },
     draft: { color: c.accent, fontSize: 14 },
@@ -2266,6 +2287,8 @@ function makeStyles(c: Palette) {
     segmentTextOn: { color: c.onAccent, fontWeight: "700" },
     countWords: { flexGrow: 1, textAlign: "center", textAlignVertical: "center", minHeight: TOUCH.compact, lineHeight: TOUCH.compact },
     need: { color: c.text, fontSize: 14, fontWeight: "700" },
+    marked: { flexDirection: "row", alignItems: "flex-start", gap: SPACE.xs },
+    markedText: { flexShrink: 1, lineHeight: LINE.label.lineHeight + SPACE.xs },
     needs: { marginHorizontal: 16, marginBottom: 4, padding: 10, gap: 4, borderRadius: 10, borderWidth: 1, borderColor: c.accent, backgroundColor: c.card },
     within: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 44, marginTop: 4 },
     withinText: { color: c.accent, fontSize: 14, flexShrink: 1 },

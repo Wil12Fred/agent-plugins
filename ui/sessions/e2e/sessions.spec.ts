@@ -531,7 +531,9 @@ test.describe.serial("a chat from start to forgotten", () => {
     await page.getByRole("button", { name: "Remove oops.txt" }).click();
     await page.getByLabel("Reply").fill("slow read this");
     await page.getByRole("button", { name: "Send" }).click();
-    await expect(page.getByText("📎 plan.txt")).toBeVisible();
+    // The file's name under the message, after the file icon: no emoji, which each phone draws its own.
+    await expect(page.getByText("plan.txt", { exact: true })).toBeVisible();
+    await expect(page.getByText(/📎/)).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Remove plan.txt" })).toHaveCount(0);
     await expect.poll(() => commands().filter((c) => c.includes("send")).at(-1)?.at(-1)).toContain("/plan.txt (text/plain");
     const told = commands().filter((c) => c.includes("send")).at(-1)!.at(-1)!;
@@ -740,7 +742,10 @@ test.describe.serial("a chat from start to forgotten", () => {
     await show(page, "Active");
     const rows = page.getByRole("button", { name: /, (claude|codex), \w+/ });
     await expect(rows.first()).toHaveAccessibleName(/Needs your approval$/);
-    await expect(page.getByText("✋ Needs your approval: approve Bash: make check")).toBeVisible();
+    await expect(page.getByText("Needs your approval: approve Bash: make check")).toBeVisible();
+    // The hand is drawn, not the emoji ✋.
+    await expect(page.getByTestId("icon-hand").first()).toBeVisible();
+    await expect(page.getByText(/✋/)).toHaveCount(0);
     await settle(page);
     await rows.first().click();
     await expect(page.getByText("Answer it on the server, in its terminal", { exact: false })).toBeVisible();
@@ -768,7 +773,7 @@ test.describe.serial("a chat from start to forgotten", () => {
     await show(page, "Active");
     const rows = page.getByRole("button", { name: /, (claude|codex), \w+/ });
     await expect(rows.first()).toHaveAccessibleName(/A menu is open in its terminal$/);
-    await expect(page.getByText("✋ A menu is open in its terminal")).toBeVisible();
+    await expect(page.getByText("A menu is open in its terminal")).toBeVisible();
     await settle(page);
     await rows.first().click();
     await expect(page.getByText("press Esc in that terminal on the server", { exact: false })).toBeVisible();
@@ -779,7 +784,7 @@ test.describe.serial("a chat from start to forgotten", () => {
     // The list asks again, so the menu it was told of is not carried into the next test.
     await show(page, "Archived");
     await show(page, "Active");
-    await expect(page.getByText("✋ A menu is open in its terminal")).toHaveCount(0);
+    await expect(page.getByText("A menu is open in its terminal")).toHaveCount(0);
   });
 
   test("z2. a form is answered from here: every question first, a refusal keeps what was chosen, and it goes once", async () => {
@@ -813,6 +818,14 @@ test.describe.serial("a chat from start to forgotten", () => {
     await page.getByRole("checkbox", { name: /^Tests/ }).click();
     await page.getByRole("checkbox", { name: "Other" }).click();
     await expect(go).toBeDisabled();
+    // Each choice is drawn, never the marks ☑ ☐ ◉ ○: one radio on, the other off; two boxes ticked,
+    // one not (each question has its Other).
+    const form_ = page.getByRole("radiogroup", { name: "Which part first?" });
+    await expect(form_.getByTestId("icon-radioOn")).toHaveCount(1);
+    await expect(form_.getByTestId("icon-radio")).toHaveCount(2);
+    await expect(page.getByTestId("icon-boxChecked")).toHaveCount(2);
+    await expect(page.getByTestId("icon-box")).toHaveCount(1);
+    await expect(page.getByText(/[☑☐◉○]/)).toHaveCount(0);
     await page.getByLabel("Your own answer: What must pass?").fill("the name\ngate");
     await go.click();
     await expect(page.getByText("Another window has it open.")).toBeVisible();
@@ -1590,10 +1603,12 @@ test.describe.serial("a chat from start to forgotten", () => {
     await settle(page);
     await page.getByRole("button", { name: /^write tests, codex, / }).click();
     await expect(page.getByText("look at this")).toBeVisible();
-    await expect(page.getByText("📎 1 picture", { exact: true })).toBeVisible();
-    await expect(page.getByText("📎 2 pictures", { exact: true })).toBeVisible();
-    // The control: an answer says nothing of pictures.
-    await expect(page.getByText(/📎/)).toHaveCount(2);
+    await expect(page.getByText("1 picture", { exact: true })).toBeVisible();
+    await expect(page.getByText("2 pictures", { exact: true })).toBeVisible();
+    // The control: an answer says nothing of pictures. Each that went is after the file icon.
+    await expect(page.getByTestId("answer").getByText(/picture/)).toHaveCount(0);
+    await expect(page.getByTestId("icon-file")).toHaveCount(2);
+    await expect(page.getByText(/📎/)).toHaveCount(0);
     await page.unroute("**/v1/sessions/bbbb2222-y/history");
     await settle(page);
     await page.goBack();
