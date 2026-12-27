@@ -366,6 +366,7 @@ def test_cli_keeps_a_live_real_runtime_on_its_engine_and_switches_only_when_clos
 
     live = {"claude": True, "codex": False}
     calls: list[tuple[str, str]] = []
+    records: list[tuple[str, dict[str, Any]]] = []
 
     def plan(engine: str) -> dict[str, engine_limit.Choice]:
         return {"tech": engine_limit.Choice(engine, f"plan: {engine}")}
@@ -379,6 +380,7 @@ def test_cli_keeps_a_live_real_runtime_on_its_engine_and_switches_only_when_clos
     def ensure(engine: str, action: str) -> Any:
         def run(spec: Any, record: Any, *, recent: bool) -> Outcome:
             calls.append((engine, "ensure"))
+            records.append((engine, dict(record)))
             return Outcome(action, record={"sid": engine})
 
         return run
@@ -406,15 +408,18 @@ def test_cli_keeps_a_live_real_runtime_on_its_engine_and_switches_only_when_clos
     assert "next start would choose codex" in env["data"][0]["engine_reason"]
     assert invoke("--json", "workers", "start", "--confirm-prod-write")[0] == 0
     assert calls[-1] == ("claude", "ensure")
+    assert records[-1] == ("claude", {})
     assert invoke("--json", "workers", "restart", "--confirm-prod-write")[0] == 0
     assert calls[-1] == ("claude", "restart")
 
     live["claude"] = False
     assert invoke("--json", "workers", "start", "--confirm-prod-write")[0] == 0
     assert calls[-1] == ("codex", "ensure")
+    assert records[-1] == ("codex", {})
     monkeypatch.setattr(cli_routes.engine_limit, "choices", lambda *a, **k: plan("claude"))
     assert invoke("--json", "workers", "start", "--confirm-prod-write")[0] == 0
     assert calls[-1] == ("claude", "ensure")
+    assert records[-1] == ("claude", {"sid": "claude"})
 
 
 # --- the service and the configuration ---------------------------------------------------

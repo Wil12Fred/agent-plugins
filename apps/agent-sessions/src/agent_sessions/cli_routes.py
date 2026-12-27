@@ -353,25 +353,27 @@ def start(
                 ago = store.since_launch(name)
                 recent = ago is not None and 0 <= ago < grace
                 try:
+                    limited = route.profile in routes.planned
+                    default_engine = (
+                        routes.profiles[route.profile].engine
+                        if limited and route.profile in routes.profiles
+                        else ""
+                    )
                     outcome = route.runtime.ensure(
                         route.spec,
                         store.worker_record(
                             name,
                             route.runtime.key,
-                            default_engine=(
-                                routes.profiles[capped].engine if capped else ""
-                            ),
+                            default_engine=default_engine,
                         ),
                         recent=recent,
                     )
                 except Exception as exc:  # noqa: BLE001 - one worker that fails is a row
                     outcome = Outcome("error", f"worker failed: {exc}")
                 if outcome.record is not None:
-                    record_engine = (
-                        route.runtime.key if capped and route.profile in routes.planned else ""
-                    )
+                    record_engine = route.runtime.key if limited else ""
                     store.remember_worker(name, outcome.record, record_engine)
-                if capped and route.profile in routes.planned:
+                if limited:
                     store.remember_engine(name, route.runtime.key)
                 if outcome.launched:
                     store.remember_launch(name)
