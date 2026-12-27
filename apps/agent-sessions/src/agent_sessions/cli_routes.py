@@ -61,7 +61,7 @@ def _known(routes: Routes, store: AlertStore) -> dict[str, Worker]:
                 by_name=worker.by_name,
                 engine_reason=(
                     f"live on {probe.worker.runtime.key}; next start would choose "
-                    f"{plan.engine}" if plan is not None else "live"
+                    f"{plan.engine} ({plan.reason})" if plan is not None else "live"
                 ),
             )
             continue

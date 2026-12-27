@@ -214,6 +214,102 @@ sandbox = "danger-full-access"
     )
 
 
+def test_covered_keys_explain_a_known_restriction_and_are_reported_in_the_plan(
+    tmp_path: Any,
+) -> None:
+    """Rule: an explicitly covered default key makes the alternative valid and visible."""
+    text = f'''
+[profile.p]
+cwd = "{tmp_path}"
+engine = "claude"
+mode = "strict"
+limit = 80
+
+[profile.p.alternative]
+engine = "codex"
+model = "model"
+covered = ["mode"]
+
+[profile.p.codex]
+sandbox = "danger-full-access"
+'''
+    loaded = routes.parse(
+        text, "routes.toml", {"claude": FakeWorker("claude"), "codex": FakeCodex()}
+    )
+    found = loaded.profiles["p"]
+    assert found.alternative is not None and found.alternative.covered == ("mode",)
+    assert any("leaves out keys mode" in warning for warning in loaded.warnings)
+
+
+@pytest.mark.parametrize("covered", ["missing", "sandbox"])
+def test_covered_must_be_a_default_key_absent_from_the_alternative(
+    tmp_path: Any, covered: str
+) -> None:
+    """Rule: stale coverage cannot hide a new restriction or a key Codex already carries."""
+    text = f'''
+[profile.p]
+cwd = "{tmp_path}"
+engine = "claude"
+mode = "strict"
+limit = 80
+
+[profile.p.alternative]
+engine = "codex"
+model = "model"
+covered = ["{covered}"]
+
+[profile.p.codex]
+sandbox = "danger-full-access"
+'''
+    with pytest.raises(ConfigError, match="alternative.covered"):
+        routes.parse(
+            text, "routes.toml", {"claude": FakeWorker("claude"), "codex": FakeCodex()}
+        )
+
+
+def test_missing_alternative_keys_are_reported_all_at_once(tmp_path: Any) -> None:
+    """Rule: an unlisted restriction names every missing key, not just the first one."""
+    class Claude(FakeWorker):
+        def keys(self) -> frozenset[str]:
+            return super().keys() | {"plugin_dirs"}
+
+    text = f'''
+[profile.p]
+cwd = "{tmp_path}"
+engine = "claude"
+mode = "strict"
+plugin_dirs = ["plugins"]
+limit = 80
+
+[profile.p.alternative]
+engine = "codex"
+model = "model"
+
+[profile.p.codex]
+sandbox = "danger-full-access"
+'''
+    loaded = routes.parse(
+        text, "routes.toml", {"claude": Claude("claude"), "codex": FakeCodex()}
+    )
+    [warning] = [w for w in loaded.warnings if "cannot carry" in w]
+    assert "mode" in warning and "plugin_dirs" in warning
+
+
+def test_codex_never_approval_warns_for_unapproved_mcp_servers() -> None:
+    """Rule: approval=never needs explicit pre-approval for every configured MCP server."""
+    from agent_sessions.routes import _approval_warnings
+
+    warnings = _approval_warnings(
+        {
+            "approval": "never",
+            "config": ['mcp_servers.ready.default_tools_approval_mode="approve"'],
+        },
+        {"ready": "url", "missing": "url"},
+        "profile p (codex)",
+    )
+    assert warnings and "missing" in warnings[0] and "ready" not in warnings[0]
+
+
 def test_codex_alternative_mcp_tools_become_config_overrides(tmp_path: Any) -> None:
     """Rule: per-server Codex tool restrictions reach mcp_servers.<name> config keys."""
     text = f'''

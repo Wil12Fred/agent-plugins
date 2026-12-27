@@ -87,11 +87,13 @@ def choices(
         alternative = profile.alternative
         if alternative is None:
             raise ConfigError(f"{profile.where}: key 'alternative' is required with 'limit'")
+        covered_keys = tuple(getattr(alternative, "covered", ()))
+        covered = f"; covered keys: {', '.join(covered_keys)}" if covered_keys else ""
         alt_percent = found.get(alternative.engine)
         if alt_percent is None:
             reason = (
                 f"{default} at {percent:g}%, limit {limit}: "
-                f"{alternative.engine} limit unknown; using {alternative.engine}"
+                f"{alternative.engine} limit unknown; using {alternative.engine}{covered}"
             )
             planned[name] = Choice(alternative.engine, reason)
         elif alt_percent >= 100:
@@ -103,6 +105,6 @@ def choices(
         else:
             planned[name] = Choice(
                 alternative.engine,
-                f"{default} at {percent:g}%, limit {limit}: {alternative.engine}",
+                f"{default} at {percent:g}%, limit {limit}: {alternative.engine}{covered}",
             )
     return planned

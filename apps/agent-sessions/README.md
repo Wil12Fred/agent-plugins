@@ -90,6 +90,13 @@ failed validation. Unknown keys in an alternative table are refused. Codex alter
 restrict one MCP server with `[profile.<name>.codex.mcp_servers.<server>]` and
 `enabled_tools`/`disabled_tools`; these become `mcp_servers.<server>.*` launch overrides.
 
+When a restriction is deliberately covered outside the alternative, list it as
+`covered = ["key", ...]` in the alternative table. Every omitted key must be listed; stale
+entries or entries the alternative already carries are errors. Status and the service log name
+the covered keys when that alternative is selected. Codex with `approval = "never"` also needs
+`mcp_servers.<name>.default_tools_approval_mode="approve"` in its config for every MCP server;
+routes check warns when one is missing.
+
 Liveness is decided in one place for every worker operation: while the named tmux session exists
 and an engine process is running in it, that engine owns the worker, regardless of its current
 action or plan limit. Status reports that live engine separately from the engine a later start
