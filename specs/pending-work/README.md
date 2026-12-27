@@ -18,6 +18,6 @@ branch. The row on main tracks the proposal's status on main.
 | `feat/where-agents-work` | done | Add a skill that locates worktrees, local notes, delegated task files, and caches. See the [agent toolkit](../../plugins/agent-toolkit/README.md). |
 | `finish/slack-scope` | idea | Complete per-client session and event scoping and reconcile the changes with main. See the [Sessions API guide](../../apps/sessions-api/README.md) and the separate [Agent Store proposal](../agent-store/README.md). |
 | `spec/session-sandbox` | idea | Define per-session isolation, approval boundaries, and how permissions carry across supported engines. |
-| `workers/agent-plugins` | idea | Define the repository maintainer's worker profile and responsibilities. See [Agents and workers](../agents-and-workers/README.md). |
+| `workers/agent-plugins` | done | Define the repository maintainer's worker profile and responsibilities. See [Agents and workers](../agents-and-workers/README.md). |
 | `workers/agent-sessions` | idea | Define the coordinator worker's responsibilities for the shared checkout and sessions. See [Agents and workers](../agents-and-workers/README.md). |
 | `workers/sessions-app` | idea | Define the Sessions app worker profile and its ownership. See the [Sessions app spec](../sessions-app/README.md). |

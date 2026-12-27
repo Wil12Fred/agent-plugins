@@ -109,8 +109,12 @@ must be rewritten when the implementation changes.
 - The two unmeasured claims above: `--agents <file>` outside `--print`, and Codex `-c`
   overrides in an interactive session.
 
-- Whether a Claude agent's `skills` field resolves plugin skills (`plugin:skill`) when the
-  plugin is loaded with `--plugin-dir` in the same launch.
+- Whether a Claude agent's `skills` field preloads anything when given through `--agents`.
+  Measured 2027-01-01 with a one-turn probe (`claude -p --plugin-dir <agent-toolkit> --agents
+  '{"probe": {..., "skills": [<name>]}}' --agent probe`): with `verifying-a-claim` and with
+  `agent-toolkit:verifying-a-claim` alike, the session had the skill's one-line description and
+  not its body. No launch yet showed a body preloaded, so there is no control and neither form
+  is known to work; until one does, a profile's prompt tells it to load its skills itself.
 - Whether `model_instructions_file` replaces Codex's base instructions or adds to them; the
   measurement above shows only that the text arrives.
 - ~~The neutral `agent.toml` schema itself.~~ Settled: `opscore.agentprofile` refuses unknown keys,
