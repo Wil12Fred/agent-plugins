@@ -2230,13 +2230,13 @@ function ChatView({
 
 function makeStyles(c: Palette) {
   return StyleSheet.create({
-    screen: { flex: 1, backgroundColor: c.bg },
+    screen: { flex: 1, backgroundColor: c.background },
     header: { flexDirection: "row", alignItems: "center", height: HEADER_HEIGHT, paddingHorizontal: 4, borderBottomWidth: 1, borderColor: c.border, gap: 4 },
     headerSide: { flexDirection: "row", alignItems: "center" },
     headerButton: { width: HEADER_BUTTON, height: HEADER_BUTTON, alignItems: "center", justifyContent: "center" },
     limit: { height: HEADER_BUTTON, minWidth: HEADER_BUTTON, paddingHorizontal: 4, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 3 },
     limitText: { fontSize: 13, fontWeight: "600", fontVariant: ["tabular-nums"] },
-    warn: { color: c.warn },
+    warn: { color: c.warnText },
     section: { color: c.text, fontSize: 15, fontWeight: "700" },
     headerTitle: { flex: 1, textAlign: "center", fontSize: 17, fontWeight: "700", color: c.text },
     link: { color: c.accent, fontSize: 16, fontWeight: "600" },

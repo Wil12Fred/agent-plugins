@@ -108,7 +108,8 @@ are made this way; the rest of the app moves to it one screen at a time.
 
 Link the folder into the app's `node_modules` as `chat-ui`, and let Metro watch it and find React in the
 app's own modules (see [`sessions/metro.config.js`](sessions/metro.config.js)). Wrap the app in
-`ChatTheme`. `chat-ui/src/attachments` is imported by its path: it is the part on the phone's pickers and
+`ChatTheme`, with chat-ui's palette or the app's own built on it (`createTheme` does it, with the choice of
+System, Light or Dark; see [DESIGN.md](DESIGN.md) §1). `chat-ui/src/attachments` is imported by its path: it is the part on the phone's pickers and
 microphone, and needs `expo-audio`, `expo-document-picker` and `expo-image-picker`. Where files go, and
 with what key, is the app's (`FileDoor`); `apps/chat-files` is the server's side. Files chosen together go one after the other.
 One that did not reach the server is sent again by itself, three times in all, 1.5 s apart; what the server

@@ -1,4 +1,6 @@
 export * from "./theme";
+export * from "./palette";
+export * from "./appearance";
 export * from "./math";
 export * from "./markdown";
 export * from "./stream";

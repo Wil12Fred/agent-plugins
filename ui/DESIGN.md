@@ -12,11 +12,19 @@ Apple's HIG and WCAG 2.2 (sources at the end). It is a draft until both apps' se
   `TOUCH`, `COMPACT_SLOP`, `LINE`, `TIGHT_TEXT`, `MOST_SCALE`. The rules for using them are in
   [README "Sizes"](README.md#sizes) and are not repeated here: in short, a size is never a number written
   by hand, but a sum of tokens, explained where it is used.
-- **Colours** come from each app's own palette, by meaning, never by value: StudyTutor's
-  `src/theme/palette.ts` (light and dark, every pair checked for contrast by `theme-contrast.test.ts`) and
-  Sessions' `src/palette.ts`. Both hand `ChatTheme` the ten `ChatColors` (`text`, `muted`, `card`,
-  `sunken`, `border`, `accent`, `onAccent`, `danger`, `mine`, `onMine`). A chat-ui part paints only those
-  ten. Nowhere else in an app is a hex value or colour name written.
+- **Colours**: [`chat-ui/src/palette.ts`](chat-ui/src/palette.ts) is the one palette both apps paint
+  with, by meaning, never by value: StudyTutor's, light and dark, a superset of the ten `ChatColors`
+  (`text`, `muted`, `card`, `sunken`, `border`, `accent`, `onAccent`, `danger`, `mine`, `onMine`), which
+  are the palette's own colours under a second name. Every pair it draws is in `CONTRAST_PAIRS`, checked
+  in both schemes by `chat-ui/src/__tests__/palette.test.ts`. An app adds only what is its own on top,
+  and checks its own pairs with `failingPairs` too: StudyTutor its mastery bands and lesson states and
+  react-navigation's theme (`src/theme/palette.ts`), Sessions its engines' edges `claude` and `codex`
+  (`src/palette.ts`). What the person wrote is solid `accent` with `onAccent` text (`mine`, `onMine`);
+  what sits inside that bubble is in `onMine`, never a colour meant for a card. Words that warn are
+  `warnText`; `warn` is a stroke. The choice of System, Light or Dark is `createTheme` (`appearance.tsx`):
+  it hands the palette to `ChatTheme` and gives `useTheme` and `useStyles`; the app says where the
+  choice is kept, if anywhere. A chat-ui part paints only the ten. Nowhere else in an app is a hex value
+  or colour name written.
 - **Type**: the system font. Text inside a sized control takes a `LINE` step, which is where the letter
   sizes are named. Text that flows, outside a sized control, is not capped and follows the user's font
   size. `MOST_SCALE` applies only in a sized control.
