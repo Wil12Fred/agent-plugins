@@ -412,10 +412,14 @@ function LimitBox({ styles, engine, box, onPress }: { styles: Styles; engine: "c
   );
 }
 
+/** What each server last answered, while the app runs and nowhere else: a screen opened again
+ * shows it at once, rather than nothing for the seconds the server takes, and asks anew. */
+const lastLimits = new Map<string, { limits: PlanLimit[]; skew: number }>();
+
 /** The plan's limits as the server last read them, asked again each minute while a chat is open; its
  * clock is the server's, which `at` and `resets_at` are of. A server that shows none is not asked again. */
 function usePlanLimits(connection: Connection): { limits: PlanLimit[]; now: number; problem: string } {
-  const [got, setGot] = useState<{ limits: PlanLimit[]; skew: number; problem: string }>({ limits: [], skew: 0, problem: "" });
+  const [got, setGot] = useState<{ limits: PlanLimit[]; skew: number; problem: string }>(() => ({ ...(lastLimits.get(connection.base) ?? { limits: [], skew: 0 }), problem: "" }));
   const [, setTick] = useState(0);
   useEffect(() => {
     let live = true;
@@ -423,10 +427,16 @@ function usePlanLimits(connection: Connection): { limits: PlanLimit[]; now: numb
     const look = () => {
       if (off) return;
       planLimits(connection).then(
-        ({ limits, now }) => live && setGot({ limits, skew: now - Date.now() / 1000, problem: "" }),
+        ({ limits, now }) => {
+          const last = { limits, skew: now - Date.now() / 1000 };
+          lastLimits.set(connection.base, last);
+          if (live) setGot({ ...last, problem: "" });
+        },
         (failed: { code?: string; message?: string }) => {
           off = failed?.code === "not_set";
-          if (live) setGot((was) => ({ ...was, problem: off ? "" : failed?.message || "The limits could not be read." }));
+          // A server that shows none now has none: what it showed before is not kept.
+          if (off) lastLimits.delete(connection.base);
+          if (live) setGot((was) => (off ? { limits: [], skew: 0, problem: "" } : { ...was, problem: failed?.message || "The limits could not be read." }));
         },
       );
     };
@@ -1982,13 +1992,22 @@ function useListening(connection: Connection): Listening {
 function useDrawn(styles: Styles, connection: Connection) {
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
   const listen = useListening(connection);
-  return (item: Said) => {
+  const drawn = (item: Said) => {
     if (item.role === "user") return <Wrote styles={styles} content={item.content} at={item.at} images={item.images} />;
     if (item.role === "notice") return <Notice text={item.content} time={saidAt(item.at, "from")} />;
     if (item.role !== "agent") return <Theirs text={item.content} time={saidAt(item.at, "theirs")} tools listen={listen} />;
     const key = `${item.at} ${item.from} ${item.content}`;
     return <From name={item.from} text={item.content} time={saidAt(item.at, "from")} open={opened.has(key)} onOpen={() => setOpened((was) => new Set(was).add(key))} />;
   };
+  return (item: Said) =>
+    item.interrupted ? (
+      <View>
+        {drawn(item)}
+        <Text style={[styles.stopped, item.role === "user" && { alignSelf: "flex-end" }]}>Interrupted</Text>
+      </View>
+    ) : (
+      drawn(item)
+    );
 }
 
 function ChatView({
@@ -2217,6 +2236,7 @@ function makeStyles(c: Palette) {
     row: { flexDirection: "row", alignItems: "center", backgroundColor: c.card, borderRadius: 12, borderWidth: 1, borderColor: c.border, padding: 14, gap: 12 },
     draft: { color: c.accent, fontSize: 14 },
     // As high as the boxes, which are their text and padding: nothing here sets a height.
+    stopped: { ...LINE.caption, color: c.muted, marginTop: SPACE.xxs, paddingHorizontal: SPACE.xs },
     countLine: { flexDirection: "row", flexWrap: "wrap", alignItems: "stretch", columnGap: SPACE.s, rowGap: SPACE.s },
     // Like StudyTutor's practice table: a rounded cell, the number above, its word under it in muted.
     // 1 + 2 + 17 + 13 + 2 + 1 = 36.

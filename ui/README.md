@@ -21,7 +21,11 @@ phone / browser ──token──► sessions-api ──► agent-sessions (a co
 - **Under the filter, one line**: two boxes drawn like StudyTutor's practice cells, how much of each plan is
   used, Claude's edged in its brick red and ChatGPT's in black or white by the theme (the most used window; a
   tap opens the limits), then one control, "87 closed | 5 active", that shows only those; at a large font it
-  takes a line of its own. A search or the archived list says its count there instead.
+  takes a line of its own. A search or the archived list says its count there instead. The last limits a
+  server gave are kept in memory while the app runs (nothing is written down), so a screen opened again
+  shows them at once while the server, which asks Claude Code (some 4 s), reads them anew.
+- **A stop is drawn on what it stopped**: Claude Code writes "[Request interrupted by user…]" down as the
+  person's message; the app draws no bubble for it, and marks the message before it "Interrupted".
 - **Voice mode in a session** (the + menu): chat-ui's `VoiceBar` takes the composer's place. Each turn is
   heard by the server (`POST /v1/hear`, nothing kept) and shown to check before it goes ("Check before
   sending" starts on: a session acts on what it is told), then sent as a reply, and the answer is read aloud

@@ -1264,6 +1264,30 @@ test.describe.serial("a chat from start to forgotten", () => {
 
   const OPEN = "Open this session in a terminal on the server";
 
+  test("zf2. a stop is drawn on what it stopped, not as a bubble the person never wrote", async () => {
+    const at = (s: number) => new Date(Date.now() - 60_000 + s * 1000).toISOString();
+    const messages = [
+      { role: "user", content: "check the usage boxes", at: at(1) },
+      { role: "user", content: "[Request interrupted by user for tool use]", at: at(2) },
+      { role: "user", content: "fix the bubble first", at: at(3) },
+      { role: "assistant", content: "On it.", at: at(4) },
+    ];
+    await page.route("**/v1/sessions/dddd4444-w/history", (route) => route.fulfill({ headers: { "Access-Control-Allow-Origin": "*" }, json: { engine: "claude", sid: "dddd4444-w", messages } }));
+    await settle(page);
+    await page.getByRole("button", { name: "left open, claude, idle" }).click();
+    await expect(page.getByText("On it.")).toBeVisible();
+    await expect(page.getByText(/Request interrupted/)).toHaveCount(0);
+    await expect(page.getByText("Interrupted", { exact: true })).toHaveCount(1);
+    // On the message it stopped, and not on the one after it: the control.
+    const stopped = await page.getByText("check the usage boxes").boundingBox();
+    const mark = await page.getByText("Interrupted", { exact: true }).boundingBox();
+    const next = await page.getByText("fix the bubble first").boundingBox();
+    expect(stopped && mark && next && stopped.y < mark.y && mark.y < next.y).toBe(true);
+    await page.unroute("**/v1/sessions/dddd4444-w/history");
+    await page.goBack();
+    await settle(page);
+  });
+
   test("zg. an open session is closed after a yes: it stays on the screen, closed, and its next message goes", async () => {
     await page.route("**/v1/sessions/dddd4444-w/history", (route) => route.fulfill({ headers: { "Access-Control-Allow-Origin": "*" }, json: { engine: "claude", sid: "dddd4444-w", messages: [{ role: "assistant", content: "Ready when you are.", at: new Date().toISOString() }] } }));
     await settle(page);

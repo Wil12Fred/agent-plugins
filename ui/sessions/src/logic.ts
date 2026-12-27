@@ -98,6 +98,21 @@ export function closingWords(title: string, mode: string, asks: boolean): string
   ].join(" ");
 }
 
+/** What Claude Code writes down when the person stops it: as if the person had said it. */
+const STOPPED = /^\[Request interrupted by user( for tool use)?\]$/;
+
+/** A history with each stop on what it stopped: Claude Code writes a stop down as a message of
+ * the person's, which drawn as one is a bubble they never wrote. It goes, and what came before it
+ * is marked `interrupted`, as the terminal shows it. A stop with nothing before it just goes. */
+export function withStops<M extends { role: string; content: string; interrupted?: boolean }>(history: M[]): M[] {
+  const kept: M[] = [];
+  for (const one of history) {
+    if (one.role !== "user" || !STOPPED.test(one.content.trim())) kept.push(one);
+    else if (kept.length) kept[kept.length - 1] = { ...kept[kept.length - 1], interrupted: true };
+  }
+  return kept;
+}
+
 /** Where a history stood when something was sent: how many messages it had, and when the last one
  * was said. A long one is read by its newest 200, and its number then stays the same. */
 export type Stood = { count: number; at: string };

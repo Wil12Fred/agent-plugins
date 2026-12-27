@@ -1,6 +1,6 @@
 /* What the sessions app decides by itself. */
 
-import { findNested, sessionInLink, actionsFor, closingWords, connectorNote, effortWord, offeredFor, shortModel, ago, answerOf, answered, arrived, standing, matchesSearch, newKey, projectName, orderedModels, replyOf, titleOf, type Model, stepLine, stepsToShow, sessionHeading, foldersFor, writtenOf, insideLine, runningLine, nested, formAnswers, picked, modeChoices, modeWords, type Draft } from "../logic";
+import { withStops, findNested, sessionInLink, actionsFor, closingWords, connectorNote, effortWord, offeredFor, shortModel, ago, answerOf, answered, arrived, standing, matchesSearch, newKey, projectName, orderedModels, replyOf, titleOf, type Model, stepLine, stepsToShow, sessionHeading, foldersFor, writtenOf, insideLine, runningLine, nested, formAnswers, picked, modeChoices, modeWords, type Draft } from "../logic";
 import { SseDecoder } from "chat-ui/src/stream";
 
 it("a new chat has a new key the channel accepts", () => {
@@ -273,4 +273,23 @@ describe("answerOf", () => {
     expect(answerOf(done, stood)).toBe("First.\n\nThen this.");
     expect(answerOf(before, stood)).toBe("");
   });
+});
+
+it("a stop marks what it stopped and is no message of its own (Claude Code writes it as the person's)", () => {
+  const said = [
+    { role: "user", content: "do it" },
+    { role: "assistant", content: "Starting" },
+    { role: "user", content: "[Request interrupted by user for tool use]" },
+    { role: "user", content: "now this" },
+    { role: "user", content: "[Request interrupted by user]" },
+  ];
+  expect(withStops(said)).toEqual([
+    { role: "user", content: "do it" },
+    { role: "assistant", content: "Starting", interrupted: true },
+    { role: "user", content: "now this", interrupted: true },
+  ]);
+  // The control: words that only quote it, and an answer that says it, stay as they are.
+  const quoted = [{ role: "user", content: "why does [Request interrupted by user] show?" }, { role: "assistant", content: "[Request interrupted by user]" }];
+  expect(withStops(quoted)).toEqual(quoted);
+  expect(withStops([{ role: "user", content: "[Request interrupted by user]" }])).toEqual([]);
 });

@@ -6,7 +6,7 @@ import { openStream, SseDecoder, type XhrLike } from "chat-ui/src/stream";
 import type { VoiceApi } from "chat-ui/src/voice";
 
 import { type PlanLimit } from "./limits";
-import type { Model, SessionEvent } from "./logic";
+import { withStops, type Model, type SessionEvent } from "./logic";
 
 export type Connection = { base: string; token: string };
 export type ApiError = { code: string; message: string };
@@ -110,8 +110,11 @@ export function voiceApiOf(connection: Connection, make: () => XMLHttpRequest = 
 }
 
 /** How much of each plan limit is used, as last read on the server, and the server's clock. */
+/** The server asks Claude Code, which takes some 4 s and may take 30 when the machine is busy. */
+const LIMITS_TIMEOUT_MS = 40_000;
+
 export function planLimits(connection: Connection): Promise<{ limits: PlanLimit[]; now: number }> {
-  return call(connection, "GET", "/v1/limits");
+  return call(connection, "GET", "/v1/limits", LIMITS_TIMEOUT_MS);
 }
 
 export function forgetChat(connection: Connection, key: string): Promise<unknown> {
@@ -172,7 +175,7 @@ export type Held = { model?: string; effort?: string; tokens: number | null; win
 /** `agent`: another session's words, written to this one, by who `from` says; `notice`: something that
  * happened to one. */
 /** `images`: pictures the person's message carried, sent from somewhere else (a terminal, the web). */
-export type Said = { role: string; content: string; at?: string; from?: string; images?: number };
+export type Said = { role: string; content: string; at?: string; from?: string; images?: number; interrupted?: boolean };
 
 export function listMachineSessions(connection: Connection, archived = false): Promise<{ sessions: MachineSession[] }> {
   return call(connection, "GET", archived ? "/v1/sessions?archived=1" : "/v1/sessions", MACHINE_TIMEOUT_MS);
@@ -302,8 +305,10 @@ export function lookInside(connection: Connection, sid: string, id: string): Pro
   return call(connection, "GET", `/v1/sessions/${encodeURIComponent(sid)}/inside/${encodeURIComponent(id)}`, MACHINE_TIMEOUT_MS);
 }
 
-export function machineHistory(connection: Connection, sid: string): Promise<{ engine: string; sid: string; messages: Said[] }> {
-  return call(connection, "GET", `/v1/sessions/${encodeURIComponent(sid)}/history`, MACHINE_TIMEOUT_MS);
+/** What a session said, each stop drawn on what it stopped rather than as a message (`withStops`). */
+export async function machineHistory(connection: Connection, sid: string): Promise<{ engine: string; sid: string; messages: Said[] }> {
+  const history = await call<{ engine: string; sid: string; messages: Said[] }>(connection, "GET", `/v1/sessions/${encodeURIComponent(sid)}/history`, MACHINE_TIMEOUT_MS);
+  return { ...history, messages: withStops(history.messages) };
 }
 
 /** The stream so far is kept whole by XMLHttpRequest: past this, start a new one. */
