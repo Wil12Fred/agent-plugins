@@ -62,7 +62,7 @@ an accident the day the configured value goes missing.
 ```
 apps/       services and CLIs sharing `opscore` through a uv workspace; `apps/tests` is `make layers`
 plugins/    Claude Code and Codex plugins, installed by copying their directory
-            (agent-toolkit: 10 skills, 3 subagents, the `agentctl` CLI + MCP server)
+            (agent-toolkit: 11 skills, 3 subagents, the `agentctl` CLI + MCP server)
 ui/         what people see, in TypeScript: the Sessions app, and the chat parts any app can use
 workers/    the sessions this repository's own products run, as profiles
 tools/      what is not a package: the name gate, the skill checker, a VS Code extension
@@ -140,6 +140,12 @@ Claude Code frontmatter.
 
 Where one plugin ends and the next begins, and what each vendor loads from one:
 [`plugins/README.md`](plugins/README.md).
+
+## Where your work goes
+
+Worktrees in `.claude/worktrees/<name>/`, notes and caches in `.work/<agent>/`, both ignored; what a
+later session needs goes into the repository. Why, and for a sandboxed Codex session: the
+`placing-agent-work` skill.
 
 ## Documentation and specs
 
