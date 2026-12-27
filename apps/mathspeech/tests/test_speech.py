@@ -606,3 +606,18 @@ def test_a_letter_with_a_bar_or_a_hat_is_said() -> None:
     assert say("ε\u0302 = 0.5", "en") == Said("epsilon hat equals 0.5", True)
     assert say_prose("the mean x\u0304 is", "en")[0] == "the mean x bar is"
     assert say_prose("él está aquí", "es")[0] == "él está aquí"
+
+
+@pytest.mark.parametrize("lang", ["en", "es"])
+def test_a_contractions_apostrophe_is_never_a_prime(lang: str) -> None:
+    """Rule: "(I've)" was said "I prime ve". An apostrophe of a contraction or a possessive is
+    left to the voice, in prose and in a span. Control: a derivative keeps its prime, also
+    before another letter."""
+    for left in ("form (I've) here", "the A's (B's)", "(don't)", "(I'd)", "(I’ve)"):
+        assert say_prose(left, lang)[0] == left
+    plus = "plus" if lang == "en" else "más"
+    assert say("I'm + adj", lang).text == f"I'm {plus} adj"
+    assert "I'll" in say("I'll / I'd", lang).text and "I'd" in say("I'll / I'd", lang).text
+    prime = "prime" if lang == "en" else "prima"
+    for formula in ("f'(x)", "f'g + fg'", "u'v + uv'", "(f' + g)", "s' = 2", "d' + 1"):
+        assert prime in say(formula, lang).text

@@ -493,6 +493,11 @@ SUP_RUN = re.compile(f"[{_SUP_CHARS}]+")
 SUB_RUN = re.compile(f"[{_SUB_CHARS}]+")
 IDENTIFIER = re.compile(r"_*[A-Za-z][A-Za-z0-9]*(?:_[A-Za-z0-9]+)+(?![\w{])")
 """``pthread_mutex_t``, ``find_min``: a name in code, read as its words, not a subscript."""
+CONTRACTED = re.compile(
+    r"(?:[Ii]['’](?:m|d|ll|ve)|[A-Za-z]+n['’]t|[A-Za-z]{2,}['’](?:d|ll|ve|re)|[A-Za-z]+['’]s)(?![\w'’(])"
+)
+"""``I've``, ``don't``, ``x's``: an apostrophe, never a prime. ``f'g`` and ``u'v`` are
+products with a derivative."""
 UNDERSCORED = re.compile(r"_+[A-Za-z0-9]\w*")
 
 
@@ -619,6 +624,12 @@ def tokens(text: str) -> list[Tok]:
             found.append(Tok("name", "log*", spaced))
             spaced = False
             i += 4
+            continue
+        short = None if prev.isalnum() or prev == "_" else CONTRACTED.match(text, i)
+        if short:
+            found.append(Tok("name", short.group(0), spaced))
+            spaced = False
+            i = short.end()
             continue
         decimal = LEADING_DECIMAL.match(text, i)
         if decimal and not (prev.isalnum() or prev in (")", "]", "}", "_", ".", "'")):
@@ -1633,7 +1644,7 @@ _SYMBOL_WORDS: dict[str, tuple[str, str]] = {
 
 _CALLED = "|".join(sorted((re.escape(f) for f in FUNCTIONS if f.isalnum()), key=len)[::-1])
 STRONG = re.compile(
-    r"[\^=<>≤≥≈≠→±×∞∑∫√∇∂∈∉⊆⊂⊇⊃∪∩∀∃¬∧∨⌊⌋⌈⌉≪≫∖{}]|[α-ωΑ-Ωᾱŷ]|(?<!\w)[a-zA-Z][\u0302\u0304]|[a-zA-Z0-9]_[\w{(]|(?<!\w)[a-zA-Z]'"
+    r"[\^=<>≤≥≈≠→±×∞∑∫√∇∂∈∉⊆⊂⊇⊃∪∩∀∃¬∧∨⌊⌋⌈⌉≪≫∖{}]|[α-ωΑ-Ωᾱŷ]|(?<!\w)[a-zA-Z][\u0302\u0304]|[a-zA-Z0-9]_[\w{(]|(?<!\w)[a-zA-Z]'(?!(?:s|(?<=[Ii]')(?:m|d|ll|ve))(?![\w'(]))"
     rf"|[{_SUP_CHARS}{_SUB_CHARS}]|\d\(|~(?=\d)|(?<!\w)(?:[a-zA-Z]|\d+)!|\)!"
     r"|^\|{1,2}(?=[^\s|])|(?<=[^\s|])\|{1,2}$|\w·\w"  # |w|, ||x||, a·b; a spaced · is prose
     rf"|(?<![\w.])(?:[a-zA-Z]|{_CALLED})\(|^-\d|\w\*{{1,2}}\w"
