@@ -57,8 +57,8 @@ test.describe.serial("a chat from start to forgotten", () => {
     await page.getByRole("button", { name: "Connect" }).click();
     // One list from the start: the server's sessions are there already.
     await expect(page.getByRole("radio", { name: "3 active" })).toBeChecked();
-    // Under the filter, StudyTutor's cells: each engine's plan used, edged in its colour; then one
-    // control that chooses the closed or the active ones. The count is the control's, not a box.
+    // Over the search, a line of their own: each engine's plan used, edged in its colour. Under the
+    // filter, the one control that chooses the closed or the active ones. The count is the control's.
     await expect(page.getByTestId("box-chats")).toHaveCount(0);
     await expect(page.getByTestId("box-claude")).toHaveText("45%claude");
     await expect(page.getByTestId("box-codex")).toHaveText("8%chatgpt");
@@ -66,23 +66,32 @@ test.describe.serial("a chat from start to forgotten", () => {
     await expect(page.getByTestId("box-codex")).toHaveCSS("border-top-color", "rgb(0, 0, 0)");
     await expect(page.getByRole("button", { name: /^Claude weekly limit: 45 percent used/ })).toBeVisible();
     await expect(page.getByRole("radiogroup", { name: "Show" })).toBeVisible();
-    // One line on a narrow phone, nothing past the edge and nothing over another. Before, they took
-    // two lines and touched.
+    // At a narrow phone and a wide one: the boxes centred on their line, the same size, side by side
+    // with nothing over another, over the search; the control under it the whole width. Before, they
+    // sat on the left of the control's line, of two widths, and did not look centred.
     const wide = page.viewportSize()!;
-    await page.setViewportSize({ width: 360, height: wide.height });
     const at = async (id: string) => (await page.getByTestId(id).boundingBox())!;
-    const [claude, codex, closed, active] = [await at("box-claude"), await at("box-codex"), await at("shown-closed"), await at("shown-active")];
-    for (const one of [claude, codex, closed, active]) {
-      expect(one.x + one.width).toBeLessThanOrEqual(360 - 16);
-      expect(Math.abs(one.y + one.height / 2 - (claude.y + claude.height / 2))).toBeLessThan(4);
-      // Low: the figure over its word, tight. They stood 46 tall, more than the filter above them.
-      expect(one.height).toBeLessThanOrEqual(36);
+    for (const width of [360, 412]) {
+      await page.setViewportSize({ width, height: wide.height });
+      await settle(page);
+      const [line, claude, codex, search, closed, active, top] = [await at("limits-line"), await at("box-claude"), await at("box-codex"), (await page.getByTestId("list-top").getByLabel("Search").boundingBox())!, await at("shown-closed"), await at("shown-active"), await at("list-top")];
+      const middle = (claude.x + codex.x + codex.width) / 2;
+      expect(Math.abs(middle - (line.x + line.width / 2))).toBeLessThanOrEqual(1);
+      expect(Math.abs(claude.width - codex.width)).toBeLessThanOrEqual(0.5);
+      expect(Math.abs(claude.height - codex.height)).toBeLessThanOrEqual(0.5);
+      expect(Math.abs(claude.y - codex.y)).toBeLessThanOrEqual(0.5);
+      expect(codex.x).toBeGreaterThanOrEqual(claude.x + claude.width);
+      // Low: the figure over its word, tight, at the compact touch size.
+      expect(Math.round(claude.height)).toBe(36);
+      expect(line.y + line.height).toBeLessThanOrEqual(search.y);
+      expect(search.y + search.height).toBeLessThanOrEqual(closed.y);
+      expect(Math.abs(closed.y - active.y)).toBeLessThanOrEqual(0.5);
+      // The control spans the list's width, within its padding.
+      expect(Math.abs(closed.x - (top.x + 16))).toBeLessThanOrEqual(4);
+      expect(Math.abs(active.x + active.width - (top.x + top.width - 16))).toBeLessThanOrEqual(4);
+      // Two boxes fit: the line does not scroll.
+      expect(await page.getByTestId("limits-line").evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
     }
-    // Their height is their text and padding, 1 + 2 + 17 + 13 + 2 + 1: no number set by hand.
-    expect([Math.round(claude.height), Math.round(codex.height)]).toEqual([36, 36]);
-    expect(codex.x).toBeGreaterThanOrEqual(claude.x + claude.width);
-    expect(closed.x).toBeGreaterThanOrEqual(codex.x + codex.width);
-    expect(active.x).toBeGreaterThanOrEqual(closed.x + closed.width);
     await page.setViewportSize(wide);
     // A tap on an engine's box opens its limits.
     await page.getByTestId("box-codex").click();

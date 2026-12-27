@@ -412,14 +412,36 @@ function LimitBox({ styles, engine, box, onPress }: { styles: Styles; engine: "c
   );
 }
 
-/** What each server last answered, while the app runs and nowhere else: a screen opened again
- * shows it at once, rather than nothing for the seconds the server takes, and asks anew. */
-const lastLimits = new Map<string, { limits: PlanLimit[]; skew: number }>();
+/** The engines whose plans the list shows, in this order. */
+const ENGINES = ["claude", "codex"] as const;
+
+/** The plan's limits, a line of their own over the search: status, not a choice of chats. Centred
+ * while they fit and scrolled sideways when more sensors come, never on a second line. Each box is as
+ * wide as the others, so the line looks centred whatever its numbers. While the server is first asked
+ * a box holds a dash, so nothing moves when it answers; a server that shows none has no line. */
+function LimitsLine({ styles, plan, onOpen }: { styles: Styles; plan: ReturnType<typeof usePlanLimits>; onOpen: (engine: "claude" | "codex") => void }) {
+  const boxes = ENGINES.map((engine) => [engine, boxFor(plan.limits, engine, plan.now)] as const);
+  if (plan.none || (!plan.reading && !boxes.some(([, box]) => box))) return null;
+  return (
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.limitsRow} testID="limits-line">
+      {boxes.map(([engine, box]) =>
+        box ? (
+          <LimitBox key={engine} styles={styles} engine={engine} box={box} onPress={() => onOpen(engine)} />
+        ) : plan.reading ? (
+          <View key={engine} style={styles.countBox} accessibilityLabel={`${ENGINE_WORD[engine]} limit, being read`} testID={`box-${engine}-reading`}>
+            <Text style={[styles.countFigure, { color: styles.muted.color }]} maxFontSizeMultiplier={MOST_SCALE}>–</Text>
+            <Text style={styles.countWord} numberOfLines={1} maxFontSizeMultiplier={MOST_SCALE}>{ENGINE_WORD[engine]}</Text>
+          </View>
+        ) : null,
+      )}
+    </ScrollView>
+  );
+}
 
 /** The plan's limits as the server last read them, asked again each minute while a chat is open; its
  * clock is the server's, which `at` and `resets_at` are of. A server that shows none is not asked again. */
-function usePlanLimits(connection: Connection): { limits: PlanLimit[]; now: number; problem: string } {
-  const [got, setGot] = useState<{ limits: PlanLimit[]; skew: number; problem: string }>(() => ({ ...(lastLimits.get(connection.base) ?? { limits: [], skew: 0 }), problem: "" }));
+function usePlanLimits(connection: Connection): { limits: PlanLimit[]; now: number; problem: string; reading: boolean; none: boolean } {
+  const [got, setGot] = useState<{ limits: PlanLimit[]; skew: number; problem: string; asked?: boolean; none?: boolean }>({ limits: [], skew: 0, problem: "" });
   const [, setTick] = useState(0);
   useEffect(() => {
     let live = true;
@@ -427,16 +449,11 @@ function usePlanLimits(connection: Connection): { limits: PlanLimit[]; now: numb
     const look = () => {
       if (off) return;
       planLimits(connection).then(
-        ({ limits, now }) => {
-          const last = { limits, skew: now - Date.now() / 1000 };
-          lastLimits.set(connection.base, last);
-          if (live) setGot({ ...last, problem: "" });
-        },
+        ({ limits, now }) => live && setGot({ limits, skew: now - Date.now() / 1000, problem: "", asked: true }),
         (failed: { code?: string; message?: string }) => {
           off = failed?.code === "not_set";
           // A server that shows none now has none: what it showed before is not kept.
-          if (off) lastLimits.delete(connection.base);
-          if (live) setGot((was) => (off ? { limits: [], skew: 0, problem: "" } : { ...was, problem: failed?.message || "The limits could not be read." }));
+          if (live) setGot((was) => (off ? { limits: [], skew: 0, problem: "", asked: true, none: true } : { ...was, problem: failed?.message || "The limits could not be read.", asked: true }));
         },
       );
     };
@@ -450,7 +467,7 @@ function usePlanLimits(connection: Connection): { limits: PlanLimit[]; now: numb
       clearInterval(timer);
     };
   }, [connection]);
-  return { limits: got.limits, now: Date.now() / 1000 + got.skew, problem: got.problem };
+  return { limits: got.limits, now: Date.now() / 1000 + got.skew, problem: got.problem, reading: !got.asked, none: !!got.none };
 }
 
 /** Back one screen: the arrow alone, as on every phone; the gesture and the browser's Back do it too. */
@@ -708,6 +725,7 @@ function ChatsView({
       {/* What chooses the chats stays over them: only the chats are pulled to be read again. */}
       <View style={{ paddingHorizontal: 16, paddingTop: 16, paddingBottom: 8, gap: 8 }} testID="list-top">
         {notice ? <Text style={styles.notice} numberOfLines={3} ellipsizeMode="tail">{notice}</Text> : null}
+        {sessions ? <LimitsLine styles={styles} plan={plan} onOpen={(engine) => setPanel(`limits:${engine}`)} /> : null}
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <TextInput
             style={[styles.field, { flex: 1 }]}
@@ -741,16 +759,9 @@ function ChatsView({
             ) : null}
           </View>
         ) : null}
-        {/* One line at a phone's width: the limits on the left, the choice of closed or active filling
-            the rest; at a larger font the choice goes whole to a line of its own (UI/UX review, 2026-12-26). */}
+        {/* Over the chats, the choice of closed or active, the whole width; the limits went to a line of
+            their own over the search (UI/UX review, 2026-12-26). */}
         <View style={styles.countLine}>
-          {sessions ? (
-            (["claude", "codex"] as const).map((engine) => (
-              <LimitBox key={engine} styles={styles} engine={engine} box={boxFor(plan.limits, engine, plan.now)} onPress={() => setPanel(`limits:${engine}`)} />
-            ))
-          ) : (
-            <Text style={[styles.muted, { alignSelf: "center" }]}>{loading ? "Reading the server's sessions…" : ""}</Text>
-          )}
           {sessions && !archived && !searching && (closed || active) ? (
             <View style={styles.segments} accessibilityRole="radiogroup" accessibilityLabel="Show">
               {([["closed", closed], ["active", active]] as const).map(([to, n]) => {
@@ -2237,10 +2248,11 @@ function makeStyles(c: Palette) {
     draft: { color: c.accent, fontSize: 14 },
     // As high as the boxes, which are their text and padding: nothing here sets a height.
     stopped: { ...LINE.caption, color: c.muted, marginTop: SPACE.xxs, paddingHorizontal: SPACE.xs },
-    countLine: { flexDirection: "row", flexWrap: "wrap", alignItems: "stretch", columnGap: SPACE.s, rowGap: SPACE.s },
+    countLine: { flexDirection: "row" },
+    limitsRow: { flexGrow: 1, justifyContent: "center", alignItems: "center", columnGap: SPACE.s },
     // Like StudyTutor's practice table: a rounded cell, the number above, its word under it in muted.
     // 1 + 2 + 17 + 13 + 2 + 1 = 36.
-    countBox: { minWidth: 60, paddingHorizontal: SPACE.s, paddingVertical: SPACE.xxs, alignItems: "center", justifyContent: "center", borderRadius: RADIUS.s, borderWidth: 1, borderColor: c.border, backgroundColor: c.card },
+    countBox: { minWidth: 2 * TOUCH.compact, minHeight: TOUCH.compact, paddingHorizontal: SPACE.s, paddingVertical: SPACE.xxs, alignItems: "center", justifyContent: "center", borderRadius: RADIUS.s, borderWidth: 1, borderColor: c.border, backgroundColor: c.card },
     countFigure: { ...LINE.figure, ...TIGHT_TEXT, fontWeight: "700", fontVariant: ["tabular-nums"], color: c.text },
     countWord: { ...LINE.caption, ...TIGHT_TEXT, color: c.muted },
     claudeEdge: { color: c.claude },
@@ -2252,7 +2264,7 @@ function makeStyles(c: Palette) {
     segmentOn: { backgroundColor: c.accent },
     segmentText: { ...LINE.label, ...TIGHT_TEXT, color: c.text, fontWeight: "500" },
     segmentTextOn: { color: c.onAccent, fontWeight: "700" },
-    countWords: { flexGrow: 1, alignSelf: "center", textAlign: "right" },
+    countWords: { flexGrow: 1, textAlign: "center", textAlignVertical: "center", minHeight: TOUCH.compact, lineHeight: TOUCH.compact },
     need: { color: c.text, fontSize: 14, fontWeight: "700" },
     needs: { marginHorizontal: 16, marginBottom: 4, padding: 10, gap: 4, borderRadius: 10, borderWidth: 1, borderColor: c.accent, backgroundColor: c.card },
     within: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 44, marginTop: 4 },
