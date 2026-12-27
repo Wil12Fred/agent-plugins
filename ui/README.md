@@ -130,7 +130,9 @@ End, and "Check before sending". It knows no app. The app gives:
   `bad_sound`, puts it on hold); `parts(sentence)` the ids of its sound,
   `source(id)` where each is, `warm()` (optional) loads the ear while the person speaks. What `extra` holds is
   the app's: `send` gets it with those words, also when they are sent again after a failure.
-- `options: { endSilenceMs, checkByDefault, vad? }`; `texts: VoiceTexts`, every word shown or said, in the
+- `options: { endSilenceMs, checkByDefault, holdUnderWords?, showHearRest?, holdOnSound?, scrollIntoView?, vad? }`;
+  short turns use a default floor of two words, and the other options default to today's behaviour;
+  `texts: VoiceTexts`, every word shown or said, in the
   app's language (`VOICE_ENGLISH` to start from); `announce`, how the app tells a screen reader;
   `readCheck` and `keepCheck`, where "Check before sending" is kept.
 - `send(text, meta)`, which sends the words and calls `voice.loop.answer(soFar, done)` as the reply comes.

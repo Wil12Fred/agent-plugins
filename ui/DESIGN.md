@@ -87,6 +87,11 @@ The platforms agree, so both apps do this on Android, iOS and the web:
   at the trailing end the microphone, and Send last. While an answer comes in, Stop takes Send's place,
   never both at once. Common messaging apps place them so. Voice mode's own
   button (Talk, the waveform) is trailing as well, beside the composer or inside it before Send.
+- **Voice mode per place**: an app tunes the bar with `VoiceOptions`, never with its own props on
+  `VoiceBar`: `holdUnderWords` (0 lets one-word answers through, as a spoken exam needs),
+  `showHearRest`, `holdOnSound` (false closes the microphone while another sound plays instead of
+  holding) and `scrollIntoView`. Each defaults to the chat's behaviour; the evaluator's first words use
+  `VoiceLoop.speak`.
 - **Close** of a sheet, a dialog or a full-screen viewer is the top trailing corner, an Icon `close`
   with "Close" as its name.
 - **Dialogs**: the buttons are in one row at the trailing end. The dismissive one (Cancel, Keep) is

@@ -60,14 +60,21 @@ export function clock(seconds: number | undefined): string {
 
 /** One recording at a time: whoever starts stops the one before. */
 export function oneAtATime() {
-  let current: (() => void) | null = null;
+  type Stop = (() => void) & { resume?: () => void };
+  let current: Stop | null = null;
   return {
-    start(stop: () => void) {
-      if (current && current !== stop) current();
+    start(stop: Stop) {
+      if (current && current !== stop) {
+        if (!stop.resume) stop.resume = current.resume;
+        current();
+      }
       current = stop;
     },
-    end(stop: () => void) {
-      if (current === stop) current = null;
+    end(stop: Stop) {
+      if (current !== stop) return;
+      current = null;
+      stop.resume?.();
+      stop.resume = undefined;
     },
     /** Silence, whoever it is. */
     stop() {

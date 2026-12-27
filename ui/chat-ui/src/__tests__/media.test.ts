@@ -79,3 +79,14 @@ test("silence stops whoever sounds, once, and one that comes after can sound", (
   one.start(a);
   expect(a).toHaveBeenCalledTimes(1);
 });
+
+test("passes a suspended recording's resume callback to the sound that replaced it", () => {
+  const one = oneAtATime();
+  const voice = Object.assign(jest.fn(), { resume: jest.fn() });
+  const clip = jest.fn();
+  one.start(voice);
+  one.start(clip);
+  one.end(clip);
+  expect(voice).toHaveBeenCalledTimes(1);
+  expect(voice.resume).toHaveBeenCalledTimes(1);
+});
