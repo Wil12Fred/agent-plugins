@@ -969,6 +969,7 @@ test.describe.serial("a chat from start to forgotten", () => {
     await page.getByRole("radio", { name: "0 active" }).click();
     await page.getByRole("button", { name: "Show all" }).click();
     // What was written and not sent.
+    await page.getByRole("radio", { name: "3 closed" }).click();
     await settle(page);
     await page.getByRole("button", { name: /^old thing 1, / }).click();
     await reply.fill("half a thought,\nand more");
