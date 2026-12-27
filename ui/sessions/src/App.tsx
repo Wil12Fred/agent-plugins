@@ -35,7 +35,7 @@ import { useVoice, VoiceBar, VOICE_ENGLISH, type Voice, type VoiceOptions } from
 import { draftOf, forgetDrafts, givenBack, keepDraft, useDraft } from "./drafts";
 import { FormView } from "./Form";
 import { InsidePanel } from "./Inside";
-import { ALL, howMany, isActive, labelFor, passes, QUESTIONS, rowsOf, statusOf, toggled, type Filters, type Shown } from "./filters";
+import { ALL, howMany, isActive, isClosed, labelFor, passes, QUESTIONS, rowsOf, statusOf, toggled, type Filters, type Shown } from "./filters";
 import { ConnectorsPanel, FiltersPanel, LimitsPanel, ModelPanel, ModePanel, SkillsPanel } from "./Panels";
 import { boxFor, shownFor, type LimitShown, type PlanLimit } from "./limits";
 import { pop, push, replace, top } from "./nav";
@@ -675,10 +675,10 @@ function ChatsView({
   const searching = search.trim() !== "";
   useQueuesVersion();
   // A search looks through them all.
-  const looked = searching ? rows : shownOnes === "active" ? rows.filter(isActive) : shownOnes === "closed" ? rows.filter((row) => !isActive(row)) : rows;
+  const looked = searching ? rows : shownOnes === "active" ? rows.filter(isActive) : shownOnes === "closed" ? rows.filter(isClosed) : rows;
   const shown = looked.filter((row) => passes(row, filters) && matchesSearch({ title: row.heading, project: row.project, name: row.under, sid: row.session.sid, engine: row.agent }, search));
   /** Closed ones and active ones that the other filters let through: what the two buttons show. */
-  const closed = archived || searching ? 0 : rows.filter((row) => passes(row, filters) && !isActive(row)).length;
+  const closed = archived || searching ? 0 : rows.filter((row) => passes(row, filters) && isClosed(row)).length;
   const active = archived || searching ? 0 : rows.filter((row) => passes(row, filters) && isActive(row)).length;
   const chosen = howMany(filters) + (archived ? 1 : 0);
   const narrowed = howMany(filters) > 0 || searching;
@@ -731,7 +731,7 @@ function ChatsView({
           filters={filters}
           onChange={setFilters}
           shown={shownOnes}
-          counts={archived ? (sessions ? { archived: through(rows) } : {}) : { active: through(rows.filter(isActive)), closed: through(rows.filter((row) => !isActive(row))), all: through(rows) }}
+          counts={archived ? (sessions ? { archived: through(rows) } : {}) : { active: through(rows.filter(isActive)), closed: through(rows.filter(isClosed)), all: through(rows) }}
           count={sessions ? shown.length : undefined}
           onShown={setShownOnes}
           onClose={() => setPanel(null)} /> : null}
