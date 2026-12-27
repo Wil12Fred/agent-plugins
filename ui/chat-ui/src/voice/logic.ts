@@ -279,6 +279,11 @@ export function stateLine(phase: Phase, who: string, texts: VoiceTexts, bargeByV
   return muted && ["writing", "checking", "showing", "sending"].includes(phase) ? { ...line, words: `${line.words} ${texts.line.mutedAfter}` } : line;
 }
 
+/** ▶ and ⏸ have an emoji form, which a phone may draw in colour and larger than the word beside them:
+ * U+FE0E asks for the text form (ui/DESIGN.md, a status mark in running text). ● and ◌ have none. */
+const SPEAKING_MARK = "\u25B6\uFE0E";
+const PAUSED_MARK = "\u23F8\uFE0E";
+
 function lineOf(phase: Phase, who: string, texts: VoiceTexts, bargeByVoice: boolean, paused: Paused, muted: boolean): { mark: string; words: string } {
   const words = texts.line;
   switch (phase) {
@@ -295,9 +300,9 @@ function lineOf(phase: Phase, who: string, texts: VoiceTexts, bargeByVoice: bool
     case "sending":
       return { mark: "◌", words: words.answering(who) };
     case "speaking":
-      return { mark: "▶", words: muted ? words.speakingMuted(who) : words.speaking(who, bargeByVoice) };
+      return { mark: SPEAKING_MARK, words: muted ? words.speakingMuted(who) : words.speaking(who, bargeByVoice) };
     case "paused":
-      return { mark: "⏸", words: paused === "muted" ? words.muted : words.held[paused] };
+      return { mark: PAUSED_MARK, words: paused === "muted" ? words.muted : words.held[paused] };
     default:
       return { mark: "◌", words: words.starting };
   }

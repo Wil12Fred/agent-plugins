@@ -112,7 +112,7 @@ describe("the words", () => {
   it("the state line says only what is true", () => {
     expect(stateLine("speaking", "Alex", T, true).words).toBe("Alex is speaking — talk or press Stop to interrupt");
     expect(stateLine("speaking", "Alex", T, false).words).toBe("Alex is speaking — press Stop to interrupt");
-    expect(stateLine("paused", "Alex", T, false, "idle")).toEqual({ mark: "⏸", words: "On hold — nothing heard for 2 minutes" });
+    expect(stateLine("paused", "Alex", T, false, "idle")).toEqual({ mark: "⏸\uFE0E", words: "On hold — nothing heard for 2 minutes" });
     expect(stateLine("paused", "Alex", T, false, "left").words).toBe("On hold — you left the screen");
     expect(stateLine("paused", "Alex", T, false, "muted").words).toBe("Muted — the microphone is off");
     expect(stateLine("speaking", "Alex", T, false, "muted", true).words).toBe("Alex is speaking — muted, so it will not listen after");
