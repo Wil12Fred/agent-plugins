@@ -54,6 +54,32 @@ agent-sessions workers start --profile tech --session tech-T-101 --engine <other
 The state file remembers the engine a session runs on, so a later `start`, `status`, `restart`
 and `doctor` use the same one; moving a running session to another engine is refused.
 
+#### Choosing an engine by plan usage
+
+A profile may choose an alternative only when a new process is launched. `limit` is the percent
+of the default engine's highest plan window; at or above it, `alternative` is used when its own
+fresh usage is below 100%:
+
+```toml
+[profile.agent-sessions]
+engine = "claude"
+limit = 80
+
+[profile.agent-sessions.alternative]
+engine = "codex"
+model = "<model>"
+
+[profile.agent-sessions.codex]
+sandbox = "<sandbox>"
+approval = "<approval>"
+```
+
+Usage comes from `limits_command` (default `plan-limits --json list`). Unknown, stale, failed or
+slow readings keep the default and are shown in `workers status` and the service log. A running
+worker is never moved. Each limited profile keeps one runtime record per engine, so switching
+away and back resumes the corresponding conversation. `routes check` refuses a missing or
+unknown alternative, an invalid limit, or an alternative that cannot carry a default restriction.
+
 A session of a profile with several is started only by its name — never by `workers start` alone
 nor when the service comes up — and is counted however it is started. It is remembered once it
 started, so `status`, `restart` and `doctor` know it; `workers forget --session <name>` drops one

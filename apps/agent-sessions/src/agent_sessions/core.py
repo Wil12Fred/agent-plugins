@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from logging import getLogger
 from pathlib import Path
 from typing import Any
 
+from agent_sessions import engine_limit
 from agent_sessions import routes as routes_mod
 from agent_sessions import settings as settings_mod
 from agent_sessions.alerts import Limits
@@ -164,6 +165,10 @@ def build(
     plugins = registry(settings, seams)
     settings = settings.with_channels(plugins.channels())
     routes = routes_mod.load(settings, plugins.workers())
+    routes = replace(
+        routes,
+        planned=engine_limit.choices(routes.profiles, settings["limits_command"]),
+    )
     routes_mod.check_via(routes, plugins.channels())
     records = store(settings, routes, seams)
     sessions = Sessions(

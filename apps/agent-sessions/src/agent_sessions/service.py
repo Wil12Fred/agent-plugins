@@ -194,12 +194,15 @@ def listen(core: Core, channels: tuple[Channel, ...]) -> None:
 
 def _log_routes(core: Core, logger: Logger) -> None:
     for route in core.routes.routes:
+        plan = core.routes.planned.get(route.worker_profile)
+        reason = f" — {plan.reason}" if plan is not None and plan.reason else ""
         logger.info(
-            "alert route %r from %s: %d channel(s) (+%d test) -> worker %r (%s)",
+            "alert route %r from %s: %d channel(s) (+%d test) -> worker %r (%s)%s",
             route.name,
             core.routes.source,
             len(route.channels),
             len(route.test_channels),
             route.session,
             route.runtime.key,
+            reason,
         )

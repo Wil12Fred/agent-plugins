@@ -66,7 +66,9 @@ class Delivery:
             self.logger.error("alert %s in %s: no route watches it", event.kind, event.channel)
             self._record_failure(event.kind, event.key, why)
             return "error"
-        worker = route.worker
+        worker = self.routes.workers(
+            self.store.instances(), self.store.engines()
+        ).get(route.session, route.worker)
         with self._lock:
             self.store.enqueue(worker.session, self._entry(event, channel))
             with self.store.worker_lock(worker.session, wait=False) as held:
@@ -90,7 +92,7 @@ class Delivery:
 
     def drain(self) -> dict[str, str]:
         """Offer every queued prompt to its worker once; ``{worker: outcome}``."""
-        workers = self.routes.workers()
+        workers = self.routes.workers(self.store.instances(), self.store.engines())
         out: dict[str, str] = {}
         with self._lock:
             self.store.flush()
@@ -189,7 +191,7 @@ class Delivery:
     def _ask(self, route: Worker, method: str, *args: str) -> tuple[Outcome, bool]:
         """What the runtime answered, and whether it raised instead: a plugin that raises has
         failed, it has not stopped the rest."""
-        record = self.store.worker_record(route.session)
+        record = self.store.worker_record(route.session, route.runtime.key)
         recent = self.recent(route.session)
         try:
             outcome: Outcome = getattr(route.runtime, method)(
@@ -216,7 +218,10 @@ class Delivery:
 
     def _remember(self, route: Worker, outcome: Outcome) -> None:
         if outcome.record is not None:
-            self.store.remember_worker(route.session, outcome.record)
+            engine = route.runtime.key if route.profile in self.routes.planned else ""
+            self.store.remember_worker(route.session, outcome.record, engine)
+        if route.profile in self.routes.planned:
+            self.store.remember_engine(route.session, route.runtime.key)
         if outcome.launched:
             self._launched[route.session] = self.monotonic()
             self.store.remember_launch(route.session)
