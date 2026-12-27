@@ -69,6 +69,13 @@ claude-sessions new --name my-worker --cwd /path/to/project --terminal tmux \
   --mcp-config /path/to/mcp.json --setting-sources project --confirm-prod-write
 ```
 
+In tmux a session is named after `--name`, as given; without it, `claude-<first 8 characters of
+its id>`, both for `new` and for `open`, and `where` is the `tmux attach -t <name>` that reaches it.
+A Konsole or VS Code window keeps the readable title `claude <id8>`.
+
+*Open proposal, not built:* names that say what runs in them, such as
+`{model}-{agent}-{number}`, to be decided.
+
 ### A headless worker: one keyed session
 
 **What still runs in it** (`inside.running`). A live row carries `running`: `{agents, commands}`,

@@ -271,15 +271,18 @@ def open_terminal_session(
     if prompt:
         command += f" {shlex.quote(prompt)}"
 
-    title = name or f"claude {sid[:8]}"
     if terminal == "tmux":
         # A new session is often launched from inside Claude Code. Use the same clean
         # tmux environment as managed workers so CLAUDECODE/session variables from the
         # parent do not turn it into a child session or suppress project customizations.
+        # Its tmux name is the one :func:`reopen` gives, with no space: ``tmux attach -t`` it.
+        title = name or f"claude-{sid[:8]}"
         ok, where = cleanenv.worker_tmux(
             extra_environment={**cleanenv.forwarded_environment(), **runtime_environment}
         ).launch(title, str(cwd), shlex.split(command))
+        where = f"tmux attach -t {shlex.quote(title)}" if ok else where
     else:
+        title = name or f"claude {sid[:8]}"
         ok, where = terminals.open_terminal(command, cwd, name=title, terminal=terminal)
     return (sid if ok else None), where
 
