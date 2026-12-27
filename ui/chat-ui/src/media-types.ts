@@ -60,26 +60,38 @@ export function clock(seconds: number | undefined): string {
 
 /** One recording at a time: whoever starts stops the one before. */
 export function oneAtATime() {
+  // A stop may carry `resume`: what to do when the sound that replaced it ends (a suspended
+  // voice reopens its microphone). It is carried to the replacing sound, never copied, and kept
+  // here rather than on the callers' functions, so a stop reused across plays holds no stale one.
   type Stop = (() => void) & { resume?: () => void };
   let current: Stop | null = null;
+  const pending = new WeakMap<Stop, () => void>();
+  const take = (stop: Stop): (() => void) | undefined => {
+    const carried = pending.get(stop) ?? stop.resume;
+    pending.delete(stop);
+    return carried;
+  };
   return {
     start(stop: Stop) {
       if (current && current !== stop) {
-        if (!stop.resume) stop.resume = current.resume;
+        const carried = take(current);
         current();
+        if (carried && !stop.resume) pending.set(stop, carried);
       }
       current = stop;
     },
     end(stop: Stop) {
       if (current !== stop) return;
       current = null;
-      stop.resume?.();
-      stop.resume = undefined;
+      const carried = pending.get(stop);
+      pending.delete(stop);
+      carried?.();
     },
     /** Silence, whoever it is. */
     stop() {
       const last = current;
       current = null;
+      if (last) pending.delete(last);
       last?.();
     },
   };

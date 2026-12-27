@@ -90,3 +90,21 @@ test("passes a suspended recording's resume callback to the sound that replaced 
   expect(voice).toHaveBeenCalledTimes(1);
   expect(voice.resume).toHaveBeenCalledTimes(1);
 });
+
+test("a carried resume is used once: a replaced sound played again later does not reopen the voice", () => {
+  const one = oneAtATime();
+  const voice = Object.assign(jest.fn(), { resume: jest.fn() });
+  const a = jest.fn();
+  const b = jest.fn();
+  one.start(voice);
+  one.start(a);
+  one.start(b);
+  one.end(b);
+  expect(voice.resume).toHaveBeenCalledTimes(1);
+  const fresh = jest.fn();
+  one.start(fresh);
+  one.start(a);
+  one.end(a);
+  expect(voice.resume).toHaveBeenCalledTimes(1);
+  expect(a).not.toHaveProperty("resume");
+});
