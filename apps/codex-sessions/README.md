@@ -88,6 +88,12 @@ conflict that keeps the prompt queued. A turn cut short stays open in the transc
 written by the running process counts. `restart` waits for a turn to end and resumes the thread
 (`fresh`: a new one); a dialog is not waited for, since nothing in it ends by itself.
 
+An interactive worker's permission prompt is read from its terminal because Codex does not store it
+in `state_5.sqlite`. Listings, activity and events expose `needs` with `kind="permission"` and
+`permission={id, tool, text}`; `text` retains the complete command and reason, or the complete MCP
+question and fields. `answer_permission` re-reads the terminal before typing option 1 (or ESC to
+refuse), and refuses without typing if the dialog changed.
+
 ### A headless worker: one keyed session
 
 `terminal = "headless"` is a worker with no process between turns, for a **keyed** profile of

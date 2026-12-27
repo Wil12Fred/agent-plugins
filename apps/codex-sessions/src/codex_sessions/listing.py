@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from codex_sessions import config
+from codex_sessions import config, permissions
 from codex_sessions.processes import codex_processes, match_clients
 from codex_sessions.state import active_turns, thread_metadata
 from codex_sessions.transcripts import _parsed, load_sessions, shorten
@@ -55,6 +55,7 @@ def list_sessions(
             "parent": s.parent or "",
             "opening": s.first_user[:OPENING],
             "pid": matched.get(s.sid),
+            "needs": permissions.asking(s.sid) if s.sid in matched else None,
             "name": metadata.get(s.sid, {}).get("name", ""),
             "updated_at": s.mtime,
         }

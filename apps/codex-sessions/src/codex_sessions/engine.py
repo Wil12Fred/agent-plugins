@@ -18,6 +18,7 @@ from codex_sessions import (
     config,
     listing,
     messages,
+    permissions,
     processes,
     saved,
     sessions,
@@ -135,6 +136,9 @@ class CodexEngine:
 
     def activity(self, sid: str) -> dict[str, Any]:
         return activity.activity(sid)
+
+    def answer_permission(self, sid: str, call: str, allow: bool) -> tuple[bool, str]:
+        return permissions.answer(sid, call, allow)
 
     def inside(self, sid: str) -> list[dict[str, Any]]:
         return activity.inside(sid)
