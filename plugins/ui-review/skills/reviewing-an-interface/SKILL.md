@@ -55,9 +55,10 @@ A clean run proves only those rules. Reading order, wording and sense need a per
 
 | Source | What it settles |
 |---|---|
+| [The course books](references/books.md), over MCP | the rule and its explanation, cited by book, version and locator; never an exercise |
 | [ISO 9241-110 principles](references/iso-9241-110.md) | whether the dialogue serves the task: seven questions |
 | [WCAG 2.2 on a phone](references/wcag-on-a-phone.md) | the numbers and the criteria that fail most often |
-| The app's own conventions | the same thing looks, is called and behaves the same everywhere |
+| The app's own conventions | the same thing looks, is called and behaves the same everywhere; its design guideline (a `DESIGN.md`) when it has one |
 
 **The app's conventions come before taste.** Find its shared components first. A screen that draws
 its own button, chat or header where a shared one exists is a finding by itself: it is how two

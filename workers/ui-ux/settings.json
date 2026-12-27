@@ -1,0 +1,19 @@
+{
+  "$comment": "Permissions of the ui-ux worker: it reads anything it is pointed at, writes only into its own folder, consults the books and talks to other sessions; it never edits a file.",
+  "autoMemoryEnabled": false,
+  "permissions": {
+    "allow": [
+      "Read",
+      "Grep",
+      "Glob",
+      "Skill",
+      "Write(/var/tmp/ui-ux/**)",
+      "mcp__books__*",
+      "mcp__sessions__*"
+    ],
+    "deny": [
+      "Edit",
+      "NotebookEdit"
+    ]
+  }
+}

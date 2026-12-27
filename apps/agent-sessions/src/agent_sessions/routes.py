@@ -842,13 +842,12 @@ def _label(raw: Any, index: int, source: str) -> str:
     return f"routes file {source}: route #{index + 1}"
 
 
-def _keyed_tables(data: Mapping[str, Any]) -> bool:
-    """The file declares a keyed profile: it needs no route to be of use. Any ``keyed`` counts,
-    so a wrong value is refused by the profile's own check, naming the key."""
+def _profile_tables(data: Mapping[str, Any]) -> bool:
+    """The file declares a profile: it needs no route to be of use. A keyed one is a pool an
+    application's channel fills; any other is a worker started by name (or kept up by the
+    service when enabled), as a profile no route names always was. Each is checked as a profile."""
     tables = data.get("profile", {})
-    return isinstance(tables, dict) and any(
-        isinstance(t, dict) and "keyed" in t for t in tables.values()
-    )
+    return isinstance(tables, dict) and any(isinstance(t, dict) for t in tables.values())
 
 
 def _tables(
@@ -862,7 +861,7 @@ def _tables(
     if project is not None:
         data = project.complete(data)
     tables = data.get("route", [])
-    if tables == [] and _keyed_tables(data):
+    if tables == [] and _profile_tables(data):
         return data, []
     if not isinstance(tables, list) or not tables:
         raise ConfigError(

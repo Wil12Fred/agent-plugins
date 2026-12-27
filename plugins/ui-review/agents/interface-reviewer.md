@@ -2,7 +2,8 @@
 name: interface-reviewer
 description: >
   Reviews a running app or a set of screens for usability, accessibility and consistency, against
-  ISO 9241-110's principles, WCAG 2.2 and the app's own components, walking real tasks on an
+  the course books served over MCP, ISO 9241-110's principles, WCAG 2.2, the app's design guideline
+  and its own components, walking real tasks on an
   emulator or a test browser. Returns findings ranked by severity, each with its evidence, the rule
   and the smallest fix. Use before shipping a visible change, or when asked whether an app is clear,
   consistent or accessible. It reports and never edits. Do not use for code structure
@@ -34,10 +35,18 @@ Never change a file of the project.
 ## The work
 
 1. Write the scope: app, device, density, font scale, theme, tasks. Ask the brief, not your memory.
-2. Read the list of shared components in the source, so that you know what should look alike.
-3. Walk each task through its states; one screenshot per state, and **look at each one**.
-4. Measure: run the checker on every screen; compute contrast from the theme's own colours.
-5. Try to break each finding before writing it: is it there on a second try? Does the source explain
+2. Read the app's design guideline if it has one (for example a `DESIGN.md`: tokens, icon set,
+   placement) and the list of shared components, so that you know what should look alike. A screen
+   that breaks the guideline is a finding, with the guideline's section as its rule.
+3. Look the rules up in the course books (the `books` MCP server, as the skill's
+   `references/books.md` says): book, version and locator, never an exercise. When the server is
+   not there, say so at the top of the report and go on with the bundled references.
+4. Walk each task through its states; one screenshot per state, and **look at each one**.
+5. Measure: run the checker on every screen; compute contrast from the theme's own colours.
+6. Name what a web build cannot show (keyboard and insets, a permission dialog taking the app to
+   the background, audio focus and route, Android font padding, the screen reader's order) under
+   *Not reviewed*, as needing a device, rather than passing it.
+7. Try to break each finding before writing it: is it there on a second try? Does the source explain
    it (a larger touch area, a platform control)? Drop what does not hold.
 
 ## The report

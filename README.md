@@ -30,7 +30,7 @@ plugins/slack-bridge/      Claude Code and Codex: 1 skill — for a session work
 plugins/sdlc/              Claude Code and Codex: 15 skills — Delivery method (SDLC): spec-driven commands, tickets, reviews
 plugins/google-workspace/  Claude Code and Codex: 3 skills — Google Workspace, from public docs
 plugins/browser-automation/ Claude Code and Codex: 3 skills — Browser automation, from public docs
-plugins/ui-review/         Claude Code and Codex: 1 skill, and 1 subagent for Claude Code — Interface review, from public docs
+plugins/ui-review/         Claude Code and Codex: 2 skills, and a reviewer and a designer agent for Claude Code — Interface review and design, from public docs and the course books
 plugins/mobile-release/    Claude Code and Codex: 5 skills — Mobile release, from public docs
 plugins/jira/              Claude Code and Codex: 2 skills — JIRA Cloud API, from public docs
 plugins/gitlab/            Claude Code and Codex: 2 skills — GitLab API, from public docs
@@ -42,6 +42,7 @@ ui/                        what people see, in TypeScript (`ui/README.md`)
 ├── sessions/              the Sessions app, Android and web: every session in one list, read and written to
 └── chat-ui/               the parts of a chat any app can use
 workers/chat/              the session behind a chat that only talks
+workers/ui-ux/             a front end's UI/UX agent, one session per front end (ui-review's method)
 
 apps/                      services and CLIs, sharing `opscore`
 ├── opscore/               errors, output, secrets, env, guard, http, sql guard
@@ -85,7 +86,7 @@ apps/                      services and CLIs, sharing `opscore`
 | `plugins/agent-toolkit` | 341 |
 | `apps/slack-app` | 39 |
 | `apps/slack-bridge` | 265 unit + 26 integration (parity with the code before the split, standalone, e2e) |
-| `apps/agent-sessions` | 564 + 3 integration |
+| `apps/agent-sessions` | 565 + 3 integration |
 | `apps/claude-sessions` | 489 + 7 integration |
 | `apps/codex-sessions` | 218 + 4 integration |
 | `apps/terminals` | 55 + 3 integration |

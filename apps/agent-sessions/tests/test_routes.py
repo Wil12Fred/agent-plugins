@@ -403,6 +403,18 @@ def test_a_profile_no_route_names_is_a_worker_and_may_have_several(project: Path
     assert "tech" not in loaded.workers()  # several sessions: none exists until started
 
 
+def test_a_file_of_profiles_alone_needs_no_route(project: Path) -> None:
+    """Rule: a file that only declares profiles is a file of workers, keyed or not (an agent's
+    profile, started by name in a session of its own). It was refused for having no [[route]]
+    unless one was keyed, though a profile no route names is a worker. Control: a file with
+    neither a route nor a profile is still refused."""
+    alone = parse(f'[profile.ui]\ncwd = "{project}"\ninstances = 3\nenabled = false\n')
+    assert alone.routes == () and alone.warnings == ()
+    assert alone.profiles["ui"].instances == 3 and not alone.profiles["ui"].enabled
+    with pytest.raises(ConfigError, match=r"no \[\[route\]\] defined"):
+        parse('workspace_url = ""\n')
+
+
 def test_enabled_belongs_to_a_profile(project: Path) -> None:
     with pytest.raises(ConfigError, match="key 'enabled' belongs to a profile"):
         parse(route_toml(project, enabled=False))
