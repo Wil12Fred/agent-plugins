@@ -11,8 +11,7 @@ from typing import Any
 
 from opscore.errors import ConfigError
 
-STALE = 15 * 60
-TIMEOUT = 10.0
+TIMEOUT = 45.0
 
 
 @dataclass(frozen=True)
@@ -42,6 +41,8 @@ def usage(
             list(command), capture_output=True, text=True, timeout=TIMEOUT, check=False
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
+        if isinstance(exc, FileNotFoundError):
+            return {}, f"limits command not found: {command[0] if command else '<empty>'}"
         return {}, f"limits unavailable: {exc}"
     if result.returncode != 0:
         return {}, f"limits command failed ({result.returncode})"
@@ -51,10 +52,12 @@ def usage(
     current = time.time() if now is None else now
     found: dict[str, float] = {}
     for row in rows:
-        engine, percent, at = row.get("engine"), row.get("percent"), row.get("at")
+        engine = row.get("engine")
+        percent = row.get("percent")
+        resets_at = row.get("resets_at")
         if not isinstance(engine, str) or not isinstance(percent, int | float):
             continue
-        if not isinstance(at, int | float) or current - float(at) > STALE:
+        if not isinstance(resets_at, int | float) or float(resets_at) <= current:
             continue
         found[engine] = max(found.get(engine, 0.0), float(percent))
     return found, "" if found else "limits unknown or stale"
@@ -73,7 +76,10 @@ def choices(
         default, limit = profile.engine, int(profile.limit)
         percent = found.get(default)
         if percent is None:
-            planned[name] = Choice(default, f"{default} limit unknown: using {default}")
+            planned[name] = Choice(
+                default,
+                f"{problem or f'{default} limit unknown'}; using {default}",
+            )
             continue
         if percent < limit:
             planned[name] = Choice(default, f"{default} at {percent:g}%, limit {limit}: {default}")
@@ -85,9 +91,9 @@ def choices(
         if alt_percent is None:
             reason = (
                 f"{default} at {percent:g}%, limit {limit}: "
-                f"{alternative.engine} limit unknown; using {default}"
+                f"{alternative.engine} limit unknown; using {alternative.engine}"
             )
-            planned[name] = Choice(default, reason)
+            planned[name] = Choice(alternative.engine, reason)
         elif alt_percent >= 100:
             reason = (
                 f"{default} at {percent:g}%, limit {limit}: "
@@ -99,8 +105,4 @@ def choices(
                 alternative.engine,
                 f"{default} at {percent:g}%, limit {limit}: {alternative.engine}",
             )
-    if problem:
-        for name, profile in limited.items():
-            if name not in planned:
-                planned[name] = Choice(profile.engine, problem)
     return planned

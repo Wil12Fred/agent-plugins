@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from logging import Logger, getLogger
 from threading import Lock
 from typing import Any
@@ -115,9 +115,8 @@ class Delivery:
         came eight hours later, with the alert nobody received.
         """
         out: dict[str, str] = {}
-        for name, route in self.routes.workers(
-            self.store.instances(), self.store.engines()
-        ).items():
+        for name, planned in self.routes.workers(self.store.instances()).items():
+            route = self._running_route(planned) or planned
             if not route.enabled or route.by_name:
                 continue
             with self._lock, self.store.worker_lock(name, wait=False) as held:
@@ -131,6 +130,43 @@ class Delivery:
             self.logger.info("worker %r on start: %s — %s", name, outcome.action, outcome.reason)
             out[name] = outcome.action
         return out
+
+    def _running_route(self, planned: Worker) -> Worker | None:
+        """Return the engine that already owns a session, if any.
+
+        A persisted engine is only a hint: a worker may have been stopped, or a process may
+        have been started on the other engine. Inspecting every engine under the worker lock
+        keeps a relaunch from creating a second conversation.
+        """
+        profile = self.routes.profiles.get(planned.profile)
+        if profile is None:
+            return None
+        for engine in profile.engines:
+            candidate = profile.instance(planned.session, engine)
+            record = self.store.worker_record(
+                planned.session,
+                engine,
+                default_engine=profile.engine,
+            )
+            try:
+                state = candidate.runtime.inspect(candidate.spec, record)
+            except Exception as exc:  # noqa: BLE001 - one engine must not stop the service
+                self.logger.warning(
+                    "worker %r: could not inspect %s while choosing an engine: %s",
+                    planned.session,
+                    engine,
+                    exc,
+                )
+                continue
+            if state.action in {"idle", "busy", "conflict"}:
+                return replace(
+                    candidate,
+                    via=planned.via,
+                    enabled=planned.enabled,
+                    by_name=planned.by_name,
+                    engine_reason=planned.engine_reason,
+                )
+        return None
 
     # --- the hand-over --------------------------------------------------------
     def _deliver(self, route: Worker) -> str:
@@ -191,7 +227,12 @@ class Delivery:
     def _ask(self, route: Worker, method: str, *args: str) -> tuple[Outcome, bool]:
         """What the runtime answered, and whether it raised instead: a plugin that raises has
         failed, it has not stopped the rest."""
-        record = self.store.worker_record(route.session, route.runtime.key)
+        default = self.routes.profiles.get(route.profile)
+        record = self.store.worker_record(
+            route.session,
+            route.runtime.key,
+            default_engine=default.engine if default is not None else "",
+        )
         recent = self.recent(route.session)
         try:
             outcome: Outcome = getattr(route.runtime, method)(

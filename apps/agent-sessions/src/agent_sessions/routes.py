@@ -35,6 +35,7 @@ must not take the listener down, but it must not go unnoticed either.
 
 from __future__ import annotations
 
+import json
 import tomllib
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
@@ -647,6 +648,39 @@ def _agent_keys(raw: Mapping[str, Any], where: str, agents: Agents) -> dict[str,
     }
 
 
+def _mcp_tool_overrides(section: Mapping[str, Any], where: str) -> dict[str, Any]:
+    """Turn per-server tool restrictions into ``--config`` overrides."""
+    servers = section.get("mcp_servers")
+    if servers is None:
+        return dict(section)
+    if not isinstance(servers, Mapping):
+        raise ConfigError(f"{where}: key 'mcp_servers' must be a table")
+    overrides = list(section.get("config", ()))
+    if not isinstance(overrides, list | tuple) or not all(
+        isinstance(one, str) for one in overrides
+    ):
+        raise ConfigError(f"{where}: key 'config' must be a list of 'key=value' strings")
+    for name, server_values in servers.items():
+        if not isinstance(name, str) or not isinstance(server_values, Mapping):
+            raise ConfigError(f"{where}: key 'mcp_servers' must map names to tables")
+        unknown = sorted(set(server_values) - {"enabled_tools", "disabled_tools"})
+        if unknown:
+            raise ConfigError(
+                f"{where}: mcp_servers.{name}: unknown key {unknown[0]!r}",
+                detail="only enabled_tools and disabled_tools are supported",
+            )
+        for key in ("enabled_tools", "disabled_tools"):
+            if key not in server_values:
+                continue
+            tools = server_values[key]
+            if not isinstance(tools, list) or not all(isinstance(tool, str) for tool in tools):
+                raise ConfigError(f"{where}: mcp_servers.{name}.{key} must be a list of strings")
+            overrides.append(f"mcp_servers.{name}.{key}={json.dumps(tools)}")
+    converted = {**section, "config": overrides}
+    converted.pop("mcp_servers", None)
+    return converted
+
+
 def _profile(
     name: Any,
     raw: Any,
@@ -731,6 +765,8 @@ def _profile(
         engine = runtimes[key]
         runs_agents(engine)
         label = f"{where} ({key})"
+        if alternative is not None and key == alternative.engine:
+            section = _mcp_tool_overrides(section, label)
         mine = engine.keys() - ROUTE_KEYS
         if key == runtime.key and (twice := sorted(set(top) & set(section))):
             raise ConfigError(
@@ -742,7 +778,16 @@ def _profile(
                 f"{label}: key {inside[0]!r} belongs to the profile, not to one engine",
                 detail="the same agent runs on whichever engine starts it",
             )
-        warnings += [f"{label}: unknown key {k!r} ignored" for k in sorted(set(section) - mine)]
+        unknown = sorted(set(section) - mine)
+        if alternative is not None and key == alternative.engine and unknown:
+            raise ConfigError(
+                f"{label}: unknown key {unknown[0]!r}",
+                detail=(
+                    "unknown keys in an alternative are refused because they may "
+                    "weaken a restriction"
+                ),
+            )
+        warnings += [f"{label}: unknown key {k!r} ignored" for k in unknown]
         own = {**(top if key == runtime.key else {}), **section, **agent, "cwd": raw["cwd"]}
         own = {k: v for k, v in own.items() if k in mine | {"cwd"}}
         _, said = engine.parse({**own, "session": name}, label)
@@ -754,21 +799,29 @@ def _profile(
         engines[runtime.key], more = (runtime, own), [*more, *said]
     if alternative is not None:
         if alternative.engine not in engines:
-            raise ConfigError(
-                f"{where}: key 'alternative.engine' is {alternative.engine!r}",
-                detail=f"expected one of: {', '.join(sorted(engines))}",
+            warnings.append(
+                f"{where}: key 'alternative.engine' is {alternative.engine!r}; "
+                f"expected one of: {', '.join(sorted(engines))}; using {runtime.key}"
             )
-        default_keys = set(engines[runtime.key][1]) - {"cwd", "session", "terminal"}
-        alternative_keys = set(engines[alternative.engine][1]) - {"cwd", "session", "terminal"}
-        missing = default_keys - alternative_keys
-        if "permission_mode" in missing and "approval" in alternative_keys:
-            missing.remove("permission_mode")
-        if missing:
-            raise ConfigError(
-                f"{where}: alternative {alternative.engine!r} cannot carry "
-                f"key {sorted(missing)[0]!r}",
-                detail="the alternative must have a counterpart for every default restriction",
-            )
+            alternative = None
+            limit = None
+        else:
+            default_keys = set(engines[runtime.key][1]) - {"cwd", "session", "terminal"}
+            alternative_keys = set(engines[alternative.engine][1]) - {
+                "cwd",
+                "session",
+                "terminal",
+            }
+            missing = default_keys - alternative_keys
+            if "permission_mode" in missing and "approval" in alternative_keys:
+                missing.remove("permission_mode")
+            if missing:
+                warnings.append(
+                    f"{where}: alternative {alternative.engine!r} cannot carry "
+                    f"key {sorted(missing)[0]!r}; using {runtime.key}"
+                )
+                alternative = None
+                limit = None
     enabled = _enabled(raw.get("enabled", True), where)
     keys = {
         **engines[runtime.key][1],

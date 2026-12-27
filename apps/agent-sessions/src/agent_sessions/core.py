@@ -93,7 +93,13 @@ def worker_of(routes: Routes, records: AlertStore) -> Callable[[str], str | None
 
     def find(sid: str) -> str | None:
         for name, route in sorted(routes.workers(records.instances(), records.engines()).items()):
-            if route.runtime.owns(records.worker_record(name), sid):
+            profile = routes.profiles.get(route.profile)
+            record = records.worker_record(
+                name,
+                route.runtime.key,
+                default_engine=profile.engine if profile is not None else "",
+            )
+            if route.runtime.owns(record, sid):
                 return name
         return None
 

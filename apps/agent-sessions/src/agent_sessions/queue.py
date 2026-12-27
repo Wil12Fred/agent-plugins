@@ -271,11 +271,15 @@ class AlertStore:
             return None if self._expired(thread, alert, limit) else dict(alert)
 
     # --- worker records -------------------------------------------------------
-    def worker_record(self, name: str, engine: str = "") -> dict[str, Any]:
+    def worker_record(
+        self, name: str, engine: str = "", *, default_engine: str = ""
+    ) -> dict[str, Any]:
         """What its runtime recorded for worker ``name`` (empty when nothing)."""
         with self._reading():
             if engine and (records := self._engine_workers.get(name)) is not None:
                 return dict(records.get(engine) or {})
+            if engine and default_engine and engine != default_engine:
+                return {}
             return dict(self._workers.get(name) or {})
 
     def remember_worker(self, name: str, record: Record, engine: str = "") -> None:

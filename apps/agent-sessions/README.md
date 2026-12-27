@@ -74,11 +74,21 @@ sandbox = "<sandbox>"
 approval = "<approval>"
 ```
 
-Usage comes from `limits_command` (default `plan-limits --json list`). Unknown, stale, failed or
-slow readings keep the default and are shown in `workers status` and the service log. A running
-worker is never moved. Each limited profile keeps one runtime record per engine, so switching
-away and back resumes the corresponding conversation. `routes check` refuses a missing or
-unknown alternative, an invalid limit, or an alternative that cannot carry a default restriction.
+Usage comes from `limits_command` (default `plan-limits --json list`) and remains valid until each
+window's `resets_at`; age alone does not make a reading stale. After reset, or when the command
+fails, times out or is not found, the default remains the safe choice and the reason is shown in
+`workers status` and the service log. An unknown alternative does not block a switch; only a
+known alternative at 100% does. The command is run once per launch decision and may be an
+absolute path.
+
+A running worker is never moved. Before launching, the service inspects both engines and keeps
+the one already running, even if the plan has changed. Each limited profile keeps one runtime
+record per engine, while a record from before this feature belongs to the default engine, so
+switching away and back resumes the corresponding conversation. A restriction the alternative
+cannot carry leaves that profile on its default and is logged; `routes check` reports it as a
+failed validation. Unknown keys in an alternative table are refused. Codex alternatives may
+restrict one MCP server with `[profile.<name>.codex.mcp_servers.<server>]` and
+`enabled_tools`/`disabled_tools`; these become `mcp_servers.<server>.*` launch overrides.
 
 A session of a profile with several is started only by its name — never by `workers start` alone
 nor when the service comes up — and is counted however it is started. It is remembered once it

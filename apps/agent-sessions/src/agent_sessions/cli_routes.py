@@ -50,38 +50,56 @@ def _known(routes: Routes, store: AlertStore) -> dict[str, Worker]:
     for name, worker in list(known.items()):
         plan = routes.planned.get(worker.profile)
         current = store.engines().get(name)
+        profile = routes.profiles.get(worker.profile)
         if (
             plan is not None
             and current
             and current != plan.engine
-            and not _running(worker, store, 0.0)
+            and profile is not None
+            and not _running(
+                worker,
+                store,
+                0.0,
+                profile.engine,
+            )
         ):
-            profile = routes.profiles.get(worker.profile)
-            if profile is not None:
-                known[name] = replace(
-                    profile.instance(name, plan.engine),
-                    by_name=worker.by_name,
-                    engine_reason=plan.reason,
-                )
+            known[name] = replace(
+                profile.instance(name, plan.engine),
+                by_name=worker.by_name,
+                engine_reason=plan.reason,
+            )
     return known
 
 
-def _running(worker: Worker, store: AlertStore, grace: float) -> bool:
+def _running(
+    worker: Worker, store: AlertStore, grace: float, default_engine: str = ""
+) -> bool:
     """Whether a session of it is up: launched within the grace (it may not be listed yet), or
     the next hand-over would not have to launch it."""
     ago = store.since_launch(worker.session)
     if ago is not None and 0 <= ago < grace:
         return True
     try:
-        step = worker.runtime.inspect(worker.spec, store.worker_record(worker.session))
+        step = worker.runtime.inspect(
+            worker.spec,
+            store.worker_record(
+                worker.session,
+                worker.runtime.key,
+                default_engine=default_engine,
+            ),
+        )
     except Exception:  # noqa: BLE001 - one that cannot be read counts as up: never one too many
         return True
     return step.action != "launch"
 
 
-def inspect(route: Worker, store: AlertStore) -> dict[str, Any]:
+def inspect(route: Worker, store: AlertStore, default_engine: str = "") -> dict[str, Any]:
     """What the next hand-over would do to a worker. Reads, never writes."""
-    record = store.worker_record(route.session)
+    record = store.worker_record(
+        route.session,
+        route.runtime.key,
+        default_engine=default_engine,
+    )
     try:
         step = route.runtime.inspect(route.spec, record)
     except Exception as exc:  # noqa: BLE001 - one worker that cannot be read is a row too
@@ -124,9 +142,25 @@ def check(
         store = _store(settings, loaded)
         for row, route in zip(rows, loaded.routes, strict=True):
             # ``worker`` named the runtime; the hand-over's answer takes its place, as always.
-            row["runtime"], row["worker"] = row["worker"], inspect(route.worker, store)
+            row["runtime"], row["worker"] = row["worker"], inspect(
+                route.worker,
+                store,
+                loaded.profiles[route.worker.profile].engine
+                if route.worker.profile in loaded.profiles
+                else "",
+            )
+    bad_alternative = next(
+        (
+            warning
+            for warning in loaded.warnings
+            if "alternative" in warning and "using " in warning
+        ),
+        None,
+    )
     get_output().result(
-        {"source": loaded.source or None, "routes": rows, "warnings": list(loaded.warnings)}
+        {"source": loaded.source or None, "routes": rows, "warnings": list(loaded.warnings)},
+        ok=bad_alternative is None,
+        message=bad_alternative,
     )
 
 
@@ -155,7 +189,13 @@ def status(json_mode: JsonOption = False) -> None:
             "enabled": route.enabled,
             "runtime": route.runtime.key,
             "pending": len(store.pending(name)),
-            **inspect(route, store),
+            **inspect(
+                route,
+                store,
+                routes.profiles[route.profile].engine
+                if route.profile in routes.profiles
+                else "",
+            ),
         }
             for name, route in sorted(known.items())
     ]
@@ -285,7 +325,13 @@ def start(
                 try:
                     outcome = route.runtime.ensure(
                         route.spec,
-                        store.worker_record(name, route.runtime.key),
+                        store.worker_record(
+                            name,
+                            route.runtime.key,
+                            default_engine=(
+                                routes.profiles[capped].engine if capped else ""
+                            ),
+                        ),
                         recent=recent,
                     )
                 except Exception as exc:  # noqa: BLE001 - one worker that fails is a row
@@ -385,7 +431,13 @@ def restart(
     if fresh and not getattr(route.runtime, "restarts_fresh", False):
         raise ValidationError(f"worker {name!r} cannot be restarted with --fresh")
     store = _store(settings, routes)
-    record = store.worker_record(name, route.runtime.key)
+    record = store.worker_record(
+        name,
+        route.runtime.key,
+        default_engine=routes.profiles[route.profile].engine
+        if route.profile in routes.profiles
+        else "",
+    )
     if not permitted(
         Consequence.LOCAL_PROCESS,
         "restart the worker",
