@@ -5,7 +5,7 @@ import { useEffect, useRef, useState, type ComponentRef } from "react";
 import { ActivityIndicator, Keyboard, Modal, PixelRatio, Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 
 import { Icon, type IconName } from "./Icon";
-import { useChatColors, useChatStyles, type ChatColors } from "./theme";
+import { COMPACT_SLOP, SPACE, TOUCH, useChatColors, useChatStyles, type ChatColors } from "./theme";
 
 /** Something that goes with the message. */
 export type Attached = { key: string; name: string; note?: string; state: "sending" | "ready" | "failed" };
@@ -92,8 +92,8 @@ export function Composer({ value, onChange, onSend, onStop: stop, queues = false
                 </Pressable>
               ) : null}
               {onRemove ? (
-                <Pressable onPress={() => onRemove(one.key)} hitSlop={12} accessibilityRole="button" accessibilityLabel={`Remove ${one.name}`}>
-                  <Icon name="close" size={18} color={colors.muted} />
+                <Pressable style={styles.remove} onPress={() => onRemove(one.key)} hitSlop={COMPACT_SLOP} accessibilityRole="button" accessibilityLabel={`Remove ${one.name}`}>
+                  <Icon name="close" size={CHIP_MARK} color={colors.muted} />
                 </Pressable>
               ) : null}
             </View>
@@ -223,6 +223,12 @@ const EDGE = 10;
 /** A button and the gap after it: what the field leaves free on a side with one. */
 const BESIDE = 44;
 
+/** A chip's remove mark, the 18 it was drawn at. Its button is padded out to `TOUCH.compact` around it,
+ * with `COMPACT_SLOP` beyond on a phone (a browser has no `hitSlop`, so there the 36 is the target, over
+ * WCAG 2.5.8's 24), and takes the padding back in margins: the chip is drawn as large as before. */
+const CHIP_MARK = SPACE.l + SPACE.xxs;
+const CHIP_MARK_PAD = (TOUCH.compact - CHIP_MARK) / 2;
+
 /** In a browser a press takes the focus from the field first: it would close, and the button would
  * be gone before the press ended. A phone leaves the focus where it is. */
 const KEEPS_FOCUS = Platform.OS === "web" ? ({ onMouseDown: (event: { preventDefault: () => void }) => event.preventDefault() } as object) : {};
@@ -262,6 +268,7 @@ const makeStyles = (c: ChatColors) =>
     chip: { flexDirection: "row", alignItems: "center", gap: 10, backgroundColor: c.card, borderColor: c.border, borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 8 },
     chipFailed: { borderColor: c.danger },
     chipWords: { flex: 1 },
+    remove: { padding: CHIP_MARK_PAD, margin: -CHIP_MARK_PAD },
     chipName: { color: c.text, fontSize: 14, fontWeight: "600" },
     note: { color: c.muted, fontSize: 13 },
     failed: { color: c.danger, fontSize: 13 },
