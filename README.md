@@ -12,7 +12,7 @@ tools/skillcheck.py             both vendors' plugin rules; skills route, link a
 
 plugins/agent-toolkit/     Claude Code and Codex (Codex: skills and MCP, not the subagents or hook)
 ├── src/agentctl/          the CLI and the MCP server
-├── skills/                10 skills — SKILL.md, so Claude Code, Codex, Gemini and Cursor all read them
+├── skills/                11 skills — SKILL.md, so Claude Code, Codex, Gemini and Cursor all read them
 ├── agents/                3 subagents — Claude Code only
 ├── hooks/                 a SessionStart hook: injects the project's agent registry, if it has one
 ├── examples/              an agent registry for a fictitious project
@@ -210,6 +210,7 @@ Codex CLI, Gemini CLI and Cursor.
 | `measuring-technical-debt` | the ratchet, and how a debt signal ends up unable to observe what it names |
 | `design-patterns` | before writing or restructuring code: the project's design profile or a default one, and a catalog of when each pattern is needed and when it is over-engineering |
 | `choosing-connectors-and-apps` | which account connectors and apps a session loads, and how a project switches one on |
+| `starting-a-repository` | a new repository's first files, in the language its audience reads, with the rule a tool measures |
 | `closing-a-review-loop` | why only a Stop hook cannot be skipped, and six ways a convergence gate fails closed while its header says it fails open |
 
 ## Third-party integrations
