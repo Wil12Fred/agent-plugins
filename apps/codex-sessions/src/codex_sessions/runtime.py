@@ -541,7 +541,8 @@ def _start(spec: CodexWorker, resume: str | None, *, replace: bool) -> Started:
             last_screen = tmux.capture(spec.session)
         if not tmux.exists(spec.session):
             detail = f"; last pane output={last_screen!r}" if last_screen else ""
-            return Started("gone", f"Codex exited right after the launch ({what}; {context}{detail})")
+            message = f"Codex exited right after the launch ({what}; {context}{detail})"
+            return Started("gone", message)
         pid = codex_in(tmux.pane_pid(spec.session))
         screen = last_screen
         if pid and ready(screen) and not resuming(screen):
