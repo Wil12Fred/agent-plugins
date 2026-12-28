@@ -63,7 +63,16 @@ profile, since the same agent runs on whichever engine starts it."""
 MOST_APP = 40
 """The longest name an application is given."""
 PROFILE_KEYS = frozenset(
-    {"engine", "instances", "cwd", "enabled", "app", "limit", "alternative", "slack_read_all_channels"}
+    {
+        "engine",
+        "instances",
+        "cwd",
+        "enabled",
+        "app",
+        "limit",
+        "alternative",
+        "slack_read_all_channels",
+    }
 ) | keyed_mod.KEYS
 """A profile's own keys; the rest are its runtime's."""
 WORKER_KEYS = frozenset({"session", "cwd", "worker"})
