@@ -328,8 +328,6 @@ def start(
         raise ValidationError(
             "no enabled worker to start", detail="`agent-sessions workers status`"
         )
-    if model and engine not in (None, "codex"):
-        raise ValidationError("--model is supported for Codex workers")
     if not permitted(
         Consequence.LOCAL_PROCESS,
         "start the workers that are not running",
