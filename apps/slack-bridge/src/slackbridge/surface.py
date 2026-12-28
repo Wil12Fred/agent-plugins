@@ -44,6 +44,10 @@ class Surface:
     def control_channel(self) -> str:
         return self.core.settings.control_channel(self.key)
 
+    def direct(self, user: str) -> str:
+        """The app's private conversation with ``user``: its Messages tab."""
+        return self.api.dm_channel(user_id=user)
+
     def allowed(self, user: str | None) -> bool:
         return access.is_allowed(self.core.settings, self.config.bot_user_id, user, self.key)
 

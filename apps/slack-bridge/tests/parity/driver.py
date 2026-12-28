@@ -117,6 +117,8 @@ class Slack:
                 "messages": json.loads(json.dumps(pages[page])),
                 "response_metadata": {"next_cursor": follow},
             }
+        if method == "conversations.open":
+            return {"channel": {"id": f"D{values['users']}"}}
         if method in ("chat.postMessage", "chat.update"):
             self.sent += 1
             return {"ts": f"1796310000.{self.sent:06d}"}
@@ -377,9 +379,6 @@ def step(side: Any, trace: Trace, world: Path, clock: Clock, one: dict[str, Any]
     [(kind, value)] = one.items()
     if kind == "event":
         bolt(side, trace, {"type": "event_callback", "team_id": "T0", "event": value})
-    elif kind == "command":
-        base = {"team_id": "T0", "response_url": "https://hooks.slack.com/x", "trigger_id": "t"}
-        bolt(side, trace, {**base, **value})
     elif kind in ("action", "view"):
         base = {"team": {"id": "T0"}, "trigger_id": "t"}
         if kind == "action":
