@@ -19,8 +19,8 @@ from opscore.errors import ConfigError
 from slackbridge.api import SlackAPI
 from slackbridge.config import SlackConfig
 
-_HTTP_HEADERS: contextvars.ContextVar[dict[str, str]] = contextvars.ContextVar(
-    "slackbridge_http_headers", default={}
+_HTTP_HEADERS: contextvars.ContextVar[dict[str, str] | None] = contextvars.ContextVar(
+    "slackbridge_http_headers", default=None
 )
 
 _TS = re.compile(r"\d{10}(\.\d{1,6})?")
@@ -254,7 +254,12 @@ def _editable_reply(api: SlackAPI, channel: str, ts: str, user_id: str) -> dict[
     return message
 
 
-def _call(name: str, arguments: dict[str, Any], allowed: Access, headers: dict[str, str] | None = None) -> dict[str, Any]:
+def _call(
+    name: str,
+    arguments: dict[str, Any],
+    allowed: Access,
+    headers: dict[str, str] | None = None,
+) -> dict[str, Any]:
     channel = str(arguments.get("channel", ""))
     mine = allowed.of(channel)
     if mine is None and name in {"slack_read_thread", "slack_read_channel"}:
@@ -332,7 +337,9 @@ def build_server(allowed: Access) -> Any:
 
     async def handle_call_tool(_ctx: Any, params: Any) -> Any:
         try:
-            payload = await asyncio.to_thread(_call, params.name, params.arguments or {}, allowed, _HTTP_HEADERS.get())
+            payload = await asyncio.to_thread(
+                _call, params.name, params.arguments or {}, allowed, _HTTP_HEADERS.get()
+            )
             content = types.TextContent(type="text", text=json.dumps(payload, ensure_ascii=False))
             return types.CallToolResult(content=[content])
         except Exception as exc:  # MCP must return an actionable tool error.
