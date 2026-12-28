@@ -651,6 +651,36 @@ class SessionsApiTest(ServerCase):
         calls = [json.loads(line) for line in self.fake_calls.read_text().splitlines()]
         return [c for c in calls if c[0] != "stdin"]
 
+    def test_a_client_with_a_name_asks_everything_with_it(self) -> None:
+        """Rule: one call without the name would show what the rest hide. Control: no name, and
+        nothing is added."""
+        handler = self.api.RequestHandlerClass
+        sid = "a" * 8
+        asked = (
+            ("GET", "/v1/sessions", None),
+            ("GET", "/v1/folders", None),
+            ("GET", f"/v1/sessions/{sid}/history", None),
+            ("GET", f"/v1/sessions/{sid}/activity", None),
+            ("POST", f"/v1/sessions/{sid}/messages", {"text": "hola"}),
+            ("POST", f"/v1/sessions/{sid}/stop", None),
+            ("PUT", f"/v1/sessions/{sid}/name", {"name": "otro"}),
+            ("POST", f"/v1/sessions/{sid}/mode", {"mode": "plan"}),
+            (
+                "POST",
+                f"/v1/sessions/{sid}/answer",
+                {"id": "toolu_1", "answers": [{"choices": [0], "text": ""}]},
+            ),
+        )
+        for client in ("phone", ""):
+            handler.settings = dataclasses.replace(handler.settings, client=client)
+            self.fake_calls.unlink(missing_ok=True)
+            for method, path, body in asked:
+                self.call(method, path, body)
+            self.wait_for(lambda: len(self.commands()) >= len(asked))
+            calls = self.commands()
+            named = [c[c.index("sessions") :][:3] == ["sessions", "--as", "phone"] for c in calls]
+            self.assertEqual(set(named), {bool(client)}, calls)
+
     # --- files, skills, connectors, models ------------------------------------------
 
     def wait_for(self, met) -> None:

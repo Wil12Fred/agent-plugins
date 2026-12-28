@@ -18,6 +18,8 @@ SESSIONS_API_CHANNEL_KEY=<app-channel's key> \
 sessions-api --host :: --port 8771
 ```
 
+`SESSIONS_API_CLIENT` (unset: every session) is the name it asks the session manager with: only the
+projects its setting `projects` gives that name exist then (`agent-sessions sessions --as`).
 `SESSIONS_API_PROFILE` (default `chat`) is the channel profile it serves.
 
 | Route | Forwards to `app-channel` |
