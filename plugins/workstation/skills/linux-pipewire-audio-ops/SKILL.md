@@ -465,6 +465,7 @@ timers whenever a phone is reachable, and it silently invalidates the result.
 
 - `linux-gpu-output-switch` — when the monitor's audio moves to another card
   because the display cable changed GPU.
+- `linux-monitor-wake-edid` — windows that come back small after sleep.
 - `linux-workstation-ops` — wedged devices, package/kernel skew, and the rest of
   this machine's operations.
 - [bluez#1545](https://github.com/bluez/bluez/issues/1545) — the open upstream
