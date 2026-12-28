@@ -31,6 +31,7 @@ import functools
 import json
 import os
 import re
+import shlex
 import signal
 import subprocess
 import time
@@ -524,16 +525,25 @@ def _start(spec: CodexWorker, resume: str | None, *, replace: bool) -> Started:
         if old and not _gone(old):
             return Started("gone", f"the previous Codex (pid {old}) did not exit")
     argv = spec.command(config.current().binary, resume=resume, prompt=None)
+    launch = shlex.join(argv)
+    context = f"cwd={spec.cwd}; command={launch}"
     ok, info = tmux.launch(spec.session, str(spec.cwd), argv)
     if not ok:
-        return Started("gone", f"tmux refused the launch: {info or 'no reason given'}")
+        return Started(
+            "gone",
+            f"tmux refused the launch: {info or 'no reason given'} ({context})",
+        )
     what = f"resumed thread {resume}" if resume else "new thread"
     deadline = clock() + config.current().worker_ready_wait
+    last_screen = ""
     while True:
+        if tmux.exists(spec.session):
+            last_screen = tmux.capture(spec.session)
         if not tmux.exists(spec.session):
-            return Started("gone", f"Codex exited right after the launch ({what})")
+            detail = f"; last pane output={last_screen!r}" if last_screen else ""
+            return Started("gone", f"Codex exited right after the launch ({what}; {context}{detail})")
         pid = codex_in(tmux.pane_pid(spec.session))
-        screen = tmux.capture(spec.session)
+        screen = last_screen
         if pid and ready(screen) and not resuming(screen):
             return Started("ready", what, pid)
         if clock() >= deadline:
