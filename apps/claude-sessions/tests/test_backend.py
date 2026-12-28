@@ -175,6 +175,51 @@ def test_a_gateway_child_leaves_the_caller_untouched(monkeypatch: pytest.MonkeyP
     assert backend.worker_environment() == {}
 
 
+@pytest.mark.parametrize(
+    ("profile_model", "requested", "disabled", "window"),
+    [
+        ("qwen3-coder:30b", "", True, "65536"),
+        ("qwen3-coder:30b", "opus", False, None),
+        ("opus", "qwen3-coder:30b", True, None),
+        ("opus", "", False, None),
+    ],
+)
+def test_gateway_applies_qwen_settings_to_the_selected_model(
+    monkeypatch: pytest.MonkeyPatch,
+    profile_model: str,
+    requested: str,
+    disabled: bool,
+    window: str | None,
+) -> None:
+    """Rule: only Qwen disables Artifacts and only the described model gets its window."""
+    from claude_sessions import delivery
+
+    monkeypatch.setattr(
+        backend,
+        "describe_profile",
+        lambda *_: {**DESCRIBED, "model": profile_model, "context_window": 65536},
+    )
+    for key in ("CLAUDE_SESSIONS_GATEWAY_URL", "MODEL_GATEWAY_KEY"):
+        monkeypatch.setenv(key, GATEWAY_ENV[key])
+    child = delivery._runtime_environment(requested, "gateway:responses")
+    assert child.get("CLAUDE_CODE_DISABLE_ARTIFACT") == ("1" if disabled else None)
+    assert child.get("CLAUDE_CODE_MAX_CONTEXT_TOKENS") == window
+
+
+def test_qwen_direct_launch_and_reopen_disable_artifacts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Rule: the local Qwen launch and reopen preserve Ollama's window and omit Artifacts."""
+    from claude_sessions import delivery
+
+    monkeypatch.setattr(backend, "_running_context_length", lambda *_: "32768")
+    model = "qwen3-coder:30b"
+    for child in (delivery._runtime_environment(model, ""), backend.local_environment(model)):
+        assert child["CLAUDE_CODE_DISABLE_ARTIFACT"] == "1"
+        assert child["CLAUDE_CODE_MAX_CONTEXT_TOKENS"] == "32768"
+    assert "CLAUDE_CODE_DISABLE_ARTIFACT" not in delivery._runtime_environment("opus", "")
+
+
 def test_new_with_a_gateway_backend_sets_only_that_command(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

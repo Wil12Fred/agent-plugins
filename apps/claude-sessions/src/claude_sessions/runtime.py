@@ -642,7 +642,9 @@ class ClaudeRuntime:
             emit(name, data)
 
         try:
-            lines = delivery.stream_headless(command, spec.cwd, via=spec.backend)
+            lines = delivery.stream_headless(
+                command, spec.cwd, via=spec.backend, model=spec.model or ""
+            )
             found, result = structured.relay(
                 lines, said, resumed=bool(sid), session_id=sid or fresh
             )

@@ -19,6 +19,7 @@ OLLAMA_BASE_URL_ENV = "AGENT_OLLAMA_BASE_URL"
 OLLAMA_AUTH_TOKEN_ENV = "AGENT_OLLAMA_AUTH_TOKEN"
 OLLAMA_CONTEXT_LENGTH_ENV = "OLLAMA_CONTEXT_LENGTH"
 CLAUDE_MAX_CONTEXT_ENV = "CLAUDE_CODE_MAX_CONTEXT_TOKENS"
+CLAUDE_DISABLE_ARTIFACT_ENV = "CLAUDE_CODE_DISABLE_ARTIFACT"
 CLAUDE_CODE = "claude-code"
 OLLAMA = "ollama"
 GATEWAY_PREFIX = "gateway:"
@@ -41,6 +42,8 @@ GATEWAY_ENVIRONMENT = (
     "ANTHROPIC_AUTH_TOKEN",
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_MODEL",
+    CLAUDE_MAX_CONTEXT_ENV,
+    CLAUDE_DISABLE_ARTIFACT_ENV,
     *TIER_VARIABLES.values(),
     *NON_VENDOR_SWITCHES,
 )
@@ -48,9 +51,15 @@ WORKER_ENVIRONMENT = (
     "ANTHROPIC_BASE_URL",
     "ANTHROPIC_AUTH_TOKEN",
     "ANTHROPIC_API_KEY",
-    "CLAUDE_CODE_MAX_CONTEXT_TOKENS",
+    CLAUDE_MAX_CONTEXT_ENV,
+    CLAUDE_DISABLE_ARTIFACT_ENV,
     "OLLAMA_CONTEXT_LENGTH",
 )
+
+
+def qwen_environment(model: str) -> dict[str, str]:
+    """Artifacts belong to Claude Code's cloud-backed sessions."""
+    return {CLAUDE_DISABLE_ARTIFACT_ENV: "1"} if model.lower().startswith("qwen") else {}
 
 
 def _running_context_length(model: str, base_url: str) -> str | None:
@@ -166,6 +175,8 @@ def configure_environment(environ: MutableMapping[str, str] | None = None) -> Ag
     selected = current(values)
     if selected.uses_profile:
         values.update(profile_environment(selected.profile, values))
+    else:
+        values.update(qwen_environment(selected.model or ""))
     if selected.uses_ollama:
         found = config.load(values)
         base_url = str(found["ollama_url"]).strip()
@@ -207,7 +218,7 @@ def worker_environment(environ: MutableMapping[str, str] | None = None) -> dict[
     if selected.uses_profile:
         return {key: values[key] for key in GATEWAY_ENVIRONMENT if key in values}
     if not selected.uses_ollama:
-        return {}
+        return qwen_environment(selected.model or "")
     return {key: values[key] for key in WORKER_ENVIRONMENT if key in values}
 
 
@@ -235,6 +246,8 @@ def profile_environment(
     profile: str,
     environ: MutableMapping[str, str] | None = None,
     describe: Callable[[str, str, str], dict[str, object]] | None = None,
+    *,
+    model: str = "",
 ) -> dict[str, str]:
     """The variables a ``gateway:<profile>`` child gets, and only that child.
 
@@ -256,12 +269,22 @@ def profile_environment(
         raise ConfigError(f"{key_env} is not set (the model-gateway key)")
     # Looked up at call time: a default bound at `def` time could not be replaced.
     described = (describe or describe_profile)(url, key, profile)
+    profile_model = str(described["model"])
     child = {
         "ANTHROPIC_BASE_URL": f"{url}/profiles/{profile}",
         "ANTHROPIC_AUTH_TOKEN": key,
         "ANTHROPIC_API_KEY": "",
-        "ANTHROPIC_MODEL": str(described["model"]),
+        "ANTHROPIC_MODEL": profile_model,
+        **qwen_environment(model or profile_model),
     }
+    window = described.get("context_window")
+    if (
+        CLAUDE_DISABLE_ARTIFACT_ENV in child
+        and (not model or model == profile_model)
+        and type(window) is int
+        and window > 0
+    ):
+        child[CLAUDE_MAX_CONTEXT_ENV] = str(window)
     tiers = described.get("tiers")
     if isinstance(tiers, dict):
         for tier, variable in TIER_VARIABLES.items():
@@ -311,6 +334,7 @@ def local_environment(
         "ANTHROPIC_BASE_URL": url,
         "ANTHROPIC_AUTH_TOKEN": str(found["ollama_token"]).strip(),
         "ANTHROPIC_API_KEY": "",
+        **qwen_environment(model),
         **({CLAUDE_MAX_CONTEXT_ENV: size} if size else {}),
     }
 
