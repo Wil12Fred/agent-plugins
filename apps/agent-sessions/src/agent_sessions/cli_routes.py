@@ -37,8 +37,8 @@ workers_app = cli_common.group(
 def _with_model(worker: Worker, model: str | None) -> Worker:
     if not model:
         return worker
-    if worker.runtime.key != "codex":
-        raise ValidationError("--model is supported for Codex workers")
+    if not getattr(worker.runtime, "chooses_model", False):
+        raise ValidationError("--model is not supported by this worker")
     return replace(worker, spec=replace(worker.spec, model=model))
 
 
