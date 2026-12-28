@@ -63,7 +63,7 @@ profile, since the same agent runs on whichever engine starts it."""
 MOST_APP = 40
 """The longest name an application is given."""
 PROFILE_KEYS = frozenset(
-    {"engine", "instances", "cwd", "enabled", "app", "limit", "alternative"}
+    {"engine", "instances", "cwd", "enabled", "app", "limit", "alternative", "slack_read_all_channels"}
 ) | keyed_mod.KEYS
 """A profile's own keys; the rest are its runtime's."""
 WORKER_KEYS = frozenset({"session", "cwd", "worker"})
@@ -483,6 +483,7 @@ class Profile:
     limit: int | None = None
     """Percent of the default engine's plan at which ``alternative`` is launched."""
     alternative: Alternative | None = None
+    slack_read_all_channels: bool = False
 
     @property
     def engine(self) -> str:
@@ -708,6 +709,9 @@ def _profile(
     if "cwd" not in raw:
         raise ConfigError(f"{where}: missing required key 'cwd'")
     limit = _limit(raw["limit"], where) if "limit" in raw else None
+    slack_read_all = raw.get("slack_read_all_channels", False)
+    if not isinstance(slack_read_all, bool):
+        raise ConfigError(f"{where}: key 'slack_read_all_channels' must be boolean")
     alternative = _alternative(raw["alternative"], where) if "alternative" in raw else None
     if limit is not None and alternative is None:
         raise ConfigError(f"{where}: key 'alternative' is required with 'limit'")
@@ -842,6 +846,7 @@ def _profile(
         _app(raw["app"], where) if "app" in raw else "",
         limit,
         alternative,
+        slack_read_all,
     )
     return profile, [*warnings, *more]
 
