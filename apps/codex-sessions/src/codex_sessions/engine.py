@@ -105,6 +105,11 @@ class CodexEngine:
     ) -> list[dict[str, Any]]:
         return sessions.list_sessions(project=project, all_projects=all_projects, limit=limit)
 
+    def folder(self, sid: str) -> str:
+        """Where a session works, as a listing says it; ``""`` when nothing does."""
+        session, _ = sessions.resolve_session(sid)
+        return (session.cwd or "") if session else ""
+
     def _heard(self) -> changes.Changes:
         if getattr(self, "_changes", None) is None:
             self._changes = changes.Changes()
