@@ -66,6 +66,7 @@ MOVED: dict[str, str] = {
     "test_channel_triggers_load": f"{ROUTES}::test_the_old_variables_are_one_equivalent_route",
     "test_a_malformed_channel_trigger_is_refused": f"{ROUTES}::test_half_a_set_of_old_variables_is_refused",
     "test_a_trigger_for_an_unwatched_channel_is_refused": f"{ROUTES}::test_a_bad_value_is_refused",
+    "test_a_redirect_out_of_slack_is_refused": "slack-bridge/test_files::test_an_external_file_is_never_fetched",
     "test_the_global_trigger_is_optional_only_when_every_channel_has_its_own": f"{ROUTES}::test_the_old_trigger_is_optional_when_every_channel_has_its_own",
     "test_backfill_routes_untracked_alerts_and_questions_oldest_first": f"{ALERTS}::test_the_catch_up_sends_what_nobody_sent_oldest_first",
     "test_backfill_resends_a_tracked_message_nobody_took_while_its_thread_is_empty": f"{ALERTS}::test_the_catch_up_resends_what_only_the_gateway_touched",
