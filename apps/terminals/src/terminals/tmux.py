@@ -200,6 +200,9 @@ class Tmux:
     def launch(self, name: str, cwd: str, argv: list[str]) -> tuple[bool, str]:
         self.scrub_global_env()  # best effort here; a restart reports its outcome
         given = dict(self.environment())
+        # An interactive TUI may refuse TERM=dumb. A detached tmux pane always provides
+        # this terminal type, even when the launcher runs under systemd.
+        given["TERM"] = "tmux-256color"
         hidden = set(self.always_private) | set(self.private_vars(os.environ))
         full = launch_argv(
             name,
