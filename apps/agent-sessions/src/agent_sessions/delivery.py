@@ -28,7 +28,6 @@ from agent_sessions.routes import Routes, Worker
 RETRY_FIRST, RETRY_LIMIT = 30.0, 900.0
 """Seconds before a runtime that raised is asked again: the first wait, and the longest."""
 
-
 WAITS = frozenset({"busy", "idle", "conflict"})
 """Answers that keep the prompt queued: nothing was typed, so nothing is lost by waiting."""
 
@@ -246,6 +245,20 @@ class Delivery:
         return ago is not None and 0 <= ago < self.grace
 
     def _remember(self, route: Worker, outcome: Outcome) -> None:
+        profile = self.routes.profiles.get(route.profile)
+        alternative = profile.alternative if profile is not None else None
+        if (
+            alternative is not None
+            and route.runtime.key == alternative.engine
+            and alternative.covered
+            and outcome.launched
+        ):
+            self.logger.info(
+                "worker %r started on %s; covered keys: %s",
+                route.session,
+                route.runtime.key,
+                ", ".join(alternative.covered),
+            )
         if outcome.record is not None:
             engine = route.runtime.key if route.profile in self.routes.planned else ""
             self.store.remember_worker(route.session, outcome.record, engine)

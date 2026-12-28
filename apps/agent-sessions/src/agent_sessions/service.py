@@ -136,7 +136,7 @@ def serve(core: Core, logger: Logger | None = None, *, start_workers: bool = Tru
     channels = core.registry.channels()
     for channel in channels:
         where = core.settings.control_channel(channel.key)
-        dog = Watchdog(core.sessions, partial(channel.post, where))
+        dog = Watchdog(core.seen_by(channel.key).sessions, partial(channel.post, where))
         interval = core.settings["watchdog_seconds"]
         core.start(partial(dog.run, interval, core.seams.sleep), "agent-sessions-watchdog")
     if core.routes.routes:

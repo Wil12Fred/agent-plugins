@@ -455,6 +455,7 @@ def check_unique(routes: tuple[Route, ...], source: str) -> None:
 class Alternative:
     engine: str
     model: str = ""
+    covered: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -551,12 +552,13 @@ class Profile:
         marked: dict[str, Any] = dict(servers)
         for name in self.identify:
             entry = marked.get(name)
+            headers = {HEADER: signed}
             if isinstance(entry, str):
-                marked[name] = {"url": entry, "headers": {HEADER: signed}}
+                marked[name] = {"url": entry, "headers": headers}
             elif isinstance(entry, Mapping) and "url" in entry:
-                headers = dict(entry.get("headers") or {})
-                headers[HEADER] = signed
-                marked[name] = {**entry, "headers": headers}
+                merged = dict(entry.get("headers") or {})
+                merged.update(headers)
+                marked[name] = {**entry, "headers": merged}
         return {**own, "mcp_servers": marked}
 
 
@@ -596,7 +598,12 @@ def _alternative(value: Any, where: str) -> Alternative:
         raise ConfigError(f"{where}: key 'alternative.engine' must be a non-empty string")
     if not isinstance(model, str):
         raise ConfigError(f"{where}: key 'alternative.model' must be a string")
-    return Alternative(engine.strip(), model)
+    covered = value.get("covered", [])
+    if not isinstance(covered, list) or not all(isinstance(key, str) and key for key in covered):
+        raise ConfigError(f"{where}: key 'alternative.covered' must be a list of strings")
+    if len(set(covered)) != len(covered):
+        raise ConfigError(f"{where}: key 'alternative.covered' must not repeat keys")
+    return Alternative(engine.strip(), model, tuple(covered))
 
 
 @dataclass(frozen=True)
@@ -682,6 +689,31 @@ def _mcp_tool_overrides(section: Mapping[str, Any], where: str) -> dict[str, Any
     return converted
 
 
+def _approval_warnings(
+    section: Mapping[str, Any], servers: Mapping[str, Any], where: str
+) -> list[str]:
+    """Warn when a no-prompt engine cannot approve an MCP call in advance."""
+    if section.get("approval") != "never" or not servers:
+        return []
+    config = section.get("config", ())
+    if not isinstance(config, list | tuple) or not all(isinstance(item, str) for item in config):
+        return []
+    approved = {
+        item.split("=", 1)[0][len("mcp_servers.") : -len(".default_tools_approval_mode")]
+        for item in config
+        if item.startswith("mcp_servers.")
+        and ".default_tools_approval_mode=" in item
+        and item.endswith('="approve"')
+    }
+    missing = sorted(set(servers) - approved)
+    if not missing:
+        return []
+    return [
+        f"{where}: approval is 'never' but MCP servers lack "
+        f"default_tools_approval_mode=approve: {', '.join(missing)}"
+    ]
+
+
 def _profile(
     name: Any,
     raw: Any,
@@ -716,6 +748,12 @@ def _profile(
     if limit is not None and alternative is None:
         raise ConfigError(f"{where}: key 'alternative' is required with 'limit'")
     agent = _agent_keys(raw, where, agents or Agents())
+    warnings: list[str] = []
+    alternative_raw = raw.get("alternative")
+    if isinstance(alternative_raw, Mapping):
+        warnings += _approval_warnings(
+            alternative_raw, agent.get("mcp_servers", {}), f"{where} (alternative)"
+        )
     raw = {k: v for k, v in raw.items() if k not in AGENT_KEYS | {"limit", "alternative"}}
 
     def runs_agents(engine: WorkerRuntime) -> None:
@@ -727,7 +765,6 @@ def _profile(
 
     offered: list[str] = []
     """A profile that offers models: the engines they may run on."""
-    warnings: list[str] = []
     if keyed_mod.offers_models(raw):
         keyed = keyed_mod.parse(raw, where, None, runtimes)
         if keyed is None or keyed.models is None:  # parse refuses that; mypy cannot know
@@ -769,6 +806,8 @@ def _profile(
         engine = runtimes[key]
         runs_agents(engine)
         label = f"{where} ({key})"
+        if section.get("approval") == "never":
+            warnings += _approval_warnings(section, agent.get("mcp_servers", {}), label)
         if alternative is not None and key == alternative.engine:
             section = _mcp_tool_overrides(section, label)
         mine = engine.keys() - ROUTE_KEYS
@@ -816,16 +855,30 @@ def _profile(
                 "session",
                 "terminal",
             }
-            missing = default_keys - alternative_keys
+            stale = sorted(
+                (set(alternative.covered) - default_keys)
+                | (set(alternative.covered) & alternative_keys)
+            )
+            if stale:
+                raise ConfigError(
+                    f"{where}: key 'alternative.covered' lists invalid keys: {', '.join(stale)}",
+                    detail="each key must belong to the default and be absent from the alternative",
+                )
+            missing = default_keys - alternative_keys - set(alternative.covered)
             if "permission_mode" in missing and "approval" in alternative_keys:
                 missing.remove("permission_mode")
             if missing:
                 warnings.append(
                     f"{where}: alternative {alternative.engine!r} cannot carry "
-                    f"key {sorted(missing)[0]!r}; using {runtime.key}"
+                    f"keys {', '.join(sorted(missing))}; using {runtime.key}"
                 )
                 alternative = None
                 limit = None
+            elif alternative.covered:
+                warnings.append(
+                    f"{where}: alternative {alternative.engine!r} leaves out keys "
+                    f"{', '.join(alternative.covered)}"
+                )
     enabled = _enabled(raw.get("enabled", True), where)
     keys = {
         **engines[runtime.key][1],
