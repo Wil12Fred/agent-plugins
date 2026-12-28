@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import contextvars
 import json
 import os
 import re
@@ -17,6 +18,10 @@ from opscore.errors import ConfigError
 
 from slackbridge.api import SlackAPI
 from slackbridge.config import SlackConfig
+
+_HTTP_HEADERS: contextvars.ContextVar[dict[str, str]] = contextvars.ContextVar(
+    "slackbridge_http_headers", default={}
+)
 
 _TS = re.compile(r"\d{10}(\.\d{1,6})?")
 KINDS = ("answer", "ask", "escalate")
@@ -249,9 +254,16 @@ def _editable_reply(api: SlackAPI, channel: str, ts: str, user_id: str) -> dict[
     return message
 
 
-def _call(name: str, arguments: dict[str, Any], allowed: Access) -> dict[str, Any]:
+def _call(name: str, arguments: dict[str, Any], allowed: Access, headers: dict[str, str] | None = None) -> dict[str, Any]:
     channel = str(arguments.get("channel", ""))
     mine = allowed.of(channel)
+    if mine is None and name in {"slack_read_thread", "slack_read_channel"}:
+        from agent_sessions.authorization import authorize
+
+        # The HTTP adapter supplies this through the request context in the next layer.
+        session = authorize((headers or {}).get("x-agent-session"), "slack_read_all_channels")
+        if session:
+            mine = allowed
     if mine is None:
         # These tools act with the operator's own token and are driven by a session that
         # reads untrusted text: outside the routes' channels they must do nothing.
@@ -320,7 +332,7 @@ def build_server(allowed: Access) -> Any:
 
     async def handle_call_tool(_ctx: Any, params: Any) -> Any:
         try:
-            payload = await asyncio.to_thread(_call, params.name, params.arguments or {}, allowed)
+            payload = await asyncio.to_thread(_call, params.name, params.arguments or {}, allowed, _HTTP_HEADERS.get())
             content = types.TextContent(type="text", text=json.dumps(payload, ensure_ascii=False))
             return types.CallToolResult(content=[content])
         except Exception as exc:  # MCP must return an actionable tool error.
@@ -352,9 +364,34 @@ def access() -> Access:
     return replace(each[0], others=tuple(each[1:]))
 
 
+class _HeaderMiddleware:
+    def __init__(self, app: Any) -> None:
+        self.app = app
+        self.router = app.router
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        token = _HTTP_HEADERS.set({
+            key.decode("latin-1").lower(): value.decode("latin-1")
+            for key, value in scope.get("headers", ())
+        })
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            _HTTP_HEADERS.reset(token)
+
+
+class _HostedServer:
+    def __init__(self, server: Any) -> None:
+        self.server = server
+
+    def streamable_http_app(self, **kwargs: Any) -> Any:
+        return _HeaderMiddleware(self.server.streamable_http_app(**kwargs))
+
+
 def hosted() -> Any:
     """What an MCP host serves: the same tools, configuration and limits as ``slack-bridge mcp``."""
-    return build_server(access())
+    server = build_server(access())
+    return _HostedServer(server) if hasattr(server, "streamable_http_app") else server
 
 
 def serve(allowed: Access) -> None:
