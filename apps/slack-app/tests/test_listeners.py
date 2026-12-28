@@ -1,4 +1,4 @@
-"""Slash commands, modals and the home tab, as thin callers of the session manager's sessions."""
+"""Modals and the home tab, as thin callers of the session manager's sessions."""
 
 from __future__ import annotations
 
@@ -8,9 +8,9 @@ from typing import Any
 
 import pytest
 from agent_sessions.testing import FakeEngine
-from conftest import CONTROL, HUMAN, SID, STRANGER, TS, Bridge, FakeSlack
+from conftest import CONTROL, HUMAN, SID, TS, Bridge, FakeSlack
 
-from slack_app.listeners import commands, views
+from slack_app.listeners import views
 from slack_app.ui import stream_dispatch
 
 LOG = getLogger("t")
@@ -39,71 +39,9 @@ ROW = {
 
 
 @pytest.fixture
-def bridge(tmp_path: Path, slack: FakeSlack, monkeypatch: pytest.MonkeyPatch) -> Bridge:
-    monkeypatch.setattr(commands, "_bg", lambda fn: fn())
+def bridge(tmp_path: Path, slack: FakeSlack) -> Bridge:
     engines = [Agent("agent", sid=SID, pid=7, rows=[ROW]), Plain("codex", wake_word="codex")]
     return Bridge(tmp_path, slack, engines=engines)
-
-
-def run(fn: Any, bridge: Bridge, text: str = "", user: str = HUMAN, **more: Any) -> list[Any]:
-    answers: list[Any] = []
-    fn(
-        ack=lambda *a: None,
-        command={"text": text, "user_id": user, "channel_id": CONTROL, **more},
-        respond=answers.append,
-        logger=LOG,
-        surface=bridge.surface,
-    )
-    return answers
-
-
-def test_the_help_names_what_is_installed(bridge: Bridge) -> None:
-    """Rule: engines and models are the plugins', not a list kept here."""
-    [text] = run(commands.sessions_command, bridge, "help")
-    assert "(Codex y Agent)" in text and "(Agent; si no, Codex)" in text
-    assert "`/new [opus|haiku] <prompt>` — crea una sesión Agent nueva" in text
-
-
-def test_a_listing_shows_each_engines_badge_and_state(bridge: Bridge) -> None:
-    bridge.engines[1]._rows = [{**ROW, "engine": "codex", "sid": "c", "short": "c"}]
-    run(commands.sessions_command, bridge)
-    [post] = bridge.slack.posts
-    cards = [b["text"]["text"] for b in post["blocks"] if b.get("accessory")]
-    assert any("AGENT" in c and "  ·  idle  ·  " in c for c in cards)
-    assert any("CODEX" in c and "  ·  working  ·  " in c for c in cards)
-
-
-def test_a_command_goes_to_the_session_and_says_who_reads_it(bridge: Bridge) -> None:
-    [answer] = run(commands.process_command, bridge, f"{SID[:8]} haz esto")
-    assert answer["text"] == "agent: haz esto"
-    assert bridge.engines[0].sent[-1][2].endswith("enviar por Slack.)")
-
-
-@pytest.mark.parametrize(
-    ("text", "model", "prompt"),
-    [("opus haz", "opus", "haz"), ("haz opus", "", "haz opus"), ("sonnet haz", "", "sonnet haz")],
-)
-def test_new_takes_a_model_the_engine_has(
-    bridge: Bridge, text: str, model: str, prompt: str
-) -> None:
-    run(commands.new_command, bridge, text)
-    assert bridge.opened == [("agent", prompt)]
-    assert bridge.engines[0].started[-1]["model"] == model
-
-
-def test_without_an_engine_new_says_so(bridge: Bridge) -> None:
-    bridge.engines = []
-    assert run(commands.new_command, bridge.restart(), "haz") == [commands.NO_ENGINE]
-    [text] = run(commands.sessions_command, bridge, "help")
-    assert "`/new <prompt>` — crea una sesión nueva" in text
-
-
-@pytest.mark.parametrize(
-    "fn", [commands.sessions_command, commands.process_command, commands.new_command]
-)
-def test_a_stranger_is_refused(bridge: Bridge, fn: Any) -> None:
-    assert run(fn, bridge, f"{SID} x", user=STRANGER) == ["⛔ No autorizado."]
-    assert bridge.sent == [] and bridge.opened == []
 
 
 class _FakeApp:

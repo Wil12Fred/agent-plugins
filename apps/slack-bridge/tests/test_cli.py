@@ -286,7 +286,7 @@ def test_check_reports_redacted_tokens(
 ) -> None:
     code, out = invoke("check")
     data = out["data"]
-    assert code == 0 and data["channel_id"] == CONTROL and data["listeners_registered"] == 18
+    assert code == 0 and data["channel_id"] == CONTROL and data["listeners_registered"] == 15
     for secret in (ENV["SLACK_BOT_TOKEN"], ENV["SLACK_TOKEN"]):
         assert secret not in json.dumps(out)
     monkeypatch.delenv("SLACK_BOT_TOKEN")
