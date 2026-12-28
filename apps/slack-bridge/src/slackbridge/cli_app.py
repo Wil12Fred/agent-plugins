@@ -187,6 +187,13 @@ def serve(
     ] = "INFO",
     dry_run: DryRunOption = False,
     confirm: ConfirmOption = False,
+    start_workers: Annotated[
+        bool,
+        typer.Option(
+            "--start-workers/--no-start-workers",
+            help="Start persistent workers before catch-up. Disable with a separate startup unit.",
+        ),
+    ] = True,
 ) -> None:
     """Run the Socket Mode listener until interrupted (long-running service).
 
@@ -247,7 +254,7 @@ def serve(
     if log_level.upper() != "DEBUG":  # a line per call to Slack hides what the service says
         logging.getLogger("httpx").setLevel(logging.WARNING)
     get_output().info("starting Socket Mode listener (Ctrl-C to stop)")
-    service.serve(core)
+    service.serve(core, start_workers=start_workers)
 
 
 def _program_dirs(engines: tuple[Engine, ...]) -> list[str]:

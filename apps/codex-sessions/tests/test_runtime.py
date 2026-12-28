@@ -361,6 +361,28 @@ def test_ensure_starts_what_is_down_and_leaves_a_mode_change_to_the_next_prompt(
     assert left.action == "idle" and machine.tmux.killed == []
 
 
+@pytest.mark.parametrize("resume", [False, True], ids=["new-thread", "existing-thread"])
+def test_ensure_registers_only_a_new_thread(
+    machine: Machine, spec: CodexWorker, resume: bool
+) -> None:
+    """Rule: the first prompt makes a new Codex thread visible once; resuming it stays quiet.
+
+    Failure: a service restart sent a second startup check into the same conversation.
+    """
+    machine.adopt = THREAD
+    record = {"tmux": spec.session, "sid": THREAD} if resume else {}
+    started = RUNTIME.ensure(spec, record, recent=False)
+    assert started.action == "launch"
+    assert (started.record or record)["sid"] == THREAD
+    pid = machine.tmux.next_pid
+    prompt = "Internal startup check. Do not perform any external action. Reply exactly READY."
+    expected = [] if resume else [(pid, prompt)]
+    assert machine.typed == expected
+    machine.live[THREAD] = pid
+    RUNTIME.ensure(spec, started.record or record, recent=False)
+    assert machine.typed == expected
+
+
 def test_a_restart_resumes_unless_fresh(machine: Machine, spec: CodexWorker) -> None:
     """Rule: a restart keeps the conversation; ``fresh`` is the one way to drop it."""
     running_worker(machine, spec)

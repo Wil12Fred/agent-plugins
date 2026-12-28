@@ -219,6 +219,7 @@ def test_a_notice_names_five_items_and_counts_the_rest(world: World) -> None:
 
 # --- on start -----------------------------------------------------------------
 def test_on_start_every_worker_is_ensured_once(tmp_path: Path, project: Path) -> None:
+    """Rule: the manager ensures workers without sending a synthetic prompt."""
     toml = route_toml(project) + route_toml(
         project, name="b", channels=["C0B"], channel_triggers={}
     )

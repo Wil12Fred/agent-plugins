@@ -76,6 +76,7 @@ thread whose transcript is there (corrupt, from another version), and it would b
 fail, at every prompt."""
 THREAD_WAIT = 5.0
 """Seconds to wait, after typing a worker's first prompt, for its new thread to be known."""
+STARTUP_CHECK = "Internal startup check. Do not perform any external action. Reply exactly READY."
 
 
 @dataclass(frozen=True)
@@ -588,6 +589,9 @@ def _launch(spec: CodexWorker, record: Record, decided: Plan, prompt: str | None
     if started.state == "starting" or not pid:
         made = _changed(_record(spec, sid, pid), record)
         return Outcome("busy", started.info, made, launched=True, warnings=warnings)
+    # Without a first prompt Codex writes no transcript for the session list to find.
+    if prompt is None and sid is None:
+        prompt = STARTUP_CHECK
     if prompt is None:
         warning = _name(spec, sid)
         return Outcome(

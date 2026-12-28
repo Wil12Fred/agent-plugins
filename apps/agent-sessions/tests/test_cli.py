@@ -421,6 +421,14 @@ def test_cli_keeps_a_live_real_runtime_on_its_engine_and_switches_only_when_clos
     assert calls[-1] == ("claude", "ensure")
     assert records[-1] == ("claude", {"sid": "claude"})
 
+    # A Claude conflict also counts as live, but the pane belongs to Codex.
+    live.update(claude=True, codex=True)
+    monkeypatch.setattr(CLAUDE, "inspect", lambda spec, record: Outcome("conflict", "foreign pane"))
+    monkeypatch.setattr(CODEX, "inspect", lambda spec, record: Outcome("inject", "idle"))
+    monkeypatch.setattr(CODEX, "ensure", ensure("codex", "idle"))
+    assert invoke("--json", "workers", "start", "--confirm-prod-write")[0] == 0
+    assert calls[-1] == ("codex", "ensure")
+
 
 # --- the service and the configuration ---------------------------------------------------
 def test_serve_confirmed_serves(
