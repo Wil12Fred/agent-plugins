@@ -376,7 +376,7 @@ def test_ensure_registers_only_a_new_thread(
     assert (started.record or record)["sid"] == THREAD
     pid = machine.tmux.next_pid
     prompt = "Internal startup check. Do not perform any external action. Reply exactly READY."
-    expected = [] if resume else [(pid, prompt)]
+    expected = [] if resume else [(pid, prompt), (pid, f"/rename {spec.session}")]
     assert machine.typed == expected
     machine.live[THREAD] = pid
     RUNTIME.ensure(spec, started.record or record, recent=False)
