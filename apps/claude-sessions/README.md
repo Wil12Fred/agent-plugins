@@ -73,6 +73,10 @@ In tmux a session is named after `--name`, as given; without it, `claude-<first 
 its id>`, both for `new` and for `open`, and `where` is the `tmux attach -t <name>` that reaches it.
 A Konsole or VS Code window keeps the readable title `claude <id8>`.
 
+The launcher turns off Claude Artifacts for Qwen sessions. For a Qwen gateway profile,
+it also passes the effective context window when the gateway reports it. Ollama can
+report that window while the model is loaded.
+
 *Open proposal, not built:* names that say what runs in them, such as
 `{model}-{agent}-{number}`, to be decided.
 

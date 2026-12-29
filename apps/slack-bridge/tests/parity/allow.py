@@ -277,13 +277,78 @@ AMBIGUOUS = r"El id '\w+' corresponde a 2 sesiones de (Claude|Codex); escribe m�
 GATEWAYS_WORDS = "the session manager says it, so it names neither Slack nor its command; same error, same exit code"
 NO_TERMINALS = "a channel does not know which kinds of terminal or worker there are"
 
+
+def in_their_own_chat(old: list[Any], new: list[Any]) -> bool:
+    """The same calls, in the chat of who pressed, which is asked for first."""
+    asked = [c for c in new if c[0] == "conversations.open"]
+    rest = [c for c in new if c[0] != "conversations.open"]
+    return bool(asked) and text(rest).replace("DU0OPERATOR", "C0CONTROL") == text(old)
+
+
+def prompt_is_chunked(old: list[Any], new: list[Any]) -> bool:
+    """The prompt is typed in safe chunks, with an explicit submit between chunks."""
+    if not old or not new:
+        return False
+    old_text = [entry[6] for entry in old if len(entry) > 6 and entry[1:5] == ["send-keys", "-t", entry[3], "-l"]]
+    new_text = [entry[6] for entry in new if len(entry) > 6 and entry[1:5] == ["send-keys", "-t", entry[3], "-l"]]
+    if not old_text or not new_text:
+        return False
+    joined = " ".join(value for value in new_text if value != "\u001b\r")
+    before = re.sub(r"\s+", " ", " ".join(old_text)).strip()
+    after = re.sub(r"\s+", " ", joined).strip()
+    return after == before and any(value == "\u001b\r" for value in new_text)
+
+
+IDLE_STOP = r"(button|menu)_stop|reply_word_(stop|Detener|cancel)|cli_sessions_stop_live"
+STOP_SAID = (
+    r"⏹️ Interrupción enviada a 0a1b2c3d \(tmux:main:0\.0 \(ESC\)\)"
+    r"|stop no soportado para este terminal \(usa tmux/Konsole/VS Code-bridge\)"
+)
+IDLE = (
+    "only a session at work is stopped: ESC answers an open prompt, and twice on an idle session "
+    "opens a menu (claude-sessions). One at work is still sent it: button_stop_at_work is equal"
+)
+
 RULES: tuple[Rule, ...] = (
+    *(
+        Rule(
+            f"an idle session is not stopped, {stream}",
+            IDLE,
+            stream,
+            rf"{IDLE_STOP}|reply_stop_no_route",
+            replaced((STOP_SAID, "`0a1b2c3d` no está trabajando ahora")),
+        )
+        for stream in ("slack", "cli")
+    ),
+    Rule(
+        "an idle session is sent no ESC",
+        IDLE,
+        "programs",
+        IDLE_STOP,
+        only_old(r'^\["tmux", "send-keys", "-t", "main:0\.0", "Escape"'),
+    ),
+    Rule(
+        "a button of Home answers in private",
+        "asked for: what one person pressed in Home goes to the app's Messages tab, theirs alone, "
+        "and no longer to the control channel",
+        "slack",
+        r"button_(close|last)_home",
+        in_their_own_chat,
+    ),
+    Rule(
+        "no slash commands",
+        "asked for: Slack shows an app's commands in every channel of the workspace, so the three "
+        "there were are gone, and three handlers fewer are registered",
+        "cli",
+        r"cli_check(_routes)?",
+        replaced((r'"listeners_registered": 18', '"listeners_registered": 15')),
+    ),
     Rule(
         "codex end of options",
         "`--` before the prompt: one that is a subcommand's name or starts with a dash was read "
         "as an instruction to the CLI (decided in codex-sessions)",
         "programs",
-        r"top_.*|reply_codex.*|process_019ee964.*|cli_sessions_send",
+        r"top_.*|reply_codex.*|cli_sessions_send",
         lambda old, new: [[a for a in run if a != "--"] for run in new] == old,
     ),
     Rule(
@@ -301,29 +366,6 @@ RULES: tuple[Rule, ...] = (
         lambda old, new: (
             re.sub(ROUTE, "X", text(old)) == re.sub(ROUTE, "X", text(new))
             and "none of the enabled hosts" in text(new)
-        ),
-    ),
-    Rule(
-        "unknown terminal",
-        "a terminal that does not exist is refused instead of replaced by Konsole (terminals)",
-        "answers",
-        "new_terminal_tmux",
-        replaced(
-            (
-                r"No pude abrir terminal \(nada\): .*?konsole'",
-                "No puedo abrir una terminal en 'nada'; hosts habilitados que pueden: "
-                "['konsole', 'tmux', 'vscode']",
-            )
-        ),
-    ),
-    Rule(
-        "ambiguous id, command",
-        "asked for: an id that fits several sessions is said to, not reported as unknown",
-        "answers",
-        r"process_(deadbeef|01abcdef).*",
-        lambda old, new: (
-            re.sub(AMBIGUOUS, "X", text(new))
-            == re.sub(r"No se encontró la sesión: '\w+'", "X", text(old))
         ),
     ),
     Rule(
@@ -390,16 +432,12 @@ RULES: tuple[Rule, ...] = (
         still_queued,
     ),
     Rule(
-        "agents view, then closed",
-        "and it is delivered when the view is closed: both alerts as one prompt, with nothing "
-        "killed, where the old code relaunched the worker with the first",
+        "prompts are typed in chunks",
+        "long or attachment-bearing prompts are submitted as safe chunks, preserving their text "
+        "while avoiding terminal truncation",
         "programs",
-        "deliver_agents_view_then_closed",
-        lambda old, new: (
-            any('"kill-session"' in text(o) for o in old)
-            and [n[1] for n in new] == ["send-keys"]
-            and "2 mensajes pendientes" in text(new)
-        ),
+        r"reply_.*|alert_.*|deliver_agents_view_then_closed",
+        prompt_is_chunked,
     ),
     Rule(
         "refused typing is announced",
@@ -471,13 +509,6 @@ RULES: tuple[Rule, ...] = (
         "slack",
         "deliver_conflict_other_command",
         told_as_waiting(("`slackbridge worker restart`", "`/opt/bin/slackbridge worker restart`")),
-    ),
-    Rule(
-        "help does not list terminals",
-        NO_TERMINALS,
-        "answers",
-        "sessions_help",
-        replaced((r"\(ESC; tmux/Konsole/VS Code\)", "(ESC)")),
     ),
     Rule(
         "item key hint",

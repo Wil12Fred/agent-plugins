@@ -879,8 +879,17 @@ and paragraphs 0.4 s apart; `ffmpeg` encodes (without it, it refuses before sayi
 format "bookkit.audio", version 1, book, lang, audience, per, voice, command
 items  locator, title, file, seconds, sha256 (of the file), text_sha256 (of the segments,
        as `spoken --json` gives it), unsaid (what was read without confidence),
-       segments: [{lang, start, end, paragraph, mention?}]
+       segments: [{lang, text, start, end, paragraph, mention?, runs?}]
 ```
+
+`--one-voice` says each paragraph in one call, in the item's language: a run in another language
+goes between « and » (`Lo correcto es «She works at a university.»`), for a voice that speaks both
+and is told, by the command's own arguments, to say what is quoted in its language
+(`BOOKKIT_TTS="speak --voice serena --instructions '…'"`). The intonation then carries across the
+change of language, where two voices joined run by run restart it. Each segment keeps its runs
+(`runs: [{lang, text, mention?}]`), so a reader still shows each in its language; `text_sha256` is
+the hash of what is read, as without it. `--chapter NN-slug.md` builds that chapter's items only,
+in an `OUT` of their own (a build removes the files its manifest does not list).
 
 Every segment's audio is kept in `OUT/.cache` under the hash of its text, language,
 mention, voice and command: a rebuild says only what changed, and an item whose text did

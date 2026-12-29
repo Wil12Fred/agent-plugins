@@ -162,7 +162,7 @@ def test_a_channel_with_a_surface_of_its_own_is_given_the_core(world: World) -> 
     bound: list[object] = []
     world.chat.bind = bound.append  # type: ignore[attr-defined]
     world.restart()
-    assert bound == [world.core]
+    assert bound == [world.core.seen_by("chat")]
 
 
 @pytest.mark.parametrize("text", ["{items.x}", "{items[0]}", "{why:{absent}}", "{absent}"])

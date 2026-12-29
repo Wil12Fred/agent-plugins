@@ -84,13 +84,36 @@ def test_the_thread_is_the_one_whose_answers_were_shown(world: World) -> None:
     assert world.of(mine, other) == ("a", True)
 
 
-def test_it_is_found_whatever_the_snapshots_say(world: World) -> None:
-    """Rule: the case reported. No marker near the start, and still found; the pid is the one
-    everything else (list, send, interrupt) uses."""
+def test_a_read_write_rollout_is_the_open_client(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule: a thread is open only while its rollout is held read-write by a process."""
     world.shows(ONE, TWO)
     mine = world.thread("a", ONE, TWO)
+    monkeypatch.setattr(processes, "_rollouts", lambda pid: {"a": 1.0})
     assert processes.match_clients([mine], [(PID, world.cwd, T - 4000.0)]) == {"a": PID}
-    assert processes._match_by_start([mine], [(PID, world.cwd, T - 4000.0)]) == {}
+
+
+def test_a_plain_client_without_its_own_rollout_uses_old_evidence(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule: the shared app-server hides the rollout from a plain client, so answer evidence is
+    the one documented fallback that still identifies the interactive client."""
+    world.shows(ONE, TWO)
+    mine = world.thread("a", ONE, TWO)
+    monkeypatch.setattr(processes, "_rollouts", lambda pid: {})
+    assert processes.match_clients([mine], [(PID, world.cwd, T - 4000.0)]) == {"a": PID}
+
+
+def test_a_rollout_held_only_by_the_daemon_is_not_client_liveness(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule: the app-server may retain a rollout after its client closes; its PID is never typed
+    into or reported as an open interactive session."""
+    mine = world.thread("a", ONE, TWO)
+    monkeypatch.setattr(processes, "_rollouts", lambda pid: {"a": 1.0})
+    monkeypatch.setattr(processes, "_command_line", lambda pid: ["codex", "app-server", "--listen"])
+    assert processes.match_clients([mine], [(PID, world.cwd, T - 4000.0)]) == {}
 
 
 @pytest.mark.parametrize(
@@ -166,8 +189,53 @@ def test_two_clients_of_one_thread_are_left_out(world: World) -> None:
     assert processes.match_clients([world.thread("a", ONE, TWO)], clients) == {}
 
 
-def test_without_a_readable_log_the_start_still_decides(world: World) -> None:
-    """Rule: the log is Codex's own and may change; losing it loses only what it adds."""
+def test_without_a_readable_log_the_rollout_still_decides(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule: rollout ownership, unlike answer evidence, remains authoritative when logs fail."""
     (world.home / "logs_2.sqlite").write_bytes(b"not a database")
     mine = world.thread("a", ONE, TWO, start=T - 4000)
+    monkeypatch.setattr(processes, "_rollouts", lambda pid: {"a": 1.0})
     assert processes.match_clients([mine], [(PID, world.cwd, T - 4001.0)]) == {"a": PID}
+
+
+def test_a_client_with_two_roots_uses_the_thread_its_answers_identify(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule: after ``/new``, only the displayed root gets the client's pid; evidence chooses it."""
+    old = world.thread("a", ONE, TWO)
+    new = world.thread("b", (T + 90, "ya en la otra"), (T + 99, "y otra más"))
+    monkeypatch.setattr(processes, "_rollouts", lambda pid: {"a": 1.0, "b": 2.0})
+    monkeypatch.setattr(processes.evidence, "thread_of", lambda *args: ("b", True))
+    assert processes.match_clients([old, new], [(PID, world.cwd, T - 4000.0)]) == {"b": PID}
+
+
+def test_a_subagent_rollout_is_not_the_displayed_session(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule: a child rollout held by a client does not become a second open session."""
+    parent = world.thread("a", ONE, TWO)
+    child = world.thread("b", ONE, TWO, parent="a")
+    monkeypatch.setattr(processes, "_rollouts", lambda pid: {"a": 1.0, "b": 2.0})
+    assert processes.match_clients([parent, child], [(PID, world.cwd, T - 4000.0)]) == {"a": PID}
+
+
+def test_fdinfo_read_only_is_not_open_but_read_write_is(
+    world: World, tmp_path: Path
+) -> None:
+    """Rule: an editor's read-only descriptor does not make a closed thread live; Codex's
+    read-write descriptor does. Failure: counting every fd made inspection tools look like
+    active clients."""
+    (world.home / "sessions").mkdir()
+    sid = "019ee964-1111-2222-3333-444455556666"
+    path = world.home / "sessions" / f"rollout-2026-01-01T00-00-00-{sid}.jsonl"
+    path.write_text("{}\n")
+    proc = tmp_path / "proc" / str(PID)
+    (proc / "fd").mkdir(parents=True)
+    (proc / "fdinfo").mkdir()
+    (proc / "fd" / "7").symlink_to(path)
+    info = proc / "fdinfo" / "7"
+    info.write_text("flags:\t02100000\n")
+    assert processes._rollouts(PID, proc_root=tmp_path / "proc") == {}
+    info.write_text("flags:\t02100002\n")
+    assert sid in processes._rollouts(PID, proc_root=tmp_path / "proc")

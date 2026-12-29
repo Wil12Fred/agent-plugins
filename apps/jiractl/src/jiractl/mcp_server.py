@@ -260,6 +260,17 @@ API_TOOLS: tuple[ApiTool, ...] = (
             "api": _API,
             "version": _VERSION,
             "paginate": {"type": "boolean"},
+            "output_mode": {
+                "type": "string",
+                "enum": ["json", "binary"],
+                "description": (
+                    "Response format. Defaults to json; binary responses require output_path."
+                ),
+            },
+            "output_path": {
+                "type": "string",
+                "description": "Local path where the response is saved instead of returned inline.",
+            },
         },
         required=("name",),
     ),
@@ -347,6 +358,12 @@ def _api_answer(name: str, values: Mapping[str, Any], *, allow_writes: bool) -> 
 
         body = loads(json.dumps(body))  # a float in JSON becomes an exact Decimal
     made = gw.call(op, arguments, body)
+    output_mode = values.get("output_mode") or "json"
+    output_path = values.get("output_path")
+    if output_mode not in {"json", "binary"}:
+        raise ValidationError("output_mode must be json or binary")
+    if output_mode == "binary" and not output_path:
+        raise ValidationError("output_path is required when output_mode is binary")
     return gateway.execute(
         made,
         reads=op.reads,
@@ -354,6 +371,8 @@ def _api_answer(name: str, values: Mapping[str, Any], *, allow_writes: bool) -> 
         paginate=values.get("paginate") is True,
         dry_run=not op.reads and values.get("confirm") is not True,
         confirmed=values.get("confirm") is True,
+        output_mode=output_mode,
+        output_path=str(output_path) if output_path else None,
     )
 
 

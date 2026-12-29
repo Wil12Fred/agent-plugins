@@ -86,6 +86,9 @@ class Engine(Protocol):
     # ``None``: it does not run. Without it, ``interrupt`` is asked of the process in a terminal.
     # Rows may say ``parent``, the session whose subagent one is, and ``opening``, the first words
     # said in it: those of a session that an agent opened say which one did.
+    # Optional: ``folder(sid) -> str``: where it works, as ``rows`` says it (``project``); ``""``:
+    # unknown. Asked before anything a client with projects of its own does; without it, the
+    # rows are read each time.
     # Optional: ``rename(sid, name) -> (done, words)``: its name in the engine's own program too.
     # Optional: ``chooses_model``, true when ``dispatch`` takes ``model=``: the one a closed
     # session goes on with.
@@ -295,6 +298,8 @@ class Message:
     """False when the service marked it (a shared file, a reply repeated in the channel)."""
     parent: Message | None = None
     """The thread's first message, once :meth:`Channel.context` has read it."""
+    direct: bool = False
+    """Written to us alone, in the private conversation a service keeps between us and a person."""
     at: float = 0.0
     """When it was written (epoch seconds); 0 when ``id`` itself is that number."""
 

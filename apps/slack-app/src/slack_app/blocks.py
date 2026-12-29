@@ -153,7 +153,7 @@ def unique_sessions(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
 
     A session can be listed twice — a resumed session and its own earlier process — and
     each card's action row carries ``block_id = sess::<short id>``: Slack refuses the whole
-    message when a block_id repeats (``invalid_blocks``), so ``/sessions`` answered nothing.
+    message when a block_id repeats (``invalid_blocks``), so the listing showed nothing.
     """
 
     def rank(row: dict[str, Any]) -> int:

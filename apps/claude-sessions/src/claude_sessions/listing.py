@@ -170,7 +170,8 @@ def list_sessions(
                 title=_title_for(sid, cwd, titles),
                 project=cwd,
                 pid=agent.get("pid"),
-                name=str(agent.get("name") or ""),
+                name=(noted.given_name(found, lines) if found else "")
+                or str(agent.get("name") or ""),
                 updated_at=_transcript_mtime(sid, cwd),
                 held=noted.held(found, lines) if found else noted.Held(),
                 needs=_needs(state, lines) if state else None,
