@@ -2,6 +2,9 @@
  * same, every shared pair still passes with the app's own colours on top, and so do the engines'
  * edges. */
 
+jest.mock("react-native-keyboard-controller", () => ({ KeyboardAvoidingView: "KeyboardAvoidingView" }));
+jest.mock("expo-audio", () => ({ setAudioModeAsync: jest.fn(), useAudioPlayer: jest.fn(), useAudioPlayerStatus: jest.fn() }));
+
 import { CONTRAST_PAIRS, DARK, LIGHT, failingPairs } from "chat-ui/src/palette";
 
 import { OWN_PAIRS, PALETTES } from "../palette";

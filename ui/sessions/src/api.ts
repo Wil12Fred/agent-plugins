@@ -12,6 +12,8 @@ export type Connection = { base: string; token: string };
 export type ApiError = { code: string; message: string };
 
 const TIMEOUT_MS = 8000;
+/** Starting an open machine session may cross a slow local Wi-Fi/mDNS hop. */
+const SEND_TIMEOUT_MS = 30_000;
 /** The machine's sessions are read from their transcripts: the server gives up at 60 s. */
 const MACHINE_TIMEOUT_MS = 70_000;
 /** Typed into the session and read back: the server gives up at 90 s. */
@@ -187,7 +189,7 @@ export type SendState = { state: "none" | "sending" | "done" | "failed"; result:
 
 /** Start a message to a machine session: typed into it when it is open, resumed when not. */
 export function sendToSession(connection: Connection, sid: string, text: string, extra: Extra = {}): Promise<SendState> {
-  return call(connection, "POST", `/v1/sessions/${encodeURIComponent(sid)}/messages`, TIMEOUT_MS, { text, ...extra });
+  return call(connection, "POST", `/v1/sessions/${encodeURIComponent(sid)}/messages`, SEND_TIMEOUT_MS, { text, ...extra });
 }
 
 /** What may go with a message: the ids of files already sent, and the model to go on with. */

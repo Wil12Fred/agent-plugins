@@ -19,8 +19,9 @@ limit = 80
 
 [profile.agent-sessions.alternative]
 engine = "codex"
-model = "gpt-5.6-luna"
+model = "gpt-6.2-sol"
 
 [profile.agent-sessions.codex]
 sandbox = "danger-full-access"
 approval = "on-request"
+config = ['mcp_servers.sessions.default_tools_approval_mode="approve"']

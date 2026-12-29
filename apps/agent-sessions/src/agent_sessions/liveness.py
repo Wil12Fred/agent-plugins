@@ -31,6 +31,7 @@ def find(routes: Routes, store: AlertStore, planned: Worker) -> Probe:
     profile = routes.profiles.get(planned.profile)
     if profile is None:
         return Probe(None, True)
+    conflict: Probe | None = None
     for engine in profile.engines:
         candidate = profile.instance(planned.session, engine)
         record = store.worker_record(planned.session, engine, default_engine=profile.engine)
@@ -38,5 +39,19 @@ def find(routes: Routes, store: AlertStore, planned: Worker) -> Probe:
         if not readable:
             return Probe(None, False, reason)
         if live:
-            return Probe(candidate, True, f"live on {engine}")
-    return Probe(None, True)
+            found = Probe(candidate, True, f"live on {engine}")
+            if len(profile.engines) == 1:
+                return found
+            # A runtime also counts a conflict as live to prevent a second launch.
+            # Keep that protection unless another engine recognizes the running worker.
+            try:
+                action = candidate.runtime.inspect(candidate.spec, record).action
+            except Exception as exc:  # noqa: BLE001 - leave the worker untouched
+                return Probe(None, False, f"could not inspect {engine} liveness: {exc}")
+            if action == "error":
+                return Probe(None, False, f"could not inspect {engine} liveness")
+            if action != "conflict":
+                return found
+            if conflict is None:
+                conflict = found
+    return conflict or Probe(None, True)

@@ -4,6 +4,8 @@
   in an item's thread, or chatter; nothing there opens a session, the control channel included
   (a route with ``from`` is how the operator's own requests reach a worker). The exception is
   a reply in a thread we started: it goes to that thread's session;
+* a **direct message** (a person's private conversation with us) is handled as one in the control
+  channel, when somebody is named in ``allowed_users``;
 * a **thread reply** in the control channel goes to the session that thread is about;
 * a **top-level message** there opens a new session.
 
@@ -68,7 +70,7 @@ class Dedup:
 
 def handle(message: Message, channel: Channel, core: Core) -> None:
     """Handle one message. See the module docstring for the order of the guards."""
-    Conversation(channel, core).handle(message)
+    Conversation(channel, core.seen_by(channel.key)).handle(message)
 
 
 @dataclass
@@ -87,7 +89,7 @@ class Conversation:
                 self.receive_alert(message, route)
                 return
         control = self.core.settings.control_channel(self.channel.key)
-        if control and message.channel != control:
+        if control and message.channel != control and not self._direct(message):
             return
         if message.email:
             # The text came out of a forwarded email's file: an item for a route, never an order.
@@ -245,6 +247,11 @@ class Conversation:
         )
 
     # --- shared -----------------------------------------------------------------
+    def _direct(self, message: Message) -> bool:
+        """Anybody of the service can write to us directly, where the control channel takes only
+        its members: an open list is not enough there, the person has to be named."""
+        return message.direct and message.author in self._allowed
+
     @property
     def _allowed(self) -> frozenset[str]:
         return self.core.settings.allowed(self.channel.key)

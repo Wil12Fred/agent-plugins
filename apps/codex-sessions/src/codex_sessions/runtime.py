@@ -31,6 +31,7 @@ import functools
 import json
 import os
 import re
+import shlex
 import signal
 import subprocess
 import time
@@ -76,6 +77,8 @@ thread whose transcript is there (corrupt, from another version), and it would b
 fail, at every prompt."""
 THREAD_WAIT = 5.0
 """Seconds to wait, after typing a worker's first prompt, for its new thread to be known."""
+STARTUP_CHECK = "Internal startup check. Do not perform any external action. Reply exactly READY."
+RENAME_PREFIX = "/rename "
 
 
 @dataclass(frozen=True)
@@ -523,16 +526,26 @@ def _start(spec: CodexWorker, resume: str | None, *, replace: bool) -> Started:
         if old and not _gone(old):
             return Started("gone", f"the previous Codex (pid {old}) did not exit")
     argv = spec.command(config.current().binary, resume=resume, prompt=None)
+    launch = shlex.join(argv)
+    context = f"cwd={spec.cwd}; command={launch}"
     ok, info = tmux.launch(spec.session, str(spec.cwd), argv)
     if not ok:
-        return Started("gone", f"tmux refused the launch: {info or 'no reason given'}")
+        return Started(
+            "gone",
+            f"tmux refused the launch: {info or 'no reason given'} ({context})",
+        )
     what = f"resumed thread {resume}" if resume else "new thread"
     deadline = clock() + config.current().worker_ready_wait
+    last_screen = ""
     while True:
+        if tmux.exists(spec.session):
+            last_screen = tmux.capture(spec.session)
         if not tmux.exists(spec.session):
-            return Started("gone", f"Codex exited right after the launch ({what})")
+            detail = f"; last pane output={last_screen!r}" if last_screen else ""
+            message = f"Codex exited right after the launch ({what}; {context}{detail})"
+            return Started("gone", message)
         pid = codex_in(tmux.pane_pid(spec.session))
-        screen = tmux.capture(spec.session)
+        screen = last_screen
         if pid and ready(screen) and not resuming(screen):
             return Started("ready", what, pid)
         if clock() >= deadline:
@@ -588,6 +601,35 @@ def _launch(spec: CodexWorker, record: Record, decided: Plan, prompt: str | None
     if started.state == "starting" or not pid:
         made = _changed(_record(spec, sid, pid), record)
         return Outcome("busy", started.info, made, launched=True, warnings=warnings)
+    # Without a first prompt Codex writes no transcript for the session list to find.
+    fresh_thread = prompt is None and sid is None
+    if fresh_thread:
+        rename = f"{RENAME_PREFIX}{spec.session}"
+        ok, info = type_into(pid, rename)
+        if ok:
+            # tmux confirms key delivery. Wait until Codex clears the command from
+            # its composer, which can still hold /rename while startup finishes.
+            tmux = tmux_ops()
+            deadline = clock() + config.current().worker_ready_wait
+            while tmux.exists(spec.session):
+                screen = tmux.capture(spec.session)
+                if ready(screen) and not drive.unsent(screen, rename):
+                    break
+                if clock() >= deadline:
+                    ok, info = False, "Codex did not clear /rename from the composer"
+                    break
+                pause(0.25)
+            else:
+                ok, info = False, "Codex exited while renaming the thread"
+        if not ok:
+            return _failed(
+                spec,
+                f"launched, but renaming failed: {info}",
+                record=_changed(_record(spec, sid, pid), record),
+                launched=True,
+                warnings=warnings,
+            )
+        prompt = STARTUP_CHECK
     if prompt is None:
         warning = _name(spec, sid)
         return Outcome(

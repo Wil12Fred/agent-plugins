@@ -109,7 +109,7 @@ def machine(monkeypatch: pytest.MonkeyPatch, spec: CodexWorker) -> Machine:
 
     def type_into(pid: int, prompt: str) -> tuple[bool, str]:
         m.typed.append((pid, prompt))
-        if m.adopt:
+        if m.adopt and not prompt.startswith("/rename "):
             m.live[m.adopt] = pid
         return True, "typed"
 
@@ -359,6 +359,45 @@ def test_ensure_starts_what_is_down_and_leaves_a_mode_change_to_the_next_prompt(
     machine.tmux.started = ["codex", "--ask-for-approval", "on-request"]
     left = RUNTIME.ensure(spec, {}, recent=False)
     assert left.action == "idle" and machine.tmux.killed == []
+
+
+@pytest.mark.parametrize("resume", [False, True], ids=["new-thread", "existing-thread"])
+def test_ensure_registers_only_a_new_thread(
+    machine: Machine, spec: CodexWorker, resume: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule: a new worker is renamed before its first prompt, and a resume stays quiet.
+
+    Failure: the startup check and /rename were submitted together as the first prompt.
+    """
+    machine.adopt = THREAD
+    send = runtime.type_into
+    rename = f"/rename {spec.session}"
+    waits: list[float] = []
+
+    def type_into(pid: int, message: str) -> tuple[bool, str]:
+        assert machine.tmux.screen == COMPOSER
+        if message == rename:
+            machine.tmux.screen = COMPOSER.replace("Ask Codex to do anything", rename)
+        return send(pid, message)
+
+    def clear_composer(seconds: float) -> None:
+        waits.append(seconds)
+        machine.tmux.screen = COMPOSER
+
+    monkeypatch.setattr(runtime, "type_into", type_into)
+    monkeypatch.setattr(runtime, "pause", clear_composer)
+    record = {"tmux": spec.session, "sid": THREAD} if resume else {}
+    started = RUNTIME.ensure(spec, record, recent=False)
+    assert started.action == "launch"
+    assert (started.record or record)["sid"] == THREAD
+    pid = machine.tmux.next_pid
+    prompt = "Internal startup check. Do not perform any external action. Reply exactly READY."
+    expected = [] if resume else [(pid, rename), (pid, prompt)]
+    assert machine.typed == expected
+    assert len(waits) == (0 if resume else 1)
+    machine.live[THREAD] = pid
+    RUNTIME.ensure(spec, started.record or record, recent=False)
+    assert machine.typed == expected
 
 
 def test_a_restart_resumes_unless_fresh(machine: Machine, spec: CodexWorker) -> None:

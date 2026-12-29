@@ -78,6 +78,13 @@ SETTINGS = (
         legacy.ALLOWED_USERS,
     ),
     _s(
+        "projects",
+        words,
+        (),
+        "The projects whose sessions a client sees (client=project, names of the projects index); "
+        "a client with none sees every session.",
+    ),
+    _s(
         "mention_user",
         text,
         "",
@@ -227,6 +234,11 @@ class Settings:
         entries = [_scope(u) for u in self["allowed_users"]]
         mine = frozenset(user for scope, user in entries if scope in ("", plugin))
         return mine if mine or not entries else NOBODY
+
+    def projects(self, client: str) -> tuple[str, ...]:
+        """The projects ``client`` was given; a bare name is for every client."""
+        entries = [_scope(p) for p in self["projects"]]
+        return tuple(dict.fromkeys(name for who, name in entries if who in ("", client)))
 
     def mention_user(self, plugin: str) -> str:
         if own := self.operated.get(plugin):

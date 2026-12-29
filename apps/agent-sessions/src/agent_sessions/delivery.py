@@ -28,7 +28,6 @@ from agent_sessions.routes import Routes, Worker
 RETRY_FIRST, RETRY_LIMIT = 30.0, 900.0
 """Seconds before a runtime that raised is asked again: the first wait, and the longest."""
 
-
 WAITS = frozenset({"busy", "idle", "conflict"})
 """Answers that keep the prompt queued: nothing was typed, so nothing is lost by waiting."""
 

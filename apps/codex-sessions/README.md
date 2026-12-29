@@ -155,6 +155,10 @@ worker's own `model`, `sandbox` and `config` win, so a deployment can correct a 
 Codex takes no per-session skill list (it reads `.agents/skills`): a profile's skills are
 reported as a warning. `mcp_servers = { <capability> = <url> }` maps the capabilities.
 
+The Sessions API's model switch is the same operation as typing `/model` in an open Codex
+terminal. It refuses a running turn, a non-terminal `codex exec` holder, and models or efforts
+absent from `codex debug models`; listed local models are valid when Codex reports them.
+
 ## Library
 
 | Module | Does |

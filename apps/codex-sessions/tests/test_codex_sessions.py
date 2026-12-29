@@ -326,6 +326,85 @@ def test_a_live_thread_is_not_archived(monkeypatch: pytest.MonkeyPatch, tmp_path
     assert "archived (" in engine.ENGINE.archive(sid) and ran == [["codex", "archive", sid]]
 
 
+def _switch_session() -> codex.CodexSession:
+    return codex.CodexSession(
+        sid="019ee964-0000-0000-0000-000000000001",
+        path=Path("/tmp/session.jsonl"),
+        cwd="/tmp/project",
+        started_at=None,
+        model=None,
+        originator=None,
+        first_user="hola",
+        last_response="listo",
+        mtime=0.0,
+    )
+
+
+def test_switch_open_types_model_and_effort_as_one_codex_command(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Rule: changing an open Codex session is `/model`, so model and effort reach that client
+    together. Control: the terminal receives no command while a turn is running."""
+    session = _switch_session()
+    sent: dict[str, object] = {}
+    monkeypatch.setattr(engine.sessions, "resolve_session", lambda sid: (session, None))
+    monkeypatch.setattr(engine.processes, "live_pid", lambda found: 4242)
+    monkeypatch.setattr(engine.processes, "held_pid", lambda found: 4242)
+    monkeypatch.setattr(engine.activity, "activity", lambda sid: {"running": False})
+    monkeypatch.setattr(
+        engine.choices,
+        "available",
+        lambda cwd: {"models": [{"id": "local/model", "efforts": ["high"]}]},
+    )
+    monkeypatch.setattr(
+        engine.drive,
+        "send_live",
+        lambda pid, command: sent.update(pid=pid, command=command) or (True, "terminal"),
+    )
+
+    assert engine.ENGINE.switch_open(session.sid, "local/model", "high") == (
+        True,
+        "Set model to local/model with high effort.",
+    )
+    assert sent == {"pid": 4242, "command": "/model local/model --reasoning=high"}
+
+
+def test_switch_open_refuses_busy_and_nonterminal_codex_process(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Rule: a model switch never types over a turn or into `codex exec`, which has no terminal.
+    Failure: sending to either would make the API report a successful switch that did not happen."""
+    session = _switch_session()
+    monkeypatch.setattr(engine.sessions, "resolve_session", lambda sid: (session, None))
+    monkeypatch.setattr(engine.processes, "live_pid", lambda found: 4242)
+    monkeypatch.setattr(engine.activity, "activity", lambda sid: {"running": True})
+    monkeypatch.setattr(engine.drive, "send_live", lambda *args: pytest.fail("must not type"))
+    assert engine.ENGINE.switch_open(session.sid, "local/model", "high")[0] is False
+
+    monkeypatch.setattr(engine.processes, "live_pid", lambda found: None)
+    monkeypatch.setattr(engine.processes, "held_pid", lambda found: 4242)
+    assert engine.ENGINE.switch_open(session.sid, "local/model", "high")[0] is False
+
+
+def test_switch_open_validates_catalog_models_and_efforts_including_local_models(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Rule: only models and efforts Codex reports for this installation may be typed; a listed
+    local model is allowed, while an unknown model or effort is refused before the terminal."""
+    session = _switch_session()
+    monkeypatch.setattr(engine.sessions, "resolve_session", lambda sid: (session, None))
+    monkeypatch.setattr(engine.processes, "live_pid", lambda found: 4242)
+    monkeypatch.setattr(engine.activity, "activity", lambda sid: {"running": False})
+    monkeypatch.setattr(
+        engine.choices,
+        "available",
+        lambda cwd: {"models": [{"id": "local/model", "efforts": ["high"]}]},
+    )
+    monkeypatch.setattr(engine.drive, "send_live", lambda *args: pytest.fail("must not type"))
+    assert not engine.ENGINE.switch_open(session.sid, "missing", "high")[0]
+    assert not engine.ENGINE.switch_open(session.sid, "local/model", "low")[0]
+
+
 def test_a_subagents_transcript_is_its_own_and_says_its_tokens(tmp_path: Path) -> None:
     """Failure: it begins with its own description and then its parent's, and the last one won: one
     session was listed sixteen times, and its subagents never."""

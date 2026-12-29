@@ -300,6 +300,29 @@ routes = ["workers/desk/profile.toml"]   # other files, relative to path
   projects; else the default `routes.toml`. With projects, the default one is not read and
   `routes check` says so.
 
+### What each client sees
+
+`projects` in `config.toml` gives a client the projects whose sessions exist for it, by their names in the
+index above. A client is a channel plugin, by its key, or a program that says its name:
+
+```toml
+projects = ["chat=shop", "chat=library", "phone=shop"]   # agent-sessions sessions --as phone list
+```
+
+- A session is a project's when it works in its folder or below it. Any other is answered as one that does not
+  exist, whatever is asked: listed, read, written to, closed, or named as what opened another.
+- A channel with no entry sees every session. A name given to `--as` with no entry is refused, and so is a
+  project the index does not have. `project` alone, without a client, is for every one of them.
+- A new session opens in `new_session_cwd`, or in the client's first project when that folder is not its own.
+- **Workers.** One the service keeps (a route's, or the only one of its profile) is read and written to, never
+  closed, archived, renamed or deleted by a client, nor given a command of its program (`/exit`, `!…`), but to
+  compact it. This holds for every channel, with `projects` or without. One of several, started by name, is closed and archived
+  when its work is done: that frees its place among `instances`, and its name; it is never deleted from here. `sessions list` says both with
+  each row: `worker`, and what `can` be done.
+- **Starting one.** `Sessions.startable()` lists the profiles a client may start: several `instances`, no route,
+  not keyed, in its projects. Each gets `<profile>-<four at random>`, as `workers start --profile` does without
+  `--session`. No other session can be given a worker's name.
+
 ### A channel plugin with several channels
 
 A channel plugin may stand for several (`several()`, in `agent_sessions.ports`), each keyed
@@ -317,8 +340,9 @@ rather than starting it as a plain session. Design: `specs/agents-and-workers/RE
 
 ## The item tools (MCP)
 
-`agent-sessions mcp` serves `item_get` and `item_set` over stdio (extra `mcp`), and `mcp-hub`
-serves them at `/items/mcp` (entry point `items`). They apply the same rule as `items set`
+The `session-item-ledger` MCP server offers `item_get` and `item_set`. `agent-sessions mcp`
+serves them over stdio (extra `mcp`), and `mcp-hub` serves them at `/items/mcp` (entry point
+`items`). They apply the same rule as `items set`
 (`agent_sessions.items.record`), so a session handed an item does not need the command's
 absolute path. The [`agent-sessions` plugin](../../plugins/agent-sessions) connects to them.
 

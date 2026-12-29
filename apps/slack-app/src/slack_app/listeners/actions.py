@@ -56,11 +56,12 @@ def _user(body: dict[str, Any]) -> str:
 
 
 def _channel(body: dict[str, Any], surface: Surface) -> str:
-    """Where to post. App Home clicks have no channel, so fall back to the control channel."""
+    """Where to post. A click in Home has no channel: its answer goes to the Messages
+    tab of whoever clicked, which only they read."""
     return str(
         (body.get("channel") or {}).get("id")
         or (body.get("container") or {}).get("channel_id")
-        or surface.control_channel
+        or surface.direct(_user(body))
     )
 
 
@@ -87,7 +88,7 @@ def _message_ts(body: dict[str, Any]) -> str | None:
 
 
 def _list_filter(body: dict[str, Any]) -> dict[str, Any] | None:
-    """The filter of the ``/sessions`` list the button belongs to, read from its footer."""
+    """The filter of the list the button belongs to, read from its footer."""
     for block in (body.get("message") or {}).get("blocks", []):
         if block.get("block_id") != "sess_footer":
             continue

@@ -12,10 +12,16 @@ from opscore.errors import ValidationError
 from opscore.guard import Consequence
 from opscore.output import get_output
 
-from agent_sessions import cli_common, core, engine_limit, liveness
+from agent_sessions import cli_common, core, engine_limit, liveness, starting
 from agent_sessions import routes as routes_mod
 from agent_sessions import settings as settings_mod
-from agent_sessions.cli_common import ConfirmOption, DryRunOption, JsonOption, json_after, permitted
+from agent_sessions.cli_common import (
+    ConfirmOption,
+    DryRunOption,
+    JsonOption,
+    json_after,
+    permitted,
+)
 from agent_sessions.ports import Outcome, WorkerRuntime
 from agent_sessions.queue import AlertStore
 from agent_sessions.routes import Routes, Worker
@@ -26,6 +32,14 @@ routes_app = cli_common.group("routes", "Alert routes: validate them, print a te
 workers_app = cli_common.group(
     "workers", "Routes' workers: start them, their state, restart, diagnosis."
 )
+
+
+def _with_model(worker: Worker, model: str | None) -> Worker:
+    if not model:
+        return worker
+    if not getattr(worker.runtime, "chooses_model", False):
+        raise ValidationError("--model is not supported by this worker")
+    return replace(worker, spec=replace(worker.spec, model=model))
 
 
 def _workers(settings: Settings) -> dict[str, WorkerRuntime]:
@@ -46,7 +60,7 @@ def _store(settings: Settings, routes: Routes) -> AlertStore:
 
 def _known(routes: Routes, store: AlertStore) -> dict[str, Worker]:
     """Every session there is to manage, those started by name from a profile included."""
-    known = routes.workers(store.instances())
+    known = starting.known(routes, store)
     for name, worker in list(known.items()):
         profile = routes.profiles.get(worker.profile)
         current = store.engines().get(name)
@@ -69,7 +83,6 @@ def _known(routes: Routes, store: AlertStore) -> dict[str, Worker]:
             known[name] = replace(worker, engine_reason=f"{probe.reason}; no launch")
             continue
         plan = routes.planned.get(worker.profile)
-        current = store.engines().get(name)
         if (
             plan is not None
             and current
@@ -247,7 +260,8 @@ def start(
         str | None,
         typer.Option(
             "--profile",
-            help="Start a session of this profile, named by --session (<profile>-<more>).",
+            help="Start a session of this profile, named by --session (<profile>-<more>), or under "
+            "a new name.",
         ),
     ] = None,
     engine: Annotated[
@@ -257,6 +271,10 @@ def start(
             help="The engine (worker runtime) to start it on: one its profile has keys for. "
             "Default: the profile's own, or the one it last ran on.",
         ),
+    ] = None,
+    model: Annotated[
+        str | None,
+        typer.Option("--model", help="Replace the model for this start."),
     ] = None,
     dry_run: DryRunOption = False,
     confirm: ConfirmOption = False,
@@ -280,14 +298,14 @@ def start(
     """The profile whose count is checked: one of several sessions is being started."""
     if profile is not None or (session in known and known[session].by_name):
         capped = profile or known[str(session)].profile
-        name, worker = _of_profile(routes, known, capped, session)
+        name, worker = starting.of_profile(routes, known, capped, session)
         if engine is not None and name in {r.session for r in routes.routes}:
             raise ValidationError(
                 f"{name!r} is a route's worker: it runs on its profile's engine "
                 f"({routes.profiles[capped].engine!r}), not one chosen with --engine"
             )
         if engine is not None and engine != worker.runtime.key:
-            worker = _on_engine(
+            worker = starting.on_engine(
                 routes, store, capped, name, engine, float(settings["launch_grace"])
             )
         known[name] = worker
@@ -323,6 +341,7 @@ def start(
     rows = []
     for name in chosen:
         route = known[name]
+        route = _with_model(route, model)
         probe = liveness.find(routes, store, route)
         if not probe.readable:
             outcome = Outcome("error", f"worker liveness unknown: {probe.reason}")
@@ -343,11 +362,14 @@ def start(
             if capped:
                 if engine is not None:
                     # Again under the lock: another start may have moved it meanwhile.
-                    route = _on_engine(routes, store, capped, name, engine, grace)
+                    route = starting.on_engine(routes, store, capped, name, engine, grace)
+                    route = _with_model(route, model)
                     if store.engines().get(name, "") not in ("", engine):
                         store.reset_worker(name, preserve_record=capped in routes.planned)
                 # Read again under the lock: another start may have added one meanwhile.
-                _room(routes, store, _known(routes, store) | {name: route}, capped, name, grace)
+                starting.room(
+                    routes, store, _known(routes, store) | {name: route}, capped, name, grace
+                )
             # The service's lock too: deciding together, both would start the worker.
             with store.worker_lock(name):
                 ago = store.since_launch(name)

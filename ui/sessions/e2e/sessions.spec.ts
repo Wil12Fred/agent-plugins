@@ -81,6 +81,8 @@ test.describe.serial("a chat from start to forgotten", () => {
       const [name, claude, codex, add, more] = [(await title.boundingBox())!, await at("box-claude"), await at("box-codex"), await at("header-new"), await at("header-more")];
       const row = [name, claude, codex, add, more];
       for (let k = 1; k < row.length; k++) expect(row[k].x).toBeGreaterThanOrEqual(row[k - 1].x + row[k - 1].width - 0.5);
+      // The boxes sit against + (the room left goes to the title), not against the title.
+      expect(add.x - (codex.x + codex.width)).toBeLessThanOrEqual(8);
       expect(more.x + more.width).toBeLessThanOrEqual(width);
       // The title's words start SPACE.l from the edge: the bar's 4 and its own 12 in.
       expect(name.x + (await title.evaluate((el) => parseFloat(getComputedStyle(el).paddingLeft)))).toBeGreaterThanOrEqual(15);
@@ -124,6 +126,37 @@ test.describe.serial("a chat from start to forgotten", () => {
     await page.getByTestId("box-codex").click();
     await expect(page.getByText("ChatGPT · weekly")).toBeVisible();
     await page.getByRole("button", { name: "Close", exact: true }).click();
+  });
+
+  test("a2. the shared app bar keeps its title, actions and back button inside narrow screens", async () => {
+    const check = async (back: boolean) => {
+      for (const width of [360, 412]) {
+        await page.setViewportSize({ width, height: 844 });
+        await settle(page);
+        const barLocator = page.locator('[data-testid="app-bar"]:visible');
+        const bar = (await barLocator.boundingBox())!;
+        expect(bar.height).toBeGreaterThanOrEqual(56);
+        const title = (await barLocator.getByRole("heading").boundingBox())!;
+        if (!back) expect(title.x).toBeGreaterThanOrEqual(15.5);
+        const more = barLocator.getByTestId("header-more");
+        const moreBox = (await more.boundingBox())!;
+        expect(moreBox.width).toBe(48);
+        expect(moreBox.height).toBe(48);
+        await expect(more.getByTestId("icon-more")).toBeVisible();
+        if (back) {
+          await expect(barLocator.getByTestId("header-back").getByTestId("icon-back")).toBeVisible();
+        }
+        for (const control of (back ? [more] : [barLocator.getByTestId("header-new"), more])) {
+          const box = (await control.boundingBox())!;
+          expect(box.x + box.width).toBeLessThanOrEqual(width);
+        }
+      }
+    };
+    await check(false);
+    await page.getByRole("button", { name: "fix the build, claude, busy" }).click();
+    await check(true);
+    await page.goBack();
+    await page.setViewportSize({ width: 390, height: 844 });
   });
 
   test("b. the models: the default first, an unavailable one shown with why and not choosable", async () => {

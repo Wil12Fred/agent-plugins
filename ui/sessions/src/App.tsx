@@ -40,7 +40,7 @@ import { ConnectorsPanel, FiltersPanel, LimitsPanel, ModelPanel, ModePanel, Skil
 import { boxFor, shownFor, type LimitShown, type PlanLimit } from "./limits";
 import { pop, push, replace, top } from "./nav";
 import { enqueue, first, intoWork, queuedOf as queuedOfSid, forgetQueues, holdFor, pause, queueLine, unqueue, useQueue, useQueueRunner, useQueuesVersion, type Queued } from "./queue";
-import { beginsDay, Day, Icon, type IconName, saidAt, Pulse, setMovingLights, useMovingLights, ChatTheme, Composer, Conversation, From, Mine, Notice, Theirs, Working, Standing, contextGauge, type Listening, COMPACT_SLOP, LINE, MOST_SCALE, RADIUS, SPACE, TIGHT_TEXT, TOUCH } from "chat-ui";
+import { beginsDay, Day, Icon, saidAt, Pulse, setMovingLights, useMovingLights, ChatTheme, Composer, Conversation, From, Mine, Notice, Theirs, Working, Standing, contextGauge, type Listening, AppBar, AppBarButton, APP_BAR_HEIGHT, COMPACT_SLOP, LINE, MOST_SCALE, RADIUS, SPACE, TIGHT_TEXT, TOUCH } from "chat-ui";
 import { usePalette, type Palette } from "./palette";
 import { readConnection, saveConnection, readMoving, saveMoving } from "./store";
 
@@ -336,40 +336,6 @@ function Root() {
 
 type Styles = ReturnType<typeof makeStyles>;
 
-/** How tall the bar over every screen is: what opens under it starts there. */
-const HEADER_HEIGHT = 56;
-/** The square each button of the bar takes: a thumb's width, the icon in its middle. */
-const HEADER_BUTTON = 48;
-
-/** The title stays in the middle: both sides are as wide as the wider one, `buttons` buttons. A right
- * side too wide for that, `rightButtons`, is its own width: the title then gives way, off the middle,
- * rather than to nothing on a phone. */
-/** The bar of a screen. Centred title between two sides of a set width; or, `leading`, the title at
- * the start (where a root screen has no Back) and the right side as wide as what it holds, so that the
- * plan's limits fit beside + and ⋮ (UI/UX review and the owner's choice, 2026-12-27). */
-function Header({ styles, title, left, right, buttons = 1, rightButtons, leading = false }: { styles: Styles; title: string; left?: React.ReactNode; right?: React.ReactNode; buttons?: number; rightButtons?: number; leading?: boolean }) {
-  const side = { width: HEADER_BUTTON * buttons };
-  const rightSide = rightButtons ? { width: HEADER_BUTTON * rightButtons } : side;
-  return (
-    <View style={styles.header}>
-      {leading ? null : <View style={[styles.headerSide, side]}>{left}</View>}
-      <Text style={[styles.headerTitle, leading && styles.headerTitleLeading]} numberOfLines={1} ellipsizeMode="tail" accessibilityRole="header">
-        {title}
-      </Text>
-      <View style={[styles.headerSide, !leading && rightSide, { justifyContent: "flex-end" }]}>{right}</View>
-    </View>
-  );
-}
-
-/** A button of the bar: a drawn symbol, named for a screen reader by what it does. */
-function HeaderButton({ styles, icon, label, onPress, disabled = false, testID }: { styles: Styles; icon: IconName; label: string; onPress: () => void; disabled?: boolean; testID?: string }) {
-  return (
-    <Pressable style={[styles.headerButton, disabled && { opacity: 0.4 }]} onPress={onPress} disabled={disabled} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled }} testID={testID}>
-      <Icon name={icon} color={styles.link.color} />
-    </Pressable>
-  );
-}
-
 /** How much of its plan's limit the chat's engine has used, beside its menu: the number, said as used,
  * with "wk" or "5h" so that it is not read as the context; its level in its colour, its icon's shape
  * and its words. A reading that has reset is a dash, one only old is dimmed. Nothing when none was
@@ -415,25 +381,6 @@ function LimitBox({ styles, engine, box, onPress, inBar = false }: { styles: Sty
 
 /** The engines whose plans the list shows, in this order. */
 const ENGINES = ["claude", "codex"] as const;
-
-/** The plan's limits on a line of their own over the search, where they go when the letters are too
- * large for the bar: status, not a choice of chats. Centred
- * while they fit and scrolled sideways when more sensors come, never on a second line. Each box is as
- * wide as the others, so the line looks centred whatever its numbers. While the server is first asked
- * a box holds a dash, so nothing moves when it answers; a server that shows none has no line. */
-function LimitsLine({ styles, plan, onOpen }: { styles: Styles; plan: ReturnType<typeof usePlanLimits>; onOpen: (engine: "claude" | "codex") => void }) {
-  if (!limitsShown(plan)) return null;
-  return (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.limitsRow} testID="limits-line">
-      <LimitBoxes styles={styles} plan={plan} onOpen={onOpen} />
-    </ScrollView>
-  );
-}
-
-/** Whether there are limits to show: being read for the first time, or some read. */
-function limitsShown(plan: ReturnType<typeof usePlanLimits>): boolean {
-  return !plan.none && (plan.reading || ENGINES.some((engine) => boxFor(plan.limits, engine, plan.now)));
-}
 
 /** The engines' boxes, in the bar or on a line: a dash in each while the server is first asked. */
 function LimitBoxes({ styles, plan, onOpen, inBar = false }: { styles: Styles; plan: ReturnType<typeof usePlanLimits>; onOpen: (engine: "claude" | "codex") => void; inBar?: boolean }) {
@@ -486,11 +433,6 @@ function usePlanLimits(connection: Connection): { limits: PlanLimit[]; now: numb
   return { limits: got.limits, now: Date.now() / 1000 + got.skew, problem: got.problem, reading: !got.asked, none: !!got.none };
 }
 
-/** Back one screen: the arrow alone, as on every phone; the gesture and the browser's Back do it too. */
-function BackButton({ styles, label = "Back", onPress }: { styles: Styles; label?: string; onPress: () => void }) {
-  return <HeaderButton styles={styles} icon="back" label={label} onPress={onPress} testID="header-back" />;
-}
-
 function Link({ styles, label, onPress, disabled = false }: { styles: Styles; label: string; onPress: () => void; disabled?: boolean }) {
   return (
     <Pressable onPress={onPress} disabled={disabled} accessibilityRole="button" accessibilityState={{ disabled }} hitSlop={10}>
@@ -535,7 +477,7 @@ function ServerView({
 
   return (
     <View style={{ flex: 1 }}>
-      <Header styles={styles} title={onCancel ? "Settings" : "Connect"} left={onCancel ? <BackButton styles={styles} onPress={onCancel} /> : null} />
+      <AppBar title={onCancel ? "Settings" : "Connect"} back={onCancel ? { label: "Back", onPress: onCancel } : undefined} />
       <View style={styles.form}>
         <Text style={styles.section}>Connection</Text>
         <Text style={styles.label}>Address</Text>
@@ -606,9 +548,6 @@ function ChatsView({
   const [filters, setFilters] = useState<Filters>(ALL);
   const [panel, setPanel] = useState<"filters" | "new" | "more" | "limits:claude" | "limits:codex" | null>(null);
   const plan = usePlanLimits(connection);
-  // In the bar beside + and ⋮, which saves a line over the search; on that line again when the
-  // letters are larger than the boxes may grow, where the title would be cut (UI/UX review, 2026-12-27).
-  const limitsInBar = fontScale <= MOST_SCALE;
   const [sessions, setSessions] = useState<MachineSession[] | null>(null);
   const [problem, setProblem] = useState("");
   const [loading, setLoading] = useState(false);
@@ -692,14 +631,13 @@ function ChatsView({
 
   return (
     <View style={{ flex: 1 }}>
-      <Header styles={styles} title={archived ? "Archived" : "Chats"} leading right={<>
-        {sessions && limitsInBar ? <LimitBoxes styles={styles} plan={plan} onOpen={(engine) => setPanel(`limits:${engine}`)} inBar /> : null}
-        <HeaderButton styles={styles} icon="plus" label="New" onPress={() => setPanel("new")} testID="header-new" />
-        <HeaderButton styles={styles} icon="more" label="More options" onPress={() => setPanel("more")} testID="header-more" />
+      <AppBar title={archived ? "Archived" : "Chats"} beside={sessions ? <LimitBoxes styles={styles} plan={plan} onOpen={(engine) => setPanel(`limits:${engine}`)} inBar /> : null} right={<>
+        <AppBarButton icon="plus" accessibilityLabel="New" onPress={() => setPanel("new")} testID="header-new" />
+        <AppBarButton icon="more" accessibilityLabel="More options" onPress={() => setPanel("more")} testID="header-more" />
       </>} />
       <Modal visible={panel === "new"} transparent animationType="none" onRequestClose={() => setPanel(null)}>
         <Pressable style={{ flex: 1 }} onPress={() => setPanel(null)} accessibilityLabel="Close menu">
-          <View style={[styles.menu, { top: insets.top + HEADER_HEIGHT }]} accessibilityRole="menu">
+          <View style={[styles.menu, { top: insets.top + APP_BAR_HEIGHT }]} accessibilityRole="menu">
             <Pressable style={styles.menuItem} onPress={() => open(onNewChat)} accessibilityRole="menuitem" accessibilityLabel="New chat">
               <Text style={styles.text}>New chat</Text>
               <Text style={styles.muted}>Just talks. It can't open the server's files.</Text>
@@ -714,7 +652,7 @@ function ChatsView({
       {/* Pulling the list down reads it again too; a drag cannot be the only way. */}
       <Modal visible={panel === "more"} transparent animationType="none" onRequestClose={() => setPanel(null)}>
         <Pressable style={{ flex: 1 }} onPress={() => setPanel(null)} accessibilityLabel="Close menu">
-          <View style={[styles.menu, { top: insets.top + HEADER_HEIGHT }]} accessibilityRole="menu">
+          <View style={[styles.menu, { top: insets.top + APP_BAR_HEIGHT }]} accessibilityRole="menu">
             <Pressable style={styles.menuItem} onPress={() => open(() => void load())} accessibilityRole="menuitem" accessibilityLabel="Refresh list">
               <Text style={styles.text}>Refresh</Text>
             </Pressable>
@@ -741,7 +679,6 @@ function ChatsView({
       {/* What chooses the chats stays over them: only the chats are pulled to be read again. */}
       <View style={{ paddingHorizontal: 16, paddingTop: 16, paddingBottom: 8, gap: 8 }} testID="list-top">
         {notice ? <Text style={styles.notice} numberOfLines={3} ellipsizeMode="tail">{notice}</Text> : null}
-        {sessions && !limitsInBar ? <LimitsLine styles={styles} plan={plan} onOpen={(engine) => setPanel(`limits:${engine}`)} /> : null}
         <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
           <TextInput
             style={[styles.field, { flex: 1 }]}
@@ -754,9 +691,7 @@ function ChatsView({
             accessibilityLabel="Search"
           />
           <Pressable style={[styles.filter, chosen > 0 && styles.filterOn]} onPress={() => setPanel("filters")} accessibilityRole="button" accessibilityLabel={chosen ? `Filters, ${chosen} on` : "Filters"}>
-            {[18, 12, 6].map((width) => (
-              <View key={width} style={[styles.filterLine, { width }, chosen > 0 && styles.filterLineOn]} />
-            ))}
+            <Icon name="filter" color={chosen > 0 ? styles.filterOn.borderColor : styles.text.color} />
           </Pressable>
         </View>
         {chosen ? (
@@ -1074,7 +1009,7 @@ function StartSessionView({ styles, connection, onBack, onStarted }: { styles: S
   const offered = foldersFor(folders || [], engine, search);
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
-      <Header styles={styles} title="New session" left={<BackButton styles={styles} onPress={onBack} />} />
+      <AppBar title="New session" back={{ label: "Back", onPress: onBack }} />
       <View style={styles.tabs} accessibilityRole="tablist">
         {(["claude", "codex"] as const).map((one) => (
           <Pressable
@@ -1741,11 +1676,10 @@ function MachineSessionView({
       follow
       onRefresh={load}
       head={<>
-      <Header styles={styles} title={heading} buttons={(planShown?.parts.length ?? 0) > 1 ? 1 : planShown || plan.problem ? 2.5 : 1} rightButtons={(planShown?.parts.length ?? 0) > 1 ? 3.75 : undefined}
-        left={<BackButton styles={styles} label="Back to chats" onPress={onBack} />}
+      <AppBar title={heading} back={{ label: "Back to chats", onPress: onBack }}
         right={<>
           <LimitBadge styles={styles} shown={planShown} problem={plan.problem} onPress={() => setPanel("limits")} />
-          <HeaderButton styles={styles} icon="more" label="Session options" onPress={() => setMenu(true)} disabled={one.busy} testID="header-more" />
+          <AppBarButton icon="more" accessibilityLabel="Session options" onPress={() => setMenu(true)} disabled={one.busy} testID="header-more" />
         </>}
       />
       <View style={{ paddingHorizontal: 16, paddingVertical: 8 }}>
@@ -1765,7 +1699,7 @@ function MachineSessionView({
       </View>
       <Modal visible={menu} transparent animationType="none" onRequestClose={() => setMenu(false)}>
         <Pressable style={{ flex: 1 }} onPress={() => setMenu(false)} accessibilityLabel="Close menu">
-          <View style={[styles.menu, { top: insets.top + HEADER_HEIGHT }]} accessibilityRole="menu">
+          <View style={[styles.menu, { top: insets.top + APP_BAR_HEIGHT }]} accessibilityRole="menu">
             {/* Pulling up at the end does it too; a drag cannot be the only way. */}
             <MenuItem styles={styles} label="Refresh" onPress={() => choose(load)} />
             <MenuItem styles={styles} label="Agents and commands" onPress={() => choose(() => setPanel("inside"))} />
@@ -1977,7 +1911,7 @@ function NewChatView({
 }) {
   return (
     <View style={{ flex: 1 }}>
-      <Header styles={styles} title="Choose a model" left={<BackButton styles={styles} onPress={onBack} />} />
+      <AppBar title="Choose a model" back={{ label: "Back", onPress: onBack }} />
       {error ? (
         <View style={{ margin: 16, gap: 8 }}>
           <Text style={styles.error}>{error}</Text>
@@ -2175,12 +2109,12 @@ function ChatView({
       follow={pending !== null}
       sent={pending === null ? undefined : shown.length}
       head={<>
-        <Header styles={styles} title={chat.title} left={<BackButton styles={styles} label="Back to chats" onPress={onBack} />}
-          right={<HeaderButton styles={styles} icon="more" label="Chat options" onPress={() => setMenu(true)} disabled={pending !== null} testID="header-more" />}
+        <AppBar title={chat.title} back={{ label: "Back to chats", onPress: onBack }}
+          right={<AppBarButton icon="more" accessibilityLabel="Chat options" onPress={() => setMenu(true)} disabled={pending !== null} testID="header-more" />}
         />
         <Modal visible={menu} transparent animationType="none" onRequestClose={() => setMenu(false)}>
           <Pressable style={{ flex: 1 }} onPress={() => setMenu(false)} accessibilityLabel="Close menu">
-            <View style={[styles.menu, { top: insets.top + HEADER_HEIGHT }]} accessibilityRole="menu">
+            <View style={[styles.menu, { top: insets.top + APP_BAR_HEIGHT }]} accessibilityRole="menu">
               {/* Pulling up at the end does it too; a drag cannot be the only way. */}
               <Pressable style={styles.menuItem} accessibilityRole="menuitem" accessibilityLabel="Refresh chat" onPress={() => {
                 setMenu(false);
@@ -2245,15 +2179,10 @@ function ChatView({
 function makeStyles(c: Palette) {
   return StyleSheet.create({
     screen: { flex: 1, backgroundColor: c.background },
-    header: { flexDirection: "row", alignItems: "center", height: HEADER_HEIGHT, paddingHorizontal: 4, borderBottomWidth: 1, borderColor: c.border, gap: 4 },
-    headerSide: { flexDirection: "row", alignItems: "center" },
-    headerButton: { width: HEADER_BUTTON, height: HEADER_BUTTON, alignItems: "center", justifyContent: "center" },
-    limit: { height: HEADER_BUTTON, minWidth: HEADER_BUTTON, paddingHorizontal: 4, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 3 },
+    limit: { height: TOUCH.min, minWidth: TOUCH.min, paddingHorizontal: SPACE.xs, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 3 },
     limitText: { fontSize: 13, fontWeight: "600", fontVariant: ["tabular-nums"] },
     warn: { color: c.warnText },
     section: { color: c.text, fontSize: 15, fontWeight: "700" },
-    headerTitle: { flex: 1, textAlign: "center", fontSize: 17, fontWeight: "700", color: c.text },
-    headerTitleLeading: { textAlign: "left", paddingLeft: SPACE.m },
     link: { color: c.accent, fontSize: 16, fontWeight: "600" },
     form: { padding: 16, gap: 8 },
     label: { color: c.muted, fontSize: 13, fontWeight: "600", marginTop: 8 },
@@ -2263,7 +2192,7 @@ function makeStyles(c: Palette) {
     buttonText: { color: c.onAccent, fontSize: 16, fontWeight: "700" },
     menu: { position: "absolute", right: 12, minWidth: 180, maxWidth: 260, backgroundColor: c.card, borderColor: c.border, borderWidth: 1, borderRadius: 12, paddingVertical: 6, elevation: 8, boxShadow: "0 4px 16px rgba(0,0,0,0.25)" },
     menuItem: { paddingHorizontal: 18, paddingVertical: 13 },
-    blocking: { position: "absolute", top: HEADER_HEIGHT, left: 0, right: 0, bottom: 0, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(0,0,0,0.35)" },
+    blocking: { position: "absolute", top: APP_BAR_HEIGHT, left: 0, right: 0, bottom: 0, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(0,0,0,0.35)" },
     blockingCard: { flexDirection: "row", alignItems: "center", gap: 12, maxWidth: "85%", backgroundColor: c.card, borderRadius: 12, padding: 18 },
     naming: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 16, paddingTop: 10 },
     // A line of state, not a message: no border, muted and small, so that it is not
@@ -2277,8 +2206,6 @@ function makeStyles(c: Palette) {
     // Three lines, each shorter: the usual sign for a filter.
     filter: { width: 48, height: 48, borderRadius: 10, borderWidth: 1, borderColor: c.border, backgroundColor: c.card, alignItems: "center", justifyContent: "center", gap: 4 },
     filterOn: { borderColor: c.accent },
-    filterLine: { height: 2, borderRadius: 1, backgroundColor: c.text },
-    filterLineOn: { backgroundColor: c.accent },
     chip: { maxWidth: "100%", minHeight: TOUCH.compact, flexDirection: "row", alignItems: "center", gap: SPACE.s, paddingHorizontal: SPACE.m, borderRadius: 18, borderWidth: 1, borderColor: c.accent, backgroundColor: c.card },
     chipText: { color: c.text, fontSize: 14 },
     row: { flexDirection: "row", alignItems: "center", backgroundColor: c.card, borderRadius: 12, borderWidth: 1, borderColor: c.border, padding: 14, gap: 12 },
@@ -2287,7 +2214,6 @@ function makeStyles(c: Palette) {
     stopped: { ...LINE.caption, color: c.muted, marginTop: SPACE.xxs, paddingHorizontal: SPACE.xs },
     countLine: { flexDirection: "row" },
     barBox: { minWidth: TOUCH.min + SPACE.m, paddingHorizontal: SPACE.xs, marginRight: SPACE.xs },
-    limitsRow: { flexGrow: 1, justifyContent: "center", alignItems: "center", columnGap: SPACE.s },
     // Like StudyTutor's practice table: a rounded cell, the number above, its word under it in muted.
     // 1 + 2 + 17 + 13 + 2 + 1 = 36.
     countBox: { minWidth: 2 * TOUCH.compact, minHeight: TOUCH.compact, paddingHorizontal: SPACE.s, paddingVertical: SPACE.xxs, alignItems: "center", justifyContent: "center", borderRadius: RADIUS.s, borderWidth: 1, borderColor: c.border, backgroundColor: c.card },

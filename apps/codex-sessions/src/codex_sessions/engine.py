@@ -16,6 +16,7 @@ from codex_sessions import (
     changes,
     choices,
     config,
+    drive,
     listing,
     messages,
     permissions,
@@ -105,6 +106,11 @@ class CodexEngine:
     ) -> list[dict[str, Any]]:
         return sessions.list_sessions(project=project, all_projects=all_projects, limit=limit)
 
+    def folder(self, sid: str) -> str:
+        """Where a session works, as a listing says it; ``""`` when nothing does."""
+        session, _ = sessions.resolve_session(sid)
+        return (session.cwd or "") if session else ""
+
     def _heard(self) -> changes.Changes:
         if getattr(self, "_changes", None) is None:
             self._changes = changes.Changes()
@@ -177,6 +183,63 @@ class CodexEngine:
 
     def models_in(self, cwd: Path) -> dict[str, Any]:
         return choices.available(cwd)
+
+    def switch_open(self, sid: str, model: str, effort: str) -> tuple[bool, str]:
+        """Apply ``/model`` to an open terminal session, without resuming or typing while busy.
+
+        The catalog is the authority for both hosted and local models.  A Codex ``exec`` process
+        may hold the rollout too, but it has no terminal to type into and is therefore reported as
+        busy rather than being mistaken for an interactive client.
+        """
+        session, _ = sessions.resolve_session(sid)
+        if session is None:
+            return False, said("Codex could not find that session.", "codex.no_resume")
+        pid = processes.live_pid(session)
+        if not pid:
+            if processes.held_pid(session):
+                return False, said(
+                    "Codex is busy in another process; wait for it to finish.", "codex.switch_busy"
+                )
+            return False, said("That Codex session is not open.", "codex.switch_closed")
+        if activity.activity(session.sid).get("running"):
+            return False, said("Codex is busy; wait for its turn to finish.", "codex.switch_busy")
+
+        catalog = choices.available(Path(session.cwd) if session.cwd else Path.cwd())
+        models = catalog.get("models", [])
+        selected = (
+            next((item for item in models if item.get("id") == model), None) if model else None
+        )
+        if model and selected is None:
+            return False, said(
+                "That model is not available in this Codex installation.", "codex.switch_bad"
+            )
+        if effort:
+            efforts = selected.get("efforts", []) if selected else [
+                effort_name
+                for item in models
+                for effort_name in item.get("efforts", [])
+            ]
+            if efforts and effort not in efforts:
+                return False, said(
+                    "That model or effort is not available in this Codex installation.",
+                    "codex.switch_bad",
+                )
+
+        command = "/model"
+        if model:
+            command += f" {model}"
+        if effort:
+            command += f" --reasoning={effort}"
+        done, why = drive.send_live(pid, command)
+        if not done:
+            return False, said(
+                "Could not type into the live Codex session: {info}", "codex.not_typed", info=why
+            )
+        return (
+            True,
+            f"Set model{f' to {model}' if model else ''}"
+            f"{f' with {effort} effort' if effort else ''}.",
+        )
 
     def skills(self, cwd: Path) -> list[dict[str, str]]:
         return skills.available(cwd)
