@@ -29,29 +29,22 @@ class Recorder:
         return register
 
 
-def registered(bridge: Bridge, prefix: str = "") -> dict[str, list[str]]:
+def registered(bridge: Bridge) -> dict[str, list[str]]:
     bolt, plain = Recorder(), bridge.surface
-    APP.register(bolt, Surface(plain.core, plain.config, plain.api, command_prefix=prefix))
+    APP.register(bolt, Surface(plain.core, plain.config, plain.api))
     return bolt.seen
 
 
-def test_every_command_and_event_the_app_answers_is_in_its_manifest(bridge: Bridge) -> None:
+def test_every_event_answered_is_in_the_manifest_and_no_command_is(bridge: Bridge) -> None:
     """Rule: one Slack was not told about does nothing, with no error anywhere."""
-    seen = registered(bridge, "x-")
-    made = manifest.build("App", APP, ["message"], "x-")
-    assert seen["command"] == [c["command"] for c in made["features"]["slash_commands"]]
-    assert seen["command"] == ["/x-sessions", "/x-process", "/x-new"]
-    assert registered(bridge)["command"] == ["/sessions", "/process", "/new"]  # control
+    seen = registered(bridge)
+    made = manifest.build("App", APP, ["message"])
+    assert "command" not in seen and "slash_commands" not in made["features"]
+    assert made["features"]["app_home"]["messages_tab_enabled"]
+    assert not made["features"]["app_home"]["messages_tab_read_only_enabled"]
+    assert "message.im" in made["settings"]["event_subscriptions"]["bot_events"]
     assert set(seen["event"]) <= set(made["settings"]["event_subscriptions"]["bot_events"])
     assert seen["action"] and seen["view"] and made["settings"]["interactivity"]["is_enabled"]
-
-
-def test_the_help_shows_the_commands_this_app_has(bridge: Bridge) -> None:
-    from slack_app.listeners.commands import help_text
-
-    plain = bridge.surface
-    text = help_text(Surface(plain.core, plain.config, plain.api, command_prefix="x-"))
-    assert "`/x-sessions [live]" in text and "`/x-new " in text and "`/sessions" not in text
 
 
 def test_every_method_called_has_its_scopes_in_the_manifest() -> None:

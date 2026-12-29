@@ -101,12 +101,13 @@ def _commands(
     except OSError:
         return found, ends
     with handle:
-        marks = (b'"backgroundTaskId"', b"<task-notification>")
+        marks = (b'"backgroundTaskId"', b"<task-notification>", b'"task_id"')
         lines = handle if named else _marked(handle, marks, since)
         for raw in lines:
             started = b'"backgroundTaskId"' in raw
             ended = b"<task-notification>" in raw
-            if not (started or ended or (named and b'"tool_use"' in raw)):
+            task_result = b'"toolUseResult"' in raw and b'"task_id"' in raw
+            if not (started or ended or task_result or (named and b'"tool_use"' in raw)):
                 continue
             try:
                 record = json.loads(raw)
@@ -135,6 +136,15 @@ def _commands(
                     "at": _seconds(record.get("timestamp")),
                     "output": str(result.get("backgroundOutputPath") or ""),
                 }
+            # TaskStop has no queue-operation notice. Its structured result is the authoritative
+            # end: do not infer this from a quoted message in the transcript.
+            stopped = result if isinstance(result, dict) else None
+            if (
+                isinstance(stopped, dict)
+                and isinstance(stopped.get("task_id"), str)
+                and str(stopped.get("message") or "").startswith("Successfully stopped task:")
+            ):
+                ends[stopped["task_id"]] = "stopped"
             # Where a notice is kept: not in what a person or a tool said, which may quote one.
             if ended and record.get("type") == "queue-operation":
                 for key, status in NOTICE.findall(str(record.get("content") or "")):

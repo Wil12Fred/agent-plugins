@@ -115,6 +115,9 @@ def test_the_contract_fails_when_a_rule_is_broken() -> None:
         def parse(self, raw: Any, where: str) -> Any:
             return super().parse({**raw, "mode": raw.get("mode", "").strip("?") or "auto"}, where)
 
+    class NoLive(FakeWorker):
+        live = None
+
     class Grabby(FakeChannel):
         def parse_link(self, text: str) -> tuple[str, str] | None:
             return "C0CHANNEL", "1700000000.000100"
@@ -122,7 +125,7 @@ def test_the_contract_fails_when_a_rule_is_broken() -> None:
     for engine in (Eager(), object(), FakeEngine):
         with pytest.raises(AssertionError):
             check_engine(engine)
-    for worker in (Loose(), Greedy(), Lenient()):
+    for worker in (Loose(), Greedy(), Lenient(), NoLive()):
         with pytest.raises(AssertionError):
             check_worker(worker, RAW, other={**RAW, "mode": "strict"}, invalid={**RAW, "mode": "?"})
     with pytest.raises(AssertionError):

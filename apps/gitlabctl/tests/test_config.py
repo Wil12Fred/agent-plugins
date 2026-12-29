@@ -27,6 +27,16 @@ def test_control_a_bare_host_is_read_as_https() -> None:
     assert found.base_url == "https://gitlab.example.com" and found.token == TOKEN
 
 
+def test_a_service_can_name_its_existing_token_variable(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Rule: a service can select a named credential without copying it or falling back."""
+    monkeypatch.setenv("GITLAB_TOKEN_ENV", "TEAM_TOKEN_FOR_TEST")
+    monkeypatch.setenv("TEAM_TOKEN_FOR_TEST", "another-test-token")
+    assert config.load().token == "another-test-token"
+    monkeypatch.delenv("TEAM_TOKEN_FOR_TEST")
+    with pytest.raises(ConfigError, match="GITLAB_TOKEN_ENV"):
+        config.load()
+
+
 @pytest.mark.parametrize(
     ("raw", "expected"),
     [

@@ -399,4 +399,5 @@ then set `origin` on the remote machine.
 - `linux-slack-kde-notifications` — Slack desktop notification click-activation on KDE Plasma.
 - `linux-pipewire-audio-ops` — sound-server profiles, where a setting really lives, silent microphones, Bluetooth audio.
 - `linux-gpu-output-switch` — what breaks when the display cable moves between GPUs.
+- `linux-monitor-wake-edid` — windows that come back small after sleep (640x480, corrupt EDID).
 - ``slack-bridge sessions`` — the Slack session-control toolkit referenced in §1.

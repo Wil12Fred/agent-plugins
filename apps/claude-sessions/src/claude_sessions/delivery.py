@@ -200,11 +200,11 @@ def _runtime_environment(model: str, via: str) -> dict[str, str]:
             raise ValidationError(
                 f"--backend must be claude-code or gateway:<profile>, got {via!r}"
             )
-        return backend.profile_environment(via.removeprefix(backend.GATEWAY_PREFIX))
+        return backend.profile_environment(via.removeprefix(backend.GATEWAY_PREFIX), model=model)
     provider_env = backend.inferred_environment(model) if model else {}
     lookup_environment = {**os.environ, **provider_env}
     context_env = backend.context_environment(model, lookup_environment) if model else {}
-    return {**provider_env, **context_env}
+    return {**provider_env, **context_env, **backend.qwen_environment(model)}
 
 
 def open_terminal_session(
@@ -420,7 +420,7 @@ def structured_command(
 
 
 def stream_headless(
-    command: list[str], cwd: Path, *, via: str = "", timeout: float | None = None
+    command: list[str], cwd: Path, *, via: str = "", model: str = "", timeout: float | None = None
 ) -> Iterator[dict[str, Any]]:
     """The JSON lines of a headless ``claude -p``, as they come. A line that is not JSON is
     skipped; the process is killed when ``timeout`` (default: the resume limit) passes, and
@@ -433,10 +433,12 @@ def stream_headless(
     limit = paths.RESUME_TIMEOUT if timeout is None else timeout
     try:
         configured = {} if via else backend.worker_environment()
+        if model:
+            configured.pop(backend.CLAUDE_DISABLE_ARTIFACT_ENV, None)
         environment = {
             **cleanenv.clean_environ(os.environ),
             **configured,
-            **_runtime_environment("", via),
+            **(_runtime_environment(model, via) if via else backend.qwen_environment(model)),
         }
     except BridgeError as exc:  # a backend that will not configure: nothing is started
         reason = f"{exc.message} ({exc.detail})" if exc.detail else exc.message
