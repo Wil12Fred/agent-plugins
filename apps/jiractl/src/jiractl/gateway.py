@@ -18,6 +18,7 @@ Four documents, chosen with ``--api`` (and ``--version`` for the platform):
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 from collections.abc import Mapping
@@ -130,6 +131,8 @@ def execute(
     paginate: bool = False,
     dry_run: bool = False,
     confirmed: bool = False,
+    output_mode: str = "json",
+    output_path: str | None = None,
 ) -> Any:
     """Send ``made`` and return the answer; a rehearsal returns the request instead.
 
@@ -151,9 +154,33 @@ def execute(
             confirmed=confirmed,
         )
     rest = _client()
-    if paginate:
-        return gw.pages(made, rest.perform, lambda c, a: next_page(c, a, in_body=in_body))
-    return rest.perform(made)
+    if output_mode not in {"json", "binary"}:
+        raise ValidationError("output_mode must be json or binary")
+    if output_mode == "binary" and not output_path:
+        raise ValidationError("output_path is required when output_mode is binary")
+    if paginate and output_mode == "binary":
+        raise ValidationError("paginate is only supported with output_mode=json")
+    if output_mode == "binary":
+        response = rest.exchange(made)
+        destination = Path(output_path).expanduser()  # type: ignore[arg-type]
+        destination.write_bytes(response.content)
+        return {
+            "saved_to": str(destination),
+            "content_type": response.headers.get("content-type"),
+            "size": len(response.content),
+        }
+    answer = (
+        gw.pages(made, rest.perform, lambda c, a: next_page(c, a, in_body=in_body))
+        if paginate
+        else rest.perform(made)
+    )
+    if output_path:
+        destination = Path(output_path).expanduser()
+        destination.write_text(
+            json.dumps(answer, ensure_ascii=False, default=str), encoding="utf-8"
+        )
+        return {"saved_to": str(destination), "content_type": "application/json"}
+    return answer
 
 
 def perform(made: Call, args: gw.Arguments, *, reads: bool, in_body: bool = False) -> None:

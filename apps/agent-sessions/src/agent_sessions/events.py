@@ -141,7 +141,7 @@ class Follower:
                     "change": change,
                     "sid": sid,
                     "engine": key,
-                    "row": self.sessions.row_of(engine, sid),
+                    "row": self.sessions._row_of(engine, sid),
                 }
             )
 

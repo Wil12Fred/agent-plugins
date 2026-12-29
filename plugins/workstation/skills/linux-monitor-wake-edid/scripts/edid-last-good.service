@@ -1,0 +1,17 @@
+[Unit]
+Description=Keep the monitor's last good EDID while it wakes
+After=sys-kernel-debug.mount
+
+[Service]
+# The wire check needs /dev/i2c-*; without it a monitor swap goes unnoticed.
+ExecStartPre=-/usr/bin/modprobe i2c_dev
+ExecStart=/usr/local/sbin/edid-last-good
+# Stopping the service gives the decision back to the monitor.
+ExecStopPost=/usr/local/sbin/edid-last-good --clear
+Restart=on-failure
+RestartPreventExitStatus=2
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+

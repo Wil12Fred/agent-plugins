@@ -246,6 +246,7 @@ def test_a_headless_worker_gets_the_configured_backend_and_no_session_vars(
     assert child["ANTHROPIC_BASE_URL"] == "http://127.0.0.1:11434"
     assert child["ANTHROPIC_AUTH_TOKEN"] == "ollama" and child["ANTHROPIC_API_KEY"] == ""
     assert child["CLAUDE_CODE_MAX_CONTEXT_TOKENS"] == "32768"
+    assert child["CLAUDE_CODE_DISABLE_ARTIFACT"] == "1"
     assert "CLAUDECODE" not in child and "CLAUDE_CODE_SESSION_ID" not in child
     assert dict(os.environ) == before, jsonlib.dumps(sorted(set(os.environ) ^ set(before)))
 

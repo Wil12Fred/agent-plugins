@@ -31,6 +31,7 @@ from claude_sessions import (
     sessions,
     skills,
     switch,
+    transcripts,
     trusted,
 )
 from claude_sessions.transcripts import matching
@@ -130,6 +131,17 @@ class ClaudeEngine:
     ) -> list[dict[str, Any]]:
         return sessions.list_sessions(
             project=project, all_projects=all_projects, limit=limit, include_closed=include_closed
+        )
+
+    def folder(self, sid: str) -> str:
+        """Where a session works, as a listing says it; ``""`` when nothing does."""
+        for open_one in live.session_files():  # an open one is listed where it is now
+            if open_one.get("sessionId") == sid and open_one.get("cwd"):
+                return str(open_one["cwd"])
+        if where := transcripts.session_cwd(transcripts.find_session(sid)):
+            return where
+        return next(
+            (str(a.get("cwd") or "") for a in live.agents() if a.get("sessionId") == sid), ""
         )
 
     def row(self, sid: str) -> dict[str, Any] | None:

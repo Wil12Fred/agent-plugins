@@ -29,6 +29,17 @@ def test_the_service_does_not_undo_the_record_a_restart_stored(tmp_path: Path) -
     assert service.worker_record("w") == {"sid": "after"}  # and it is seen at once
 
 
+def test_an_old_record_belongs_to_the_default_engine_only(tmp_path: Path) -> None:
+    """Rule: a pre-limit record is retained for the default engine, never handed to its
+    alternative."""
+    saved = store(tmp_path)
+    saved.remember_worker("w", {"sid": "claude-old"})
+    assert saved.worker_record("w", "claude", default_engine="claude") == {
+        "sid": "claude-old"
+    }
+    assert saved.worker_record("w", "codex", default_engine="claude") == {}
+
+
 def test_a_command_does_not_undo_what_the_service_queued(tmp_path: Path) -> None:
     service, command = store(tmp_path), store(tmp_path)
     service.enqueue("w", {"key": "C:1", "prompt": "x"})
