@@ -444,6 +444,18 @@ def audio_command(
         ),
     ] = None,
     for_audience: AudienceOpt = None,
+    one_voice: Annotated[
+        bool,
+        typer.Option(
+            "--one-voice",
+            help="Say each paragraph in one call, in the item's language, a run in another "
+            "language between « and »: for a voice that speaks both and is told how to say them.",
+        ),
+    ] = False,
+    chapter: Annotated[
+        str | None,
+        typer.Option("--chapter", help="Only this chapter's items (NN-slug.md), in an OUT of their own."),
+    ] = None,
 ) -> None:
     """The audiobook: the spoken text said by a local voice, one Ogg Opus file per section
     (or chapter, or book), and manifest.json with each file's length, hashes and segments.
@@ -458,6 +470,8 @@ def audio_command(
                 voice=voice,
                 tts=tts_command,
                 audience=for_audience,
+                one=one_voice,
+                chapter=chapter,
             )
         except ValueError as exc:  # a language the book is not in
             raise NotFoundError(str(exc)) from None
