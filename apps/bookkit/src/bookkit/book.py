@@ -119,6 +119,7 @@ SPOKEN_TABLE = "spoken"
 """``book.toml`` ``[spoken]``: ``lang = { example = "en" }``, the language each kind's text
 fields are read in when it is not the section's."""
 UNTRANSLATED = "untranslated"
+TERMS = "terms"
 """Any attempt at a mark, anywhere in a line and over as many lines as its comment takes: one
 that does not parse, or stands anywhere but under its heading, is a problem, never silently
 ignored (it would leave the section open)."""
@@ -402,6 +403,9 @@ class Meta:
     """``book.toml`` ``[spoken] untranslated = true``: in a translation, a heading's title or a
     typed block's text left exactly as the book's is the book's text, read in the book's
     language. Not carried in the bundle."""
+    spoken_terms: tuple[tuple[str, str], ...] = ()
+    """``book.toml`` ``[spoken] terms``: ``(language, term)`` pairs, words read in that
+    language wherever another's text holds them. Not carried in the bundle."""
     skills: tuple[SkillDeclaration, ...] = ()
     """``book.toml`` ``[[skills]]``: what ``bookkit skill`` exports. Not carried in the
     bundle, nor in an audience's view (the declarations are the operator's)."""
@@ -1110,6 +1114,7 @@ def read_meta(book: Path, problems: list[Problem]) -> Meta:
         spoken_lang=spoken_lang,
         spoken_mention=spoken_mention,
         spoken_untranslated=spoken_untranslated,
+        spoken_terms=_declared_terms(data, problems),
         skills=_declared_skills(data, problems),
     )
 
@@ -1196,7 +1201,7 @@ def _declared_spoken(
     if not isinstance(table, dict):
         bad(f"{SPOKEN_TABLE} must be a [{SPOKEN_TABLE}] table")
         return (), "", False
-    for key in sorted(set(table) - {"lang", MENTION, UNTRANSLATED}):
+    for key in sorted(set(table) - {"lang", MENTION, UNTRANSLATED, TERMS}):
         bad(f"unknown key {SPOKEN_TABLE}.{key!r}")
     mention = table.get(MENTION, "")
     if mention not in ("", "emphasis"):
@@ -1219,6 +1224,34 @@ def _declared_spoken(
         else:
             found.append((kind, lang))
     return tuple(found), str(mention), untranslated
+
+
+def _declared_terms(data: dict[str, Any], problems: list[Problem]) -> tuple[tuple[str, str], ...]:
+    """``[spoken] terms``: a table of language tag = list of the exact words read in it; a
+    term in two languages is refused, since one text has one voice."""
+    table = data.get(SPOKEN_TABLE, {})
+    terms = table.get(TERMS, {}) if isinstance(table, dict) else {}
+    where = f"{SPOKEN_TABLE}.{TERMS}"
+
+    def bad(message: str) -> None:
+        problems.append(Problem(META_FILE, "book-toml", message))
+
+    if not isinstance(terms, dict):
+        bad(f"{where} must be a table of language = list of words")
+        return ()
+    found: dict[str, str] = {}
+    for lang, words in terms.items():
+        if not LANG_TAG.match(lang):
+            bad(f"{where}: {lang!r} is not a language tag (en, es, en-GB)")
+        elif not isinstance(words, list) or not all(
+            isinstance(w, str) and w.strip() and w == w.strip() for w in words
+        ):
+            bad(f"{where}.{lang} must be a list of non-empty text, without spaces around it")
+        else:
+            for w in words:
+                if found.setdefault(w, lang) != lang:
+                    bad(f"{where}: {w!r} is in both {found[w]} and {lang}")
+    return tuple((lang, w) for w, lang in found.items())
 
 
 def span_of(m: re.Match[str]) -> tuple[str | None, bool, str]:

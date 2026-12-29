@@ -194,7 +194,7 @@ def close(sid: Sid, dry_run: DryRun = False, confirm: Confirm = False) -> None:
 def archive(sid: Sid, dry_run: DryRun = False, confirm: Confirm = False) -> None:
     """Put a closed session out of the way (`codex archive`). `unarchive` brings it back."""
     session = transcripts.find_session(sid)
-    if processes.live_pid(session):
+    if processes.held_pid(session):
         raise GuardError(
             f"session {session.sid[:8]} is open, so it is not archived", detail="close it first"
         )
@@ -223,7 +223,7 @@ def delete(sid: Sid, dry_run: DryRun = False, confirm: Confirm = False) -> None:
     """Delete a closed session for good, its transcript included (`codex delete`)."""
     try:
         session = transcripts.find_session(sid)
-        full, pid = session.sid, processes.live_pid(session)
+        full, pid = session.sid, processes.held_pid(session)
     except NotFoundError:
         full, pid = saved.find_archived(sid), None
     if pid:

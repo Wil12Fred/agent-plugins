@@ -67,7 +67,7 @@ export function FormView({ form, sending, problem, onSend }: { form: Form; sendi
               </Text>
               {question.multi ? <Text style={styles.about}>Choose one or more.</Text> : null}
               {question.options.map((one, index) => option(one.label, one.description || "", draft.choices.includes(index), () => change(at, picked(question, draft, index))))}
-              {option("Other", "", draft.other, () => change(at, picked(question, draft, "other")))}
+              {question.other === false ? null : option("Other", "", draft.other, () => change(at, picked(question, draft, "other")))}
               {draft.other ? (
                 <TextInput
                   style={styles.field}
@@ -115,7 +115,8 @@ const makeStyles = (c: ChatColors) =>
     words: { flex: 1 },
     name: { color: c.text, fontSize: 16, lineHeight: 22 },
     about: { color: c.muted, fontSize: 14 },
-    field: { backgroundColor: c.card, color: c.text, borderColor: c.border, borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, fontSize: 16, maxHeight: 120 },
+    // Its edge in `muted`: `border` was 1.31:1 (light) and 1.25:1 (dark), and a field's edge needs 3:1 (WCAG 1.4.11).
+    field: { backgroundColor: c.card, color: c.text, borderColor: c.muted, borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, fontSize: 16, maxHeight: 120 },
     problem: { color: c.danger, fontSize: 14 },
     foot: { flexDirection: "row", alignItems: "center", gap: 10 },
     send: { minHeight: 48, justifyContent: "center", paddingHorizontal: 20, borderRadius: 10, backgroundColor: c.accent },

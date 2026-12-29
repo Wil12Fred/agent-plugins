@@ -114,7 +114,7 @@ def build_server(ledger: Callable[[], ItemLedger], by: str) -> Any:
     import mcp.types as types
     from mcp.server import Server
 
-    server: Any = Server("agent-sessions")
+    server: Any = Server("session-item-ledger")
 
     async def handle_list_tools(_ctx: Any, _params: Any) -> Any:
         return types.ListToolsResult(

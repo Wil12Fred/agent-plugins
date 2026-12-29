@@ -173,6 +173,40 @@ it("with checking on, the words wait; Send, Say it again and Add to it", async (
   expect(r.sent).toEqual([["I would like a table for two.", {}]]);
 });
 
+it("can speak first and then listen again, without cutting off a person already heard", async () => {
+  const r = rig();
+  r.loop.speak("Welcome. Please answer.");
+  await flush();
+  expect(r.loop.current.phase).toBe("speaking");
+  expect(r.played).toEqual(["id:Welcome."]);
+  await r.endPlay();
+  await r.endPlay();
+  expect(r.loop.current.phase).toBe("listening");
+
+  r.setLevel(-70);
+  await tick(400);
+  r.setLevel(-25);
+  await tick(600);
+  expect(r.loop.current.phase).toBe("hearing");
+  r.loop.speak("Do not interrupt this answer.");
+  expect(r.loop.current.phase).toBe("hearing");
+  expect(r.played).toHaveLength(2);
+});
+
+it("holds the configured number of words, and zero accepts a one-word turn", async () => {
+  const held = rig({ heard: "Yes", options: { endSilenceMs: 1200, checkByDefault: false, holdUnderWords: 2 } });
+  held.loop.on();
+  await flush();
+  await speak(held);
+  expect(held.loop.current.phase).toBe("checking");
+
+  const accepted = rig({ heard: "Yes", options: { endSilenceMs: 1200, checkByDefault: false, holdUnderWords: 0 } });
+  accepted.loop.on();
+  await flush();
+  await speak(accepted);
+  expect(accepted.loop.current.phase).toBe("showing");
+});
+
 it("one word is held for checking even with checking off, and nothing heard listens again", async () => {
   const r = rig({ heard: "Hmm" });
   r.loop.on();
@@ -268,6 +302,21 @@ it("another sound puts it on hold, microphone and all; Mute and Unmute; off stop
   expect(r.said[r.said.length - 1]).toBe("Muted");
   r.loop.off();
   expect(r.loop.current.phase).toBe("off");
+});
+
+it("can close the microphone for another sound without putting voice mode on hold", async () => {
+  const r = rig({ options: { endSilenceMs: 1200, checkByDefault: false, holdOnSound: false } });
+  r.loop.on();
+  await flush();
+  await speak(r);
+  await tick(800);
+  await r.reply("Of course.");
+  const halt = r.turn.start.mock.calls[0][0] as () => void;
+  halt();
+  await flush();
+  expect(r.loop.current.phase).toBe("speaking");
+  expect(r.mic.drops).toBeGreaterThan(0);
+  expect(r.said).not.toContain("On hold");
 });
 
 it("2 minutes of silence put it on hold, not 30 s, and a refused microphone says how to allow it", async () => {

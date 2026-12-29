@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from codex_sessions import drive, engine, transcripts
+from codex_sessions import drive, engine, processes, transcripts
 from codex_sessions import sessions as codex
 
 
@@ -262,25 +262,32 @@ def _at(sid: str, when: float, cwd: str = "/tmp") -> codex.CodexSession:
 
 
 class TestMatchClients:
-    """Rule: the pid is typed into and killed. Two clients a minute apart in one directory
-    both resolved to the first, so closing one session killed the other."""
+    """Rule: only a read-write rollout held by a process makes its thread open."""
 
     T = 1_000_000.0
 
     @pytest.fixture(autouse=True)
     def _home(self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
         monkeypatch.setenv("CODEX_HOME", str(tmp_path))
+        monkeypatch.setattr(processes, "_rollouts", lambda pid: {})
 
-    def test_one_session_one_client(self) -> None:
+    def test_one_session_one_client(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(processes, "_rollouts", lambda pid: {"a": 1.0})
         found = codex.match_clients([_at("a", self.T + 3)], [(1, "/tmp", self.T)])
         assert found == {"a": 1}
 
-    def test_distant_clients_are_told_apart(self) -> None:
+    def test_distant_clients_are_told_apart(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(
+            processes, "_rollouts", lambda pid: {"a": 1.0} if pid == 1 else {"b": 1.0}
+        )
         sessions = [_at("a", self.T + 3), _at("b", self.T + 603)]
         clients = [(1, "/tmp", self.T), (2, "/tmp", self.T + 600)]
         assert codex.match_clients(sessions, clients) == {"a": 1, "b": 2}
 
-    def test_two_clients_that_could_be_either_session_are_refused(self) -> None:
+    def test_two_clients_that_could_be_either_session_are_refused(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(processes, "_rollouts", lambda pid: {"a": 1.0, "b": 1.0})
         sessions = [_at("a", self.T + 3), _at("b", self.T + 63)]
         clients = [(1, "/tmp", self.T), (2, "/tmp", self.T + 60)]
         found = codex.match_clients(sessions, clients)
@@ -317,6 +324,85 @@ def test_a_live_thread_is_not_archived(monkeypatch: pytest.MonkeyPatch, tmp_path
     assert "still open" in engine.ENGINE.archive(sid) and ran == []
     monkeypatch.setattr(engine.ENGINE, "live_pid", lambda sid: None)
     assert "archived (" in engine.ENGINE.archive(sid) and ran == [["codex", "archive", sid]]
+
+
+def _switch_session() -> codex.CodexSession:
+    return codex.CodexSession(
+        sid="019ee964-0000-0000-0000-000000000001",
+        path=Path("/tmp/session.jsonl"),
+        cwd="/tmp/project",
+        started_at=None,
+        model=None,
+        originator=None,
+        first_user="hola",
+        last_response="listo",
+        mtime=0.0,
+    )
+
+
+def test_switch_open_types_model_and_effort_as_one_codex_command(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Rule: changing an open Codex session is `/model`, so model and effort reach that client
+    together. Control: the terminal receives no command while a turn is running."""
+    session = _switch_session()
+    sent: dict[str, object] = {}
+    monkeypatch.setattr(engine.sessions, "resolve_session", lambda sid: (session, None))
+    monkeypatch.setattr(engine.processes, "live_pid", lambda found: 4242)
+    monkeypatch.setattr(engine.processes, "held_pid", lambda found: 4242)
+    monkeypatch.setattr(engine.activity, "activity", lambda sid: {"running": False})
+    monkeypatch.setattr(
+        engine.choices,
+        "available",
+        lambda cwd: {"models": [{"id": "local/model", "efforts": ["high"]}]},
+    )
+    monkeypatch.setattr(
+        engine.drive,
+        "send_live",
+        lambda pid, command: sent.update(pid=pid, command=command) or (True, "terminal"),
+    )
+
+    assert engine.ENGINE.switch_open(session.sid, "local/model", "high") == (
+        True,
+        "Set model to local/model with high effort.",
+    )
+    assert sent == {"pid": 4242, "command": "/model local/model --reasoning=high"}
+
+
+def test_switch_open_refuses_busy_and_nonterminal_codex_process(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Rule: a model switch never types over a turn or into `codex exec`, which has no terminal.
+    Failure: sending to either would make the API report a successful switch that did not happen."""
+    session = _switch_session()
+    monkeypatch.setattr(engine.sessions, "resolve_session", lambda sid: (session, None))
+    monkeypatch.setattr(engine.processes, "live_pid", lambda found: 4242)
+    monkeypatch.setattr(engine.activity, "activity", lambda sid: {"running": True})
+    monkeypatch.setattr(engine.drive, "send_live", lambda *args: pytest.fail("must not type"))
+    assert engine.ENGINE.switch_open(session.sid, "local/model", "high")[0] is False
+
+    monkeypatch.setattr(engine.processes, "live_pid", lambda found: None)
+    monkeypatch.setattr(engine.processes, "held_pid", lambda found: 4242)
+    assert engine.ENGINE.switch_open(session.sid, "local/model", "high")[0] is False
+
+
+def test_switch_open_validates_catalog_models_and_efforts_including_local_models(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Rule: only models and efforts Codex reports for this installation may be typed; a listed
+    local model is allowed, while an unknown model or effort is refused before the terminal."""
+    session = _switch_session()
+    monkeypatch.setattr(engine.sessions, "resolve_session", lambda sid: (session, None))
+    monkeypatch.setattr(engine.processes, "live_pid", lambda found: 4242)
+    monkeypatch.setattr(engine.activity, "activity", lambda sid: {"running": False})
+    monkeypatch.setattr(
+        engine.choices,
+        "available",
+        lambda cwd: {"models": [{"id": "local/model", "efforts": ["high"]}]},
+    )
+    monkeypatch.setattr(engine.drive, "send_live", lambda *args: pytest.fail("must not type"))
+    assert not engine.ENGINE.switch_open(session.sid, "missing", "high")[0]
+    assert not engine.ENGINE.switch_open(session.sid, "local/model", "low")[0]
 
 
 def test_a_subagents_transcript_is_its_own_and_says_its_tokens(tmp_path: Path) -> None:

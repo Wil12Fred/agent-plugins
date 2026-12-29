@@ -102,6 +102,8 @@ def test_a_book_is_said_section_by_section_with_its_manifest(
         gap = round(b["start"] - a["end"], 3)
         assert gap == (0.4 if b["paragraph"] != a["paragraph"] else 0.0)
     assert first["seconds"] == pytest.approx(timeline[-1]["end"], abs=0.002)
+    # Each run says what it reads, as the spoken text has it: a player shows it, and where.
+    assert [s["text"] for s in timeline] == [s.text for s in expected[1].segments]
     assert {c["voice"] for c in calls(voice[1])} == {"calm"}
     assert built.said == len(calls(voice[1])) and built.encoded == len(manifest["items"])
 
@@ -276,3 +278,29 @@ def test_bookkit_audio_on_the_command_line(
     assert code == 0
     data = json.loads(shown)["data"]
     assert data["format"] == "bookkit.audio" and len(data["items"]) == 2 and data["encoded"] == 2
+
+
+def test_one_voice_joins_a_paragraph_and_quotes_the_other_language() -> None:
+    from bookkit.audio import Item, one_voice
+    from bookkit.spoken import Segment
+
+    item = Item(
+        "01-x.md#1.1",
+        "T",
+        [
+            Segment("es", "Lo correcto es", False, 0),
+            Segment("en", "She works at a university.", False, 0),
+            Segment("en", "a", True, 0),
+            Segment("es", ", y sigue.", False, 0),
+            Segment("es", "Otro párrafo.", False, 1),
+        ],
+        "f" * 64,
+    )
+    said = one_voice(item, "es")
+    assert [s.text for s in said.segments] == [
+        "Lo correcto es «She works at a university.» «a», y sigue.",
+        "Otro párrafo.",
+    ]
+    assert {s.lang for s in said.segments} == {"es"} and not any(s.mention for s in said.segments)
+    assert said.runs[0][2] == {"lang": "en", "text": "a", "mention": True}
+    assert said.text_sha256 == item.text_sha256

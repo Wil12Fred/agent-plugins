@@ -103,6 +103,13 @@ describe("the words", () => {
     expect(mustCheck("Yes please")).toBe(false);
   });
 
+  it("uses the configured short-turn floor, including zero to turn it off", () => {
+    expect(mustCheck("Yes")).toBe(true);
+    expect(mustCheck("Yes", 0)).toBe(false);
+    expect(mustCheck("One two", 3)).toBe(true);
+    expect(mustCheck("One two three", 3)).toBe(false);
+  });
+
   it("the count has no total until the answer is all there", () => {
     expect(readingLine(2, null, false)).toBe("Reading aloud, sentence 2");
     expect(readingLine(2, 5, false)).toBe("Reading aloud, sentence 2 of 5");

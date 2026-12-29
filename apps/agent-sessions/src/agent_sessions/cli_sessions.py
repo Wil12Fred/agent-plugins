@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import sys
 import time
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -37,8 +38,25 @@ def _context(row: dict[str, Any]) -> str:
     return " / ".join(f"{n / 1000:.1f}k" if n else "?" for n in parts)
 
 
+_client: ContextVar[str] = ContextVar("client", default="")
+"""Who this command acts for, set anew by each one."""
+
+
+@app.callback()
+def _group(
+    client: Annotated[
+        str,
+        typer.Option(
+            "--as", help="Act for this client: only the sessions of its `projects` exist for it."
+        ),
+    ] = "",
+) -> None:
+    """Sessions: list, read, send, stop, close, archive, open."""
+    _client.set(client)
+
+
 def _sessions() -> Sessions:
-    return core.sessions_only(settings_mod.load(), cli_common.current())
+    return core.sessions_only(settings_mod.load(), cli_common.current(), client=_client.get())
 
 
 def _engine(found: Sessions, key: str) -> Engine:

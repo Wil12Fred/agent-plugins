@@ -17,7 +17,7 @@ from logging import Logger, getLogger
 from threading import Lock
 from typing import Any
 
-from agent_sessions import items
+from agent_sessions import items, liveness
 from agent_sessions.alerts import ALERT, AlertEvent
 from agent_sessions.notices import Notices
 from agent_sessions.ports import Channel, Outcome
@@ -27,7 +27,6 @@ from agent_sessions.routes import Routes, Worker
 
 RETRY_FIRST, RETRY_LIMIT = 30.0, 900.0
 """Seconds before a runtime that raised is asked again: the first wait, and the longest."""
-
 
 WAITS = frozenset({"busy", "idle", "conflict"})
 """Answers that keep the prompt queued: nothing was typed, so nothing is lost by waiting."""
@@ -66,9 +65,17 @@ class Delivery:
             self.logger.error("alert %s in %s: no route watches it", event.kind, event.channel)
             self._record_failure(event.kind, event.key, why)
             return "error"
-        worker = route.worker
+        planned = self.routes.workers(self.store.instances()).get(route.session, route.worker)
+        probe = liveness.find(self.routes, self.store, planned)
+        worker = probe.worker or planned
         with self._lock:
             self.store.enqueue(worker.session, self._entry(event, channel))
+            if not probe.readable:
+                self.logger.warning(
+                    "worker %r: %s; prompt kept queued", worker.session, probe.reason
+                )
+                self._tell_unsaved()
+                return "queued"
             with self.store.worker_lock(worker.session, wait=False) as held:
                 done = self._deliver(worker) if held else self._elsewhere(worker.session)
             self._tell_unsaved()
@@ -90,7 +97,16 @@ class Delivery:
 
     def drain(self) -> dict[str, str]:
         """Offer every queued prompt to its worker once; ``{worker: outcome}``."""
-        workers = self.routes.workers()
+        workers = self.routes.workers(self.store.instances())
+        probes = {
+            name: liveness.find(self.routes, self.store, worker)
+            for name, worker in workers.items()
+        }
+        workers = {
+            name: probes[name].worker or worker
+            for name, worker in workers.items()
+            if probes[name].readable
+        }
         out: dict[str, str] = {}
         with self._lock:
             self.store.flush()
@@ -98,7 +114,12 @@ class Delivery:
         for name in self.store.pending_names():
             route = workers.get(name)
             if route is None:
-                self.logger.error("pending prompts for %r, which no route names: kept", name)
+                probe = probes.get(name)
+                self.logger.error(
+                    "pending prompts for %r kept: %s",
+                    name,
+                    probe.reason if probe is not None else "which no route names",
+                )
                 continue
             with self._lock, self.store.worker_lock(name, wait=False) as held:
                 out[name] = self._deliver(route) if held else self._elsewhere(name)
@@ -113,9 +134,13 @@ class Delivery:
         came eight hours later, with the alert nobody received.
         """
         out: dict[str, str] = {}
-        for name, route in self.routes.workers(
-            self.store.instances(), self.store.engines()
-        ).items():
+        for name, planned in self.routes.workers(self.store.instances()).items():
+            probe = liveness.find(self.routes, self.store, planned)
+            if not probe.readable:
+                self.logger.warning("worker %r: %s; not launched", name, probe.reason)
+                out[name] = "unknown"
+                continue
+            route = probe.worker or planned
             if not route.enabled or route.by_name:
                 continue
             with self._lock, self.store.worker_lock(name, wait=False) as held:
@@ -189,7 +214,12 @@ class Delivery:
     def _ask(self, route: Worker, method: str, *args: str) -> tuple[Outcome, bool]:
         """What the runtime answered, and whether it raised instead: a plugin that raises has
         failed, it has not stopped the rest."""
-        record = self.store.worker_record(route.session)
+        default = self.routes.profiles.get(route.profile)
+        record = self.store.worker_record(
+            route.session,
+            route.runtime.key,
+            default_engine=default.engine if default is not None else "",
+        )
         recent = self.recent(route.session)
         try:
             outcome: Outcome = getattr(route.runtime, method)(
@@ -215,8 +245,25 @@ class Delivery:
         return ago is not None and 0 <= ago < self.grace
 
     def _remember(self, route: Worker, outcome: Outcome) -> None:
+        profile = self.routes.profiles.get(route.profile)
+        alternative = profile.alternative if profile is not None else None
+        if (
+            alternative is not None
+            and route.runtime.key == alternative.engine
+            and alternative.covered
+            and outcome.launched
+        ):
+            self.logger.info(
+                "worker %r started on %s; covered keys: %s",
+                route.session,
+                route.runtime.key,
+                ", ".join(alternative.covered),
+            )
         if outcome.record is not None:
-            self.store.remember_worker(route.session, outcome.record)
+            engine = route.runtime.key if route.profile in self.routes.planned else ""
+            self.store.remember_worker(route.session, outcome.record, engine)
+        if route.profile in self.routes.planned:
+            self.store.remember_engine(route.session, route.runtime.key)
         if outcome.launched:
             self._launched[route.session] = self.monotonic()
             self.store.remember_launch(route.session)

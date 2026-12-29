@@ -40,6 +40,14 @@ export type VoiceOptions = {
   endSilenceMs: number;
   /** "Check before sending" when the person has not chosen. */
   checkByDefault: boolean;
+  /** Fewer words than this are held for checking. Zero disables the short-turn hold. */
+  holdUnderWords?: number;
+  /** Whether the bar offers the control to hear the unread remainder. */
+  showHearRest?: boolean;
+  /** Whether another app sound puts voice mode on hold. */
+  holdOnSound?: boolean;
+  /** Whether the bar scrolls itself into view while an answer is read. */
+  scrollIntoView?: boolean;
   /** The detector's numbers the app changes (the rest stay `VAD`'s). */
   vad?: Partial<Vad>;
 };
@@ -162,8 +170,9 @@ function cutLine(line: string, whole: boolean): string[] {
 // ---------------------------------------------------------------------------------------------
 
 /** Fewer than two words is shown for checking even when checking is off: a cough is never sent. */
-export function mustCheck(text: string): boolean {
-  return text.trim().split(/\s+/).filter((word) => /[\p{L}\p{N}]/u.test(word)).length < 2;
+export function mustCheck(text: string, underWords = 2): boolean {
+  if (underWords <= 0) return false;
+  return text.trim().split(/\s+/).filter((word) => /[\p{L}\p{N}]/u.test(word)).length < underWords;
 }
 
 export type Phase = "off" | "starting" | "listening" | "hearing" | "writing" | "checking" | "showing" | "sending" | "speaking" | "paused";

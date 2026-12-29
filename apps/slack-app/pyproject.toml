@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "slack-app"
 version = "0.1.0"
-description = "What people see in Slack: sessions as cards, buttons, slash commands, windows and the Home tab, on slack-bridge."
+description = "What people see in Slack: sessions as cards, buttons, windows and the Home tab, on slack-bridge."
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }

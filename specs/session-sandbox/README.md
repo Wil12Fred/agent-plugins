@@ -1,6 +1,6 @@
 # Who said yes: approvals a session can trust, and the sandbox that makes them hold
 
-Status: **proposal, not built.** A definition to discuss; nothing here is configured or implemented.
+Status: in-progress. A definition to discuss; nothing here is configured or implemented.
 The inventory of one machine's projects against it is kept outside this repository, because it
 names them.
 

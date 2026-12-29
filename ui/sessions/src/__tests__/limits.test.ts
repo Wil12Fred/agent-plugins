@@ -55,7 +55,7 @@ describe("a Codex chat's bar: the week, then the 5 hours", () => {
     expect(shown?.text).toBe("45% wk · 92% 5h");
     expect(shown?.parts.map((one) => one.level)).toEqual(["normal", "critical"]);
     expect(shown?.level).toBe("critical");
-    expect(shown?.label).toBe("Codex limits: weekly 45 percent used, normal, resets in 1 h; 5-hour 92 percent used, critical, resets in 1 h. Double-tap for details.");
+    expect(shown?.label).toBe("ChatGPT limits: weekly 45 percent used, normal, resets in 1 h; 5-hour 92 percent used, critical, resets in 1 h. Double-tap for details.");
   });
 
   it("is a dash with its unit for a window that reset, never a 0, and keeps the other", () => {

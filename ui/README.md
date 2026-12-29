@@ -11,6 +11,14 @@ workspace, and checked by `make ui-check`.
 How both apps on chat-ui look and behave (tokens, components to reuse, icons, placement, images, review):
 [`DESIGN.md`](DESIGN.md).
 
+The top bar is shared: `chat-ui`'s `AppBar` owns the title, optional Back, beside slot, trailing
+actions and optional `below` slot. `titleLines` requests the title's line count (default 1), while
+font scale above `MOST_SCALE` permits two lines; `besideDrops` (default true) moves `beside` below
+the title row above that scale (`dropAbove`, default `MOST_SCALE`) or below 320 dp. `AppBarButton` gives every icon action a 48-point
+target, a spoken label, a pressed state and an optional `focusRef`. Sessions uses it on the chats
+list and every child screen; the list's plan-limit boxes use the beside slot and AppBar moves them
+to their own row when they no longer fit.
+
 ```
 phone / browser ──token──► sessions-api ──► agent-sessions (a command)       every session
                                        └──► app-channel (HTTP, loopback)     chats that only talk
@@ -21,11 +29,13 @@ phone / browser ──token──► sessions-api ──► agent-sessions (a co
 - **One list.** Every session of Claude Code and Codex, whoever started it, newest first, narrowed by
   application, project and agent, several at once. Which application a session is of is what its worker
   declares (`app` in its profile): none is named here.
-- **Over the search, the plan's limits**, a line of their own: boxes drawn like StudyTutor's practice
-  cells, how much of each plan is used (the most used window), Claude's edged in its brick red and
-  ChatGPT's in black or white by the theme. All are as wide as each other and centred; past the width they
-  scroll sideways, never a second line. A dash while the server is first asked; no line when it shows
-  none. A tap opens the limits. The server asks Claude Code for them, some 4 s, and nothing keeps them.
+- **In the bar, the plan's limits**: after the title "Chats", before + and ⋮, boxes drawn like
+  StudyTutor's practice cells, how much of each plan is used (the most used window), Claude's edged in
+  its brick red and ChatGPT's in black or white by the theme; each at least 60 wide, all as wide as each
+  other. A dash while the server is first asked, none when it shows none, a tap opens the limits. Above
+  the largest letters they grow to (`MOST_SCALE`) AppBar moves them to a leading row under the title,
+  where the title gets room for a second line. What a box is called holds its word: ChatGPT, not Codex. The
+  server asks Claude Code for them, some 4 s, and nothing keeps them.
 - **Under the filter, one control** the whole width, "87 closed | 5 active", that shows only those. A
   search or the archived list says its count there instead.
 - **A stop is drawn on what it stopped**: Claude Code writes "[Request interrupted by user…]" down as the
@@ -102,13 +112,17 @@ phone / browser ──token──► sessions-api ──► agent-sessions (a co
 control. A height is its text and padding added up, never a number written by hand; a figure none of these
 is, is a sum of them said where it is. Text in a sized control takes `TIGHT_TEXT` (on Android, font padding
 otherwise sets it low) and grows no more than `MOST_SCALE`. The list's limit boxes and closed/active control
-are made this way; the rest of the app moves to it one screen at a time.
+are made this way; `TYPE` names the app-bar title (20/26 bold at a root, 17/22 semibold beside Back),
+and `APP_BAR_HEIGHT` is `TOUCH.min + SPACE.s`. AppBar's `below` slot sits under its row(s), above the
+hairline; its heading is aria level 1 at a root and 2 beside Back. The rest of the app moves to it one
+screen at a time.
 
 ## Using `chat-ui` in another app
 
 Link the folder into the app's `node_modules` as `chat-ui`, and let Metro watch it and find React in the
 app's own modules (see [`sessions/metro.config.js`](sessions/metro.config.js)). Wrap the app in
-`ChatTheme`. `chat-ui/src/attachments` is imported by its path: it is the part on the phone's pickers and
+`ChatTheme`, with chat-ui's palette or the app's own built on it (`createTheme` does it, with the choice of
+System, Light or Dark; see [DESIGN.md](DESIGN.md) §1). `chat-ui/src/attachments` is imported by its path: it is the part on the phone's pickers and
 microphone, and needs `expo-audio`, `expo-document-picker` and `expo-image-picker`. Where files go, and
 with what key, is the app's (`FileDoor`); `apps/chat-files` is the server's side. Files chosen together go one after the other.
 One that did not reach the server is sent again by itself, three times in all, 1.5 s apart; what the server
@@ -127,7 +141,9 @@ End, and "Check before sending". It knows no app. The app gives:
   `bad_sound`, puts it on hold); `parts(sentence)` the ids of its sound,
   `source(id)` where each is, `warm()` (optional) loads the ear while the person speaks. What `extra` holds is
   the app's: `send` gets it with those words, also when they are sent again after a failure.
-- `options: { endSilenceMs, checkByDefault, vad? }`; `texts: VoiceTexts`, every word shown or said, in the
+- `options: { endSilenceMs, checkByDefault, holdUnderWords?, showHearRest?, holdOnSound?, scrollIntoView?, vad? }`;
+  short turns use a default floor of two words, and the other options default to today's behaviour;
+  `texts: VoiceTexts`, every word shown or said, in the
   app's language (`VOICE_ENGLISH` to start from); `announce`, how the app tells a screen reader;
   `readCheck` and `keepCheck`, where "Check before sending" is kept.
 - `send(text, meta)`, which sends the words and calls `voice.loop.answer(soFar, done)` as the reply comes.
