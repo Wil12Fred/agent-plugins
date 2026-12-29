@@ -696,7 +696,10 @@ class SessionsApiTest(ServerCase):
         for client, words in (("phone", ["sessions", "--as", "phone"]), ("", ["sessions"])):
             given = dataclasses.replace(self.api.RequestHandlerClass.settings, client=client)
             hub = server.Hub(["agent-sessions"], None, given.sessions)
-            with unittest.mock.patch.object(server.subprocess, "Popen", popen):
+            with (
+                unittest.mock.patch.object(server.subprocess, "Popen", popen),
+                unittest.mock.patch.object(hub, "_read"),
+            ):
                 hub._start()
             self.assertEqual(started[-1], ["agent-sessions", "--json", *words, "events"])
 
