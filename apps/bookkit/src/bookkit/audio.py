@@ -202,7 +202,9 @@ def one_voice(item: Item, language: str) -> Item:
         if not words:
             continue
         shown = f"{QUOTES[0]}{words}{QUOTES[1]}" if segment.lang != language else words
-        run = {"lang": segment.lang, "text": words, **({"mention": True} if segment.mention else {})}
+        run: dict[str, Any] = {"lang": segment.lang, "text": words}
+        if segment.mention:
+            run["mention"] = True
         if segments and segments[-1].paragraph == segment.paragraph:
             glue = "" if words[0] in ",.;:!?)]»…" else " "
             last = segments[-1]

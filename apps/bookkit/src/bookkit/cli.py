@@ -454,7 +454,9 @@ def audio_command(
     ] = False,
     chapter: Annotated[
         str | None,
-        typer.Option("--chapter", help="Only this chapter's items (NN-slug.md), in an OUT of their own."),
+        typer.Option(
+            "--chapter", help="Only this chapter's items (NN-slug.md), in an OUT of their own."
+        ),
     ] = None,
 ) -> None:
     """The audiobook: the spoken text said by a local voice, one Ogg Opus file per section
