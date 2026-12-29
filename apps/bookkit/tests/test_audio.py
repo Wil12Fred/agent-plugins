@@ -330,3 +330,20 @@ def test_the_manifest_is_written_after_each_item_and_marked_complete_at_the_end(
     assert [len(m["items"]) for m in written[:-1]] == list(range(1, n + 1))  # type: ignore[arg-type]
     assert not (out / "manifest.json.part").exists()
     assert json.loads((out / "manifest.json").read_text(encoding="utf-8"))["complete"] is True
+
+
+@encodes
+def test_parts_split_the_items_into_consecutive_runs(
+    copy_book: Callable[[str], Path], voice: tuple[str, Path], tmp_path: Path
+) -> None:
+    """--part K/N builds the K-th of N consecutive slices, so N builds together make the whole."""
+    book = copy_book("good")
+    whole = [i["locator"] for i in build(book, tmp_path / "all", voice[0]).manifest["items"]]
+    pieces = [
+        [
+            i["locator"]
+            for i in build(book, tmp_path / f"p{k}", voice[0], part=(k, 2)).manifest["items"]
+        ]
+        for k in (1, 2)
+    ]
+    assert pieces[0] + pieces[1] == whole and pieces[0] and pieces[1]

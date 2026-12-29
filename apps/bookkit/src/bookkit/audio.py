@@ -402,6 +402,7 @@ def build(
     audience: str | None = None,
     one: bool = False,
     chapter: str | None = None,
+    part: tuple[int, int] | None = None,
 ) -> Built:
     """Write the audiobook of ``book`` (already restricted to ``audience`` when one is
     given) under ``out``, and its manifest; refuse before saying anything when the command,
@@ -415,6 +416,12 @@ def build(
         made = [i for i in made if i.locator.partition("#")[0] == chapter]
         if not made:
             raise NotFoundError(f"no item of {chapter!r} in {book.meta.id}")
+    if part:
+        k, n = part
+        if not 1 <= k <= n:
+            raise ValidationError(f"--part must be K/N with 1 <= K <= N, not {k}/{n}")
+        size = -(-len(made) // n)
+        made = made[(k - 1) * size : k * size]
     if one:
         made = [one_voice(i, language) for i in made]
     out.mkdir(parents=True, exist_ok=True)
