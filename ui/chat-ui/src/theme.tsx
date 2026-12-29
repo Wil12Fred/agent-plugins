@@ -61,6 +61,16 @@ export const LINE = {
   figure: { fontSize: 15, lineHeight: 17 },
   body: { fontSize: 14, lineHeight: 20 },
 } as const;
+/** Type roles used by shared screen chrome and other named text styles. */
+export const TYPE = {
+  title: { fontSize: 20, lineHeight: 26, fontWeight: "700" as const },
+  heading: { fontSize: 17, lineHeight: 22, fontWeight: "600" as const },
+  body: { fontSize: 16, lineHeight: 22 },
+  detail: { fontSize: 14, lineHeight: 20 },
+  small: { fontSize: 12, lineHeight: 16 },
+} as const;
+/** The app bar's minimum height: a 48-point touch target plus one 8-point space step. */
+export const APP_BAR_HEIGHT = TOUCH.min + SPACE.s;
 /** Android adds room above and below a text beyond its line height, unevenly: in a sized control the
  * text sits low. Nothing elsewhere. */
 export const TIGHT_TEXT = { includeFontPadding: false, textAlignVertical: "center", textAlign: "center" } as const;

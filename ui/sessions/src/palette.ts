@@ -1,7 +1,7 @@
 /* The app's colours: chat-ui's palette, the one both apps paint with, and the app's own on top. One
  * object per scheme, never a new one: what is drawn from it is kept. */
 
-import { DARK as BASE_DARK, LIGHT as BASE_LIGHT, paletteFor, type Palette as Base, type Scheme } from "chat-ui/src/palette";
+import { DARK as BASE_DARK, LIGHT as BASE_LIGHT, paletteFor, type Palette as Base, type Scheme } from "chat-ui";
 import { useColorScheme } from "react-native";
 
 /** `claude` and `codex`: the edge of each engine's box in the list, Claude's brick red and ChatGPT's

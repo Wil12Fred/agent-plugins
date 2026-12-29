@@ -74,6 +74,8 @@ def test_health_says_a_profile_s_context_window(serve: Callable[..., str], tmp_p
     base = serve(make_gateway(tmp_path, backend))
     found = httpx.get(base + "/v1/health", headers=AUTH).json()
     assert found["profiles"][0]["context_window"] == 131072
+    described = httpx.get(base + "/profiles/local", headers=AUTH).json()
+    assert described["context_window"] == 131072
 
 
 def test_messages_pass_through_byte_for_byte(serve: Callable[..., str], tmp_path: Path) -> None:

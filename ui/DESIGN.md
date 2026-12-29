@@ -28,12 +28,24 @@ Apple's HIG and WCAG 2.2 (sources at the end). It is a draft until both apps' se
 - **Type**: the system font. Text inside a sized control takes a `LINE` step, which is where the letter
   sizes are named. Text that flows, outside a sized control, is not capped and follows the user's font
   size. `MOST_SCALE` applies only in a sized control.
+- **App bar**: both apps use `chat-ui`'s `AppBar`. A root title starts at `SPACE.l`, defaults to one
+  line with ellipsis and uses `TYPE.title`; `titleLines` may request more, and above `MOST_SCALE` the
+  title may use two lines so large text is not cut away. With `back` it follows the 48-point Back
+  button and uses `TYPE.heading`. `beside` is for compact status content before trailing actions;
+  with `besideDrops` (default true), it moves to a leading-aligned row below the title when the font
+  scale is above `dropAbove` (default `MOST_SCALE`; StudyTutor passes 1.29 to drop at 1.3, its course
+  pill being wider) or the window is narrower than 320 dp. `below` is a slot under the bar's
+  row(s), above the hairline. On the web, the title is aria level 1 at a root and 2 beside Back.
+  `AppBarButton` uses an Icon in a `TOUCH.min` square, `text` colour, `sunken` while pressed, a
+  required spoken label, 0.55 opacity when disabled and an optional `focusRef` to its Pressable. The
+  bar is at least `APP_BAR_HEIGHT` (`TOUCH.min + SPACE.s`) and ends in a hairline `border` rule.
 
 What the apps still disagree on, to be moved one screen at a time (not all at once):
 
 | Thing | Sessions | StudyTutor | Converge on |
 |---|---|---|---|
 | Sizes | tokens (the plan's limits line over the search, the closed/active control) and hand-written figures elsewhere | hand-written figures (kit `button` 48 tall, radius 8, padding 10/14) | the `theme.tsx` tokens |
+| App bar | Sessions' local header and buttons | app-owned header | one `AppBar` and `AppBarButton` in chat-ui |
 | Button | its own Pressables per screen | `ui/kit` `Button` (filled or ghost, optional icon, `right`) | one shared `Button` in chat-ui, not built yet |
 | Checkbox | `Form.tsx` draws the Icon's `box` / `boxChecked` and `radio` / `radioOn` | `ui/select` `SelectControl`, drawn (kit `Check` uses it) | the drawn one, or the Icon's `box` / `boxChecked` |
 | Field | its own | kit `Field` | one shared field, not built yet |

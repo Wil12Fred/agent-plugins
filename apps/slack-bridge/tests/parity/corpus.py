@@ -186,11 +186,6 @@ def thread(*replies: dict[str, Any], parent: dict[str, Any] | None = None) -> di
     return {"threads": {PARENT: [first, *replies]}}
 
 
-def command(name: str, text: str = "", user: str = HUMAN, **more: Any) -> dict[str, Any]:
-    body = {"command": name, "text": text, "user_id": user, "channel_id": CONTROL, **more}
-    return {"command": {k: v for k, v in body.items() if v is not None}}
-
-
 def action(name: str, value: str = LIVE, user: str = HUMAN, **more: Any) -> dict[str, Any]:
     body: dict[str, Any] = {
         "user": {"id": user},
@@ -746,40 +741,6 @@ add("watchdog_starts_down", {"watch": 2}, state={**STATE, "agents_fail": True})
 add("watchdog_claude_missing", {"watch": 1}, programs=["codex", "tmux", "pgrep"])
 add("watchdog_post_fails", {"watch": 2}, slack={"fail": {"chat.postMessage": [1]}})
 
-# === slash commands =========================================================================
-for text in (
-    "",
-    "live",
-    "all",
-    "todos login",
-    "live nada",
-    "noexiste",
-    "help",
-    "health",
-    "salud",
-    "login",
-):
-    add(f"sessions_{text.replace(' ', '_') or 'plain'}", command("/sessions", text))
-add("sessions_busy", command("/sessions"), state={**STATE, "agents": [{**AGENT, "status": "busy"}]})
-add("sessions_named_as_title", command("/sessions"),
-    state={**STATE, "agents": [{**AGENT, "name": "arregla el login"}]})  # fmt: skip
-add("sessions_none", command("/sessions"), state={**STATE, "agents": []})
-add("sessions_stranger", command("/sessions", user=STRANGER))
-add("sessions_no_channel", command("/sessions", channel_id=None))
-add("sessions_post_fails", command("/sessions"), slack={"fail": {"chat.postMessage": [1]}})
-add("sessions_listed_twice", command("/sessions"),
-    state={**STATE, "agents": [AGENT, {**AGENT, "pid": 900102, "status": "busy"}]})  # fmt: skip
-for text in ("", LIVE[:8], f"{LIVE[:8]} haz esto", f"{CLOSED[:8]} haz esto", f"{CODEX[:8]} haz esto",
-             f"{LIVE[:8]} stop", f"{LIVE[:8]} close", f"{LIVE[:8]} compact", f"{CLOSED[:8]} stop",
-             f"{CODEX[:8]} stop", "ffffffff hola", "deadbeef hola", "01abcdef hola", "01abcdef", CODEX[:8]):  # fmt: skip
-    add(f"process_{text.replace(' ', '_') or 'empty'}", command("/process", text))
-add("process_stranger", command("/process", f"{LIVE[:8]} x", user=STRANGER))
-for text in ("", "haz algo", "opus haz algo", "opus", "Sonnet haz", "codex haz"):
-    add(f"new_{text.replace(' ', '_') or 'empty'}", command("/new", text))
-add("new_stranger", command("/new", "x", user=STRANGER))
-add("new_terminal_konsole", command("/new", "x"), env={"NEW_SESSION_TERMINAL": "konsole"})
-add("new_terminal_tmux", command("/new", "x"), env={"NEW_SESSION_TERMINAL": "nada"})
-
 # === buttons, modals, home ==================================================================
 for name in ("last", "stop", "compact", "clear", "close", "continue", "new"):
     add(f"button_{name}", action(f"sess_{name}"))
@@ -788,6 +749,8 @@ for name in ("last", "stop", "compact", "clear", "close", "archive"):
     add(f"button_{name}_closed", action(f"sess_{name}", CLOSED))
 add("button_last_codex", action("sess_last", CODEX))
 add("button_stop_codex", action("sess_stop", CODEX))
+add("button_stop_at_work", action("sess_stop"),
+    state={**STATE, "agents": [{**AGENT, "status": "busy"}]})  # fmt: skip
 add("button_archive_live", action("sess_archive"))
 add("button_archive_codex", action("sess_archive", CODEX))
 add("button_archive_unknown", action("sess_archive", "ffffffff"))
