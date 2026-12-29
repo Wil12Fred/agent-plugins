@@ -422,6 +422,7 @@ def build(
     cache.mkdir(exist_ok=True)
     before = _previous(out / MANIFEST, voice, argv, language, one)
     said = encoded = 0
+
     def manifest_of(done: list[Item], complete: bool) -> dict[str, Any]:
         # While building, the items not reached yet are listed as the last build had them, when
         # their file is still there: a reader of OUT never loses a section mid-build.
