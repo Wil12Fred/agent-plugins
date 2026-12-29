@@ -63,15 +63,16 @@ describe("the closed ones", () => {
     session("read", { status: "closed" }),
     session("talk", { status: "closed", chat: { key: "k", model: "m" } }),
   ]);
-  const active = listed.filter((row) => isActive(row, (one) => one.sid === "read")).map((row) => row.session.sid);
-  it("are left out, but for one that needs somebody, or was opened here or has a draft", () => {
-    expect(active.sort()).toEqual(["asks", "open", "read", "talk"]);
+  const active = listed.filter(isActive).map((row) => row.session.sid);
+  it("puts every closed row in Closed, including one that needs somebody or has a draft", () => {
+    expect(active.sort()).toEqual(["open", "talk"]);
+    expect(listed.filter((row) => !isActive(row)).map((row) => row.session.sid).sort()).toEqual(["asks", "read", "shut"]);
   });
   it("a chat that only talks is not one: nothing of it runs between two messages", () => {
     expect([statusOf({ status: "closed", chat: {} }), statusOf({ status: "closed", chat: null }), statusOf({ status: "busy", chat: {} })]).toEqual(["idle", "closed", "busy"]);
   });
   it("a project of closed ones only can still be chosen, and counts none", () => {
     const rows = rowsOf([session("a"), session("b", { project: "/old", status: "closed" })]);
-    expect(choicesOf(rows, "project", ALL, rows.filter((row) => isActive(row, () => false))).map((c) => [c.label, c.count])).toEqual([["shop", 1], ["old", 0]]);
+    expect(choicesOf(rows, "project", ALL, rows.filter(isActive)).map((c) => [c.label, c.count])).toEqual([["shop", 1], ["old", 0]]);
   });
 });

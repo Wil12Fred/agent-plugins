@@ -99,7 +99,7 @@ Every other operation of the published documents, the same ones `jiractl api` re
 |---|---|
 | `jira_api_list` | Operations matching some words (`text`), each with `reads`; `api`, `version`, `writes` (only writes), `limit` (50) |
 | `jira_api_describe` | One operation (`name`): method, path, `reads`, parameters, body fields |
-| `jira_api_call` | Run one: `name`, `params` (path, query and header parameters by the API's names; a list repeats), `body` (JSON), `api`, `version`, `paginate` |
+| `jira_api_call` | Run one: `name`, `params` (path, query and header parameters by the API's names; a list repeats), `body` (JSON), `api`, `version`, `paginate`, `output_mode` (`json` or `binary`) and `output_path` |
 
 `jira_api_call` runs an operation whose `reads` is true (a GET, or one named for reading,
 like a POST search). Any other is refused on a read-only server, `confirm` or not; with

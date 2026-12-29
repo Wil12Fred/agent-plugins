@@ -106,6 +106,14 @@ def activity(sid: str) -> dict[str, Any]:
     if path and needs and needs["open"] and needs["kind"] == "answer":
         form = forms.pending(sid, transcripts.tail(path))
         now["needs"] = {**needs, "form": form} if form else needs
+    if (
+        needs
+        and needs["open"]
+        and "form" not in now["needs"]
+        and needs["kind"] in ("answer", "dialog")
+    ):
+        menu = forms.on_screen(sid, file)  # a menu Claude Code draws itself, read off its screen
+        now["needs"] = {**needs, "form": menu} if menu else needs
     if file and needs and needs["open"] and needs["kind"] == "permission":
         asked = permissions.asking(sid, file)
         now["needs"] = {**needs, "permission": asked} if asked else needs

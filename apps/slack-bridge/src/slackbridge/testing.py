@@ -74,6 +74,8 @@ class FakeSlack:
             page = int(values.get("cursor") or 0)
             follow = str(page + 1) if page + 1 < len(self.pages) else ""
             data |= {"messages": self.pages[page], "response_metadata": {"next_cursor": follow}}
+        elif method == "conversations.open":
+            data |= {"channel": {"id": f"D{values['users']}"}}
         elif method == "auth.test":
             data |= {"user_id": HUMAN}
         return SlackResponse(
