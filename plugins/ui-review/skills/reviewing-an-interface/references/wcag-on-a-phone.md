@@ -1,5 +1,8 @@
 # WCAG 2.2 on a phone
 
+Further reading (not a step), through any `books` server: book `human-computer-interaction`,
+sections `6.1.4` (what is new in WCAG 2.2), `6.2.2` (contrast) and `15.1.2` (target size).
+
 WCAG is written for web content; W3C publishes guidance for applying it to mobile applications. For
 a native app, cite a criterion as the yardstick used, not as an obligation, unless a law or a
 contract makes it one.

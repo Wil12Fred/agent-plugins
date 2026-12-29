@@ -75,3 +75,5 @@ def verify(secret: bytes | None, value: str | None) -> str | None:
     if not session or not hmac.compare_digest(given, _mac(secret, session)):
         return None
     return session
+
+

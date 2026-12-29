@@ -1,0 +1,31 @@
+id = "change-review"
+title = "Change review"
+language = "en"
+version = "1.2.0"
+levels = ["basic"]
+description = "Reviewing a change before it is merged, a fixture for bookkit skills."
+
+[[audiences]]
+id = "reader"
+title = "Reader"
+description = "Reads and reviews changes."
+
+[[audiences]]
+id = "maintainer"
+title = "Maintainer"
+description = "Approves and merges changes."
+includes = ["reader"]
+
+[[skills]]
+name = "reviewing-a-change"
+description = "Use when reviewing a change request before it is merged: reading the diff, scoring each finding on the severity scale and writing the verdict."
+not_for = "Do not use for writing a change yourself; use change-vocabulary for the words."
+root = "02-reviewing.md#2.1"
+references = ["02-reviewing.md#2.1.2", "02-reviewing.md#2.1.3"]
+
+[[skills]]
+name = "change-vocabulary"
+description = "Use when a word of change review is unclear: what a change and a verdict are."
+not_for = "Not for reviewing a change; use reviewing-a-change."
+root = "01-basics.md#1"
+audience = "reader"

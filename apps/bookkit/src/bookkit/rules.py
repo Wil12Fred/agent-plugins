@@ -24,12 +24,17 @@
   ``concepts.json`` titles only concepts the book titles;
 * language spans (``<span lang>``): a language tag, closed on their line, never nested;
   a translation keeps the book's;
+* narrations (:func:`bookkit.narration_check.form`): well formed, of headings and exercises
+  the book has; a stale one passes, since it is not played;
 * audiences (:mod:`bookkit.audience`): every mark names a declared audience, nothing is
   more open than its parent, an exercise is shown only to audiences taught its concept, and
   no link leads an audience into a section it may not read;
 * sources: an exercise whose ``origin`` is ``adapted`` or ``exam-style`` names its ``source``;
   with ``book.toml`` ``[require] sources``, every chapter file (``chapter``) or every section
-  (``section``) holds a sources list with at least one entry (:func:`sources_list`).
+  (``section``) holds a sources list with at least one entry (:func:`sources_list`);
+* skills (``[[skills]]``, :func:`bookkit.skill.problems`): a kebab-case name unique in the
+  book, a description and a ``not_for`` within the vendors' limits, a root and references
+  inside it that exist, a declared audience; past 700 characters or 500 lines, a warning.
 """
 
 from __future__ import annotations
@@ -37,10 +42,10 @@ from __future__ import annotations
 import re
 from collections import Counter
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
-from bookkit import knowledge
+from bookkit import knowledge, narration_check
 from bookkit.book import (
     BLOCK_ID,
     CHAPTER_FILE,
@@ -141,6 +146,8 @@ class Report:
     book: str
     problems: list[Problem]
     stats: dict[str, int]
+    warnings: list[Problem] = field(default_factory=list)
+    """What is reported but does not fail the check (a skill past its budget)."""
 
     @property
     def ok(self) -> bool:
@@ -151,6 +158,7 @@ class Report:
             "book": self.book,
             "ok": self.ok,
             "problems": [p.as_dict() for p in self.problems],
+            "warnings": [p.as_dict() for p in self.warnings],
             "stats": self.stats,
         }
 
@@ -170,6 +178,7 @@ class Report:
 
 
 def check(book: Book) -> Report:
+    from bookkit import skill
     from bookkit.audience import problems as audience_problems
 
     problems = list(book.problems)
@@ -185,9 +194,12 @@ def check(book: Book) -> Report:
     _sources(book, problems)
     _lang_spans(book, problems)
     _spoken(book, problems)
+    problems += narration_check.form(book)
     problems += knowledge.book_problems(book)
     problems += audience_problems(book)
     problems += knowledge.audience_problems(book)
+    refused, warnings = skill.problems(book)
+    problems += refused
     depths = Counter(n.depth for n in book.nodes)
     stats = {
         "chapters": depths[1],
@@ -202,7 +214,7 @@ def check(book: Book) -> Report:
         stats[CONCEPT_MAP] = len(book.concepts)
     for kind, count in sorted(Counter(b.kind for b in book.blocks).items()):
         stats[f"blocks.{kind}"] = count
-    return Report(book.meta.id, problems, stats)
+    return Report(book.meta.id, problems, stats, warnings)
 
 
 def _links(

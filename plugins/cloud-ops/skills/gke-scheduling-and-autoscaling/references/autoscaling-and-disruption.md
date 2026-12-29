@@ -21,32 +21,29 @@
   scale-up; scale-up can fail on IP exhaustion.
 - The `optimize-utilization` profile scales down more aggressively.
 
-## PodDisruptionBudgets
+## PodDisruptionBudgets and the HPA
 
-- A PDB limits how many replicas are down at once from **voluntary** disruptions that go
-  through the Eviction API (`kubectl drain`, node upgrades, autoscaler).
-- Involuntary disruptions (hardware failure, kernel panic, node partition) are **not
-  prevented**, but they count against the budget.
-- Deleting a pod or Deployment directly bypasses the PDB.
-- Pods replaced by a Deployment or StatefulSet rolling update count against the budget, but
-  the rollout itself is not limited by it.
-- A pod matched by more than one PDB cannot be evicted.
+Further reading (not a step): book `devops-foundations`, sections `16.3.2` (voluntary and
+involuntary disruptions, what a PDB limits) and `16.3.3` (what the autoscalers read, the HPA's
+default behaviour), through any `books` server (`book_section_get`).
 
-## HorizontalPodAutoscaler
-
-- `desiredReplicas = ceil(currentReplicas × currentMetric / desiredMetric)`.
-- A `Utilization` target is a percentage of the containers' **requests**. If a container in
-  the pod has no request for that resource, the HPA takes no action on that metric.
-- The control loop runs every 15 s by default; changes within the tolerance (10 % by
-  default) are ignored.
-- Default behaviour: scale-up has no stabilisation window and may add 100 % or 4 pods per
-  15 s, whichever is more; scale-down uses a 300 s stabilisation window.
-- CPU from pods still starting is ignored for an initialisation period (default 5 min)
-  unless the pod is Ready; the docs suggest a startup or readiness probe that passes only
-  after the start-up CPU spike.
+- A PDB is checked by the **Eviction API only**: drains, node upgrades, autoscaler scale-down.
+  Node failures are not prevented but count against the budget; a direct delete bypasses it;
+  a Deployment or StatefulSet rollout counts against it but is not limited by it.
+- A pod matched by more than one PDB cannot be evicted. `minAvailable` equal to the replica
+  count (or `maxUnavailable: 0`) requires zero voluntary evictions: a drain of a node running
+  one of those pods never completes.
+- HPA: `desiredReplicas = ceil(currentReplicas × currentMetric / desiredMetric)`; a
+  `Utilization` target is a percentage of **requests**, and a container with no request for
+  that resource means no action on that metric.
+- HPA defaults: 15 s loop, 10 % tolerance; scale-up has no stabilisation window and may add
+  100 % or 4 pods per 15 s, whichever is more; scale-down waits 300 s.
+- CPU from pods still starting is ignored for 5 min unless the pod is Ready: use a startup or
+  readiness probe that passes only after the start-up spike.
 
 ## Sources (read on 2026-12-06)
 
 - <https://docs.cloud.google.com/kubernetes-engine/docs/concepts/cluster-autoscaler>
 - <https://kubernetes.io/docs/concepts/workloads/pods/disruptions/>
 - <https://kubernetes.io/docs/tasks/run-application/horizontal-pod-autoscale/>
+- <https://kubernetes.io/docs/tasks/run-application/configure-pdb/> (read on 2026-12-25)

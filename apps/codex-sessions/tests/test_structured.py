@@ -208,6 +208,120 @@ def test_first_and_resumed_commands(tmp_path: Path) -> None:
     assert again[-3:] == ["--", THREAD, "more"]
 
 
+def test_rule_tools_empty_turns_off_every_built_in_tool(tmp_path: Path) -> None:
+    """Rule: a learner's tutor must reach nothing outside its turn. Under the read-only
+    sandbox Codex's shell, code mode and image viewer still READ any file the user can; ``tools
+    = []`` turns each feature that gives a tool off, and web search with them, on a new thread
+    and on a resumed one. Control: unset, the command is today's, with none of them."""
+    spec = headless(tmp_path, tools=[])
+    assert spec.tools == ()
+    for argv in (
+        structured.command("codex", spec, "hi", SCHEMA_FILE),
+        structured.command("codex", spec, "hi", SCHEMA_FILE, resume=THREAD),
+    ):
+        overrides = [argv[i + 1] for i, a in enumerate(argv) if a == "-c"]
+        for name in ("shell_tool", "unified_exec", "code_mode_host", "view_image", "multi_agent"):
+            assert f"features.{name}=false" in overrides
+        assert 'web_search="disabled"' in overrides
+        assert argv[-1] == "hi"
+    plain = structured.command("codex", headless(tmp_path), "hi", SCHEMA_FILE)
+    assert not [a for a in plain if a.startswith(("features.", "web_search"))]
+    assert headless(tmp_path).tools is None
+
+
+def mcp_file(tmp_path: Path, servers: dict) -> Path:
+    path = tmp_path.parent / f"{tmp_path.name}-mcp.json"
+    path.write_text(json.dumps({"mcpServers": servers}), encoding="utf-8")
+    return path
+
+
+def test_rule_mcp_config_gives_the_turn_its_own_server_and_no_other(tmp_path: Path) -> None:
+    """Rule (StudyTutor STUDY-0230): a learner's tutor gets the study-tutor server, started for
+    that learner, and nothing else. ``{key}`` is the turn's key; ``mcp_servers={}`` comes first,
+    so these servers are the only ones. Codex calls an MCP tool through the code-mode host, so
+    that one feature stays on when there is a server; every other tool stays off."""
+    config = mcp_file(
+        tmp_path,
+        {
+            "study-tutor": {
+                "command": "/opt/st/bin/study-tutor",
+                "args": ["mcp", "--learner", "{key}"],
+                "env": {"STUDY_TUTOR_PROGRESS_DIR": "/srv/progress"},
+            }
+        },
+    )
+    spec = headless(tmp_path, tools=[], mcp_config=str(config))
+    for argv in (
+        structured.command("codex", spec, "hi", SCHEMA_FILE, key="learner_7"),
+        structured.command("codex", spec, "hi", SCHEMA_FILE, resume=THREAD, key="learner_7"),
+    ):
+        overrides = [argv[i + 1] for i, a in enumerate(argv) if a == "-c"]
+        servers = [o for o in overrides if o.startswith("mcp_servers")]
+        assert servers == [
+            "mcp_servers={}",
+            'mcp_servers.study-tutor.command="/opt/st/bin/study-tutor"',
+            'mcp_servers.study-tutor.args=["mcp", "--learner", "learner_7"]',
+            'mcp_servers.study-tutor.env."STUDY_TUTOR_PROGRESS_DIR"="/srv/progress"',
+        ]
+        assert "features.code_mode_host=false" not in overrides
+        for name in structured.NO_TOOLS_FEATURES:
+            if name != "code_mode_host":
+                assert f"features.{name}=false" in overrides
+        assert 'web_search="disabled"' in overrides
+    # No key, no server: one started for "{key}" would answer nobody.
+    with pytest.raises(ConfigError, match="the turn has no key"):
+        structured.command("codex", spec, "hi", SCHEMA_FILE)
+    # A file with no server: every tool off, as with no file.
+    empty = headless(tmp_path, tools=[], mcp_config=str(mcp_file(tmp_path, {})))
+    argv = structured.command("codex", empty, "hi", SCHEMA_FILE, key="learner_7")
+    assert "features.code_mode_host=false" in argv
+    assert [a for a in argv if a.startswith("mcp_servers")] == ["mcp_servers={}"]
+
+
+@pytest.mark.parametrize(
+    "server",
+    [
+        {"type": "http", "url": "http://127.0.0.1:1/mcp"},
+        {"url": "http://127.0.0.1:1/mcp"},
+        {"command": "x", "headers": {"a": "b"}},
+        {"command": "", "args": []},
+        {"command": "x", "args": "mcp"},
+    ],
+)
+def test_an_mcp_server_that_is_not_a_local_command_is_refused(tmp_path: Path, server: dict) -> None:
+    with pytest.raises(ConfigError, match="test: key 'mcp_config'"):
+        headless(tmp_path, mcp_config=str(mcp_file(tmp_path, {"one": server})))
+
+
+def test_mcp_config_must_name_a_file(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError, match="not an absolute path to a file"):
+        headless(tmp_path, mcp_config=str(tmp_path.parent / "absent.json"))
+
+
+def test_a_turn_with_a_keyed_server_and_no_key_is_unconfigured(
+    tmp_path: Path, fake_codex: Path
+) -> None:
+    config = mcp_file(tmp_path, {"s": {"command": "x", "args": ["{key}"]}})
+    exchange = Exchange("Name one.")
+    exchange.key = ""
+    answer = RUNTIME.converse(
+        headless(tmp_path, mcp_config=str(config)), {}, exchange, lambda n, d: None
+    )
+    assert answer.error == "unconfigured"
+    assert "no key" in answer.message
+
+
+@pytest.mark.parametrize("value", [["shell"], "none", "", {}, None, False])
+def test_a_codex_tools_key_other_than_empty_is_refused(tmp_path: Path, value: Any) -> None:
+    with pytest.raises(ConfigError, match="test: key 'tools'"):
+        headless(tmp_path, tools=value)
+
+
+def test_tools_belongs_to_a_headless_codex_worker(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError, match="'tools' applies to a headless worker"):
+        workerspec.parse({"session": "s", "cwd": str(tmp_path), "tools": []}, "test")
+
+
 # --- converse ----------------------------------------------------------------
 def test_first_message_starts_a_thread_and_records_it(tmp_path: Path, fake_codex: Path) -> None:
     spec = headless(tmp_path)

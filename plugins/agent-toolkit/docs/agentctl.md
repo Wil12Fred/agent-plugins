@@ -217,6 +217,47 @@ the extraction did not return in two minutes. It read as a hang rather than as a
 wrong answer. Rasters are now an allow-list, `-ping` stops at the header, and a
 timeout backstops the rest — 1.2 seconds for the same 37 assets.
 
+## Why `drive deliver` works from a plan
+
+A review deck covers a whole ticket; whoever picks up one task should find that task's
+slides and nothing else. So the input is a JSON plan saying which slides of which decks go
+with which task, and `drive deliver` builds `<ticket>/<task>/` under a folder you name:
+
+```bash
+agentctl drive deliver plan.json --work-dir /tmp/deliver                 # dry run: splits, uploads nothing
+agentctl drive deliver plan.json --work-dir /tmp/deliver --confirm-write # creates the folders and uploads
+```
+
+- **The dry run still splits every deck.** A plan naming a slide the deck does not have must
+  fail before anything reaches a shared drive, not halfway through it.
+- **It is safe to run again.** Folders are looked up before they are created, and a file whose
+  name is already there is updated, not added: Drive will hold two files with one name in a
+  folder, and that is how somebody opens the stale one.
+- **The cut follows relationships, and the size is the proof.** A slide points at a layout,
+  which points at a master and a theme, and at its own media and notes. Copying only the slide
+  gives a file PowerPoint calls corrupt; following every relationship and dropping what is
+  unreachable is what made a four-slide cut of a 223 MB deck weigh 1.9 MB.
+- **A big asset lands in every cut whose slides use it.** A video on a slide three tasks need
+  is uploaded three times. That is correct: removing it would leave a picture pointing at
+  nothing. Give the task fewer slides, or send the asset once on its own.
+
+### A packet Drive will not open, and nothing says so
+
+Drive converts an upload to its own format only up to a size, which `about.maxImportSizes`
+reports (read on 2026-08-21): Slides from `.pptx` 100 MB, Sheets from `.xlsx` 100 MB, Docs from
+`.docx` 10 MB, Drawings 2 MB. Over it, the file uploads and appears in the folder, and the
+person it was cut for clicks it and gets nothing.
+
+Splitting by slide does not help when one slide is the weight. `dev pptx split --stub-media-over
+MB` empties every media part above that size and keeps the part, because a relationship
+pointing at nothing is what PowerPoint calls corrupt. When the weight is many images, cut the
+packet in two by slide range.
+
+**Verify by converting, not by weighing.** Under the limit is a different claim from *opens*.
+Upload one copy asking for the conversion (`mimeType:
+application/vnd.google-apps.presentation` in the metadata) and read the answer: if its
+`mimeType` is that one, the deck opens. Delete the test copy.
+
 ## Why `clipboard copy` is not one line of shell
 
 Handing a value to a human through the clipboard is the one operation where "the

@@ -69,6 +69,17 @@ claude-sessions new --name my-worker --cwd /path/to/project --terminal tmux \
   --mcp-config /path/to/mcp.json --setting-sources project --confirm-prod-write
 ```
 
+In tmux a session is named after `--name`, as given; without it, `claude-<first 8 characters of
+its id>`, both for `new` and for `open`, and `where` is the `tmux attach -t <name>` that reaches it.
+A Konsole or VS Code window keeps the readable title `claude <id8>`.
+
+The launcher turns off Claude Artifacts for Qwen sessions. For a Qwen gateway profile,
+it also passes the effective context window when the gateway reports it. Ollama can
+report that window while the model is loaded.
+
+*Open proposal, not built:* names that say what runs in them, such as
+`{model}-{agent}-{number}`, to be decided.
+
 ### A headless worker: one keyed session
 
 **What still runs in it** (`inside.running`). A live row carries `running`: `{agents, commands}`,
@@ -76,6 +87,10 @@ how many of its subagents and background commands go on, or `null` when none doe
 Only what its transcript says since its process began is read, found by halving the file on its
 timestamps: ten live sessions took 1.06 s to read whole and take 0.16 s so (measured on
 2026-12-24), which is what the list pays for it.
+
+**Its title** (`transcripts.ai_title`) is the last `ai-title` record, read back from the end of
+the transcript: 110 titles took 0.5 s to read whole and take 0.12 s so (measured on 2026-12-26),
+nearly all of it the transcripts that have none, which are still read through.
 
 **What a session needs of a person** (`live.needs`). A row, and `activity`, carry `needs`:
 `{kind, text, since, open}`, or `null` when nothing is known to be needed. `kind` is `permission`,
@@ -85,12 +100,17 @@ typed would answer the prompt, and the Enter could approve it.
 
 When what is open is a form of questions, `activity` adds `needs.form`: `{id, questions: [{header,
 question, multi, options: [{label, description}]}]}`. `forms.answer` answers it with keys in the
-terminal, and calls it answered only once the transcript says so. A dialog and a form with previews
-have none: they are answered in the terminal.
+terminal, and calls it answered only once the transcript says so. A menu Claude Code draws itself
+(a model switch, any numbered menu ending in "enter to select") is in no transcript: it is read off
+the session's screen and given as a form of one question, `id` `menu-…`, its row for one's own words
+(when it has one) as the form's `other: true`; it is answered with the same keys, and taken once it
+is gone from the screen. A form with previews has none: it is answered in the terminal.
 
 When it is a permission prompt (`waitingFor: "permission prompt"`), `activity` and the listing add
 `needs.permission: {id, tool, text}`: the last call of the transcript that has no result, which
-Claude Code writes before it asks (measured on 2.1.358). `permissions.answer` allows it this once
+Claude Code writes before it asks (measured on 2.1.358), though not always: an `Edit` outside the
+session's folder was asked before its call was written. Then the question on its screen is offered
+(`tool` guessed from its words, `id` made of them). `permissions.answer` allows it this once
 with the key `1`, with no Enter, or refuses it with ESC, after looking again that the same prompt
 is open and, where the screen can be read, that its first option allows. Only those two: the other
 options change from case to case. A sandbox or worker request was not measured and is left alone. The questions come from a hook of

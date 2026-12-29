@@ -118,3 +118,4 @@ option in the monitor's own menu, if it has one.
   640x480 after waking; closed as a matter for the kernel driver.
 - [KDE Discuss 51450](https://discuss.kde.org/t/51450) — the same kernel message and
   resolution with another monitor; a firmware update did not help there.
+

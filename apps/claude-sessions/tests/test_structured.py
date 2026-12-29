@@ -16,6 +16,7 @@ import pytest
 from opscore.errors import ConfigError
 
 from claude_sessions import delivery, structured, workerspec
+from claude_sessions import runtime as runtime_module
 from claude_sessions.runtime import RUNTIME
 from claude_sessions.workerspec import ClaudeWorker
 
@@ -245,6 +246,7 @@ def test_a_headless_worker_gets_the_configured_backend_and_no_session_vars(
     assert child["ANTHROPIC_BASE_URL"] == "http://127.0.0.1:11434"
     assert child["ANTHROPIC_AUTH_TOKEN"] == "ollama" and child["ANTHROPIC_API_KEY"] == ""
     assert child["CLAUDE_CODE_MAX_CONTEXT_TOKENS"] == "32768"
+    assert child["CLAUDE_CODE_DISABLE_ARTIFACT"] == "1"
     assert "CLAUDECODE" not in child and "CLAUDE_CODE_SESSION_ID" not in child
     assert dict(os.environ) == before, jsonlib.dumps(sorted(set(os.environ) ^ set(before)))
 
@@ -391,3 +393,83 @@ def test_a_model_s_window_is_remembered_from_its_last_turn(
     events = turn(headless(tmp_path, model="haiku"))
     assert events[-1][1]["context_window"] == 1000000
     assert windows() == {"sonnet": None, "opus": 1000000, "haiku": 1000000}
+
+
+def test_rule_a_keyed_mcp_config_starts_its_server_for_the_turns_key(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule: a keyed profile's ``mcp_config`` that names ``{key}`` (``study-tutor mcp
+    --learner {key}``) is passed as a private copy with the turn's key in it, removed after the
+    turn; the server started for the literal ``{key}`` answered nothing and closed, so every
+    tutor turn ran without its tools. Control: a file without the placeholder is passed as is."""
+    mcp = tmp_path / "tutor.mcp.json"
+    mcp.write_text(
+        json.dumps({"mcpServers": {"s": {"command": "x", "args": ["--learner", "{key}"]}}})
+    )
+    seen: dict[str, Any] = {}
+
+    def fake(command: list[str], cwd: Path, **_: Any) -> Iterator[dict[str, Any]]:
+        path = Path(command[command.index("--mcp-config") + 1])
+        seen["path"], seen["text"] = path, path.read_text(encoding="utf-8")
+        seen["mode"] = path.stat().st_mode & 0o777
+        return iter(lines())
+
+    monkeypatch.setattr(delivery, "stream_headless", fake)
+    spec = headless(tmp_path, mcp_config=str(mcp))
+    answer = RUNTIME.converse(
+        spec, {}, Exchange("u1", "hi", SCHEMA, tmp_path / "s.json"), lambda n, d: None
+    )
+    assert answer.error == ""
+    assert seen["path"] != mcp and not seen["path"].exists()
+    assert json.loads(seen["text"])["mcpServers"]["s"]["args"] == ["--learner", "u1"]
+    assert seen["mode"] == 0o600
+    assert "{key}" in mcp.read_text(encoding="utf-8")  # the profile's file is untouched
+
+    plain = tmp_path / "plain.mcp.json"
+    plain.write_text(json.dumps({"mcpServers": {}}))
+    _, _, command = run(monkeypatch, headless(tmp_path, mcp_config=str(plain)), {}, lines())
+    assert command[command.index("--mcp-config") + 1] == str(plain)
+
+
+@pytest.mark.parametrize("key", ['u1", "x', "u1\\\\x", "", "-u1", "u 1"])
+def test_a_key_that_could_break_out_of_the_config_is_refused_before_a_file_is_written(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, key: str
+) -> None:
+    """Rule: the key is put into JSON text, so only a key of the channel's shape is (no quote,
+    no backslash); anything else refuses before a copy exists or a process starts."""
+    mcp = tmp_path / "tutor.mcp.json"
+    mcp.write_text('{"mcpServers": {"s": {"command": "x", "args": ["--learner", "{key}"]}}}')
+    copies = tmp_path / "copies"
+    copies.mkdir()
+    monkeypatch.setattr(runtime_module.tempfile, "tempdir", str(copies))
+    monkeypatch.setattr(delivery, "stream_headless", lambda *a, **k: pytest.fail("started"))
+    spec = headless(tmp_path, mcp_config=str(mcp))
+    with pytest.raises(ConfigError, match="no key"):
+        RUNTIME.converse(
+            spec, {}, Exchange(key, "hi", SCHEMA, tmp_path / "s.json"), lambda n, d: None
+        )
+    assert list(copies.iterdir()) == []
+
+
+def test_the_keyed_copy_is_removed_when_the_turn_raises(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mcp = tmp_path / "tutor.mcp.json"
+    mcp.write_text('{"mcpServers": {"s": {"command": "x", "args": ["--learner", "{key}"]}}}')
+    copies = tmp_path / "copies"
+    copies.mkdir()
+    monkeypatch.setattr(runtime_module.tempfile, "tempdir", str(copies))
+    seen: list[Path] = []
+
+    def broken(command: list[str], cwd: Path, **_: Any) -> Iterator[dict[str, Any]]:
+        seen.append(Path(command[command.index("--mcp-config") + 1]))
+        assert seen[0].exists()
+        raise KeyboardInterrupt  # not caught by converse: the context still cleans up
+
+    monkeypatch.setattr(delivery, "stream_headless", broken)
+    spec = headless(tmp_path, mcp_config=str(mcp))
+    with pytest.raises(KeyboardInterrupt):
+        RUNTIME.converse(
+            spec, {}, Exchange("u1", "hi", SCHEMA, tmp_path / "s.json"), lambda n, d: None
+        )
+    assert seen and not seen[0].exists() and list(copies.iterdir()) == []

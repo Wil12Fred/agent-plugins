@@ -2,7 +2,7 @@
  * Three views in one file: the server, the chats, one chat. */
 
 import { StatusBar } from "expo-status-bar";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
@@ -22,21 +22,25 @@ import {
   AccessibilityInfo,
   Switch,
   useWindowDimensions,
+  type StyleProp,
+  type TextStyle,
 } from "react-native";
 import { KeyboardAvoidingView, KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { answerForm, answerPermission, changeMode, type FormAnswer, filesOf, switchSession, sessionModels, type SessionModels, actOn, listFolders, startSession, startState, renameSession, type Folder, forgetChat, sendState, sendToSession, listMachineSessions, watchSessions, listModels, machineHistory, normalizeBase, send, watchSession, type Activity, type Connection, type MachineSession, type Needs, type Permission, type Inside, listInside, type Said, type SessionAction, type Step } from "./api";
-import { patched, actionsFor, closingWords, modeChoices, modeWords, effortWord, offeredFor, shortModel, ago, answered, arrived, standing, type Stood, foldersFor, matchesSearch, modelName, newKey, orderedModels, projectName, replyOf, sessionHeading, stepLine, stepsToShow, titleOf, type Chat, type Model, labelOf, findNested, insideLine, runningLine, sessionInLink, needWords, nested, withSkill, writtenOf } from "./logic";
+import { voiceApiOf, planLimits, speechParts, spokenSource, answerForm, answerPermission, changeMode, type FormAnswer, filesOf, switchSession, sessionModels, type SessionModels, actOn, listFolders, startSession, startState, renameSession, type Folder, forgetChat, sendState, sendToSession, listMachineSessions, watchSessions, listModels, machineHistory, normalizeBase, send, watchSession, type Activity, type Connection, type MachineSession, type Needs, type Permission, type Inside, listInside, type Said, type SessionAction, type Step } from "./api";
+import { patched, actionsFor, closingWords, modeChoices, modeWords, effortWord, offeredFor, shortModel, ago, answerOf, answered, arrived, standing, type Stood, foldersFor, matchesSearch, modelName, newKey, orderedModels, projectName, replyOf, sessionHeading, stepLine, stepsToShow, titleOf, type Chat, type Model, labelOf, findNested, insideLine, runningLine, sessionInLink, needWords, needDetail, nested, withSkill, writtenOf } from "./logic";
 import { attachmentsLeft, forgetAttachments, useAttachments, useSendWhenDue } from "chat-ui/src/attachments";
+import { useVoice, VoiceBar, VOICE_ENGLISH, type Voice, type VoiceOptions } from "chat-ui/src/voice";
 import { draftOf, forgetDrafts, givenBack, keepDraft, useDraft } from "./drafts";
 import { FormView } from "./Form";
 import { InsidePanel } from "./Inside";
-import { ALL, howMany, isActive, labelFor, passes, QUESTIONS, rowsOf, statusOf, toggled, type Filters, type Shown } from "./filters";
-import { ConnectorsPanel, FiltersPanel, ModelPanel, ModePanel, SkillsPanel } from "./Panels";
+import { ALL, howMany, isActive, isClosed, labelFor, passes, QUESTIONS, rowsOf, statusOf, toggled, type Filters, type Shown } from "./filters";
+import { ConnectorsPanel, FiltersPanel, LimitsPanel, ModelPanel, ModePanel, SkillsPanel } from "./Panels";
+import { boxFor, shownFor, type LimitShown, type PlanLimit } from "./limits";
 import { pop, push, replace, top } from "./nav";
 import { enqueue, first, intoWork, queuedOf as queuedOfSid, forgetQueues, holdFor, pause, queueLine, unqueue, useQueue, useQueueRunner, useQueuesVersion, type Queued } from "./queue";
-import { beginsDay, Day, Icon, type IconName, saidAt, Pulse, setMovingLights, useMovingLights, ChatTheme, Composer, Conversation, From, Mine, Notice, Theirs, Working, Standing, contextGauge } from "chat-ui";
+import { beginsDay, Day, Icon, saidAt, Pulse, setMovingLights, useMovingLights, ChatTheme, Composer, Conversation, From, Mine, Notice, Theirs, Working, Standing, contextGauge, type Listening, AppBar, AppBarButton, APP_BAR_HEIGHT, COMPACT_SLOP, LINE, MOST_SCALE, RADIUS, SPACE, TIGHT_TEXT, TOUCH } from "chat-ui";
 import { usePalette, type Palette } from "./palette";
 import { readConnection, saveConnection, readMoving, saveMoving } from "./store";
 
@@ -77,9 +81,6 @@ function Root() {
   const [modelsError, setModelsError] = useState("");
   const [stack, setStack] = useState<View_[]>([{ name: "chats" }]);
   const view = top(stack);
-  // However it was opened: a tap, a notification, just started.
-  const front = view.name === "session" ? view.session.sid : view.name === "chat" ? view.chat.sid : "";
-  if (front) openedHere.add(front);
   const depth = useRef(stack.length);
   depth.current = stack.length;
   const onWeb = Platform.OS === "web" && typeof window !== "undefined";
@@ -227,7 +228,6 @@ function Root() {
               forgetDrafts();
               forgetQueues();
               forgetAttachments();
-              openedHere.clear();
             }
             await saveConnection(saved);
             setConnection(saved);
@@ -336,37 +336,101 @@ function Root() {
 
 type Styles = ReturnType<typeof makeStyles>;
 
-/** How tall the bar over every screen is: what opens under it starts there. */
-const HEADER_HEIGHT = 56;
-/** The square each button of the bar takes: a thumb's width, the icon in its middle. */
-const HEADER_BUTTON = 48;
-
-/** The title stays in the middle: both sides are as wide as the wider one, `buttons` buttons. */
-function Header({ styles, title, left, right, buttons = 1 }: { styles: Styles; title: string; left?: React.ReactNode; right?: React.ReactNode; buttons?: number }) {
-  const side = { width: HEADER_BUTTON * buttons };
+/** How much of its plan's limit the chat's engine has used, beside its menu: the number, said as used,
+ * with "wk" or "5h" so that it is not read as the context; its level in its colour, its icon's shape
+ * and its words. A reading that has reset is a dash, one only old is dimmed. Nothing when none was
+ * read or the server shows none. */
+function LimitBadge({ styles, shown, problem, onPress }: { styles: Styles; shown: LimitShown | null; problem: string; onPress: () => void }) {
+  if (!shown && !problem) return null;
+  const level = shown?.level ?? "unknown";
+  const colourOf = (of: string) => (of === "critical" ? styles.error.color : of === "warning" ? styles.warn.color : styles.muted.color);
+  const colour = colourOf(level);
+  const label = shown ? shown.label : `Plan limit unavailable: ${problem} Double-tap for details.`;
   return (
-    <View style={styles.header}>
-      <View style={[styles.headerSide, side]}>{left}</View>
-      <Text style={styles.headerTitle} numberOfLines={1} ellipsizeMode="tail" accessibilityRole="header">
-        {title}
+    <Pressable style={[styles.limit, shown?.stale && { opacity: 0.6 }]} onPress={onPress} accessibilityRole="button" accessibilityLabel={label} testID="header-limit">
+      <Icon name={level === "critical" ? "gaugeFull" : "gauge"} size={16} color={colour} />
+      <Text style={[styles.limitText, { color: colour }]} numberOfLines={1}>
+        {shown
+          ? shown.parts.map((part, n) => (
+              <Fragment key={part.window}>
+                {n > 0 ? <Text style={{ color: styles.muted.color }}>{" · "}</Text> : null}
+                <Text style={[{ color: colourOf(part.level) }, part.stale && !shown.stale && { opacity: 0.6 }]}>{part.text}</Text>
+              </Fragment>
+            ))
+          : "—"}
       </Text>
-      <View style={[styles.headerSide, side, { justifyContent: "flex-end" }]}>{right}</View>
-    </View>
-  );
-}
-
-/** A button of the bar: a drawn symbol, named for a screen reader by what it does. */
-function HeaderButton({ styles, icon, label, onPress, disabled = false, testID }: { styles: Styles; icon: IconName; label: string; onPress: () => void; disabled?: boolean; testID?: string }) {
-  return (
-    <Pressable style={[styles.headerButton, disabled && { opacity: 0.4 }]} onPress={onPress} disabled={disabled} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled }} testID={testID}>
-      <Icon name={icon} color={styles.link.color} />
     </Pressable>
   );
 }
 
-/** Back one screen: the arrow alone, as on every phone; the gesture and the browser's Back do it too. */
-function BackButton({ styles, label = "Back", onPress }: { styles: Styles; label?: string; onPress: () => void }) {
-  return <HeaderButton styles={styles} icon="back" label={label} onPress={onPress} testID="header-back" />;
+const ENGINE_WORD: Record<string, string> = { claude: "claude", codex: "chatgpt" };
+
+/** An engine's box in the list: its plan's most used window, the number in its level's colour, the
+ * engine's word under it, the box edged in the engine's colour. A tap opens the limits. Nothing when
+ * the server shows no limit of it. */
+function LimitBox({ styles, engine, box, onPress, inBar = false }: { styles: Styles; engine: "claude" | "codex"; box: ReturnType<typeof boxFor>; onPress: () => void; inBar?: boolean }) {
+  if (!box) return null;
+  const colour = box.level === "critical" ? styles.error.color : box.level === "warning" ? styles.warn.color : styles.countFigure.color;
+  return (
+    <Pressable style={[styles.countBox, inBar && styles.barBox, { borderColor: engine === "claude" ? styles.claudeEdge.color : styles.codexEdge.color }, box.stale && { opacity: 0.6 }]} onPress={onPress} hitSlop={inBar ? { top: COMPACT_SLOP, bottom: COMPACT_SLOP } : COMPACT_SLOP} accessibilityRole="button" accessibilityLabel={box.label} testID={`box-${engine}`}>
+      <Text style={[styles.countFigure, { color: colour }]} numberOfLines={1} maxFontSizeMultiplier={MOST_SCALE}>{box.figure}</Text>
+      <Text style={styles.countWord} numberOfLines={1} maxFontSizeMultiplier={MOST_SCALE}>{ENGINE_WORD[engine]}</Text>
+    </Pressable>
+  );
+}
+
+/** The engines whose plans the list shows, in this order. */
+const ENGINES = ["claude", "codex"] as const;
+
+/** The engines' boxes, in the bar or on a line: a dash in each while the server is first asked. */
+function LimitBoxes({ styles, plan, onOpen, inBar = false }: { styles: Styles; plan: ReturnType<typeof usePlanLimits>; onOpen: (engine: "claude" | "codex") => void; inBar?: boolean }) {
+  return (
+    <>
+      {ENGINES.map((engine) => {
+        const box = boxFor(plan.limits, engine, plan.now);
+        return box ? (
+          <LimitBox key={engine} styles={styles} engine={engine} box={box} onPress={() => onOpen(engine)} inBar={inBar} />
+        ) : plan.reading ? (
+          <View key={engine} style={[styles.countBox, inBar && styles.barBox]} accessibilityLabel={`${ENGINE_WORD[engine]} limit, being read`} testID={`box-${engine}-reading`}>
+            <Text style={[styles.countFigure, { color: styles.muted.color }]} maxFontSizeMultiplier={MOST_SCALE}>–</Text>
+            <Text style={styles.countWord} numberOfLines={1} maxFontSizeMultiplier={MOST_SCALE}>{ENGINE_WORD[engine]}</Text>
+          </View>
+        ) : null;
+      })}
+    </>
+  );
+}
+
+/** The plan's limits as the server last read them, asked again each minute while a chat is open; its
+ * clock is the server's, which `at` and `resets_at` are of. A server that shows none is not asked again. */
+function usePlanLimits(connection: Connection): { limits: PlanLimit[]; now: number; problem: string; reading: boolean; none: boolean } {
+  const [got, setGot] = useState<{ limits: PlanLimit[]; skew: number; problem: string; asked?: boolean; none?: boolean }>({ limits: [], skew: 0, problem: "" });
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    let live = true;
+    let off = false;
+    const look = () => {
+      if (off) return;
+      planLimits(connection).then(
+        ({ limits, now }) => live && setGot({ limits, skew: now - Date.now() / 1000, problem: "", asked: true }),
+        (failed: { code?: string; message?: string }) => {
+          off = failed?.code === "not_set";
+          // A server that shows none now has none: what it showed before is not kept.
+          if (live) setGot((was) => (off ? { limits: [], skew: 0, problem: "", asked: true, none: true } : { ...was, problem: failed?.message || "The limits could not be read.", asked: true }));
+        },
+      );
+    };
+    look();
+    const timer = setInterval(() => {
+      look();
+      setTick((n) => n + 1);
+    }, 60_000);
+    return () => {
+      live = false;
+      clearInterval(timer);
+    };
+  }, [connection]);
+  return { limits: got.limits, now: Date.now() / 1000 + got.skew, problem: got.problem, reading: !got.asked, none: !!got.none };
 }
 
 function Link({ styles, label, onPress, disabled = false }: { styles: Styles; label: string; onPress: () => void; disabled?: boolean }) {
@@ -413,7 +477,7 @@ function ServerView({
 
   return (
     <View style={{ flex: 1 }}>
-      <Header styles={styles} title={onCancel ? "Settings" : "Connect"} left={onCancel ? <BackButton styles={styles} onPress={onCancel} /> : null} />
+      <AppBar title={onCancel ? "Settings" : "Connect"} back={onCancel ? { label: "Back", onPress: onCancel } : undefined} />
       <View style={styles.form}>
         <Text style={styles.section}>Connection</Text>
         <Text style={styles.label}>Address</Text>
@@ -452,9 +516,6 @@ function draftLine(session: MachineSession): string {
   return draftOf(key).replace(/\s+/g, " ").trim() || (files ? `${files} ${files === 1 ? "file" : "files"}` : "");
 }
 
-/** The sessions opened here since the app started: they stay in the list though they are closed. */
-const openedHere = new Set<string>();
-
 function ChatsView({
   styles,
   connection,
@@ -485,7 +546,8 @@ function ChatsView({
   const archived = shownOnes === "archived";
   const [search, setSearch] = useState("");
   const [filters, setFilters] = useState<Filters>(ALL);
-  const [panel, setPanel] = useState<"filters" | "new" | "more" | null>(null);
+  const [panel, setPanel] = useState<"filters" | "new" | "more" | "limits:claude" | "limits:codex" | null>(null);
+  const plan = usePlanLimits(connection);
   const [sessions, setSessions] = useState<MachineSession[] | null>(null);
   const [problem, setProblem] = useState("");
   const [loading, setLoading] = useState(false);
@@ -551,17 +613,17 @@ function ChatsView({
   const rows = useMemo(() => rowsOf(nested(sessions || [])), [sessions]);
   const searching = search.trim() !== "";
   useQueuesVersion();
-  const stays = (session: MachineSession) => openedHere.has(session.sid) || draftLine(session) !== "" || queueLine(session.sid) !== null;
   // A search looks through them all.
-  const looked = shownOnes === "active" && !searching ? rows.filter((row) => isActive(row, stays)) : rows;
+  const looked = searching ? rows : shownOnes === "active" ? rows.filter(isActive) : shownOnes === "closed" ? rows.filter(isClosed) : rows;
   const shown = looked.filter((row) => passes(row, filters) && matchesSearch({ title: row.heading, project: row.project, name: row.under, sid: row.session.sid, engine: row.agent }, search));
-  /** Closed ones that the other filters let through: what the link shows or hides. */
-  const closed = archived || searching ? 0 : rows.filter((row) => passes(row, filters) && !isActive(row, stays)).length;
+  /** Closed ones and active ones that the other filters let through: what the two buttons show. */
+  const closed = archived || searching ? 0 : rows.filter((row) => passes(row, filters) && isClosed(row)).length;
+  const active = archived || searching ? 0 : rows.filter((row) => passes(row, filters) && isActive(row)).length;
   const chosen = howMany(filters) + (archived ? 1 : 0);
   const narrowed = howMany(filters) > 0 || searching;
   const through = (list: typeof rows) => list.filter((row) => passes(row, filters)).length;
-  const closedLink = shownOnes === "all" ? "Hide closed" : `Show ${closed} closed`;
-  const turnClosed = () => setShownOnes(shownOnes === "all" ? "active" : "all");
+  const other: { to: Shown; label: string } | null = shownOnes === "closed" ? (active ? { to: "active", label: `${active} active` } : null) : shownOnes === "active" && closed ? { to: "closed", label: `${closed} closed` } : null;
+  const chatsSaid = `${narrowed ? `${shown.length} of ` : ""}${looked.length} ${archived ? "archived" : shownOnes === "closed" ? "closed chats" : "chats"}`;
   const open = (then: () => void) => {
     setPanel(null);
     then();
@@ -569,13 +631,13 @@ function ChatsView({
 
   return (
     <View style={{ flex: 1 }}>
-      <Header styles={styles} title={archived ? "Archived" : "Chats"} buttons={2} right={<>
-        <HeaderButton styles={styles} icon="plus" label="New" onPress={() => setPanel("new")} testID="header-new" />
-        <HeaderButton styles={styles} icon="more" label="More options" onPress={() => setPanel("more")} testID="header-more" />
+      <AppBar title={archived ? "Archived" : "Chats"} beside={sessions ? <LimitBoxes styles={styles} plan={plan} onOpen={(engine) => setPanel(`limits:${engine}`)} inBar /> : null} right={<>
+        <AppBarButton icon="plus" accessibilityLabel="New" onPress={() => setPanel("new")} testID="header-new" />
+        <AppBarButton icon="more" accessibilityLabel="More options" onPress={() => setPanel("more")} testID="header-more" />
       </>} />
       <Modal visible={panel === "new"} transparent animationType="none" onRequestClose={() => setPanel(null)}>
         <Pressable style={{ flex: 1 }} onPress={() => setPanel(null)} accessibilityLabel="Close menu">
-          <View style={[styles.menu, { top: insets.top + HEADER_HEIGHT }]} accessibilityRole="menu">
+          <View style={[styles.menu, { top: insets.top + APP_BAR_HEIGHT }]} accessibilityRole="menu">
             <Pressable style={styles.menuItem} onPress={() => open(onNewChat)} accessibilityRole="menuitem" accessibilityLabel="New chat">
               <Text style={styles.text}>New chat</Text>
               <Text style={styles.muted}>Just talks. It can't open the server's files.</Text>
@@ -590,7 +652,7 @@ function ChatsView({
       {/* Pulling the list down reads it again too; a drag cannot be the only way. */}
       <Modal visible={panel === "more"} transparent animationType="none" onRequestClose={() => setPanel(null)}>
         <Pressable style={{ flex: 1 }} onPress={() => setPanel(null)} accessibilityLabel="Close menu">
-          <View style={[styles.menu, { top: insets.top + HEADER_HEIGHT }]} accessibilityRole="menu">
+          <View style={[styles.menu, { top: insets.top + APP_BAR_HEIGHT }]} accessibilityRole="menu">
             <Pressable style={styles.menuItem} onPress={() => open(() => void load())} accessibilityRole="menuitem" accessibilityLabel="Refresh list">
               <Text style={styles.text}>Refresh</Text>
             </Pressable>
@@ -607,10 +669,13 @@ function ChatsView({
           filters={filters}
           onChange={setFilters}
           shown={shownOnes}
-          counts={archived ? (sessions ? { archived: through(rows) } : {}) : { active: through(rows.filter((row) => isActive(row, stays))), all: through(rows) }}
+          counts={archived ? (sessions ? { archived: through(rows) } : {}) : { active: through(rows.filter(isActive)), closed: through(rows.filter(isClosed)), all: through(rows) }}
           count={sessions ? shown.length : undefined}
           onShown={setShownOnes}
           onClose={() => setPanel(null)} /> : null}
+      {panel === "limits:claude" || panel === "limits:codex" ? (
+        <LimitsPanel limits={plan.limits} now={plan.now} engine={panel.slice(7)} problem={plan.problem} warn={styles.warn.color} onClose={() => setPanel(null)} />
+      ) : null}
       {/* What chooses the chats stays over them: only the chats are pulled to be read again. */}
       <View style={{ paddingHorizontal: 16, paddingTop: 16, paddingBottom: 8, gap: 8 }} testID="list-top">
         {notice ? <Text style={styles.notice} numberOfLines={3} ellipsizeMode="tail">{notice}</Text> : null}
@@ -626,9 +691,7 @@ function ChatsView({
             accessibilityLabel="Search"
           />
           <Pressable style={[styles.filter, chosen > 0 && styles.filterOn]} onPress={() => setPanel("filters")} accessibilityRole="button" accessibilityLabel={chosen ? `Filters, ${chosen} on` : "Filters"}>
-            {[18, 12, 6].map((width) => (
-              <View key={width} style={[styles.filterLine, { width }, chosen > 0 && styles.filterLineOn]} />
-            ))}
+            <Icon name="filter" color={chosen > 0 ? styles.filterOn.borderColor : styles.text.color} />
           </Pressable>
         </View>
         {chosen ? (
@@ -636,25 +699,35 @@ function ChatsView({
             {QUESTIONS.flatMap(({ id }) =>
               filters[id].map((value) => (
                 <Pressable key={`${id}:${value}`} style={styles.chip} hitSlop={6} onPress={() => setFilters(toggled(filters, id, value))} accessibilityRole="button" accessibilityLabel={`Remove the filter ${labelFor(id, value)}`}>
-                  <Text style={styles.chipText} numberOfLines={1}>{`${labelFor(id, value)}  ✕`}</Text>
+                  <Text style={[styles.chipText, { flexShrink: 1 }]} numberOfLines={1}>{labelFor(id, value)}</Text>
+                  <Icon name="close" size={LINE.label.lineHeight} color={styles.chipText.color} />
                 </Pressable>
               )),
             )}
             {archived ? (
               <Pressable style={styles.chip} hitSlop={6} onPress={() => setShownOnes("active")} accessibilityRole="button" accessibilityLabel="Remove the filter Archived">
-                <Text style={styles.chipText}>Archived  ✕</Text>
+                <Text style={styles.chipText}>Archived</Text>
+                <Icon name="close" size={LINE.label.lineHeight} color={styles.chipText.color} />
               </Pressable>
             ) : null}
           </View>
         ) : null}
+        {/* Over the chats, the choice of closed or active, the whole width; the limits went to a line of
+            their own over the search (UI/UX review, 2026-12-26). */}
         <View style={styles.countLine}>
-          <Text style={styles.muted} accessibilityLiveRegion="polite">
-            {sessions ? `${narrowed ? `${shown.length} of ` : ""}${looked.length} ${archived ? "archived" : "chats"}` : loading ? "Reading the server's sessions…" : ""}
-          </Text>
-          {closed && shown.length ? (
-            <Pressable style={styles.closedLink} onPress={turnClosed} accessibilityRole="button">
-              <Text style={styles.link}>{closedLink}</Text>
-            </Pressable>
+          {sessions && !archived && !searching && (closed || active) ? (
+            <View style={styles.segments} accessibilityRole="radiogroup" accessibilityLabel="Show">
+              {([["closed", closed], ["active", active]] as const).map(([to, n]) => {
+                const on = shownOnes === to;
+                return (
+                  <Pressable key={to} style={({ pressed }) => [styles.segment, on && styles.segmentOn, pressed && { opacity: 0.7 }]} onPress={() => setShownOnes(to)} hitSlop={{ top: COMPACT_SLOP, bottom: COMPACT_SLOP }} accessibilityRole="radio" accessibilityLabel={`${n} ${to}`} accessibilityState={{ checked: on }} aria-checked={on} testID={`shown-${to}`}>
+                    <Text style={[styles.segmentText, on && styles.segmentTextOn]} numberOfLines={1} maxFontSizeMultiplier={MOST_SCALE}>{`${n} ${to}`}</Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+          ) : sessions && (searching || archived) ? (
+            <Text style={[styles.muted, styles.countWords]} accessibilityLiveRegion="polite">{chatsSaid}</Text>
           ) : null}
         </View>
       </View>
@@ -681,10 +754,10 @@ function ChatsView({
         ListEmptyComponent={
           sessions === null && !problem ? (
             <ActivityIndicator style={{ marginTop: 24 }} />
-          ) : closed || narrowed ? (
+          ) : other || narrowed ? (
             <View style={{ alignItems: "center", marginTop: 32, gap: 12 }}>
-              <Text style={styles.muted}>{!closed ? "Nothing matches." : narrowed ? "No active chat matches." : "Nothing active."}</Text>
-              {closed ? <Link styles={styles} label={closedLink} onPress={turnClosed} /> : null}
+              <Text style={styles.muted}>{!other ? "Nothing matches." : shownOnes === "closed" ? (narrowed ? "No closed chat matches." : "Nothing closed.") : narrowed ? "No active chat matches." : "Nothing active."}</Text>
+              {other ? <Link styles={styles} label={`Show ${other.label}`} onPress={() => setShownOnes(other.to)} /> : null}
               {narrowed ? (
                 <Link styles={styles} label="Show all" onPress={() => {
                   setFilters(ALL);
@@ -709,7 +782,7 @@ function ChatsView({
             contextGauge(session.context_tokens, session.context_window)?.text.replace(" tokens", ""),
           ];
           return (
-            <Pressable style={styles.row} onPress={() => onSession(session, item.heading)} accessibilityRole="button" accessibilityLabel={[item.heading, session.engine, status, session.needs ? needWords(session.needs.kind) : "", draft ? "draft" : "", queued?.text ?? "", within].filter(Boolean).join(", ")}>
+            <Pressable style={styles.row} onPress={() => onSession(session, item.heading)} accessibilityRole="button" accessibilityLabel={[item.heading, session.engine, status, session.needs ? `${needWords(session.needs.kind)}${needDetail(session.needs) ? `: ${needDetail(session.needs)}` : ""}` : "", draft ? "draft" : "", queued?.text ?? "", within].filter(Boolean).join(", ")}>
               <View style={{ flex: 1 }}>
                 <View style={{ flexDirection: "row", gap: 10 }}>
                   {session.status === "busy" ? (
@@ -768,7 +841,7 @@ function PermissionView({ styles, asked, busy, problem, onAnswer }: { styles: St
   return (
     <View style={{ gap: 8 }} testID="permission">
       <Text style={styles.text}>{asked.tool}</Text>
-      {asked.text ? <Text style={styles.asked} numberOfLines={4} selectable>{asked.text}</Text> : null}
+      {asked.text ? <Text style={styles.asked} selectable>{asked.text}</Text> : null}
       {problem ? <Text style={styles.error} accessibilityLiveRegion="polite">{problem}</Text> : null}
       <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 20 }}>
         <Link styles={styles} label="Deny" onPress={() => onAnswer(false)} disabled={busy} />
@@ -780,11 +853,26 @@ function PermissionView({ styles, asked, busy, problem, onAnswer }: { styles: St
   );
 }
 
+/** What a session waits for: the hand, drawn (an emoji is each maker's own), then its words. */
 function Need({ styles, needs, lines }: { styles: Styles; needs: Needs; lines?: number }) {
   return (
-    <Text style={styles.need} numberOfLines={lines} accessibilityLiveRegion="polite">
-      {`✋ ${needWords(needs.kind)}${needs.text ? `: ${needs.text}` : ""}`}
-    </Text>
+    <View style={styles.marked}>
+      <Icon name="hand" size={LINE.label.lineHeight + SPACE.xs} color={styles.need.color} />
+      <Text style={[styles.need, styles.markedText]} numberOfLines={lines} accessibilityLiveRegion="polite">
+        {`${needWords(needs.kind)}${needDetail(needs) ? `: ${needDetail(needs)}` : ""}`}
+      </Text>
+    </View>
+  );
+}
+
+/** What went with a message: the file icon, then the names. */
+function Went({ names, style, color }: { names: string[]; style: StyleProp<TextStyle>; color: string }) {
+  if (!names.length) return null;
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.xs }}>
+      <Icon name="file" size={LINE.label.lineHeight} color={color} />
+      <Text style={[style, { flexShrink: 1 }]}>{names.join(", ")}</Text>
+    </View>
   );
 }
 
@@ -838,6 +926,9 @@ const NO_MODELS: SessionModels = { default: "", models: [] };
 
 /** How long the app reads a session for the answer: past the server's own 960 s. */
 const REPLY_LIMIT_MS = 17 * 60_000;
+/** A session is told what to do: what was heard is shown to check before it goes, and a pause to
+ * think is not the end of the turn. */
+const VOICE_OPTIONS: VoiceOptions = { endSilenceMs: 1500, checkByDefault: true };
 
 /** A new session on the server: which program, in which of the folders it trusts, and what to do. */
 function StartSessionView({ styles, connection, onBack, onStarted }: { styles: Styles; connection: Connection; onBack: () => void; onStarted: (session: MachineSession) => void }) {
@@ -918,7 +1009,7 @@ function StartSessionView({ styles, connection, onBack, onStarted }: { styles: S
   const offered = foldersFor(folders || [], engine, search);
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
-      <Header styles={styles} title="New session" left={<BackButton styles={styles} onPress={onBack} />} />
+      <AppBar title="New session" back={{ label: "Back", onPress: onBack }} />
       <View style={styles.tabs} accessibilityRole="tablist">
         {(["claude", "codex"] as const).map((one) => (
           <Pressable
@@ -1034,6 +1125,11 @@ function StartSessionView({ styles, connection, onBack, onStarted }: { styles: S
 const DOING_LABEL: Record<SessionAction, string> = { compact: "Compacting… it may take minutes; you can go back", close: "Closing the session…", open: "Opening it in a terminal…", archive: "Archiving…", unarchive: "Bringing it back…", delete: "Deleting…" };
 const ACTION_LABEL: Record<SessionAction, string> = { compact: "Compact", close: "Close session", open: "Open in terminal", archive: "Archive", unarchive: "Unarchive", delete: "Delete" };
 
+/** What a session that waits on a menu of its own is told: Claude Code says only that one is open, never
+ * what it is, and the terminal may show nothing (measured on a phone, 2026-12-25: nothing on its screen,
+ * every message queued behind it). */
+const DIALOG_OPEN = "It asks nothing. Claude Code says so even when its terminal shows no menu: press Esc in that terminal on the server. What you write here waits until it closes.";
+
 /** Yes or no before a write that cannot be undone; the browser's own dialog on the web. */
 function confirmed(question: string, detail: string, yes: string): Promise<boolean> {
   if (Platform.OS === "web") return Promise.resolve(typeof window !== "undefined" && window.confirm(`${question}\n\n${detail}`));
@@ -1069,7 +1165,7 @@ function QueuedBubble({ styles, item, place, now, onNow, onInto, onRemove }: { s
   return (
     <View style={[styles.queued, failed && styles.queuedFailed]} accessibilityLiveRegion={failed ? "polite" : undefined} testID="queued">
       <Text style={styles.text} selectable accessibilityLabel={`${failed ? "Message not sent" : `Queued message${place ? ` ${place}` : ""}`}: ${item.text}`}>{item.text}</Text>
-      {item.names.length ? <Text style={styles.muted}>{`📎 ${item.names.join(", ")}`}</Text> : null}
+      <Went names={item.names} style={styles.muted} color={styles.muted.color} />
       <Text style={[failed ? styles.danger : styles.muted, { fontSize: 13 }]}>{label}</Text>
       {item.state === "sending" ? null : (
         <View style={styles.queuedActions}>
@@ -1139,6 +1235,23 @@ function MachineSessionView({
   const [activity, setActivity] = useState<Activity | null>(null);
   const files = useAttachments(filesOf(connection), session.sid);
   const queue = useQueue(session.sid);
+  /** Voice mode: spoken turns in the place of the composer, each answer read aloud. */
+  const [voiceOn, setVoiceOn] = useState(false);
+  const voiceApi = useMemo(() => voiceApiOf(connection), [connection]);
+  const voiceNow = useRef<Voice | null>(null);
+  const voice = useVoice({
+    api: voiceApi,
+    options: VOICE_OPTIONS,
+    texts: VOICE_ENGLISH,
+    announce: (text) => AccessibilityInfo.announceForAccessibility(text),
+    send: async (text) => {
+      // At work, a spoken turn would wait in line while the loop listened again: it is refused.
+      if (working) throw new Error("It is at work: wait for it, or stop it.");
+      const answer = await sendReply(text, true);
+      if (answer) voiceNow.current?.loop.answer(answer, true);
+    },
+  });
+  voiceNow.current = voice;
   /** In line, less those the session has already taken: a message given to it is in its history
    * before the server says the send is over (an open one says so with the answer), and was drawn
    * twice meanwhile, once sent and once "Sending…". */
@@ -1152,7 +1265,9 @@ function MachineSessionView({
   const modelShown = modelNow ? shortModel(modelNow, offer.models) : offer.models.length ? "Model" : "";
   const efforts = offeredFor(modelNow, offer.models)?.efforts || [];
   const thinks = effort || session.effort || "";
-  const [panel, setPanel] = useState<"skills" | "connectors" | "model" | "mode" | "running" | "inside" | null>(null);
+  const [panel, setPanel] = useState<"skills" | "connectors" | "model" | "mode" | "running" | "inside" | "limits" | null>(null);
+  const plan = usePlanLimits(connection);
+  const planShown = shownFor(plan.limits, session.engine, plan.now);
   /** The turn there was when a reply was sent: its steps are not the reply's. */
   const stood = useRef<Stood>({ count: 0, at: "" });
   const turnBefore = useRef("");
@@ -1273,9 +1388,9 @@ function MachineSessionView({
 
   /** Send, then read the history until the answer is there: a closed session is resumed and
    * may take minutes; an open one has it typed in and answers in its terminal. */
-  async function sendReply(written: string) {
+  async function sendReply(written: string, loud = false): Promise<string | null> {
     const text = written.trim();
-    if (!(text || files.ids.length) || pending !== null) return;
+    if (!(text || files.ids.length) || pending !== null) return null;
     const extra = { ...(files.ids.length ? { files: files.ids } : {}), ...(model && !session.open ? { model } : {}), ...(effort && !session.open ? { effort } : {}) };
     const giveBack = files.take();
     const undo = () => {
@@ -1301,45 +1416,52 @@ function MachineSessionView({
       const deadline = started + REPLY_LIMIT_MS;
       while (alive.current && Date.now() < deadline) {
         await new Promise((resolve) => setTimeout(resolve, 3000));
-        if (!alive.current) return;
+        if (!alive.current) return null;
         setWaited(Math.round((Date.now() - started) / 1000));
         const [state, history] = await Promise.all([
           sendState(connection, session.sid),
           machineHistory(connection, session.sid).then((h) => h.messages).catch(() => null),
         ]);
         if (history) setMessages(history);
-        if (history && answered(history, before)) return;
+        if (history && answered(history, before)) return answerOf(history, before);
         // Nothing to give back: it was sent, and whoever stopped it knows.
-        if (stopped.current && state.state !== "sending") return;
+        if (stopped.current && state.state !== "sending") return null;
         if (state.state === "failed") {
           setProblem(state.result || "The message did not get through.");
           undo();
-          return;
+          if (loud) throw new Error(state.result || "The message did not get through.");
+          return null;
         }
         if (state.state === "done") {
           // Delivered. An open session may still be at work in its terminal: what it said so
           // far is shown, and the rest comes with Refresh, rather than reading on for minutes.
           const last = await machineHistory(connection, session.sid).then((h) => h.messages).catch(() => null);
-          if (!alive.current) return;
+          if (!alive.current) return null;
           if (last) setMessages(last);
           // What it answered is only drawn among the messages: the notice is over the list and
           // does not scroll, and a whole answer there covered the chat. Idle, the server's words
           // are the answer to this message, until its history has it; at work still, they may be
           // the answer to an earlier turn, and the answer comes with the history.
           if (!(last && answered(last, before))) {
-            if (state.result && !runningNow.current) setGiven({ asked: text, answer: state.result, at: new Date().toISOString(), stood: before });
-            else setResult("Sent. The answer will show below.");
+            if (state.result && !runningNow.current) {
+              setGiven({ asked: text, answer: state.result, at: new Date().toISOString(), stood: before });
+              return state.result;
+            }
+            setResult("Sent. The answer will show below.");
+            return null;
           }
-          return;
+          return answerOf(last, before);
         }
       }
       if (alive.current) setResult("No answer yet: it is still working.");
     } catch (error) {
       setProblem((error as { message?: string }).message || "The message did not get through.");
       undo();
+      if (loud) throw error;
     } finally {
       if (alive.current) setPending(null);
     }
+    return null;
   }
 
   /** Besides everything else that is under way: a reply is, while its answer is being written. */
@@ -1373,9 +1495,13 @@ function MachineSessionView({
   /** At work, or something from here is on its way: what is written now waits its turn. */
   // A prompt open on its screen (a permission, a question) would take a message as its answer.
   const working = running || pending !== null || queue.items.length > 0 || Boolean(needs?.open);
+  /** At work and asking nothing, with nothing of this screen's on its way: what is written goes into
+   * the work under way at once, as it does typed in the terminal (Claude Code takes it at its next
+   * step, Codex into the turn). Over a prompt it would be the answer, so then it waits in line. */
+  const intoNow = running && pending === null && !needs?.open && !queue.paused;
   const reply = (written = typed) => {
     const text = written.trim();
-    if (!working) return void one.run(() => sendReply(written));
+    if (!working) return void one.run(async () => void (await sendReply(written)));
     if (!(text || files.ids.length)) return;
     const extra = { ...(model && !session.open ? { model } : {}), ...(effort && !session.open ? { effort } : {}) };
     const item = { text, files: files.ids, names: files.names, extra };
@@ -1385,11 +1511,12 @@ function MachineSessionView({
     if (id) {
       givenBackFiles.set(id, giveBack);
       queuedStood.set(id, standing(messages || []));
+      if (intoNow) intoWork(session.sid, id);
     }
     setTyped("");
     setSent((now) => now + 1);
     const waiting = queuedCount(session.sid);
-    AccessibilityInfo.announceForAccessibility(waiting > 1 ? `Queued, ${waiting} waiting` : "Queued");
+    AccessibilityInfo.announceForAccessibility(intoNow ? "Sent into the work" : waiting > 1 ? `Queued, ${waiting} waiting` : "Queued");
   };
   /** Out of the line, and back in the box: written again from there, or dropped. */
   const takeBack = (item: Queued) => {
@@ -1510,7 +1637,8 @@ function MachineSessionView({
   const opened = (session.opened || []).filter((one) => !(inside || []).some((row) => row.id === one.sid));
   const within = insideLine(opened, inside || []);
 
-  const drawn = useDrawn(styles);
+  const drawn = useDrawn(styles, connection);
+  const listen = useListening(connection);
   const canReply = !archived;
   const insets = useSafeAreaInsets();
   const [menu, setMenu] = useState(false);
@@ -1548,9 +1676,11 @@ function MachineSessionView({
       follow
       onRefresh={load}
       head={<>
-      <Header styles={styles} title={heading}
-        left={<BackButton styles={styles} label="Back to chats" onPress={onBack} />}
-        right={<HeaderButton styles={styles} icon="more" label="Session options" onPress={() => setMenu(true)} disabled={one.busy} testID="header-more" />}
+      <AppBar title={heading} back={{ label: "Back to chats", onPress: onBack }}
+        right={<>
+          <LimitBadge styles={styles} shown={planShown} problem={plan.problem} onPress={() => setPanel("limits")} />
+          <AppBarButton icon="more" accessibilityLabel="Session options" onPress={() => setMenu(true)} disabled={one.busy} testID="header-more" />
+        </>}
       />
       <View style={{ paddingHorizontal: 16, paddingVertical: 8 }}>
         <Standing
@@ -1569,7 +1699,7 @@ function MachineSessionView({
       </View>
       <Modal visible={menu} transparent animationType="none" onRequestClose={() => setMenu(false)}>
         <Pressable style={{ flex: 1 }} onPress={() => setMenu(false)} accessibilityLabel="Close menu">
-          <View style={[styles.menu, { top: insets.top + HEADER_HEIGHT }]} accessibilityRole="menu">
+          <View style={[styles.menu, { top: insets.top + APP_BAR_HEIGHT }]} accessibilityRole="menu">
             {/* Pulling up at the end does it too; a drag cannot be the only way. */}
             <MenuItem styles={styles} label="Refresh" onPress={() => choose(load)} />
             <MenuItem styles={styles} label="Agents and commands" onPress={() => choose(() => setPanel("inside"))} />
@@ -1619,13 +1749,13 @@ function MachineSessionView({
               {given && pending === null && !answered(messages || [], given.stood) ? (
                 <>
                   {arrived(messages || [], given.stood, given.asked) ? null : <Mine text={given.asked} time={saidAt(pendingAt, "mine")} />}
-                  <Theirs text={given.answer} time={saidAt(given.at, "theirs")} />
+                  <Theirs text={given.answer} time={saidAt(given.at, "theirs")} tools listen={listen} />
                 </>
               ) : null}
               {pending === null || arrived(messages || [], stood.current, pending) ? null : (
                 <>
                   {beginsDay(messages || [], pendingAt) ? <Day at={pendingAt} /> : null}
-                  <Mine text={pending} time={saidAt(pendingAt, "mine")}>{pendingFiles.length ? <Text style={styles.sent}>{`📎 ${pendingFiles.join(", ")}`}</Text> : null}</Mine>
+                  <Mine text={pending} time={saidAt(pendingAt, "mine")}><Went names={pendingFiles} style={styles.sent} color={styles.sent.color} /></Mine>
                 </>
               )}
               {pending !== null || running ? (
@@ -1668,6 +1798,8 @@ function MachineSessionView({
         }} />
       ) : panel === "connectors" ? (
         <ConnectorsPanel connection={connection} engine={session.engine} cwd={session.project || "/"} onClose={() => setPanel(null)} />
+      ) : panel === "limits" ? (
+        <LimitsPanel limits={plan.limits} now={plan.now} engine={session.engine} problem={plan.problem} warn={styles.warn.color} onClose={() => setPanel(null)} />
       ) : panel === "mode" && mode ? (
         <ModePanel now={mode.now} offered={mode.offered} why={mode.why} onPick={(to) => void putIn(to)} onClose={() => setPanel(null)} />
       ) : panel === "inside" || panel === "running" ? (
@@ -1697,10 +1829,19 @@ function MachineSessionView({
             <FormView key={form.id} form={form} sending={answering} problem={formProblem.id === form.id ? formProblem.text : ""} onSend={(answers) => void answerIt(form.id, answers)} />
           ) : halfDone ? (
             <Text style={styles.error} accessibilityLiveRegion="polite">{formProblem.text}</Text>
-          ) : needs.open ? <Text style={styles.muted}>Answer it on the server, in its terminal. What you write here waits until it is answered.</Text> : null}
+          ) : needs.open ? <Text style={styles.muted}>{needs.kind === "dialog" ? DIALOG_OPEN : "Answer it on the server, in its terminal. What you write here waits until it is answered."}</Text> : null}
         </View>
       ) : null}
-      {canReply ? (
+      {canReply && voiceOn ? (
+        <VoiceBar
+          voice={voice}
+          who={session.engine === "codex" ? "Codex" : "Claude"}
+          onEnd={(draft) => {
+            setVoiceOn(false);
+            if (draft) setTyped((now) => givenBack(draft, now));
+          }}
+        />
+      ) : canReply ? (
         <Composer
           model={modelShown ? { label: modelShown, detail: efforts.length ? effortWord(thinks) : "", ...(!offer.models.length || status === "busy" ? {} : { onPress: () => setPanel("model") }) } : undefined}
           value={typed}
@@ -1713,13 +1854,13 @@ function MachineSessionView({
           onStop={running && !stopping ? () => void halt() : undefined}
           stopName="Stop the current work"
           queues
-          sendName={working ? "Queue message" : undefined}
+          sendName={working && !intoNow ? "Queue message" : undefined}
           // It keeps its height while some wait: shrinking as it loses the keyboard, it would move
           // the queued ones from under the finger that taps them, and the tap would be lost.
           roomy={queue.items.length > 0}
           label="Reply"
           // One line at any letter size: a longer one wrapped, and the field cut its second line.
-          placeholder={waiting.length ? `Add to queue (${waiting.length})` : working ? "Reply (queued)" : "Reply"}
+          placeholder={waiting.length && !intoNow ? `Add to queue (${waiting.length})` : working && !intoNow ? "Reply (queued)" : "Reply"}
           editable={!(one.busy && pending === null)}
           // An open prompt does not stop writing: what is written waits in line until it is answered.
           blocked={one.busy && pending === null}
@@ -1733,6 +1874,16 @@ function MachineSessionView({
             { label: "Skill", icon: "skill", apart: true, onPress: () => setPanel("skills") },
             ...(session.project ? [{ label: "Connectors", icon: "connectors" as const, onPress: () => setPanel("connectors"), ...(status === "busy" ? { disabled: true, detail: "When it finishes" } : {}) }] : []),
             ...(mode?.now ? [{ label: "Permission", icon: "permission" as const, detail: modeWords(mode.now).name, onPress: () => setPanel("mode") }] : []),
+            {
+              label: "Voice mode",
+              icon: "voice",
+              apart: true,
+              onPress: () => {
+                Keyboard.dismiss();
+                setVoiceOn(true);
+                voice.loop.on();
+              },
+            },
           ]}
         />
       ) : null}
@@ -1760,7 +1911,7 @@ function NewChatView({
 }) {
   return (
     <View style={{ flex: 1 }}>
-      <Header styles={styles} title="Choose a model" left={<BackButton styles={styles} onPress={onBack} />} />
+      <AppBar title="Choose a model" back={{ label: "Back", onPress: onBack }} />
       {error ? (
         <View style={{ margin: 16, gap: 8 }}>
           <Text style={styles.error}>{error}</Text>
@@ -1802,24 +1953,39 @@ const dayOver = (said: Said[]) => (item: Said, index: number) => (item.at && beg
 
 /** What the person wrote, and under it what went with it: the files' names when sent from here,
  * and how many pictures when they were pasted somewhere else, which have no name. */
-function Wrote({ styles, content, at, images = 0 }: { styles: Styles; content: string; at?: string; images?: number }) {
+function Wrote({ styles, content, at, images = 0, files = [] }: { styles: Styles; content: string; at?: string; images?: number; files?: string[] }) {
   const wrote = writtenOf(content);
   const pictures = images ? `${images} ${images === 1 ? "picture" : "pictures"}` : "";
-  const went = [...wrote.files, ...(pictures ? [pictures] : [])];
-  return <Mine text={wrote.text} time={saidAt(at, "mine")}>{went.length ? <Text style={styles.sent}>{`📎 ${went.join(", ")}`}</Text> : null}</Mine>;
+  const went = [...wrote.files, ...files, ...(pictures ? [pictures] : [])];
+  return <Mine text={wrote.text} time={saidAt(at, "mine")}><Went names={went} style={styles.sent} color={styles.sent.color} /></Mine>;
+}
+
+/** An answer heard: read in parts by the server's voice. */
+function useListening(connection: Connection): Listening {
+  return useMemo(() => ({ parts: async (text: string) => (await speechParts(connection, text)).parts, source: (id: string) => spokenSource(connection, id) }), [connection]);
 }
 
 /** How each thing said is drawn, by who said it. The long ones that were opened are known by what they
  * are: their place in the list changes as it is read again. */
-function useDrawn(styles: Styles) {
+function useDrawn(styles: Styles, connection: Connection) {
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
-  return (item: Said) => {
-    if (item.role === "user") return <Wrote styles={styles} content={item.content} at={item.at} images={item.images} />;
+  const listen = useListening(connection);
+  const drawn = (item: Said) => {
+    if (item.role === "user") return <Wrote styles={styles} content={item.content} at={item.at} images={item.images} files={item.files} />;
     if (item.role === "notice") return <Notice text={item.content} time={saidAt(item.at, "from")} />;
-    if (item.role !== "agent") return <Theirs text={item.content} time={saidAt(item.at, "theirs")} />;
+    if (item.role !== "agent") return <Theirs text={item.content} time={saidAt(item.at, "theirs")} tools listen={listen} />;
     const key = `${item.at} ${item.from} ${item.content}`;
     return <From name={item.from} text={item.content} time={saidAt(item.at, "from")} open={opened.has(key)} onOpen={() => setOpened((was) => new Set(was).add(key))} />;
   };
+  return (item: Said) =>
+    item.interrupted ? (
+      <View>
+        {drawn(item)}
+        <Text style={[styles.stopped, item.role === "user" && { alignSelf: "flex-end" }]}>Interrupted</Text>
+      </View>
+    ) : (
+      drawn(item)
+    );
 }
 
 function ChatView({
@@ -1845,6 +2011,7 @@ function ChatView({
   const [messages, setMessages] = useState<Said[] | null>(opened.sid ? null : []);
   const [menu, setMenu] = useState(false);
   const [typed, setTyped] = useDraft(opened.key);
+  const [pendingFiles, setPendingFiles] = useState<string[]>([]);
   const [pending, setPending] = useState<string | null>(null);
   const [pendingAt, setPendingAt] = useState("");
   const [partial, setPartial] = useState("");
@@ -1879,13 +2046,14 @@ function ChatView({
     const text = written.trim();
     if (!(text || files.ids.length) || pending !== null) return;
     const ids = files.ids;
-    const wrote = [text, ...files.names.map((name) => `📎 ${name}`)].filter(Boolean).join("\n");
+    const names = files.names;
     const before = messages || [];
     const at = new Date().toISOString();
     const giveBack = files.take();
     setTyped("");
     setProblem("");
-    setPending(wrote);
+    setPending(text);
+    setPendingFiles(names);
     setPendingAt(at);
     setPartial("");
     setStage("");
@@ -1901,10 +2069,10 @@ function ChatView({
     setPending(null);
     setPartial("");
     if (outcome.ok) {
-      setMessages([...before, { role: "user", content: wrote, at }, { role: "assistant", content: replyOf(outcome.output, outcome.text), at: new Date().toISOString() }]);
+      setMessages([...before, { role: "user", content: text, at, files: names }, { role: "assistant", content: replyOf(outcome.output, outcome.text), at: new Date().toISOString() }]);
       setChat((now) => ({
         ...now,
-        title: before.length ? now.title : titleOf(text || wrote),
+        title: before.length ? now.title : titleOf(text || names.join(", ")),
         sid: outcome.sid || now.sid,
         ...(outcome.used ? { tokens: outcome.used.tokens, window: outcome.used.window } : {}),
       }));
@@ -1919,8 +2087,8 @@ function ChatView({
   useSendWhenDue(files.due, sendTyped);
 
   const said = messages || [];
-  const drawn = useDrawn(styles);
-  const shown: Said[] = pending === null ? said : [...said, { role: "user", content: pending, at: pendingAt }];
+  const drawn = useDrawn(styles, connection);
+  const shown: Said[] = pending === null ? said : [...said, { role: "user", content: pending, at: pendingAt, files: pendingFiles }];
 
   async function forget() {
     if (!(await confirmed("Delete this chat?", `"${chat.title}"`, "Delete"))) return;
@@ -1941,12 +2109,12 @@ function ChatView({
       follow={pending !== null}
       sent={pending === null ? undefined : shown.length}
       head={<>
-        <Header styles={styles} title={chat.title} left={<BackButton styles={styles} label="Back to chats" onPress={onBack} />}
-          right={<HeaderButton styles={styles} icon="more" label="Chat options" onPress={() => setMenu(true)} disabled={pending !== null} testID="header-more" />}
+        <AppBar title={chat.title} back={{ label: "Back to chats", onPress: onBack }}
+          right={<AppBarButton icon="more" accessibilityLabel="Chat options" onPress={() => setMenu(true)} disabled={pending !== null} testID="header-more" />}
         />
         <Modal visible={menu} transparent animationType="none" onRequestClose={() => setMenu(false)}>
           <Pressable style={{ flex: 1 }} onPress={() => setMenu(false)} accessibilityLabel="Close menu">
-            <View style={[styles.menu, { top: insets.top + HEADER_HEIGHT }]} accessibilityRole="menu">
+            <View style={[styles.menu, { top: insets.top + APP_BAR_HEIGHT }]} accessibilityRole="menu">
               {/* Pulling up at the end does it too; a drag cannot be the only way. */}
               <Pressable style={styles.menuItem} accessibilityRole="menuitem" accessibilityLabel="Refresh chat" onPress={() => {
                 setMenu(false);
@@ -2010,21 +2178,21 @@ function ChatView({
 
 function makeStyles(c: Palette) {
   return StyleSheet.create({
-    screen: { flex: 1, backgroundColor: c.bg },
-    header: { flexDirection: "row", alignItems: "center", height: HEADER_HEIGHT, paddingHorizontal: 4, borderBottomWidth: 1, borderColor: c.border, gap: 4 },
-    headerSide: { flexDirection: "row", alignItems: "center" },
-    headerButton: { width: HEADER_BUTTON, height: HEADER_BUTTON, alignItems: "center", justifyContent: "center" },
+    screen: { flex: 1, backgroundColor: c.background },
+    limit: { height: TOUCH.min, minWidth: TOUCH.min, paddingHorizontal: SPACE.xs, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 3 },
+    limitText: { fontSize: 13, fontWeight: "600", fontVariant: ["tabular-nums"] },
+    warn: { color: c.warnText },
     section: { color: c.text, fontSize: 15, fontWeight: "700" },
-    headerTitle: { flex: 1, textAlign: "center", fontSize: 17, fontWeight: "700", color: c.text },
     link: { color: c.accent, fontSize: 16, fontWeight: "600" },
     form: { padding: 16, gap: 8 },
     label: { color: c.muted, fontSize: 13, fontWeight: "600", marginTop: 8 },
-    field: { backgroundColor: c.card, color: c.text, borderColor: c.border, borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, fontSize: 16 },
+    // Its edge in `muted`: `border` was 1.31:1 (light) and 1.25:1 (dark), and a field's edge needs 3:1 (WCAG 1.4.11).
+    field: { backgroundColor: c.card, color: c.text, borderColor: c.muted, borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, fontSize: 16 },
     button: { backgroundColor: c.accent, borderRadius: 10, paddingHorizontal: 18, paddingVertical: 12, alignItems: "center", alignSelf: "flex-end" },
     buttonText: { color: c.onAccent, fontSize: 16, fontWeight: "700" },
     menu: { position: "absolute", right: 12, minWidth: 180, maxWidth: 260, backgroundColor: c.card, borderColor: c.border, borderWidth: 1, borderRadius: 12, paddingVertical: 6, elevation: 8, boxShadow: "0 4px 16px rgba(0,0,0,0.25)" },
     menuItem: { paddingHorizontal: 18, paddingVertical: 13 },
-    blocking: { position: "absolute", top: HEADER_HEIGHT, left: 0, right: 0, bottom: 0, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(0,0,0,0.35)" },
+    blocking: { position: "absolute", top: APP_BAR_HEIGHT, left: 0, right: 0, bottom: 0, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(0,0,0,0.35)" },
     blockingCard: { flexDirection: "row", alignItems: "center", gap: 12, maxWidth: "85%", backgroundColor: c.card, borderRadius: 12, padding: 18 },
     naming: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 16, paddingTop: 10 },
     // A line of state, not a message: no border, muted and small, so that it is not
@@ -2038,15 +2206,32 @@ function makeStyles(c: Palette) {
     // Three lines, each shorter: the usual sign for a filter.
     filter: { width: 48, height: 48, borderRadius: 10, borderWidth: 1, borderColor: c.border, backgroundColor: c.card, alignItems: "center", justifyContent: "center", gap: 4 },
     filterOn: { borderColor: c.accent },
-    filterLine: { height: 2, borderRadius: 1, backgroundColor: c.text },
-    filterLineOn: { backgroundColor: c.accent },
-    chip: { maxWidth: "100%", minHeight: 36, justifyContent: "center", paddingHorizontal: 12, borderRadius: 18, borderWidth: 1, borderColor: c.accent, backgroundColor: c.card },
+    chip: { maxWidth: "100%", minHeight: TOUCH.compact, flexDirection: "row", alignItems: "center", gap: SPACE.s, paddingHorizontal: SPACE.m, borderRadius: 18, borderWidth: 1, borderColor: c.accent, backgroundColor: c.card },
     chipText: { color: c.text, fontSize: 14 },
     row: { flexDirection: "row", alignItems: "center", backgroundColor: c.card, borderRadius: 12, borderWidth: 1, borderColor: c.border, padding: 14, gap: 12 },
     draft: { color: c.accent, fontSize: 14 },
-    countLine: { flexDirection: "row", flexWrap: "wrap", justifyContent: "space-between", alignItems: "center", minHeight: 48 },
-    closedLink: { minHeight: 48, justifyContent: "center" },
+    // As high as the boxes, which are their text and padding: nothing here sets a height.
+    stopped: { ...LINE.caption, color: c.muted, marginTop: SPACE.xxs, paddingHorizontal: SPACE.xs },
+    countLine: { flexDirection: "row" },
+    barBox: { minWidth: TOUCH.min + SPACE.m, paddingHorizontal: SPACE.xs, marginRight: SPACE.xs },
+    // Like StudyTutor's practice table: a rounded cell, the number above, its word under it in muted.
+    // 1 + 2 + 17 + 13 + 2 + 1 = 36.
+    countBox: { minWidth: 2 * TOUCH.compact, minHeight: TOUCH.compact, paddingHorizontal: SPACE.s, paddingVertical: SPACE.xxs, alignItems: "center", justifyContent: "center", borderRadius: RADIUS.s, borderWidth: 1, borderColor: c.border, backgroundColor: c.card },
+    countFigure: { ...LINE.figure, ...TIGHT_TEXT, fontWeight: "700", fontVariant: ["tabular-nums"], color: c.text },
+    countWord: { ...LINE.caption, ...TIGHT_TEXT, color: c.muted },
+    claudeEdge: { color: c.claude },
+    codexEdge: { color: c.codex },
+    // A segmented control: one bordered strip, the chosen half filled with the accent.
+    segments: { flexGrow: 1, flexDirection: "row", padding: SPACE.xxs, borderRadius: RADIUS.s, borderWidth: 1, borderColor: c.border, backgroundColor: c.card },
+    // Alone on its line at large letters, it keeps a finger's height.
+    segment: { flex: 1, minHeight: TOUCH.compact - 2 * (SPACE.xxs + 1), paddingHorizontal: SPACE.s, paddingVertical: SPACE.xs, borderRadius: RADIUS.s - SPACE.xxs, alignItems: "center", justifyContent: "center" },
+    segmentOn: { backgroundColor: c.accent },
+    segmentText: { ...LINE.label, ...TIGHT_TEXT, color: c.text, fontWeight: "500" },
+    segmentTextOn: { color: c.onAccent, fontWeight: "700" },
+    countWords: { flexGrow: 1, textAlign: "center", textAlignVertical: "center", minHeight: TOUCH.compact, lineHeight: TOUCH.compact },
     need: { color: c.text, fontSize: 14, fontWeight: "700" },
+    marked: { flexDirection: "row", alignItems: "flex-start", gap: SPACE.xs },
+    markedText: { flexShrink: 1, lineHeight: LINE.label.lineHeight + SPACE.xs },
     needs: { marginHorizontal: 16, marginBottom: 4, padding: 10, gap: 4, borderRadius: 10, borderWidth: 1, borderColor: c.accent, backgroundColor: c.card },
     within: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 44, marginTop: 4 },
     withinText: { color: c.accent, fontSize: 14, flexShrink: 1 },

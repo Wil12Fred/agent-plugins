@@ -112,6 +112,8 @@ class ServerCase(unittest.TestCase):
             self.scratch / "files",
             (sys.executable, str(FAKE), "transcribe"),
             (sys.executable, str(FAKE), "connectors"),
+            speech_command=(sys.executable, str(FAKE), "speak"),
+            limits_command=(sys.executable, str(FAKE), "limits"),
         )
         self.fake_calls = Path(scratch.name) / "calls"
         patcher = unittest.mock.patch.dict(
@@ -845,6 +847,37 @@ class SessionsApiTest(ServerCase):
             {p.name for p in (self.scratch / "files").iterdir()}, {kept[1], "not-ours"}
         )
 
+    def hear(self, data: bytes, kind: str):
+        request = urllib.request.Request(
+            f"{self.base}/v1/hear",
+            data=data,
+            method="POST",
+            headers={"Authorization": f"Bearer {TOKEN}", "Content-Type": kind},
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=30) as answer:
+                return answer.status, json.loads(answer.read())
+        except urllib.error.HTTPError as refused:
+            with refused:
+                return refused.code, json.loads(refused.read())
+
+    def test_a_spoken_turn_is_heard_and_nothing_of_it_stays(self) -> None:
+        """Rule: voice mode's turn comes back as words and the recording is gone (no files of a
+        conversation are kept for it). Controls: what is no recording, too large a one, and a
+        server with no transcriber are each refused with their own code."""
+        self.assertEqual(
+            self.hear(b"sound", "audio/mp4"), (200, {"text": "hello from the recording"})
+        )
+        [heard] = [c for c in self.sent() if c[:1] == ["transcribe"]]
+        self.assertTrue(heard[1].endswith("/turn.m4a"))
+        self.assertFalse(Path(heard[1]).exists())
+        self.assertEqual(self.hear(b"x", "text/plain")[1]["error"]["code"], "bad_sound")
+        with unittest.mock.patch("chat_files.MOST_HEARD", 3):
+            self.assertEqual(self.hear(b"four", "audio/wav")[0], 413)
+        with unittest.mock.patch.object(self.api.RequestHandlerClass.files, "transcriber", ()):
+            status, said = self.hear(b"sound", "audio/wav")
+        self.assertEqual((status, said["error"]["code"]), (501, "no_ear"))
+
     def test_too_large_a_file_is_refused_before_it_is_read(self) -> None:
         with unittest.mock.patch("chat_files.MAX_FILE", 3):
             self.assertEqual(self.upload("a", b"four")[0], 413)
@@ -882,13 +915,13 @@ class SessionsApiTest(ServerCase):
         ):
             self.assertEqual(put("dddd4444-w", bad)[0], 400, bad)
 
-    def test_a_permission_is_allowed_or_refused_for_the_call_asked(self) -> None:
-        """Rule: what an open session asks permission for is answered from here (2026-12-24: only
-        in its terminal), for the call named, and an id is never read as an option. Controls: one
-        no longer asked is refused, and a bad body runs nothing."""
+    def test_a_codex_permission_is_allowed_or_refused_for_the_call_asked(self) -> None:
+        """Rule: a Codex session's open permission is answered from here for the call named, and
+        an id is never read as an option. Controls: one no longer asked is refused, and a bad body
+        runs nothing."""
 
         def post(body: object) -> tuple[int, dict[str, Any]]:
-            status, _, text = self.call("POST", "/v1/sessions/dddd4444-w/permission", body)
+            status, _, text = self.call("POST", "/v1/sessions/bbbb2222-y/permission", body)
             return status, json.loads(text)
 
         status, told = post({"id": "toolu_ask", "allow": True})
@@ -1068,6 +1101,74 @@ class SettingsTest(unittest.TestCase):
             {**full, "SESSIONS_API_SESSIONS_COMMAND": "/x/agent-sessions --quiet"}
         )
         self.assertEqual(named.sessions_command, ("/x/agent-sessions", "--quiet"))
+
+
+class SpeechCase(ServerCase):
+    def test_an_answer_is_read_in_parts_each_made_once_and_kept(self) -> None:
+        """Rule: ``POST /v1/speech`` gives the parts of an answer, without its code; each part's
+        sound is made by the voice when it is asked for, and the second time it is the kept one."""
+        status, _, body = self.call(
+            "POST",
+            "/v1/speech",
+            {"text": "The tests pass.\n\n```sh\nmake check\n```\n\nLas pruebas pasan."},
+        )
+        self.assertEqual(status, 200)
+        parts = json.loads(body)["parts"]
+        self.assertEqual(
+            [(one["text"], one["lang"]) for one in parts],
+            [("The tests pass.", "en"), ("Las pruebas pasan.", "es")],
+        )
+        asked = urllib.request.Request(
+            f"{self.base}/v1/speech/{parts[1]['id']}", headers={"Authorization": f"Bearer {TOKEN}"}
+        )
+        with urllib.request.urlopen(asked, timeout=10) as answer:
+            kind, sound = answer.headers.get("Content-Type"), answer.read()
+        self.assertEqual(kind, "audio/wav")
+        self.assertTrue(sound.startswith(b"RIFF"))
+        self.assertIn(b"es:Las pruebas pasan.", sound)
+        kept = self.scratch / "speech" / f"{parts[1]['id']}.wav"
+        kept.write_bytes(b"RIFF kept")
+        self.assertEqual(self.call("GET", f"/v1/speech/{parts[1]['id']}")[2], "RIFF kept")
+        # Control: a part never split here is not made, and the voice's failure is said.
+        self.assertEqual(self.call("GET", f"/v1/speech/{'0' * 32}")[0], 404)
+        failing = json.loads(self.call("POST", "/v1/speech", {"text": "It cannot be said."})[2])
+        status, _, body = self.call("GET", f"/v1/speech/{failing['parts'][0]['id']}")
+        self.assertEqual(status, 502)
+        self.assertIn("no voice for that", body)
+
+    def test_without_a_voice_nothing_is_read_and_it_says_which_variable(self) -> None:
+        """Rule: refuse rather than guess. No voice set is ``501``, naming what sets one; a text
+        that is not one is ``400``."""
+        self.api.RequestHandlerClass.voice = server.speech.Voice((), self.scratch / "none")  # type: ignore[attr-defined]
+        status, _, body = self.call("POST", "/v1/speech", {"text": "hello"})
+        self.assertEqual(status, 501)
+        self.assertIn("SESSIONS_API_SPEECH_COMMAND", body)
+        self.assertEqual(self.call("POST", "/v1/speech", {"text": " "})[0], 400)
+        self.assertEqual(self.call("POST", "/v1/speech", {"text": "hi", "lang": "fr"})[0], 400)
+        self.assertEqual(self.call("POST", "/v1/speech", {"text": "hi"}, token="wrong")[0], 401)
+
+
+class LimitsCase(ServerCase):
+    def test_the_plans_limits_are_given_with_the_servers_clock(self) -> None:
+        """Rule: each window as ``plan-limits`` read it, a reset one with no percent, and the
+        server's ``now``: the phone's clock may be off, and an age is told from the server's."""
+        before = time.time()
+        status, _, body = self.call("GET", "/v1/limits")
+        self.assertEqual(status, 200)
+        given = json.loads(body)
+        self.assertEqual(
+            [(one["sensor"], one["percent"]) for one in given["limits"]],
+            [("claude.week", 45.0), ("codex.week", 8.0), ("codex.5h", None)],
+        )
+        self.assertGreaterEqual(given["now"], before)
+        with unittest.mock.patch.dict(os.environ, {"FAKE_LIMITS_FAIL": "1"}):
+            self.assertEqual(self.call("GET", "/v1/limits")[0], 502)
+        # Control: none set is said, and names what sets it.
+        handler = self.api.RequestHandlerClass
+        handler.settings = dataclasses.replace(handler.settings, limits_command=())  # type: ignore[attr-defined]
+        status, _, body = self.call("GET", "/v1/limits")
+        self.assertEqual(status, 501)
+        self.assertIn("SESSIONS_API_LIMITS_COMMAND", body)
 
 
 if __name__ == "__main__":

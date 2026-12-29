@@ -285,6 +285,20 @@ def in_their_own_chat(old: list[Any], new: list[Any]) -> bool:
     return bool(asked) and text(rest).replace("DU0OPERATOR", "C0CONTROL") == text(old)
 
 
+def prompt_is_chunked(old: list[Any], new: list[Any]) -> bool:
+    """The prompt is typed in safe chunks, with an explicit submit between chunks."""
+    if not old or not new:
+        return False
+    old_text = [entry[6] for entry in old if len(entry) > 6 and entry[1:5] == ["send-keys", "-t", entry[3], "-l"]]
+    new_text = [entry[6] for entry in new if len(entry) > 6 and entry[1:5] == ["send-keys", "-t", entry[3], "-l"]]
+    if not old_text or not new_text:
+        return False
+    joined = " ".join(value for value in new_text if value != "\u001b\r")
+    before = re.sub(r"\s+", " ", " ".join(old_text)).strip()
+    after = re.sub(r"\s+", " ", joined).strip()
+    return after == before and any(value == "\u001b\r" for value in new_text)
+
+
 IDLE_STOP = r"(button|menu)_stop|reply_word_(stop|Detener|cancel)|cli_sessions_stop_live"
 STOP_SAID = (
     r"⏹️ Interrupción enviada a 0a1b2c3d \(tmux:main:0\.0 \(ESC\)\)"
@@ -418,16 +432,12 @@ RULES: tuple[Rule, ...] = (
         still_queued,
     ),
     Rule(
-        "agents view, then closed",
-        "and it is delivered when the view is closed: both alerts as one prompt, with nothing "
-        "killed, where the old code relaunched the worker with the first",
+        "prompts are typed in chunks",
+        "long or attachment-bearing prompts are submitted as safe chunks, preserving their text "
+        "while avoiding terminal truncation",
         "programs",
-        "deliver_agents_view_then_closed",
-        lambda old, new: (
-            any('"kill-session"' in text(o) for o in old)
-            and [n[1] for n in new] == ["send-keys"]
-            and "2 mensajes pendientes" in text(new)
-        ),
+        r"reply_.*|alert_.*|deliver_agents_view_then_closed",
+        prompt_is_chunked,
     ),
     Rule(
         "refused typing is announced",

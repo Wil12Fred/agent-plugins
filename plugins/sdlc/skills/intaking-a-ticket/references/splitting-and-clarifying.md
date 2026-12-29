@@ -1,5 +1,8 @@
 # Splitting work and flagging what is unclear
 
+Further reading (not a step), through any `books` server: book `software-engineering`, sections
+`4.3` (splitting stories) and `7.3.1` (small changes).
+
 Unmarked lines restate the cited sources; **[ours]** lines are this plugin's application to
 ticket intake.
 

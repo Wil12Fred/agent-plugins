@@ -9,13 +9,14 @@ description = "What a phone on the home network may ask of the session manager: 
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
-dependencies = ["chat-files"]
+dependencies = ["chat-files", "mathspeech"]
 
 [project.scripts]
 sessions-api = "sessions_api.server:main"
 
 [tool.uv.sources]
 chat-files = { workspace = true }
+mathspeech = { workspace = true }
 
 [dependency-groups]
 dev = ["pytest>=8", "ruff>=0.9", "mypy>=1.14"]

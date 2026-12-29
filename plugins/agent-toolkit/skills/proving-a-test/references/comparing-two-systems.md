@@ -1,5 +1,7 @@
 # Comparing two systems
 
+Further reading (not a step), through any `books` server: book `software-engineering`, section `12.5.3` (differential testing).
+
 For a migration or a rewrite: the old system says what "right" was, and is sometimes wrong.
 
 ## Run

@@ -62,6 +62,10 @@ slot**, or the command fails with `CROSSSLOT`. Put the shared part in braces:
 Detail: [`references/lists-and-reliability.md`](references/lists-and-reliability.md),
 [`references/cluster-keys-and-scan.md`](references/cluster-keys-and-scan.md).
 
+## Further reading
+
+Book `databases`, section `17.4` (a reliable work queue on lists, keys across a Redis Cluster, iterating keys with SCAN), through any `books` server. Not needed to follow this skill.
+
 ## References
 
 - [`references/lists-and-reliability.md`](references/lists-and-reliability.md) — `LMOVE`,

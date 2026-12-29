@@ -70,6 +70,18 @@ def test_the_name_of_a_closed_session_is_listed(
     assert [r["name"] for r in listing.list_sessions(all_projects=True)] == ["Dos"]
 
 
+def test_an_open_session_lists_its_saved_name(
+    did: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule: a live alias cannot override the name saved by Claude's rename command."""
+    agent = {"sessionId": SID, "kind": "interactive", "name": "demo-83", "cwd": "/home/u/demo"}
+    monkeypatch.setattr(live, "agents", lambda: [agent])
+    assert [row["name"] for row in listing.list_sessions(all_projects=True)] == ["demo-83"]
+    with (paths.PROJECTS / "-home-u-demo" / f"{SID}.jsonl").open("a") as out:
+        out.write(json.dumps({"type": "custom-title", "customTitle": "Lessons"}) + "\n")
+    assert [row["name"] for row in listing.list_sessions(all_projects=True)] == ["Lessons"]
+
+
 def test_an_unknown_one_says_so(did: list[str], monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(live, "agents", list)
     assert rename.rename_session("99999999-2222-3333-4444-555555555555", "n")[0] is False

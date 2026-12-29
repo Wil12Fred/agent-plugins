@@ -91,3 +91,25 @@ def test_a_recording_without_a_transcriber_says_so(tmp_path: Path) -> None:
     assert "no transcriber" in keep(Files(tmp_path), "v.m4a", b"s", "audio/mp4").note
     heard = keep(Files(tmp_path, ("echo", "hello")), "v.m4a", b"s", "audio/mp4")
     assert heard.said.startswith("hello") and heard.note == ""
+
+
+def test_a_spoken_turn_is_heard_and_not_kept(tmp_path: Path) -> None:
+    """Rule: voice mode sends each turn to be heard, and nothing of it stays on the PC (the owner:
+    "No guardes nada en archivos"). The transcriber is given a file whose ending says what it is.
+    Controls: silence is "" and no error; no transcriber, a failing one, or what is no recording,
+    each says so."""
+    seen = tmp_path / "seen"
+    files = Files(tmp_path / "files", ("sh", "-c", f'echo "$0" > {seen}; echo hola'))
+    assert files.hear(io.BytesIO(b"sound"), 5, "audio/mp4; codecs=mp4a") == "hola"
+    assert seen.read_text().strip().endswith("/turn.m4a")
+    assert list((tmp_path / "files").iterdir()) == []
+    assert Files(tmp_path / "files", ("true",)).hear(io.BytesIO(b"s"), 1, "audio/webm") == ""
+    with pytest.raises(chat_files.Unheard, match="no transcriber"):
+        Files(tmp_path / "files").hear(io.BytesIO(b"s"), 1, "audio/webm")
+    with pytest.raises(chat_files.Unheard, match="could not be transcribed"):
+        Files(tmp_path / "files", ("false",)).hear(io.BytesIO(b"s"), 1, "audio/webm")
+    with pytest.raises(Refused, match="send a recording"):
+        files.hear(io.BytesIO(b"s"), 1, "text/plain")
+    with pytest.raises(Refused, match="stopped arriving"):
+        files.hear(io.BytesIO(b"s"), 9, "audio/wav")
+    assert list((tmp_path / "files").iterdir()) == []

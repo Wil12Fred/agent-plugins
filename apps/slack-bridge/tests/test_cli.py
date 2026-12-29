@@ -247,7 +247,7 @@ def test_serve_logs_no_line_per_call_to_slack(
     it the first time the bridge ran on slackctl."""
     from agent_sessions import service
 
-    monkeypatch.setattr(service, "serve", lambda core: None)
+    monkeypatch.setattr(service, "serve", lambda core, *, start_workers: None)
     http = logging.getLogger("httpx")
     monkeypatch.setattr(http, "level", logging.NOTSET)
     world([Remote("agent", sid=SID)])
@@ -256,20 +256,27 @@ def test_serve_logs_no_line_per_call_to_slack(
     assert (http.level == logging.WARNING) is quiet
 
 
+@pytest.mark.parametrize("start_workers", [True, False])
 def test_serve_runs_the_gateway_over_slack_alone(
-    world: Callable[..., None], monkeypatch: pytest.MonkeyPatch
+    world: Callable[..., None], monkeypatch: pytest.MonkeyPatch, start_workers: bool
 ) -> None:
-    """Rule: other channel plugins installed beside it are not served by this command."""
+    """Rule: the Slack-only listener can leave persistent startup to a separate unit."""
     from agent_sessions import service
     from agent_sessions.testing import FakeChannel
 
     served: list[Any] = []
-    monkeypatch.setattr(service, "serve", served.append)
+    monkeypatch.setattr(
+        service, "serve", lambda core, *, start_workers: served.append((core, start_workers))
+    )
     both = points([Remote("agent", sid=SID)], [], [FakeChannel("chat"), SlackChannel()])
     monkeypatch.setattr(manager_common, "seams", Seams(points=both))
+    args = ["--quiet", "serve", "--confirm-prod-write"]
+    if not start_workers:
+        args.append("--no-start-workers")
     with pytest.raises(SystemExit):
-        run(cli.app, ["--quiet", "serve", "--confirm-prod-write"])
-    [core] = served
+        run(cli.app, args)
+    [(core, starts)] = served
+    assert starts is start_workers
     assert [c.key for c in core.registry.channels()] == ["slack"]
     assert core.settings["command"] == "slack-bridge"
 

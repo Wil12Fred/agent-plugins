@@ -181,7 +181,7 @@ class Sessions:
             rows = [r for r in rows if r.get("pid") or r.get("status") == "busy" or r.get("name")]
         return self._of(rows, query, app)
 
-    def row_of(self, engine: Engine, sid: str) -> dict[str, Any] | None:
+    def _row_of(self, engine: Engine, sid: str) -> dict[str, Any] | None:
         """The one row of ``sid`` as ``sessions list`` gives it; ``None`` when it would not
         have it (archived, deleted). From the engine's own ``row`` when it has one, which is
         cheaper; else from its whole listing."""
@@ -200,7 +200,6 @@ class Sessions:
                 None,
             )
         )
-        # A client is told of its own project's sessions only, as a listing would.
         if not found or not self._mine([found]):
             return None
         row = self._of([found], "", "")[0]

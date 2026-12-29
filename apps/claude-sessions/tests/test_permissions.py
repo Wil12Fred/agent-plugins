@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -83,6 +84,34 @@ def test_what_is_asked_is_in_what_the_session_is_doing(term: Terminal) -> None:
     assert "permission" not in activity.activity(SID)["needs"]
     term.state["waitingFor"] = "permission prompt"
     term.show(result())
+    term.shows = None
+    assert "permission" not in activity.activity(SID)["needs"]
+
+
+EDIT = (
+    " 361 +a line of the file\n╌╌╌╌\n Do you want to make this edit to pasos.md?\n"
+    " ❯ 1. Yes\n   2. Yes, and always allow access to /p/docs for this session\n   3. No\n"
+)
+
+
+def test_a_question_not_written_yet_is_read_on_the_screen(term: Terminal) -> None:
+    """Rule: the app said "Answer it on the server" while the terminal asked "Do you want to make
+    this edit to pasos.md?" (2026-12-26): Claude Code had not written the call yet. The question
+    on the screen is offered, keeps its id while it stands, and ``1`` answers it. Controls: a
+    screen whose first option does not allow, or with no question, offers nothing."""
+    term.shows = EDIT
+    asked = activity.activity(SID)["needs"]["permission"]
+    assert asked["tool"] == "Edit" and asked["text"] == "Do you want to make this edit to pasos.md?"
+    assert asked["id"].startswith("screen-") and permissions.asking(SID) == asked
+    # The id comes back through sessions-api, which takes only these (its CALL): "screen:…" was
+    # refused there and the app could not answer.
+    assert re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,99}", asked["id"])
+    done, words = permissions.answer(SID, asked["id"], True)
+    assert done and words.code == "claude.permission_allowed" and term.pressed == ["1"]
+    term.state = {"status": "waiting", "waitingFor": "permission prompt"}
+    term.shows = EDIT.replace("1. Yes", "1. No")
+    assert "permission" not in activity.activity(SID)["needs"]
+    term.shows = " ❯ 1. Yes\n   2. No\n"
     assert "permission" not in activity.activity(SID)["needs"]
 
 

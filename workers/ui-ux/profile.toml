@@ -1,0 +1,22 @@
+# The UI/UX agent as a worker of the session manager (`apps/agent-sessions`): one profile, one
+# session per front end, started by name, so that each keeps its own app's context:
+#
+#   agent-sessions workers start --profile ui-ux --session ui-ux-<front> --confirm-prod-write
+#
+# or from a session, with the sessions MCP's `session_start` (and `session_send` to talk to it).
+# The same method is in the `ui-review` plugin as two subagents (`interface-reviewer`,
+# `interface-designer`) for a session that wants it without a worker.
+#
+# What this machine must add, and nothing here names: this file among the project's routes in
+# ~/.config/agent-sessions/projects.toml, and the servers of the `books` and `sessions`
+# capabilities (the mcp-hub mount of the course books, and its /sessions/mcp).
+
+[profile.ui-ux]
+agent = "{project}/workers/ui-ux"      # by folder: one agents_dir serves every project of a machine, and it is not this one's
+engine = "claude"
+enabled = false                        # started by name, never by the service on its own
+instances = 3                          # the most live front ends at once
+terminal = "tmux"
+cwd = "/var/tmp/ui-ux"                 # its own, outside any repository: it reads apps by the paths it is given
+permission_mode = "dontAsk"            # the rules are its settings.json: read anywhere, write only its proposals
+plugin_dirs = ["{project}/plugins/ui-review"]

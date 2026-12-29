@@ -156,3 +156,4 @@ def test_clear_resets_every_output(tree: tuple[Path, ...]) -> None:
 def test_an_unknown_option_is_refused() -> None:
     """A mistyped --dry-run must not start writing."""
     assert elg.main(["--dryrun"]) == 2
+

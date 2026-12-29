@@ -57,6 +57,11 @@ Break the chain at the cheapest link:
 - Compare `requests` with actual usage before blaming the autoscaler.
 - Check every pod matches its own spread `labelSelector`; one that does not is not counted.
 
+## Further reading
+
+Book `devops-foundations`, section `16.3` (placement and disruption under autoscaling),
+through any `books` server. Not needed to follow this skill.
+
 ## References
 
 - [`references/spread-and-affinity.md`](references/spread-and-affinity.md) — topology

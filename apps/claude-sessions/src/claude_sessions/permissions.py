@@ -10,12 +10,17 @@ the end of its transcript already holds the call it wants to make: the last ``to
 * ESC refuses it: the call ends "Interrupted · What should Claude do instead?", the session is
   ``idle``, and the next message tells it what to do instead.
 
+The transcript can be behind: on 2026-12-26 an ``Edit`` outside the session's folder was asked
+while its call was not written yet. Then the question on the screen is what is asked
+(:func:`on_screen`), named by its words.
+
 ``sandbox request`` and ``worker request`` are permissions too, but their prompt was not measured:
 nothing is typed into them.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import time
@@ -36,6 +41,13 @@ PATIENCE, STEP = 6.0, 0.25
 """Seconds for the prompt to go once answered, and between looks."""
 FIRST_ALLOWS = re.compile(r"^\W*1\.\s+(Yes|Allow)\b", re.IGNORECASE)
 """The first option of the prompt on the screen, when the screen can be read: it allows."""
+QUESTION = re.compile(r"^\W*(Do you want to .{1,200}\?)\s*$")
+"""The question above the options, as the prompt words it."""
+SCREEN = "screen-"
+"""How the id of a call read from the screen begins: it has no id of its own yet. Letters, digits,
+``-`` and ``_`` only: sessions-api takes no other id back ("screen:…" was refused, 2026-12-26)."""
+TOOLS = (("make this edit", "Edit"), ("create", "Write"), ("proceed", "Bash"))
+"""Which tool a question is about, by its words; another is "Permission"."""
 PATHS = {
     "Edit": "file_path",
     "Write": "file_path",
@@ -96,6 +108,22 @@ def pending(lines: Sequence[str]) -> dict[str, str] | None:
     return {"id": str(call["id"]), "tool": name, "text": _summary(name, call.get("input"))}
 
 
+def on_screen(shown: str | None) -> dict[str, str] | None:
+    """``{id, tool, text}`` of the question a screen shows, when its first option allows it as was
+    measured; ``None`` otherwise. The id is made of the words, so the same question keeps it."""
+    lines = [line.strip() for line in (shown or "").splitlines()]
+    for at, line in enumerate(lines):
+        if FIRST_ALLOWS.match(line):
+            asked = next((m.group(1) for m in map(QUESTION.match, reversed(lines[:at])) if m), "")
+            if not asked:
+                return None
+            low = asked.lower()
+            tool = next((name for words, name in TOOLS if words in low), "Permission")
+            key = hashlib.sha256(asked.encode()).hexdigest()[:12]
+            return {"id": SCREEN + key, "tool": tool, "text": asked}
+    return None
+
+
 def _state(sid: str) -> dict[str, Any] | None:
     return next((d for d in live.session_files() if d.get("sessionId") == sid), None)
 
@@ -107,7 +135,11 @@ def asking(sid: str, state: dict[str, Any] | None = None) -> dict[str, str] | No
     if not state or state.get("status") != live.WAITING or state.get("waitingFor") != ASKING:
         return None
     path = transcripts.find_session(sid)
-    return pending(transcripts.tail(path)) if path else None
+    found = pending(transcripts.tail(path)) if path else None
+    pid = state.get("pid")
+    if found is None and isinstance(pid, int):
+        return on_screen(terminals.screen(pid))
+    return found
 
 
 def _ended(sid: str, call_id: str) -> bool:
@@ -115,6 +147,9 @@ def _ended(sid: str, call_id: str) -> bool:
     state = _state(sid)
     if not state or state.get("status") != live.WAITING:
         return True
+    if call_id.startswith(SCREEN):
+        now = asking(sid, state)
+        return now is None or now["id"] != call_id
     path = transcripts.find_session(sid)
     _, ended = _read(transcripts.tail(path)) if path else (None, set())
     return call_id in ended

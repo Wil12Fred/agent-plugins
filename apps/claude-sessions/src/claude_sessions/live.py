@@ -170,6 +170,12 @@ def send_live(pid: int, message: str, *, dry_run: bool = False) -> tuple[bool, s
     return terminals.send(pid, message, dry_run=dry_run, newline=NEWLINE)
 
 
+def send_keys(pid: int, keys: str) -> tuple[bool, str]:
+    """Press ``keys`` + Enter in the terminal running the session ``pid``, as they are: an arrow
+    in them stays a key, where :func:`send_live` would type what follows its ESC as text."""
+    return terminals.send(pid, keys, keys=True)
+
+
 def interrupt_live(pid: int) -> tuple[bool, str]:
     """Send ESC to stop the current generation."""
     return terminals.interrupt(pid)

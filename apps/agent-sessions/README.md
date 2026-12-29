@@ -54,6 +54,48 @@ agent-sessions workers start --profile tech --session tech-T-101 --engine <other
 The state file remembers the engine a session runs on, so a later `start`, `status`, `restart`
 and `doctor` use the same one; moving a running session to another engine is refused.
 
+#### Choosing an engine by plan usage
+
+A profile may choose an alternative only when a new process is launched. `limit` is the percent
+of the default engine's highest plan window; at or above it, `alternative` is used when its own
+fresh usage is below 100%:
+
+```toml
+[profile.agent-sessions]
+engine = "claude"
+limit = 80
+
+[profile.agent-sessions.alternative]
+engine = "codex"
+model = "<model>"
+
+[profile.agent-sessions.codex]
+sandbox = "<sandbox>"
+approval = "<approval>"
+```
+
+Usage comes from `limits_command` (default `plan-limits --json list`) and remains valid until each
+window's `resets_at`; age alone does not make a reading stale. After reset, or when the command
+fails, times out or is not found, the default remains the safe choice and the reason is shown in
+`workers status` and the service log. An unknown alternative does not block a switch; only a
+known alternative at 100% does. The command is run once per launch decision and may be an
+absolute path.
+
+A running worker is never moved. Before launching, the service inspects both engines and keeps
+the one already running, even if the plan has changed. Each limited profile keeps one runtime
+record per engine, while a record from before this feature belongs to the default engine, so
+switching away and back resumes the corresponding conversation. A restriction the alternative
+cannot carry leaves that profile on its default and is logged; `routes check` reports it as a
+failed validation. Unknown keys in an alternative table are refused. Codex alternatives may
+restrict one MCP server with `[profile.<name>.codex.mcp_servers.<server>]` and
+`enabled_tools`/`disabled_tools`; these become `mcp_servers.<server>.*` launch overrides.
+
+Liveness is decided in one place for every worker operation: while the named tmux session exists
+and an engine process is running in it, that engine owns the worker, regardless of its current
+action or plan limit. Status reports that live engine separately from the engine a later start
+would choose. If liveness cannot be read, no other engine is launched and the operation reports
+the uncertainty. An explicit restart engine may override this ownership.
+
 A session of a profile with several is started only by its name — never by `workers start` alone
 nor when the service comes up — and is counted however it is started. It is remembered once it
 started, so `status`, `restart` and `doctor` know it; `workers forget --session <name>` drops one
@@ -90,6 +132,22 @@ does not say); `sessions history <id>` prints what was said: `user`, `assistant`
 `sessions inside <id> <one>` looks at one. A row's `parent` is the session that opened it, and
 nothing is kept to know it: Codex says it of its subagents, and one that an agent opened with the `sessions` tool says it in its
 own first message, in the transcript its engine keeps (`opener` too). One opened with a command, `sessions new` included, has none.
+
+**Subsessions in the list.** A non-empty `parent` is the proof that a row is a subsession. The
+Sessions app nests it under that parent and removes it from the main Active list and its count,
+whether the parent is open or closed. When the parent is not in the returned rows, the child is
+kept only in **Active and closed** and search, labelled `Opened by another session`; it is never
+silently dropped. If no parent can be established, the row is an ordinary session. The source
+currently named `opened_by.py` is the only persisted opener marker in this package; there is no
+`openers.py` on `origin/main`.
+
+We measured the local Codex state database before relying on any additional field. `threads.source`,
+`originator` and `thread_source` distinguish clients in some cases (`cli`, `exec`, `codex-tui`,
+`codex_exec`, `user`, `subagent`) but do not distinguish a `codex exec` started by a session from
+one started by a person, a worker, or a tutoring-app chat. `thread_spawn_edges` and
+`threads.attached_thread_parent_id` do identify a child: the observed 66 edges had 41 open and 25
+closed. Therefore the engine's existing `parent` field is the contract; no new field is required
+from `codex-sessions`.
 `sessions models --engine <e> --cwd <folder>` lists what a session there can run on, this machine's own models included, and
 which it gets when nobody chooses. `sessions skills --engine <e> --cwd <folder>` lists what a session there can be asked for by name, and what to type for it.
 `sessions send --model <m>` lets a closed session go on with another model; an open one is refused and
@@ -275,8 +333,9 @@ rather than starting it as a plain session. Design: `specs/agents-and-workers/RE
 
 ## The item tools (MCP)
 
-`agent-sessions mcp` serves `item_get` and `item_set` over stdio (extra `mcp`), and `mcp-hub`
-serves them at `/items/mcp` (entry point `items`). They apply the same rule as `items set`
+The `session-item-ledger` MCP server offers `item_get` and `item_set`. `agent-sessions mcp`
+serves them over stdio (extra `mcp`), and `mcp-hub` serves them at `/items/mcp` (entry point
+`items`). They apply the same rule as `items set`
 (`agent_sessions.items.record`), so a session handed an item does not need the command's
 absolute path. The [`agent-sessions` plugin](../../plugins/agent-sessions) connects to them.
 

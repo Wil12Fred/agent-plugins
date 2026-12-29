@@ -77,3 +77,7 @@ the production secret.
 - [`references/api.md`](references/api.md) — endpoints, limits, codes, return cases, refunds.
 - [`references/integration-environment.md`](references/integration-environment.md) — hosts,
   codes, test cards, validation process.
+
+## Further reading
+
+Book `payments-engineering`, sections `4.1` (undoing a payment before it settles: void and reversal against refund) and `9.1.2` (customer-initiated and merchant-initiated transactions on a stored card), through any `books` server. Not needed to follow this skill.

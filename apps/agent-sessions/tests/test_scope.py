@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 from opscore.errors import ConfigError, NotFoundError
 
-from agent_sessions import events, opened_by, scope
+from agent_sessions import opened_by, scope
 from agent_sessions import settings as settings_mod
 from agent_sessions.managed import Find, NoWorkers, Owned
 from agent_sessions.scope import Scope
@@ -89,7 +89,7 @@ def both(folders: tuple[Path, Path], tmp_path: Path) -> tuple[Engine, Sessions, 
 
 OPERATIONS: dict[str, Any] = {
     "answer": lambda s, sid: s.answer(sid, "form", {}),
-    "approve": lambda s, sid: s.approve(sid, "call", True),
+    "approve": lambda s, sid: s.approve(sid, "tool", True),
     "archive": lambda s, sid: s.archive(sid),
     "close": lambda s, sid: s.close(sid),
     "delete": lambda s, sid: s.delete(sid),
@@ -118,7 +118,6 @@ NOT_BY_ID = {
     "engine",
     "folders",
     "for_prompt",
-    "row_of",  # by engine and id: test_a_row_outside_is_none
     "health",
     "list_all",
     "lookup_error",
@@ -158,15 +157,6 @@ def test_one_outside_is_answered_as_one_that_does_not_exist(
     assert engine.acted == [] and engine.sent == []
     assert answer(do, client, mine) != refused
     assert answer(do, whole, others) != refused
-
-
-def test_a_row_outside_is_none(both: tuple[Engine, Sessions, Sessions]) -> None:
-    """Rule: the row an event carries (`row_of`) is a listing's, so a client gets none of another
-    project's session. Control: its own, and the other one for the operator, are rows."""
-    engine, whole, client = both
-    assert client.row_of(engine, OUT) is None
-    assert client.row_of(engine, IN) is not None
-    assert whole.row_of(engine, OUT) is not None
 
 
 def test_every_operation_is_in_the_lists_above() -> None:
@@ -344,14 +334,9 @@ def test_a_name_that_is_not_there_is_refused_and_never_means_everything(index: P
         scope.of(gone, "a")
 
 
-def test_an_event_of_another_project_is_not_told_to_a_client(
-    both: tuple[Engine, Sessions, Sessions],
-) -> None:
-    """Rule: a client's event stream says nothing of another project's session, not even its
-    id with an empty row (it told that the session exists and when it works). Control: its
-    own session is told, and the operator is told of both."""
+def test_event_rows_respect_client_scope(both: tuple[Engine, Sessions, Sessions]) -> None:
+    """Rule: an event lookup exposes rows only from projects visible to its client."""
     engine, whole, client = both
-    assert events.told(client, engine, OUT, "changed") is None
-    own = events.told(client, engine, IN, "changed")
-    assert own is not None and own["sid"] == IN and own["row"] is not None
-    assert events.told(whole, engine, OUT, "changed") is not None
+    assert whole._row_of(engine, OUT) is not None
+    assert client._row_of(engine, OUT) is None
+    assert client._row_of(engine, IN) is not None

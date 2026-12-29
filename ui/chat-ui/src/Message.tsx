@@ -4,8 +4,9 @@
 import { useState, type ReactNode } from "react";
 import { Pressable, StyleSheet, Text, View, type StyleProp, type ViewProps, type ViewStyle } from "react-native";
 
+import { AnswerTools, type Listening } from "./AnswerTools";
 import { folded } from "./fold";
-import { Icon } from "./Icon";
+import { Icon, type IconName } from "./Icon";
 import { useHold } from "./hold";
 import { Markdown } from "./Markdown";
 import { Dots } from "./Pulse";
@@ -53,13 +54,14 @@ export function Mine({ text, label, time, children }: { text: string; label?: st
 /** An answer, and under its words the pictures and recordings that are part of it. It is no
  * bubble: it takes the whole width, as a page does, and only what the person wrote is held in
  * one. Lists, code, tables and pictures have room so, and a long answer reads as text. */
-export function Theirs({ text, media = [], time }: { text: string; media?: Media[]; time?: SaidAt }) {
+export function Theirs({ text, media = [], time, tools = false, listen }: { text: string; media?: Media[]; time?: SaidAt; tools?: boolean; listen?: Listening }) {
   const styles = useChatStyles(makeStyles);
   return (
     <View style={styles.answer} testID="answer">
       {text ? <Markdown text={text} /> : null}
       <MediaList media={media} under={text !== ""} />
       {time ? <Time time={time} /> : null}
+      {tools && text ? <AnswerTools text={text} listen={listen} /> : null}
     </View>
   );
 }
@@ -111,7 +113,8 @@ export type StepState = "running" | "done" | "failed" | "stopped";
 /** One thing done on the way to an answer: `words` it said, or something it did. */
 export type StepView = { key: string; text: string; words?: boolean; state: StepState };
 
-const MARK: Record<StepState, string> = { running: "▸", done: "✓", failed: "✗", stopped: "–" };
+/** Drawn, not the text marks ▸ ✓ ✗ –: those change with the font, and a phone may draw them as emoji. */
+const MARK: Record<StepState, IconName> = { running: "running", done: "check", failed: "fail", stopped: "dash" };
 
 /** "Working… 12s": the word, the dots that move, and what comes after them. A reader is told the word
  * when it appears, and nothing at each second. */
@@ -168,7 +171,9 @@ export function Working({ line, steps = [], earlier = 0 }: { line: string; steps
       {open && earlier ? <Text style={styles.muted}>{`${earlier} earlier steps`}</Text> : null}
       {shown.map((step) => (
         <View key={step.key} style={styles.step} accessible accessibilityLabel={`${step.text}, ${step.state}`}>
-          <Text style={[styles.mark, step.state === "failed" && styles.failed]}>{MARK[step.state]}</Text>
+          <View style={styles.mark}>
+            <Icon name={MARK[step.state]} size={14} color={step.state === "failed" ? colors.danger : colors.muted} />
+          </View>
           {step.words ? (
             <View style={styles.rest}>
               <Markdown text={step.text} />
@@ -208,7 +213,6 @@ const makeStyles = (c: ChatColors) =>
     word: { flexShrink: 1 },
     after: { marginLeft: 6 },
     step: { flexDirection: "row", gap: 8, marginTop: 6 },
-    mark: { color: c.muted, width: 14 },
-    failed: { color: c.danger, fontWeight: "600" },
+    mark: { width: 14, height: 20, justifyContent: "center" },
     rest: { flex: 1 },
   });

@@ -1,5 +1,7 @@
 # Stripe webhooks
 
+Further reading (not a step), through any `books` server: book `web-back-end`, section `17.2.3` (receiving webhooks: signatures, replay, idempotency, retries).
+
 - **Signature.** The header carries `t` and one or more `v1` (several while a secret is
   being rolled, up to 7 days). Sign `t + "." + raw body` with HMAC-SHA256 and the
   endpoint's secret; compare in constant time with **every** `v1`; then check the age.

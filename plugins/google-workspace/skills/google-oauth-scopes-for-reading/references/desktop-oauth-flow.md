@@ -1,5 +1,7 @@
 # Desktop (installed-app) OAuth flow: facts
 
+Further reading (not a step), through any `books` server: book `web-back-end`, section `13.2.3` (OAuth 2.0 for native and desktop apps: loopback redirects, PKCE, refresh tokens).
+
 ## Client
 
 - Credentials → OAuth client ID → application type **Desktop app**.

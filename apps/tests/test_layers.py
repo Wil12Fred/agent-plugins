@@ -41,6 +41,7 @@ OURS = {
     "gateway_chat",
     "app_channel",
     "bookkit",
+    "mathspeech",
     "device_watch",
     "chat_files",
     "sessions_api",
@@ -49,7 +50,10 @@ OURS = {
 }
 
 AGENT = r"claude|codex|anthropic|openai|ollama"
-CHANNEL = r"slack|app[-_]channel"
+# The authorization capability is a shared contract, not a concrete channel name.
+# Keep ``slack_read_*`` available to the session manager while still refusing names
+# of Slack or app-channel products.
+CHANNEL = r"(?!slack_read_)(?<!read_)slack|app[-_]channel"
 TERMINAL = r"tmux|konsole|vscode|vs code"
 GATEWAY = r"\bagent[-_]sessions\b|(?<![-_])\bgateway\b(?![-_:])"
 """The session manager, by its name and by the one it had before. ``model-gateway`` and a
@@ -217,7 +221,12 @@ LAYERS = (
     ),
     layer(
         "bookkit",
-        "opscore",
+        "opscore mathspeech",
+        {"an agent": AGENT, "a channel": CHANNEL, "the session manager": GATEWAY},
+    ),
+    layer(
+        "mathspeech",
+        "",
         {"an agent": AGENT, "a channel": CHANNEL, "the session manager": GATEWAY},
     ),
     *(
@@ -239,7 +248,7 @@ LAYERS = (
     ),
     layer(
         "sessions-api",
-        "chat_files",
+        "chat_files mathspeech",
         {"another channel": r"slack"},
     ),
     layer(

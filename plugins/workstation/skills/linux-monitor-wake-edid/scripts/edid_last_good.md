@@ -77,3 +77,4 @@ sudo rm /etc/systemd/system/edid-last-good.service /usr/local/sbin/edid-last-goo
   quiet and the I2C answer is compared.
 - **Without `/dev/i2c-*` a swap goes unnoticed.** The unit loads `i2c_dev` for this.
 - **It needs debugfs**, which a kernel in lockdown mode closes.
+

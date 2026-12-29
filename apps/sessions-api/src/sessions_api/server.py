@@ -41,11 +41,15 @@ from typing import Any
 
 import chat_files
 
+from sessions_api import speech
+
 KEY = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 """A chat key: what may go into the channel's URL."""
 CHAT = re.compile(r"^/v1/chats/([^/]+)$")
 MESSAGES = re.compile(r"^/v1/chats/([^/]+)/messages$")
 MAX_BODY = 1_000_000
+LIMITS_TIMEOUT = 40
+"""Seconds ``plan-limits`` may take: it asks Claude Code, about 3.5 s, which it lets take 30."""
 """The most a request body may be: a long history fits; a mistake does not."""
 SID = re.compile(r"^[0-9A-Za-z][0-9A-Za-z-]{3,63}$")
 """A machine session's id or a unique prefix of it; never an option."""
@@ -103,6 +107,7 @@ EVENTS_AGAIN = 1.0
 CHATS_KEPT = 30.0
 """Seconds the channel's chats are reused for the rows of events: they change when one is made."""
 INSIDE = re.compile(r"^/v1/sessions/([^/]+)/inside(?:/([0-9A-Za-z-]{4,64}))?$")
+SPOKEN = re.compile(r"^/v1/speech/([0-9a-f]{32})$")
 """What runs inside a session, or one of those things."""
 WATCH_SECONDS = 1800
 """Seconds one watch lasts; the app asks again."""
@@ -250,6 +255,10 @@ class Settings:
     """The ``session_loads.py`` of the agents' toolkit. Empty: no connectors are shown."""
     client: str = ""
     """Who it asks for: the session manager then shows only the projects it gave that name."""
+    speech_command: tuple[str, ...] = ()
+    """A voice: ``--lang``, ``--out`` a WAV, the words on its input. Empty: none reads aloud."""
+    limits_command: tuple[str, ...] = ()
+    """``plan-limits``: how much of each plan limit is used. Empty: none is shown."""
 
     @property
     def sessions(self) -> tuple[str, ...]:
@@ -280,6 +289,8 @@ class Settings:
             connectors_command=tuple(
                 shlex.split(environ.get("SESSIONS_API_CONNECTORS_COMMAND", ""))
             ),
+            speech_command=tuple(shlex.split(environ.get("SESSIONS_API_SPEECH_COMMAND", ""))),
+            limits_command=tuple(shlex.split(environ.get("SESSIONS_API_LIMITS_COMMAND", ""))),
         )
 
 
@@ -352,7 +363,6 @@ class Hub:
     def __init__(
         self, command: list[str], shape: Any, words: tuple[str, ...] = ("sessions",)
     ) -> None:
-        # ``words``: the settings' ``sessions``, so the stream asks as the client it serves
         self.command, self.shape, self.words = command, shape, words
         self.lock = threading.Lock()
         self.listeners: set[queue.Queue[tuple[int, dict[str, Any]]]] = set()
@@ -431,6 +441,7 @@ class Handler(BaseHTTPRequestHandler):
     sends: Sends
     starts: Sends
     files: chat_files.Files
+    voice: speech.Voice
     connecting: threading.Lock
     """One at a time: a listing opens the project's own settings for a moment."""
     server_version = "sessions-api/0.1"
@@ -470,11 +481,19 @@ class Handler(BaseHTTPRequestHandler):
             return self._sessions(archived="archived=1" in self.path.partition("?")[2].split("&"))
         if method == "GET" and path == "/v1/folders":
             return self._folders()
+        if method == "POST" and path == "/v1/hear":
+            return self._hear()
         if method == "POST" and path == "/v1/files":
             return self._upload()
         if method == "DELETE" and (found := FILE.match(path)):
             self.files.drop(found.group(1))
             return self._json(200, {"id": found.group(1)})
+        if method == "GET" and path == "/v1/limits":
+            return self._limits()
+        if method == "POST" and path == "/v1/speech":
+            return self._speech()
+        if method == "GET" and (found := SPOKEN.match(path)):
+            return self._spoken(found.group(1))
         if method == "GET" and path == "/v1/skills":
             return self._skills()
         if method == "GET" and path == "/v1/session-models":
@@ -596,6 +615,59 @@ class Handler(BaseHTTPRequestHandler):
     def _query(self, name: str) -> str:
         return (urllib.parse.parse_qs(self.path.partition("?")[2]).get(name) or [""])[0]
 
+    def _limits(self) -> None:
+        """``{limits: [{sensor, engine, window, percent, resets_at, at, state}], now}``, from
+        ``plan-limits --json list``: ``now`` is the server's clock, which ``at`` and ``resets_at``
+        are of. ``501 not_set`` when no command is set."""
+        if not self.settings.limits_command:
+            return self._error(
+                501, "not_set", "set SESSIONS_API_LIMITS_COMMAND on the server to see the limits"
+            )
+        try:
+            done = subprocess.run(
+                [*self.settings.limits_command, "--json", "list"],
+                capture_output=True,
+                text=True,
+                timeout=LIMITS_TIMEOUT,
+                stdin=subprocess.DEVNULL,
+                check=False,
+            )
+            data = json.loads(done.stdout).get("data") if done.returncode == 0 else None
+        except (OSError, subprocess.TimeoutExpired, ValueError, AttributeError):
+            data = None
+        if not isinstance(data, list):
+            return self._error(502, "limits_failed", "the plan's limits could not be read")
+        return self._json(200, {"limits": data, "now": time.time()})
+
+    def _speech(self) -> None:
+        """``{text, lang?}``: the parts it is read in, ``{parts: [{id, text, lang}]}``, each heard
+        from ``GET /v1/speech/<id>``. ``501 no_voice`` when none is set."""
+        raw = self._body()
+        if raw is None:
+            return None
+        body = json.loads(raw or b"{}")
+        text = body.get("text") if isinstance(body, dict) else None
+        lang = body.get("lang") if isinstance(body, dict) else ""
+        if not isinstance(text, str) or not text.strip() or lang not in ("", None, "en", "es"):
+            return self._error(400, "invalid_request", "send {text, lang?}: lang is en or es")
+        try:
+            found = self.voice.split(text, lang or "")
+        except speech.Unspoken as why:
+            return self._error(501, "no_voice", str(why))
+        return self._json(
+            200, {"parts": [{"id": one.id, "text": one.text, "lang": one.lang} for one in found]}
+        )
+
+    def _spoken(self, part: str) -> None:
+        """A part's sound, as WAV: made now, one at a time, unless it is kept."""
+        try:
+            kept = self.voice.sound(part)
+        except speech.Unspoken as why:
+            return self._error(502, "voice_failed", str(why))
+        if kept is None:
+            return self._error(404, "not_found", "no such part: ask POST /v1/speech for it again")
+        return self._raw(200, "audio/wav", kept.read_bytes())
+
     def _upload(self) -> None:
         """Keep a file sent as the raw body, ``?name=`` its own; the answer's ``id`` goes with a
         message."""
@@ -622,6 +694,32 @@ class Handler(BaseHTTPRequestHandler):
                 507, "not_kept", f"the server could not keep the file: {why.strerror or why}"
             )
         return self._json(201, kept.shown())
+
+    def _hear(self) -> None:
+        """The words of a spoken turn sent as the raw body: ``{text}``, ``""`` when none were
+        heard. The recording is not kept. ``501 no_ear`` when no transcriber is set."""
+        try:
+            size = int(self.headers.get("Content-Length") or 0)
+        except ValueError:
+            size = 0
+        if not 0 < size <= chat_files.MOST_HEARD:
+            self.close_connection = True  # the body is not read
+            return self._error(
+                413 if size else 400,
+                "bad_sound",
+                f"send the recording as the body: 1 byte to {chat_files.MOST_HEARD // 10**6} MB",
+            )
+        try:
+            text = self.files.hear(self.rfile, size, self.headers.get("Content-Type", ""))
+        except chat_files.Refused as why:
+            self.close_connection = True
+            return self._error(400, "bad_sound", str(why))
+        except chat_files.Unheard as why:
+            code = (501, "no_ear") if not self.files.transcriber else (502, "not_heard")
+            return self._error(*code, str(why))
+        except OSError as why:
+            return self._error(507, "not_heard", f"the server could not take it: {why}")
+        return self._json(200, {"text": text})
 
     def _attached(self, asked: dict[str, Any]) -> list[chat_files.Kept] | None:
         """The files a message names, or None once an error was sent."""
@@ -1371,6 +1469,9 @@ def build(settings: Settings, host: str, port: int) -> ThreadingHTTPServer:
             "connecting": threading.Lock(),
             "files": chat_files.Files(
                 settings.files_folder.expanduser(), settings.transcribe_command
+            ),
+            "voice": speech.Voice(
+                settings.speech_command, settings.files_folder.expanduser().parent / "speech"
             ),
         },
     )

@@ -1,5 +1,7 @@
 # Document types and formats
 
+Further reading (not a step), through any `books` server: book `erp-foundations`, section `13.3.3` (the buyer's identity document: catalogue No. 06).
+
 | Code | Document | Register length | Characters | Fixed? |
 |---|---|---|---|---|
 | `0` | non-resident without RUC / other | 15 | alphanumeric | variable |

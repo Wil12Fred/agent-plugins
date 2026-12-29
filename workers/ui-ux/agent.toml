@@ -1,0 +1,15 @@
+# The UI/UX agent: designs and reviews the screens of one front end, from the course books and
+# the standards; never changes the app. Format: `opscore.agentprofile`.
+name = "ui-ux"
+description = """Use to ask a front end's UI/UX (human-computer interaction) agent for a justified \
+design proposal before building a screen, or a review of screens that run, each choice or finding \
+cited from the course books (book, version, locator), ISO 9241-110, WCAG 2.2, the platform's \
+guidelines and the app's own design guideline. One session per front end (ui-ux-<front>) keeps that \
+app's context. It never edits the app. Do not use for code structure or test coverage."""
+prompt = "prompt.md"
+skills = ["ui-review:designing-an-interface", "ui-review:reviewing-an-interface"]
+mcp_servers = ["books", "sessions"]
+talks_to = ["*"]
+
+[claude]
+disallowed_tools = ["Edit", "NotebookEdit"]

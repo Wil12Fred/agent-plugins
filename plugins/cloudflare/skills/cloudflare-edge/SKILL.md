@@ -81,3 +81,7 @@ Host ssh.example.com
 differs by OS and install method; a wrong path fails as a generic SSH connection error.
 
 Tunnel facts: [`references/tunnel.md`](references/tunnel.md).
+
+## Further reading
+
+Book `computer-networks`, sections `20.3.3` (a reverse-proxy CDN and a CNAME at the apex) and `20.3.4` (locking the origin to the CDN), through any `books` server. Not needed to follow this skill.

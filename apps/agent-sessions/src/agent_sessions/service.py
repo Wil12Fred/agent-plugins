@@ -124,7 +124,7 @@ def check_requirements(plugins: Registry) -> list[str]:
 
 
 # --- running --------------------------------------------------------------------
-def serve(core: Core, logger: Logger | None = None) -> None:
+def serve(core: Core, logger: Logger | None = None, *, start_workers: bool = True) -> None:
     """Serve every channel until one ends. Long-running: this call does not return.
 
     When one channel ends, all end: half a service looks alive to whoever restarts it.
@@ -141,14 +141,15 @@ def serve(core: Core, logger: Logger | None = None) -> None:
         core.start(partial(dog.run, interval, core.seams.sleep), "agent-sessions-watchdog")
     if core.routes.routes:
         # What arrived meanwhile is not redelivered; what was queued is still queued.
-        core.start(lambda: start_up(core), "agent-sessions-catch-up")
+        core.start(lambda: start_up(core, start_workers=start_workers), "agent-sessions-catch-up")
         core.start(lambda: drain_forever(core, logger), "agent-sessions-drainer")
     listen(core, channels)
 
 
-def start_up(core: Core) -> None:
-    """Workers first, then what they missed."""
-    core.delivery.ensure()
+def start_up(core: Core, *, start_workers: bool = True) -> None:
+    """Catch up after ensuring workers, unless their startup is managed separately."""
+    if start_workers:
+        core.delivery.ensure()
     catch_up = core.catch_up()
     for channel in core.registry.channels():
         catch_up.run(channel)
@@ -194,12 +195,15 @@ def listen(core: Core, channels: tuple[Channel, ...]) -> None:
 
 def _log_routes(core: Core, logger: Logger) -> None:
     for route in core.routes.routes:
+        plan = core.routes.planned.get(route.worker_profile)
+        reason = f" — {plan.reason}" if plan is not None and plan.reason else ""
         logger.info(
-            "alert route %r from %s: %d channel(s) (+%d test) -> worker %r (%s)",
+            "alert route %r from %s: %d channel(s) (+%d test) -> worker %r (%s)%s",
             route.name,
             core.routes.source,
             len(route.channels),
             len(route.test_channels),
             route.session,
             route.runtime.key,
+            reason,
         )

@@ -1,4 +1,6 @@
 export * from "./theme";
+export * from "./palette";
+export * from "./appearance";
 export * from "./math";
 export * from "./markdown";
 export * from "./stream";
@@ -13,8 +15,11 @@ export { Dots, Pulse, setMovingLights, useMovingLights } from "./Pulse";
 export { Formula, inlineBox, lineHeightFor, typesetLineHeight } from "./Formula";
 export * from "./maths-block";
 export { Icon, type IconName } from "./Icon";
+export { AppBar, AppBarButton, type AppBarBack, type AppBarProps } from "./AppBar";
 export { InlineMarkdown, Markdown, Typeset, type MarkdownProps } from "./Markdown";
 export { grownWidth, type Media, type MediaSource, type ResolveMedia } from "./media-types";
 export { ChatMedia, MediaList, stopSound } from "./Media";
+export { AnswerTools, type AnswerToolsProps, type Listening } from "./AnswerTools";
 export { Bubble, From, Mine, Notice, Theirs, Working, type StepState, type StepView } from "./Message";
 export { Composer, type Attached, type ComposerAction, type ComposerProps, type Recording } from "./Composer";
+export * from "./voice";

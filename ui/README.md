@@ -5,8 +5,19 @@ workspace, and checked by `make ui-check`.
 
 | Folder | What |
 |---|---|
-| [`chat-ui`](chat-ui) | the parts of a chat any app can use: the whole screen, messages, their pictures and recordings, formulas, the composer, files and voice notes, the stream of an answer. Source only, linked as `file:`; it knows no app |
+| [`chat-ui`](chat-ui) | the parts of a chat any app can use: the whole screen, messages, their pictures and recordings, formulas, the composer, files and voice notes, voice mode, the stream of an answer. Source only, linked as `file:`; it knows no app |
 | [`sessions`](sessions) | the Sessions app (Expo: Android and web), client of [`apps/sessions-api`](../apps/sessions-api) |
+
+How both apps on chat-ui look and behave (tokens, components to reuse, icons, placement, images, review):
+[`DESIGN.md`](DESIGN.md).
+
+The top bar is shared: `chat-ui`'s `AppBar` owns the title, optional Back, beside slot, trailing
+actions and optional `below` slot. `titleLines` requests the title's line count (default 1), while
+font scale above `MOST_SCALE` permits two lines; `besideDrops` (default true) moves `beside` below
+the title row above that scale (`dropAbove`, default `MOST_SCALE`) or below 320 dp. `AppBarButton` gives every icon action a 48-point
+target, a spoken label, a pressed state and an optional `focusRef`. Sessions uses it on the chats
+list and every child screen; the list's plan-limit boxes use the beside slot and AppBar moves them
+to their own row when they no longer fit.
 
 ```
 phone / browser ──token──► sessions-api ──► agent-sessions (a command)       every session
@@ -18,8 +29,24 @@ phone / browser ──token──► sessions-api ──► agent-sessions (a co
 - **One list.** Every session of Claude Code and Codex, whoever started it, newest first, narrowed by
   application, project and agent, several at once. Which application a session is of is what its worker
   declares (`app` in its profile): none is named here.
-- **Closed sessions are asked for** ("Show 87 closed"), unless one needs somebody, has a draft or was opened
-  since the app started; a search looks through them all. The archived ones are in the filters, under Status.
+- **In the bar, the plan's limits**: after the title "Chats", before + and ⋮, boxes drawn like
+  StudyTutor's practice cells, how much of each plan is used (the most used window), Claude's edged in
+  its brick red and ChatGPT's in black or white by the theme; each at least 60 wide, all as wide as each
+  other. A dash while the server is first asked, none when it shows none, a tap opens the limits. Above
+  the largest letters they grow to (`MOST_SCALE`) AppBar moves them to a leading row under the title,
+  where the title gets room for a second line. What a box is called holds its word: ChatGPT, not Codex. The
+  server asks Claude Code for them, some 4 s, and nothing keeps them.
+- **Under the filter, one control** the whole width, "87 closed | 5 active", that shows only those. A
+  search or the archived list says its count there instead.
+- **A stop is drawn on what it stopped**: Claude Code writes "[Request interrupted by user…]" down as the
+  person's message; the app draws no bubble for it, and marks the message before it "Interrupted".
+- **Voice mode in a session** (the + menu): chat-ui's `VoiceBar` takes the composer's place. Each turn is
+  heard by the server (`POST /v1/hear`, nothing kept) and shown to check before it goes ("Check before
+  sending" starts on: a session acts on what it is told), then sent as a reply, and the answer is read aloud
+  by the server's voice. While the session is at work a spoken turn is refused rather than queued. End brings
+  the composer back with whatever was being checked.
+  An active one is open, needs somebody, has a draft or was opened since the app started; a search looks
+  through them all. The archived ones are in the filters, under Status.
 - Each message says its time, and the day stands once over the first message said in it ("Today", "Yesterday",
   "Tuesday", "Tue, Dec 9"). One whose program gives no time says none. 12 or 24 hours is by the device's
   language and region; Android's own 24-hour switch is not read.
@@ -41,14 +68,28 @@ phone / browser ──token──► sessions-api ──► agent-sessions (a co
   answered from here: *Allow once* or *Deny*, the two answers every such prompt has; the others ("and don't
   ask again") are given in its terminal. While it asks, what is written waits in line and goes once it is
   answered: typed in at once, it would be the answer.
+- **A menu open in its terminal** is named so, and not as a question to look for: Claude Code says only that one
+  is open (`dialog open`), never what it is, and its terminal may show none; *Esc* there closes it. What is
+  written meanwhile waits for it.
 - **Close session**, in the menu of one open in a terminal and at rest, ends its program and keeps the rest: it
   stays on the screen, and the next message resumes it. Resumed, Claude Code does not keep the permission mode
   it had (measured on 2026-12-19: Plan and Accept edits went on in the computer's default), which is said before.
 - **Open in terminal**, in the menu of a closed session of Claude Code's, opens it again in a terminal on the
   server (tmux unless the machine says otherwise), on the model it ran on, and says where. One open already is
   refused with why. Codex sessions have no such command, so the option does not appear for them.
-- **While a session works**, the button is a red Stop with the box empty and Queue as soon as something is
-  written, never both. What is queued waits in the app, drawn with a dashed border under the work, and goes by
+- **The plan's limit** of a chat's engine is beside its menu. A Codex chat shows its week, then its 5 hours
+  ("45% wk · 12% 5h", each in its own colour); a Claude chat its week ("45% wk"), or the 5 hours from 90 % on
+  ("92% 5h"), as Claude Code gives only the week on the plan measured. Grey, amber from 70 %, red from 90 %, the icon full at red. A window that reset since it was
+  read is a dash, never its old number; a reading older than 30 min (5 h) or 6 h (week) is dimmed. Tapped, every
+  window of both plans: used, when it resets, how old. Nothing when the server shows none.
+- **Under an answer**, *Copy* puts what it says, as written, with its marks, on the clipboard, and *Play* reads it
+  aloud with the server's voice (`SESSIONS_API_SPEECH_COMMAND`): part by part, the first heard while the next is
+  made, the one after asked for ahead. No code is read. A server with no voice says so under the answer.
+- **While a session works**, the button is a red Stop with the box empty and Send as soon as something is
+  written, never both. Asking nothing, what is written goes into the work at once, as typed in its terminal
+  (the owner, 2026-12-26: in the terminal one asks while it works). It is queued instead while it asks a
+  permission or a question (it would be the answer), while this screen's own message is on its way, and once
+  the line was paused by Stop: the button then says Queue. What is queued waits in the app, drawn with a dashed border under the work, and goes by
   itself, in order, once the session is idle, while the app is open, whatever screen is in front. The first can
   be given into the work, which goes on (*Send now*), or after stopping it (*Stop & send*); any can be taken
   back to the box, and the list says
@@ -64,15 +105,52 @@ phone / browser ──token──► sessions-api ──► agent-sessions (a co
   changes, comes or goes as the server hears it, and it is as it is when one comes back to it. Read again
   whole only when the server says changes may have been missed, and every 30 s while the stream is down.
 
+## Sizes
+
+`chat-ui`'s theme names every size: `SPACE` (2, 4, 8, 12, 16, 24), `RADIUS` (8, 12, a pill), `TOUCH` (48 drawn, or
+36 with `COMPACT_SLOP` of `hitSlop`), and `LINE`, the letter size and line height of text inside a sized
+control. A height is its text and padding added up, never a number written by hand; a figure none of these
+is, is a sum of them said where it is. Text in a sized control takes `TIGHT_TEXT` (on Android, font padding
+otherwise sets it low) and grows no more than `MOST_SCALE`. The list's limit boxes and closed/active control
+are made this way; `TYPE` names the app-bar title (20/26 bold at a root, 17/22 semibold beside Back),
+and `APP_BAR_HEIGHT` is `TOUCH.min + SPACE.s`. AppBar's `below` slot sits under its row(s), above the
+hairline; its heading is aria level 1 at a root and 2 beside Back. The rest of the app moves to it one
+screen at a time.
+
 ## Using `chat-ui` in another app
 
 Link the folder into the app's `node_modules` as `chat-ui`, and let Metro watch it and find React in the
 app's own modules (see [`sessions/metro.config.js`](sessions/metro.config.js)). Wrap the app in
-`ChatTheme`. `chat-ui/src/attachments` is imported by its path: it is the part on the phone's pickers and
+`ChatTheme`, with chat-ui's palette or the app's own built on it (`createTheme` does it, with the choice of
+System, Light or Dark; see [DESIGN.md](DESIGN.md) §1). `chat-ui/src/attachments` is imported by its path: it is the part on the phone's pickers and
 microphone, and needs `expo-audio`, `expo-document-picker` and `expo-image-picker`. Where files go, and
 with what key, is the app's (`FileDoor`); `apps/chat-files` is the server's side. Files chosen together go one after the other.
 One that did not reach the server is sent again by itself, three times in all, 1.5 s apart; what the server
 refused is not. One that never went says so, with its tries, and has *Retry*.
+
+### Voice mode
+
+Talk with the chat hands-free: `useVoice` listens, finds where the person stops, has the words written
+down, checks or sends them, reads the answer aloud sentence by sentence as it comes, lets the person speak
+over it (the web only, with echo cancellation), and listens again. `VoiceBar` takes the composer's place:
+Done, Stop, Mute and Unmute, Resume after a hold (the screen left, 2 minutes of silence, another sound),
+End, and "Check before sending". It knows no app. The app gives:
+
+- `api: VoiceApi`, the server's side: `hear(clip)` gives `{ text, extra? }` and throws `{ code, message }`
+  (`nothing_heard`, or `{ text: "" }`, listens again; any other code, as `no_ear`, `not_heard` or
+  `bad_sound`, puts it on hold); `parts(sentence)` the ids of its sound,
+  `source(id)` where each is, `warm()` (optional) loads the ear while the person speaks. What `extra` holds is
+  the app's: `send` gets it with those words, also when they are sent again after a failure.
+- `options: { endSilenceMs, checkByDefault, holdUnderWords?, showHearRest?, holdOnSound?, scrollIntoView?, vad? }`;
+  short turns use a default floor of two words, and the other options default to today's behaviour;
+  `texts: VoiceTexts`, every word shown or said, in the
+  app's language (`VOICE_ENGLISH` to start from); `announce`, how the app tells a screen reader;
+  `readCheck` and `keepCheck`, where "Check before sending" is kept.
+- `send(text, meta)`, which sends the words and calls `voice.loop.answer(soFar, done)` as the reply comes.
+
+The microphone's whole clip, sent to `hear` when the turn ends, is the default `Ear`. An app that hears a
+turn another way (a stream while the person speaks) gives `ear: { start, level, end, drop }` instead, and
+the loop does not change. It needs `expo-audio`.
 
 ### When it was said
 
@@ -80,6 +158,12 @@ refused is not. One that never went says so, with its tries, and has *Retry*.
 the answer, at its start, and of the person's bubble; `<Conversation before={(item, index) => beginsDay(items.slice(0, index), item.at) ? <Day at={item.at} /> : null} />`
 the day over its first message. Both are optional: without them nothing is drawn. Give a message on its way
 the device's time, so that its height does not change when the server's comes.
+
+### Copy and Play under an answer
+
+`<Theirs text={text} tools listen={{ parts: (text) => …, source: (id) => ({ uri, headers }) }} />` draws both;
+without `listen` only *Copy*. `parts` asks the server for the parts it reads the answer in, `source` says
+where each one's sound is. One sound of the chat at a time: it silences a recording, and the next silences it.
 
 ### Pictures and recordings of an answer
 

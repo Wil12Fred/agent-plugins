@@ -18,12 +18,14 @@ members = [
     "chat-files",
     "claude-sessions",
     "cloudprobe",
+    "codemap",
     "codex-sessions",
     "device-watch",
     "gateway-chat",
     "gitlabctl",
     "gpull",
     "jiractl",
+    "mathspeech",
     "mcp-hub",
     "mercadopago-sandbox",
     "model-gateway",
@@ -32,6 +34,7 @@ members = [
     "openai-models",
     "opscore",
     "otp",
+    "plan-limits",
     "review-monitor",
     "session-alerts",
     "sessions-api",
@@ -41,6 +44,7 @@ members = [
     "terminals",
     "totalpass",
     "transbank-sandbox",
+    "warden",
 ]
 
 [[package]]
@@ -303,6 +307,7 @@ name = "bookkit"
 version = "0.1.0"
 source = { editable = "apps/bookkit" }
 dependencies = [
+    { name = "mathspeech" },
     { name = "mcp" },
     { name = "opscore" },
     { name = "pyyaml" },
@@ -318,6 +323,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "mathspeech", editable = "apps/mathspeech" },
     { name = "mcp", specifier = ">=2.0" },
     { name = "opscore", editable = "apps/opscore" },
     { name = "pyyaml", specifier = ">=6.0" },
@@ -526,6 +532,35 @@ requires-dist = [
     { name = "opscore", editable = "apps/opscore" },
     { name = "pyyaml", specifier = ">=6.0" },
     { name = "rich", specifier = ">=13.9" },
+    { name = "typer", specifier = ">=0.15" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "mypy", specifier = ">=1.14" },
+    { name = "pytest", specifier = ">=8" },
+    { name = "ruff", specifier = ">=0.9" },
+]
+
+[[package]]
+name = "codemap"
+version = "0.1.0"
+source = { editable = "apps/codemap" }
+dependencies = [
+    { name = "opscore" },
+    { name = "typer" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "mypy" },
+    { name = "pytest" },
+    { name = "ruff" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "opscore", editable = "apps/opscore" },
     { name = "typer", specifier = ">=0.15" },
 ]
 
@@ -1075,6 +1110,27 @@ wheels = [
 ]
 
 [[package]]
+name = "mathspeech"
+version = "0.1.0"
+source = { editable = "apps/mathspeech" }
+
+[package.dev-dependencies]
+dev = [
+    { name = "mypy" },
+    { name = "pytest" },
+    { name = "ruff" },
+]
+
+[package.metadata]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "mypy", specifier = ">=1.14" },
+    { name = "pytest", specifier = ">=8" },
+    { name = "ruff", specifier = ">=0.9" },
+]
+
+[[package]]
 name = "mcp"
 version = "2.3.0"
 source = { registry = "https://pypi.org/simple" }
@@ -1464,6 +1520,35 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/5a/82/42f767fc1c1143d6fd36efb827202a2d997a375e160a71eb2888a925aac1/pathspec-1.1.1.tar.gz", hash = "sha256:17db5ecd524104a120e173814c90367a96a98d07c45b2e10c2f3919fff91bf5a", size = 135180, upload-time = "2026-04-27T01:46:08.907Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/f1/d9/7fb5aa316bc299258e68c73ba3bddbc499654a07f151cba08f6153988714/pathspec-1.1.1-py3-none-any.whl", hash = "sha256:a00ce642f577bf7f473932318056212bc4f8bfdf53128c78bbd5af0b9b20b189", size = 57328, upload-time = "2026-04-27T01:46:07.06Z" },
+]
+
+[[package]]
+name = "plan-limits"
+version = "0.1.0"
+source = { editable = "apps/plan-limits" }
+dependencies = [
+    { name = "opscore" },
+    { name = "typer" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "mypy" },
+    { name = "pytest" },
+    { name = "ruff" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "opscore", editable = "apps/opscore" },
+    { name = "typer", specifier = ">=0.15" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "mypy", specifier = ">=1.14" },
+    { name = "pytest", specifier = ">=8" },
+    { name = "ruff", specifier = ">=0.9" },
 ]
 
 [[package]]
@@ -2027,6 +2112,7 @@ version = "0.1.0"
 source = { editable = "apps/sessions-api" }
 dependencies = [
     { name = "chat-files" },
+    { name = "mathspeech" },
 ]
 
 [package.dev-dependencies]
@@ -2037,7 +2123,10 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "chat-files", editable = "apps/chat-files" }]
+requires-dist = [
+    { name = "chat-files", editable = "apps/chat-files" },
+    { name = "mathspeech", editable = "apps/mathspeech" },
+]
 
 [package.metadata.requires-dev]
 dev = [
@@ -2401,4 +2490,35 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/60/32/ed1b49f4eca183639f1048bc48494c8e24386c865dce1357cd108d5871ea/uvicorn-0.55.0.tar.gz", hash = "sha256:b65ae5f0f30cdcbc26a104b93d7d19723aa5f46fec3915a6c247d5795449331c", size = 114540, upload-time = "2026-11-28T13:03:51.048Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/d2/05/3f8e143f2180eb21ed5e28b3c319143960c797c68852744c4d9116480928/uvicorn-0.55.0-py3-none-any.whl", hash = "sha256:bee604c5af6e15fb0584913c632b222c09db1048c26fc05053203207c4b9e37d", size = 87457, upload-time = "2026-11-28T13:03:49.635Z" },
+]
+
+[[package]]
+name = "warden"
+version = "0.1.0"
+source = { editable = "apps/warden" }
+dependencies = [
+    { name = "mcp" },
+    { name = "opscore" },
+    { name = "typer" },
+]
+
+[package.dev-dependencies]
+dev = [
+    { name = "mypy" },
+    { name = "pytest" },
+    { name = "ruff" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "mcp", specifier = ">=2.0" },
+    { name = "opscore", editable = "apps/opscore" },
+    { name = "typer", specifier = ">=0.15" },
+]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "mypy", specifier = ">=1.14" },
+    { name = "pytest", specifier = ">=8" },
+    { name = "ruff", specifier = ">=0.9" },
 ]

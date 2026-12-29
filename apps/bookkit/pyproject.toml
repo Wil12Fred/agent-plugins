@@ -9,7 +9,7 @@ description = "Books as structured sources: check a Markdown book, build its EPU
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
-dependencies = ["opscore", "typer>=0.15", "pyyaml>=6.0", "mcp>=2.0"]
+dependencies = ["opscore", "mathspeech", "typer>=0.15", "pyyaml>=6.0", "mcp>=2.0"]
 
 [project.scripts]
 bookkit = "bookkit.cli:main"
@@ -22,6 +22,7 @@ dev = ["pytest>=8", "ruff>=0.9", "mypy>=1.14"]
 
 [tool.uv.sources]
 opscore = { workspace = true }
+mathspeech = { workspace = true }
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/bookkit"]

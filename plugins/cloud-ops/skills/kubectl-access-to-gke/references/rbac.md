@@ -1,5 +1,7 @@
 # RBAC on GKE, read-only
 
+Further reading (not a step), through any `books` server: book `devops-foundations`, sections `11.3.1` (roles, bindings and subjects) and `11.3.2` (least privilege and checking access).
+
 ## IAM and RBAC together
 
 - A user may act if **either** IAM or RBAC allows it. RBAC is additive; there are no deny

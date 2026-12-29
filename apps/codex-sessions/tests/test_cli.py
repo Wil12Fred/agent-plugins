@@ -131,7 +131,7 @@ def test_a_closed_session_is_put_away_by_codex_and_an_open_one_is_not(
         db.execute("CREATE TABLE threads (id, name, archived, archived_at, updated_at_ms)")
         db.execute("INSERT INTO threads VALUES (?, 'n', 0, 0, 0)", (ONE,))
     with monkeypatch.context() as patch:
-        patch.setattr(processes, "live_pid", lambda s: 42)
+        patch.setattr(processes, "held_pid", lambda s: 42)
         assert call(capsys, verb, ONE, "--confirm-prod-write")[0] == 5
     guarded(capsys, did, verb, ONE[:8])
     assert did == [ran]

@@ -1,5 +1,7 @@
 # Charge types, refunds, fees and disputes
 
+Further reading (not a step), through any `books` server: book `payments-engineering`, sections `10.2.1` (three ways to charge) and `10.2.2` (netting: who bears refunds, chargebacks and fees).
+
 ## Direct charges
 
 - The refund is created as the connected account and debits it. With an insufficient

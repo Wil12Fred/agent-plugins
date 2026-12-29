@@ -75,11 +75,14 @@ def send(
     dry_run: bool = False,
     hosts: tuple[Host, ...] | None = None,
     newline: str = "",
+    keys: bool = False,
 ) -> tuple[bool, str]:
     """Type ``message`` + Enter into the terminal running ``pid``, as :func:`pieces` says.
 
     A host with ``send_pieces(target, pieces, unsent)`` is given them one by one; any other is
-    given them joined, at once.
+    given them joined, at once. ``keys``: ``message`` is keys its program's own package made, an
+    arrow's ESC in them: they go as they are, in one piece. Measured: a form's arrows typed as a
+    message lost their ESC and were written down as its answer, ``[D[D[B[A`` (2026-12-25).
     """
     found = locate(pid, hosts)
     if found is None:
@@ -87,7 +90,7 @@ def send(
     host, target = found
     if dry_run:
         return True, host.describe(target)
-    typed = pieces(message, newline)
+    typed = [message] if keys else pieces(message, newline)
     one_by_one = getattr(host, "send_pieces", None)
     if callable(one_by_one):
         sent: tuple[bool, str] = one_by_one(target, typed, unsent)

@@ -95,6 +95,9 @@ or ``list:<id>``, a list of them), one level deep."""
 """What a declared field may be, beside ``enum:a,b,c``: a date or a reference is an
 entity's (``[[entity_types]]``), not a teaching block's."""
 RETIRED = "retired"
+SKILLS = "skills"
+"""``book.toml`` ``[[skills]]``: sections exported as agent skills (:mod:`bookkit.skill`)."""
+SKILL_KEYS = ("name", "description", "not_for", "root", "references", "audience")
 REQUIRE = "require"
 SOURCES_MODES = ("off", "chapter", "section")
 """``book.toml`` ``[require] sources``: where a sources list is required (:mod:`bookkit.rules`)."""
@@ -115,6 +118,8 @@ SPAN_TAG = re.compile(r"</?span\b[^>]*>", re.IGNORECASE)
 SPOKEN_TABLE = "spoken"
 """``book.toml`` ``[spoken]``: ``lang = { example = "en" }``, the language each kind's text
 fields are read in when it is not the section's."""
+UNTRANSLATED = "untranslated"
+TERMS = "terms"
 """Any attempt at a mark, anywhere in a line and over as many lines as its comment takes: one
 that does not parse, or stands anywhere but under its heading, is a problem, never silently
 ignored (it would leave the section open)."""
@@ -307,6 +312,28 @@ class ExerciseType:
 
 
 @dataclass(frozen=True)
+class SkillDeclaration:
+    """One ``book.toml`` ``[[skills]]`` table: a section exported as an agent skill. Read as
+    written; :mod:`bookkit.skill` holds it to its rules."""
+
+    index: int
+    """Its place among the book's ``[[skills]]``, from 1: how a problem names one without a
+    name."""
+    name: str = ""
+    description: str = ""
+    not_for: str = ""
+    root: str = ""
+    references: tuple[str, ...] = ()
+    audience: str | None = None
+    """``None`` when the table names none: the whole book, as a reader without one sees it."""
+
+    @property
+    def where(self) -> str:
+        """How a problem names it: ``book.toml [[skills]] <name>``, else its place."""
+        return f"{META_FILE} [[{SKILLS}]] {self.name or f'#{self.index}'}"
+
+
+@dataclass(frozen=True)
 class Level:
     """A level that ``book.toml`` describes: ``[[levels]]`` id with its title, objective and
     description (each may be empty), which a translation translates in ``levels.toml``."""
@@ -372,6 +399,16 @@ class Meta:
     spoken_mention: str = ""
     """``book.toml`` ``[spoken] mention``: ``emphasis`` makes a single emphasised word a
     mention (a word talked about as a word); ``""``, only ``<span class="mention">`` is."""
+    spoken_untranslated: bool = False
+    """``book.toml`` ``[spoken] untranslated = true``: in a translation, a heading's title or a
+    typed block's text left exactly as the book's is the book's text, read in the book's
+    language. Not carried in the bundle."""
+    spoken_terms: tuple[tuple[str, str], ...] = ()
+    """``book.toml`` ``[spoken] terms``: ``(language, term)`` pairs, words read in that
+    language wherever another's text holds them. Not carried in the bundle."""
+    skills: tuple[SkillDeclaration, ...] = ()
+    """``book.toml`` ``[[skills]]``: what ``bookkit skill`` exports. Not carried in the
+    bundle, nor in an audience's view (the declarations are the operator's)."""
 
     @property
     def public(self) -> bool:
@@ -1000,6 +1037,7 @@ def read_meta(book: Path, problems: list[Problem]) -> Meta:
         REQUIRE,
         SPOKEN_TABLE,
         SHAPES,
+        SKILLS,
     }
     for key in sorted(set(data) - known):
         problems.append(Problem(META_FILE, "book-toml", f"unknown key {key!r}"))
@@ -1048,7 +1086,7 @@ def read_meta(book: Path, problems: list[Problem]) -> Meta:
         problems.append(Problem(META_FILE, "book-toml", f"{RETIRED} must be a list of ids"))
         retired = []
     require_sources = _declared_require(data, problems)
-    spoken_lang, spoken_mention = _declared_spoken(
+    spoken_lang, spoken_mention, spoken_untranslated = _declared_spoken(
         data, KINDS + tuple(t.id for t in block_types), problems
     )
     return Meta(
@@ -1075,6 +1113,9 @@ def read_meta(book: Path, problems: list[Problem]) -> Meta:
         require_hint=_required_hint(data),
         spoken_lang=spoken_lang,
         spoken_mention=spoken_mention,
+        spoken_untranslated=spoken_untranslated,
+        spoken_terms=_declared_terms(data, problems),
+        skills=_declared_skills(data, problems),
     )
 
 
@@ -1149,7 +1190,7 @@ def read_levels(
 
 def _declared_spoken(
     data: dict[str, Any], kinds: tuple[str, ...], problems: list[Problem]
-) -> tuple[tuple[tuple[str, str], ...], str]:
+) -> tuple[tuple[tuple[str, str], ...], str, bool]:
     """``[spoken]``: ``lang``, a table of kind = language tag (a kind the book cannot hold,
     or a tag that is not one, is refused), and ``mention``, ``emphasis`` or absent."""
     table = data.get(SPOKEN_TABLE, {})
@@ -1159,17 +1200,21 @@ def _declared_spoken(
 
     if not isinstance(table, dict):
         bad(f"{SPOKEN_TABLE} must be a [{SPOKEN_TABLE}] table")
-        return (), ""
-    for key in sorted(set(table) - {"lang", MENTION}):
+        return (), "", False
+    for key in sorted(set(table) - {"lang", MENTION, UNTRANSLATED, TERMS}):
         bad(f"unknown key {SPOKEN_TABLE}.{key!r}")
     mention = table.get(MENTION, "")
     if mention not in ("", "emphasis"):
         bad(f'{SPOKEN_TABLE}.{MENTION} must be "emphasis", not {mention!r}')
         mention = ""
+    untranslated = table.get(UNTRANSLATED, False)
+    if not isinstance(untranslated, bool):
+        bad(f"{SPOKEN_TABLE}.{UNTRANSLATED} must be true or false, not {untranslated!r}")
+        untranslated = False
     langs = table.get("lang", {})
     if not isinstance(langs, dict):
         bad(f"{SPOKEN_TABLE}.lang must be a table of kind = language")
-        return (), str(mention)
+        return (), str(mention), untranslated
     found: list[tuple[str, str]] = []
     for kind, lang in langs.items():
         if kind not in kinds:
@@ -1178,7 +1223,35 @@ def _declared_spoken(
             bad(f"{SPOKEN_TABLE}.lang.{kind}: {lang!r} is not a language tag (en, es, en-GB)")
         else:
             found.append((kind, lang))
-    return tuple(found), str(mention)
+    return tuple(found), str(mention), untranslated
+
+
+def _declared_terms(data: dict[str, Any], problems: list[Problem]) -> tuple[tuple[str, str], ...]:
+    """``[spoken] terms``: a table of language tag = list of the exact words read in it; a
+    term in two languages is refused, since one text has one voice."""
+    table = data.get(SPOKEN_TABLE, {})
+    terms = table.get(TERMS, {}) if isinstance(table, dict) else {}
+    where = f"{SPOKEN_TABLE}.{TERMS}"
+
+    def bad(message: str) -> None:
+        problems.append(Problem(META_FILE, "book-toml", message))
+
+    if not isinstance(terms, dict):
+        bad(f"{where} must be a table of language = list of words")
+        return ()
+    found: dict[str, str] = {}
+    for lang, words in terms.items():
+        if not LANG_TAG.match(lang):
+            bad(f"{where}: {lang!r} is not a language tag (en, es, en-GB)")
+        elif not isinstance(words, list) or not all(
+            isinstance(w, str) and w.strip() and w == w.strip() for w in words
+        ):
+            bad(f"{where}.{lang} must be a list of non-empty text, without spaces around it")
+        else:
+            for w in words:
+                if found.setdefault(w, lang) != lang:
+                    bad(f"{where}: {w!r} is in both {found[w]} and {lang}")
+    return tuple((lang, w) for w, lang in found.items())
 
 
 def span_of(m: re.Match[str]) -> tuple[str | None, bool, str]:
@@ -1726,6 +1799,50 @@ def _declared_audiences(data: dict[str, Any], problems: list[Problem]) -> tuple[
                 title.strip(),
                 description.strip(),
                 tuple(i for i in dict.fromkeys(includes) if i in earlier),
+            )
+        )
+    return tuple(found)
+
+
+def _declared_skills(data: dict[str, Any], problems: list[Problem]) -> tuple[SkillDeclaration, ...]:
+    """``[[skills]]``: each table's keys read as written, text where text is expected (a
+    value of another type is a problem, and read as absent); the rules of what they say are
+    :func:`bookkit.skill.problems`."""
+    table = data.get(SKILLS, [])
+    if not isinstance(table, list) or not all(isinstance(t, dict) for t in table):
+        problems.append(
+            Problem(META_FILE, "skill-field", 'skills must be [[skills]] tables: name = "..."')
+        )
+        return ()
+    found: list[SkillDeclaration] = []
+    for index, entry in enumerate(table, 1):
+        where = f"{META_FILE} [[{SKILLS}]] {entry.get('name') or f'#{index}'}"
+        for key in sorted(set(entry) - set(SKILL_KEYS)):
+            problems.append(Problem(where, "skill-field", f"unknown key {key!r}"))
+        values: dict[str, str] = {}
+        for key in ("name", "description", "not_for", "root"):
+            value = entry.get(key, "")
+            if not isinstance(value, str):
+                problems.append(Problem(where, "skill-field", f"{key} must be text"))
+                value = ""
+            values[key] = value
+        references = entry.get("references", [])
+        if not isinstance(references, list) or not all(isinstance(r, str) for r in references):
+            problems.append(Problem(where, "skill-field", "references must be a list of locators"))
+            references = []
+        audience = entry.get("audience")
+        if audience is not None and not isinstance(audience, str):
+            problems.append(Problem(where, "skill-field", "audience must be an audience id"))
+            audience = None
+        found.append(
+            SkillDeclaration(
+                index,
+                values["name"],
+                values["description"],
+                values["not_for"],
+                values["root"],
+                tuple(references),
+                audience,
             )
         )
     return tuple(found)

@@ -1,0 +1,14 @@
+# The coordinator of one machine's sessions: keeps the shared checkout current, opens, restarts and
+# closes sessions, relays between them and asks the person for the approvals that are theirs.
+# Format: `opscore.agentprofile`.
+name = "agent-sessions"
+description = """Use to bring the machine's shared checkout up to date around other sessions' \
+uncommitted work, to open, restart, close or delete a session (Claude or Codex) when the caller \
+cannot, to restart a service or change machine configuration once the person approves it here, \
+and to relay a decision to every session. One session per machine. Do not use for writing a \
+package's code (that package's owner session) or for a design or review of an app (its own \
+session, or ui-ux)."""
+prompt = "prompt.md"
+skills = ["verifying-a-claim", "integration-patterns"]
+mcp_servers = ["sessions"]
+talks_to = ["*"]

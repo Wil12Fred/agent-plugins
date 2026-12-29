@@ -47,6 +47,28 @@ class Refused(Exception):
     """A file that cannot be taken; the message says why."""
 
 
+class Unheard(Exception):
+    """A recording whose words could not be had; the message says why."""
+
+
+MOST_HEARD = 25_000_000
+"""Bytes of one spoken turn: minutes of speech, compressed."""
+SOUNDS = {
+    "audio/mp4": ".m4a",
+    "audio/m4a": ".m4a",
+    "audio/x-m4a": ".m4a",
+    "audio/aac": ".aac",
+    "audio/webm": ".webm",
+    "audio/ogg": ".ogg",
+    "audio/wav": ".wav",
+    "audio/x-wav": ".wav",
+    "audio/mpeg": ".mp3",
+    "audio/3gpp": ".3gp",
+}
+"""What a phone or a browser records, and the ending a transcriber knows it by."""
+SILENT = "no words were heard in it"
+
+
 @dataclass(frozen=True)
 class Kept:
     id: str
@@ -107,6 +129,33 @@ class Files:
             raise
         return kept
 
+    def hear(self, source: Source, size: int, kind: str) -> str:
+        """The words of a spoken turn of ``size`` bytes, ``""`` when none were heard. It is not
+        kept: written for the transcriber and deleted once it has answered. Raises
+        :class:`Refused` for what is no recording, :class:`Unheard` when it was not transcribed."""
+        if not self.transcriber:
+            raise Unheard("no transcriber is set on the PC")
+        end = SOUNDS.get(kind.partition(";")[0].strip().lower())
+        if end is None:
+            raise Refused(f"send a recording: one of {', '.join(sorted(SOUNDS))}")
+        folder = self.folder / f"hear-{secrets.token_hex(8)}"
+        folder.mkdir(parents=True, mode=0o700)
+        try:
+            path = folder / f"turn{end}"
+            left = size
+            with path.open("xb") as out:
+                while left > 0 and (part := source.read(min(left, 1 << 20))):
+                    out.write(part)
+                    left -= len(part)
+            if left:
+                raise Refused("the recording stopped arriving before its end")
+            said, why = self._transcribed(path)
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+        if why and why != SILENT:
+            raise Unheard(why)
+        return said
+
     def of(self, keys: list[str]) -> list[Kept]:
         found = []
         for key in keys:
@@ -165,7 +214,7 @@ class Files:
         if done.returncode:
             return "", "it could not be transcribed"
         said = done.stdout.strip()[:MOST_SAID]
-        return said, "" if said else "no words were heard in it"
+        return said, "" if said else SILENT
 
 
 def _run(command: list[str]) -> str:

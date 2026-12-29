@@ -10,8 +10,9 @@ import { ActivityIndicator, Modal, Platform, Pressable, ScrollView, StyleSheet, 
 import { SafeAreaInsetsContext } from "react-native-safe-area-context";
 
 import { useFetched } from "./fetched";
+import { Icon } from "./Icon";
 import { clock, frameOf, grownWidth, oneAtATime, wholeSizes, type Media, type MediaSource, type ResolveMedia } from "./media-types";
-import { useChatColors, useChatStyles, type ChatColors } from "./theme";
+import { SPACE, useChatColors, useChatStyles, type ChatColors } from "./theme";
 
 const Resolve = createContext<ResolveMedia>(() => null);
 const FontScale = createContext<number | undefined>(undefined);
@@ -151,6 +152,7 @@ function Picture({ media, name, source }: { media: Media; name: string; source: 
  * memory: nothing is asked of the server. */
 function Whole({ name, credit, source, ratio, fontScale, onClose }: { name: string; credit?: string; source: MediaSource; ratio: number; fontScale: number; onClose: () => void }) {
   const styles = useChatStyles(makeStyles);
+  const colors = useChatColors();
   const window = useWindowDimensions();
   // Null in an app without the provider; then the status bar's usual height is kept free.
   const insets = useContext(SafeAreaInsetsContext) ?? { top: Platform.OS === "web" ? 0 : 48, bottom: Platform.OS === "web" ? 0 : 32, left: 0, right: 0 };
@@ -177,11 +179,13 @@ function Whole({ name, credit, source, ratio, fontScale, onClose }: { name: stri
     <Modal visible animationType="none" onRequestClose={onClose} statusBarTranslucent navigationBarTranslucent aria-label={`Image: ${name}`}>
       <View style={[styles.whole, { paddingTop: insets.top, paddingBottom: insets.bottom, paddingLeft: insets.left, paddingRight: insets.right }]} accessibilityViewIsModal>
         <View style={styles.bar}>
-          <Pressable style={styles.button} onPress={onClose} accessibilityRole="button" accessibilityLabel="Close the image">
-            <Text style={styles.buttonText}>✕ Close</Text>
-          </Pressable>
           <Pressable style={styles.button} onPress={() => setLarge(!large)} accessibilityRole="button">
             <Text style={styles.buttonText}>{large ? (sizes.open > 1 ? "Smaller" : "Whole") : "Larger"}</Text>
+          </Pressable>
+          {/* Close at the trailing end, as every sheet and dialog of both apps has it (ui/DESIGN.md). */}
+          <Pressable style={[styles.button, styles.withIcon]} onPress={onClose} accessibilityRole="button" accessibilityLabel="Close the image">
+            <Icon name="close" size={20} color={colors.accent} />
+            <Text style={styles.buttonText}>Close</Text>
           </Pressable>
         </View>
         <View style={styles.room} onLayout={(event) => setRoom({ width: event.nativeEvent.layout.width, height: event.nativeEvent.layout.height })}>
@@ -213,6 +217,10 @@ const playing = oneAtATime();
 export function stopSound(): void {
   playing.stop();
 }
+
+/** For another sound of the chat's, such as an answer read aloud: it silences the one that plays,
+ * and is silenced by the next. */
+export const soundTurn = { start: (stop: () => void) => playing.start(stop), end: (stop: () => void) => playing.end(stop) };
 
 type Sounding = { state: "idle" | "loading" | "playing" | "paused" | "failed"; at: number; length: number };
 type Controls = { toggle: () => void; restart: () => void; pause: () => void };
@@ -388,6 +396,7 @@ const makeStyles = (c: ChatColors) =>
     buttonText: { color: c.accent, fontSize: 16, fontWeight: "600" },
     whole: { flex: 1, backgroundColor: c.card },
     bar: { flexDirection: "row", justifyContent: "space-between", padding: 8 },
+    withIcon: { flexDirection: "row", gap: SPACE.s },
     room: { flex: 1 },
     foot: { paddingHorizontal: 12, paddingVertical: 8 },
     middle: { flexGrow: 1, justifyContent: "center", alignItems: "center" },

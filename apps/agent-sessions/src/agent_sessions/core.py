@@ -9,6 +9,7 @@ from logging import getLogger
 from pathlib import Path
 from typing import Any
 
+from agent_sessions import engine_limit
 from agent_sessions import routes as routes_mod
 from agent_sessions import scope as scope_mod
 from agent_sessions import settings as settings_mod
@@ -105,6 +106,24 @@ def registry(settings: Settings, seams: Seams | None = None) -> Registry:
     return Registry((seams or Seams()).points, settings.enabled)
 
 
+def worker_of(routes: Routes, records: AlertStore) -> Callable[[str], str | None]:
+    """Who asks "is this session a worker's?" gets the worker's name, or ``None``."""
+
+    def find(sid: str) -> str | None:
+        for name, route in sorted(routes.workers(records.instances(), records.engines()).items()):
+            profile = routes.profiles.get(route.profile)
+            record = records.worker_record(
+                name,
+                route.runtime.key,
+                default_engine=profile.engine if profile is not None else "",
+            )
+            if route.runtime.owns(record, sid):
+                return name
+        return None
+
+    return find
+
+
 def app_of(routes: Routes, records: AlertStore) -> Callable[[dict[str, Any]], str]:
     """Which application a listed session works for, as the profile that started it declares
     (``app``). A worker's own session is known by its record; a keyed profile's by its folder,
@@ -142,8 +161,7 @@ def audience(plugins: Registry) -> Callable[[], str]:
 
 def sessions_only(settings: Settings, seams: Seams | None = None, *, client: str = "") -> Sessions:
     """Sessions without the rest: a routes file that does not validate must not stop a listing.
-    The routes are read when something is archived, and then they must. With ``client``, those
-    it may see, and it must have been given some."""
+    The routes are read when something is archived, and then they must."""
     seams = seams or Seams()
     plugins = registry(settings, seams)
 
@@ -172,6 +190,10 @@ def build(
     plugins = registry(settings, seams)
     settings = settings.with_channels(plugins.channels())
     routes = routes_mod.load(settings, plugins.workers())
+    routes = replace(
+        routes,
+        planned=engine_limit.choices(routes.profiles, settings["limits_command"]),
+    )
     routes_mod.check_via(routes, plugins.channels())
     records = store(settings, routes, seams)
     sessions = Sessions(

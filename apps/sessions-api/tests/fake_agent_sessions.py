@@ -71,6 +71,60 @@ if os.environ.get("FAKE_AGENT_SESSIONS_CALLS"):
         calls.write(json.dumps(args) + "\n")
 if args[:1] == ["transcribe"]:
     print("hello from the recording")
+elif args[:1] == ["limits"]:
+    # plan-limits --json list, as it answers: a window read and one that has reset.
+    if os.environ.get("FAKE_LIMITS_FAIL"):
+        sys.exit(1)
+    print(
+        json.dumps(
+            {
+                "ok": True,
+                "data": [
+                    {
+                        "sensor": "claude.week",
+                        "engine": "claude",
+                        "window": "week",
+                        "percent": 45.0,
+                        "resets_at": 4e9,
+                        "at": time.time() - 60,
+                        "state": "ok",
+                    },
+                    {
+                        "sensor": "codex.week",
+                        "engine": "codex",
+                        "window": "week",
+                        "percent": 8.0,
+                        "resets_at": time.time() + 5 * 86400,
+                        "at": time.time() - 120,
+                        "state": "ok",
+                    },
+                    {
+                        "sensor": "codex.5h",
+                        "engine": "codex",
+                        "window": "5h",
+                        "percent": None,
+                        "resets_at": 1798149617.0,
+                        "at": 1798131600.0,
+                        "state": "reset",
+                    },
+                ],
+            }
+        )
+    )
+elif args[:1] == ["speak"]:
+    # A voice: the words it was given, and their language, as the "sound" it writes.
+    words = sys.stdin.read()
+    if "cannot be said" in words:
+        print("no voice for that", file=sys.stderr)
+        sys.exit(1)
+    import wave
+
+    said = f"{args[args.index('--lang') + 1]}:{words}".encode()
+    with wave.open(args[args.index("--out") + 1], "wb") as sound:  # a real one: a browser plays it
+        sound.setnchannels(1)
+        sound.setsampwidth(1)
+        sound.setframerate(8000)
+        sound.writeframes(said + b"x" * 2400)  # about a third of a second, near silence
 elif args[:1] == ["connectors"]:
     if any(a.startswith("--off=https://stuck") for a in args):
         print("a wider entry lets it through", file=sys.stderr)

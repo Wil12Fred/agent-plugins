@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import pytest
 
-from bookkit.speech import formulas, say, say_prose
+from mathspeech import Said, broken_by_ipa, formulas, say, say_prose, without_ipa
 
 READINGS = [
     # The owner's examples: a function by what it is, a power by its name.
@@ -278,8 +278,8 @@ def test_formulas_in_prose_leave_no_symbol(prose: str, en: str) -> None:
 def test_a_symbol_left_in_prose_is_unsaid() -> None:
     """Rule: a symbol no formula takes (a lone ``|``, a stray ``*``) is listed as not said,
     never passed to the voice silently."""
-    _, found = say_prose("a grammar A | B and C* here", "en")
-    assert [(f, s.confident) for f, s in found] == [("|", False), ("C*", False)]
+    _, found = say_prose("a grammar A | B and rule 5* here", "en")
+    assert [(f, s.confident) for f, s in found] == [("|", False), ("5*", False)]
 
 
 def test_a_map_key_is_found_anywhere_in_prose() -> None:
@@ -289,3 +289,210 @@ def test_a_map_key_is_found_anywhere_in_prose() -> None:
     text, found = say_prose("Here y = mx + b holds and n log n grows.", "en", words)
     assert text == "Here the line's equation holds and n log n, the sorting cost grows."
     assert all(s.confident for _, s in found)
+
+
+@pytest.mark.parametrize(
+    ("prose", "said"),
+    [
+        # A transcription is not read; the word it transcribes stays.
+        ("Say cat /kæt/ with a short vowel.", "Say cat with a short vowel."),
+        # A list of them leaves no empty places, and a parenthesis holding one goes whole.
+        (
+            "I don't know has three common forms: /aɪ dəʊnt nəʊ/, /aɪ dəʊn nəʊ/ and /aɪdənəʊ/ "
+            "(American /oʊ/ for /əʊ/).",
+            "I don't know has three common forms.",
+        ),
+        # An exercise's transcription with its gaps.
+        ("cars /kɑː{{1}}/ - lamps /læmp{{2}}/", "cars - lamps"),
+        ("Water /ˈwɔːtə/ (UK) differs.", "Water (UK) differs."),
+    ],
+)
+def test_an_ipa_transcription_is_not_read(prose: str, said: str) -> None:
+    """Rule: a voice reads IPA letter by letter, which no listener can follow (and the
+    audiobook's duration guard refuses): a /…/ span with an IPA letter is left out."""
+    assert without_ipa(prose) == said
+    assert say_prose(prose, "en")[0] == said
+
+
+@pytest.mark.parametrize(
+    "prose",
+    [
+        "The -ed ending sounds /t/ here.",
+        "Use and/or here.",
+        "See /usr/bin/ and 3/4.",
+        "No (slashes), really.",
+    ],
+)
+def test_slashes_without_ipa_are_left_as_they_are(prose: str) -> None:
+    assert without_ipa(prose) == prose
+
+
+def test_a_transcription_the_map_knows_is_read_the_maps_way() -> None:
+    words = {"/kæt/": "cat, with the vowel of trap"}
+    assert without_ipa("Say /kæt/ now.", words) == "Say /kæt/ now."
+    assert say_prose("Say /kæt/ now.", "en", words)[0] == "Say cat, with the vowel of trap now."
+
+
+# --- what a voice skipped or misread in silence ------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("prose", "lang", "said"),
+    [
+        # U+2212 is a minus wherever it stands; a voice says nothing for it.
+        ("so 5 − 2 is left", "en", "so 5 minus 2 is left"),
+        ("quedan n−1 pasos", "es", "quedan n menos 1 pasos"),
+        ("the total cost − fixed cost", "en", "the total cost minus fixed cost"),
+        # Control: an ASCII dash between words is prose's.
+        ("a word - here - stays", "en", "a word - here - stays"),
+        # A spaced dot multiplies between math, and separates prose.
+        ("100 + 0.5 · 10 = 105", "en", "100 plus 0.5 times 10 equals 105"),
+        ("Chapter 7 · Memory", "en", "Chapter 7 · Memory"),
+        # A signal's sample, not a note in brackets.
+        ("the sample x[n − 1] is", "en", "the sample x at n minus 1 is"),
+        ("la muestra x[n] es", "es", "la muestra x en n es"),
+        ("as the source says[3] and see [n]", "en", "as the source says[3] and see [n]"),
+    ],
+)
+def test_a_sign_a_voice_skips_is_said_in_prose(prose: str, lang: str, said: str) -> None:
+    """Rule: a minus sign, a product's dot and an index passed into the spoken text as
+    symbols and nothing reported them, so a listener heard "5 2"."""
+    read, found = say_prose(prose, lang)
+    assert read == said
+    assert all(s.confident for _, s in found)
+
+
+def test_a_dot_beside_one_formula_is_not_said_in_silence() -> None:
+    """Rule: a product or a separator? The rules cannot tell, so the writer is asked."""
+    assert [s.confident for f, s in say_prose("so x^2 · area is", "en")[1] if f == "·"] == [False]
+    assert say_prose("Memory · Part two", "en")[1] == []
+
+
+@pytest.mark.parametrize(
+    ("formula", "en", "es"),
+    [
+        (
+            "∇_x f(x)",
+            "the gradient with respect to x of f of x",
+            "el gradiente respecto de x de f de x",
+        ),
+        (
+            "∇_θ L",
+            "the gradient with respect to theta of L",
+            "el gradiente respecto de theta de L",
+        ),
+        ("∇_x", "the gradient with respect to x", "el gradiente respecto de x"),
+        ("∇f", "the gradient of f", "el gradiente de f"),  # control
+    ],
+)
+def test_a_gradient_s_subscript_is_its_variable(formula: str, en: str, es: str) -> None:
+    """Rule: ``∇_x f`` was read "the gradient of x f", another formula."""
+    assert (say(formula, "en").text, say(formula, "es").text) == (en, es)
+
+
+@pytest.mark.parametrize(
+    ("prose", "said"),
+    [
+        ("Cuesta O(n) y (n - 1) pasos", "Cuesta O grande de n y n menos 1 pasos"),
+        ("Si a = 1 o (b = 2)", "Si a es igual a 1 o b es igual a 2"),
+        ("T va de (3, 1) a (0, 2 + 1) ya", "T va de (3, 1) a el par 0, 2 más 1 ya"),
+        # Control: the variable y, after an operator, before one, or called.
+        ("La salida y(t) = 2", "La salida y de t es igual a 2"),
+        ("con x + y = 3", "con x más y es igual a 3"),
+    ],
+)
+def test_a_spanish_conjunction_before_a_bracket_is_not_a_factor(prose: str, said: str) -> None:
+    """Rule: "O(n) y (n - 1)" was read "y por la cantidad n menos 1", y times a bracket."""
+    assert say_prose(prose, "es")[0] == said
+
+
+def test_in_english_y_before_a_bracket_is_the_variable() -> None:
+    said = say_prose("so O(n) y (n - 1) here", "en")[0]
+    assert said == "so big O of n y times the quantity n minus 1 here"
+
+
+def test_a_decimal_without_its_zero_is_read_as_written() -> None:
+    """Rule: an answer written ``.5`` had no reading, and a map key for it broke ``0.5``. It
+    is "point 5", not "0.5": a text warns that ``.4 mg`` is not ``0.4 mg``."""
+    assert say(".5", "en") == Said("point 5", True)
+    assert say("-.25", "es").text == "menos punto 25"
+    assert say_prose("It is .5, not 1.", "en")[0] == "It is point 5, not 1."
+    assert say("node.next", "en").text == "node dot next"  # control: a member's dot
+    assert not say(".5x", "en").confident
+    # an address's last numbers, from one to the other: never a subtraction
+    assert say_prose("Range: .128 - .191", "en")[0] == "Range: .128 - .191"
+
+
+@pytest.mark.parametrize(
+    ("prose", "said"),
+    [
+        ("the sum of a[l..r] is", "the sum of a at l to r is"),
+        ("Cov(X, Y) = E[XY] - 1", "Cov of X, Y equals the expected value of XY minus 1"),
+        ("the optimum w* is", "the optimum w star is"),
+    ],
+)
+def test_a_formula_the_new_signs_reach_is_read_whole(prose: str, said: str) -> None:
+    read, found = say_prose(prose, "en")
+    assert read == said
+    assert all(s.confident for _, s in found)
+
+
+def test_what_stands_beside_a_mapped_formula_is_read() -> None:
+    """Rule: a formula the map says a part of is not left in symbols around that part: the
+    map's words stay, and the operators beside them are read."""
+    words = {"Pr[M(D)]": "the chance", "gcd(a, b)": "the gcd", "lcm(a, b)": "the lcm"}
+    read, found = say_prose("so Pr[M(D)] ≤ e^ε here", "en", words)
+    assert read == "so the chance less than or equal to e to the power epsilon here"
+    assert all(s.confident for _, s in found)
+    assert say_prose("as gcd(a, b) · lcm(a, b) is", "en", words)[0] == "as the gcd times the lcm is"
+    # control: words around an operator the map reads stay words
+    said = say_prose("subject + was/were + participle", "en", {"+": "plus"})[0]
+    assert said == "subject plus was/were plus participle"
+
+
+def test_a_call_in_code_is_not_taken_as_a_formula() -> None:
+    """Control for ``Cov(X, Y) =``: a call that ends the run stays as it is written, which is
+    how an app that reads chat aloud tells code from a formula."""
+    assert formulas("send(pid, keys=True)") != [(0, 20)]
+    assert formulas("Cov(X, Y) = 1") == [(0, 13)]
+
+
+@pytest.mark.parametrize(
+    "prose", ["shared (45 CFR 164.502(e)) here", "M = L (low rank) + S (sparse) here"]
+)
+def test_a_bracket_of_prose_is_not_a_call_s(prose: str) -> None:
+    """Control for ``Cov(X, Y) =``: a formula never takes a bracket that opens on prose."""
+    assert prose.split("(")[0] + "(" in say_prose(prose, "en")[0].replace("equals", "=")
+
+
+def test_a_map_key_written_without_a_formula_s_marks_is_still_found() -> None:
+    """Rule: maps were written from text that had lost a pair of underscores to emphasis;
+    the formula now keeps them, and its words are still the map's."""
+    words = {"‖x‖2 ≤ ‖x‖1": "the 2-norm is at most the 1-norm", "ab": "a b"}
+    assert say_prose("So ‖x‖_2 ≤ ‖x‖_1.", "en", words)[0] == "So the 2-norm is at most the 1-norm."
+    assert say_prose("the a_b", "en", {"ab": "x"})[0] != "the x"  # control: only a formula
+
+
+def test_a_map_key_is_never_found_inside_a_longer_decimal() -> None:
+    words = {".5": "one half", "x = 0": "x is zero"}
+    assert say_prose("0.5 and .5", "en", words)[0] == "0.5 and one half"
+    assert say_prose("x = 0.5 or x = 0.", "en", words)[0] == "x equals 0.5 or x is zero."
+
+
+@pytest.mark.parametrize(
+    ("prose", "found"),
+    [
+        ("Short /ɪ/ and /ʊ/ have no mark.", ["Short /ɪ/ and /ʊ/ have"]),
+        ("/ɪ/ is short.", ["/ɪ/ is"]),
+        ("The word is /ʃiːp/.", ["is /ʃiːp/"]),
+        # Controls: a word's gloss, a list after its colon, a parenthesis, one the map says.
+        ("Say cat /kæt/ with a short vowel.", []),
+        ("It has common forms: /ə/, /ən/ and /ænd/.", []),
+        ("Weak forms (/ə/ and /ən/) are short.", []),
+        ("The ending is /ɪd/.", []),
+    ],
+)
+def test_a_sentence_that_needs_its_transcription_is_found(prose: str, found: list[str]) -> None:
+    """Rule: taking a transcription out may take a sentence's noun ("Short and have no
+    mark."): the place is listed, so a writer gives it words."""
+    assert broken_by_ipa(prose, {"/ɪd/": "id"}) == found

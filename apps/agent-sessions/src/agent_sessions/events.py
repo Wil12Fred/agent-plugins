@@ -35,15 +35,6 @@ def _engines(sessions: Sessions) -> list[Engine]:
     return [e for e in sessions.engines() if callable(getattr(e, "watch_paths", None))]
 
 
-def told(sessions: Sessions, engine: Engine, sid: str, change: str) -> dict[str, Any] | None:
-    """The event a change is, or ``None`` when these sessions are a client's and the session
-    is another project's: its id and when it changes are not the client's to know either."""
-    row = sessions.row_of(engine, sid)
-    if row is None and sessions.scope is not None:
-        return None
-    return {"change": change, "sid": sid, "engine": engine.key, "row": row}
-
-
 class Follower:
     """Hears every engine that can be heard, and says what changed through ``emit``."""
 
@@ -144,10 +135,18 @@ class Follower:
 
     def flush(self) -> None:
         due, self.pending, self.due = self.pending, {}, None
-        for (_key, sid), (engine, change) in due.items():
-            event = told(self.sessions, engine, sid, change)
-            if event is not None:
-                self.emit(event)
+        for (key, sid), (engine, change) in due.items():
+            row = self.sessions._row_of(engine, sid)
+            if row is None and self.sessions.scope is not None:
+                continue
+            self.emit(
+                {
+                    "change": change,
+                    "sid": sid,
+                    "engine": key,
+                    "row": row,
+                }
+            )
 
     def close(self) -> None:
         for fd in self.pidfds:

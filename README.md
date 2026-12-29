@@ -30,7 +30,7 @@ plugins/slack-bridge/      Claude Code and Codex: 1 skill — for a session work
 plugins/sdlc/              Claude Code and Codex: 15 skills — Delivery method (SDLC): spec-driven commands, tickets, reviews
 plugins/google-workspace/  Claude Code and Codex: 3 skills — Google Workspace, from public docs
 plugins/browser-automation/ Claude Code and Codex: 3 skills — Browser automation, from public docs
-plugins/ui-review/         Claude Code and Codex: 1 skill, and 1 subagent for Claude Code — Interface review, from public docs
+plugins/ui-review/         Claude Code and Codex: 2 skills, and a reviewer and a designer agent for Claude Code — Interface review and design, from public docs and the course books
 plugins/mobile-release/    Claude Code and Codex: 5 skills — Mobile release, from public docs
 plugins/jira/              Claude Code and Codex: 2 skills — JIRA Cloud API, from public docs
 plugins/gitlab/            Claude Code and Codex: 2 skills — GitLab API, from public docs
@@ -42,6 +42,7 @@ ui/                        what people see, in TypeScript (`ui/README.md`)
 ├── sessions/              the Sessions app, Android and web: every session in one list, read and written to
 └── chat-ui/               the parts of a chat any app can use
 workers/chat/              the session behind a chat that only talks
+workers/ui-ux/             a front end's UI/UX agent, one session per front end (ui-review's method)
 
 apps/                      services and CLIs, sharing `opscore`
 ├── opscore/               errors, output, secrets, env, guard, http, sql guard
@@ -66,13 +67,17 @@ apps/                      services and CLIs, sharing `opscore`
 ├── anthropic-models/ ollama-models/ openai-models/  its backends (and the messages <-> responses translator)
 ├── gateway-chat/          an engine for keyed sessions: no memory; each turn one gateway /v1/chat
 ├── app-channel/           an application's end users as keyed sessions, served over HTTP
-├── bookkit/               Markdown books as structured sources: check, EPUB, JSON bundle, audiobook, scaffolding, MCP
+├── bookkit/               Markdown books as structured sources: check, EPUB, JSON bundle, audiobook, agent skills, scaffolding, MCP
+├── mathspeech/            a formula said in words (O(n): "big O of n"), English and Spanish, standard library only
 ├── sessions-api/          what a phone may ask of the session manager, over HTTP; the server of ui/sessions
 ├── chat-files/            what is attached to a chat's message: kept, prepared, put in words for a model
 ├── notifiers/             where a short message to a person goes: KDE Connect, any command, nowhere
 ├── session-alerts/        tells a person, once, that a session waits for them
 ├── device-watch/          the physical device an agent needs: adb state, asking its owner, one-app screenshots
 ├── otp/                   one-time codes (TOTP) from accounts in the OS keyring, an authenticator's export imported
+├── plan-limits/           how much of each plan limit Claude Code and Codex used, each window a sensor
+├── codemap/               a JS/TS app's service map and flows, read offline from its source: JSON, Mermaid, figures, e2e cases
+├── warden/                one machine's shared services, checkouts and heavy jobs between sessions: leases, restarts in step, a fair queue
 └── tests/                 what reads the whole stack as text (`make layers`): no package of its own
 ```
 
@@ -81,14 +86,14 @@ apps/                      services and CLIs, sharing `opscore`
 | `plugins/agent-toolkit` | 341 |
 | `apps/slack-app` | 39 |
 | `apps/slack-bridge` | 265 unit + 26 integration (parity with the code before the split, standalone, e2e) |
-| `apps/agent-sessions` | 681 + 3 integration |
-| `apps/claude-sessions` | 349 + 7 integration |
-| `apps/codex-sessions` | 193 + 4 integration |
-| `apps/terminals` | 46 + 3 integration |
-| `apps/tests` (`make layers`) | 91 |
+| `apps/agent-sessions` | 565 + 3 integration |
+| `apps/claude-sessions` | 505 + 7 integration |
+| `apps/codex-sessions` | 252 + 4 integration |
+| `apps/terminals` | 55 + 3 integration |
+| `apps/tests` (`make layers`) | 123 |
 | `apps/mcp-hub` | 31 + 1 integration |
 | `apps/cloudprobe` | 86 |
-| `apps/opscore` | 242 |
+| `apps/opscore` | 290 |
 | `apps/gpull` | 10 |
 | `apps/totalpass` | 102 + 4 integration |
 | `apps/transbank-sandbox` | 72 + 4 integration |
@@ -100,10 +105,14 @@ apps/                      services and CLIs, sharing `opscore`
 | `apps/device-watch` | 56 + 2 integration |
 | `apps/notifiers` | 7 |
 | `apps/session-alerts` | 9 |
-| `apps/sessions-api` | 58 |
-| `apps/chat-files` | 15 |
+| `apps/sessions-api` | 67 |
+| `apps/chat-files` | 16 |
 | `apps/otp` | 23 |
-| `ui` (`make ui-check`) | 57 |
+| `apps/plan-limits` | 5 |
+| `apps/mathspeech` | 117 |
+| `apps/codemap` | 46 |
+| `apps/warden` | 82 |
+| `ui` (`make ui-check`) | 480 |
 
 ---
 

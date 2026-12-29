@@ -50,3 +50,7 @@ Count the document types and number shapes already accepted in production. If ev
 is 8 digits and every RUC 11, the strict rule breaks nothing; if not, you have found the
 rows to handle first. Codes, lengths and sources:
 [`references/document-types.md`](references/document-types.md).
+
+## Further reading
+
+Book `erp-foundations`, section `13.3` (electronic payment receipts in Peru: kinds of *comprobantes de pago*, electronic issuance and sending to SUNAT, catalogue No. 06), written from the SUNAT resolutions themselves, through any `books` server. Not needed to follow this skill.

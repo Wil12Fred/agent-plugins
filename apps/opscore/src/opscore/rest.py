@@ -13,7 +13,9 @@ That is what makes a dry run exact: it prints the same object that would be sent
 from __future__ import annotations
 
 import json
+import logging
 import math
+import os
 import re
 import time
 from collections.abc import Callable, Iterable, Mapping
@@ -33,6 +35,16 @@ LOOPBACK = frozenset({"localhost", "127.0.0.1", "::1"})
 RETRIED = frozenset({429, 502, 503, 504})
 MAX_RETRIES = 5
 BODY_LIMIT = 500
+_LOG = logging.getLogger(__name__)
+
+
+def _safe_transport_error(exc: Exception) -> str:
+    """A transport cause without credentials or a complete URL."""
+    message = str(exc)
+    parts = urlsplit(message)
+    if parts.scheme and parts.netloc:
+        message = f"{parts.scheme}://{parts.netloc}{parts.path}"
+    return message.replace("\n", " ")[:300]
 
 
 # --- settings ---------------------------------------------------------------
@@ -128,7 +140,6 @@ def retry_after(answer: Response) -> float:
     # ASCII digits only: str.isdigit() takes "²", which float() then refuses.
     return min(float(value), RETRY_AFTER_LIMIT) if re.fullmatch(r"[0-9]+", value) else 0.0
 
-
 @dataclass(frozen=True)
 class Call:
     """A request, validated and not yet made."""
@@ -202,6 +213,18 @@ def network(request: Request) -> Response:
             follow_redirects=False,
         )
     except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+        target = urlsplit(request.url)
+        _LOG.warning(
+            "REST connection failed method=%s host=%s path=%s error=%s cause=%s "
+            "proxy_http=%s proxy_https=%s",
+            request.method,
+            target.netloc,
+            target.path,
+            type(exc).__name__,
+            _safe_transport_error(exc),
+            bool(os.environ.get("HTTP_PROXY") or os.environ.get("http_proxy")),
+            bool(os.environ.get("HTTPS_PROXY") or os.environ.get("https_proxy")),
+        )
         raise NotSent(type(exc).__name__) from None
     except httpx.HTTPError as exc:
         raise NoAnswer(type(exc).__name__) from None

@@ -173,6 +173,7 @@ _W: dict[str, tuple[str, str]] = {
     "end-pow": ("end of exponent", "fin del exponente"),
     "end-sub": ("end of subscript", "fin del subíndice"),
     "point": ("point", "punto"),
+    "..": ("to", "a"),
     "of": ("of", "de"),
     "at": ("at", "en"),
     "dot": ("dot", "punto"),
@@ -211,6 +212,7 @@ _W: dict[str, tuple[str, str]] = {
         "la derivada parcial de {f} respecto de {x}",
     ),
     "log-base": ("log base {b}", "logaritmo en base {b}"),
+    "grad-wrt": ("the gradient with respect to {x}", "el gradiente respecto de {x}"),
 }
 
 BARE: dict[str, tuple[str, str]] = {
@@ -337,7 +339,7 @@ NAMES: dict[str, tuple[str, str]] = {
 RELATIONS = frozenset(
     {"=", "==", "<", ">", "<=", ">=", "!=", "≈", "->", "=>", "<=>", "∈", "∉", ":=", "+=", "-="}
     | {"*=", "/=", "<<", ">>", "|->", "=/=>", "->+", "->-", "≪", "≫", "⊆", "⊂", "⊇", "⊃"}
-    | {"∧", "∨", "->lim", "->ptr"}
+    | {"∧", "∨", "->lim", "->ptr", ".."}
 )
 ADDITIVE = frozenset({"+", "-", "±"})
 BINARY = ADDITIVE | {"∪", "∩", "xor", "∖"}
@@ -384,6 +386,7 @@ _OPERATORS = sorted(
     [
         "<=>",
         "...",
+        "..",
         "<=",
         ">=",
         "!=",
@@ -468,6 +471,9 @@ class Tok:
 
 
 NUMBER = re.compile(r"\d+(?:_\d{3})*(?:\.\d+)?(?:[eE][-+]?\d+)?")
+LEADING_DECIMAL = re.compile(r"\.\d+(?![\w.])")
+"""``.5``, where nothing before it makes the dot a member's (``v.5``): "point 5", as written:
+a text may be about the zero it lacks."""
 THOUSANDS = re.compile(r"[1-9]\d{0,2}(?:,\d{3})+(?![\d,])")
 """``1,000``: one number, outside brackets (``[1,100]`` is an interval)."""
 HYPHENATED = re.compile(r"[A-Za-z]{2,}(?:-[A-Za-z]{2,})+")
@@ -511,7 +517,7 @@ def tokens(text: str) -> list[Tok]:
             i += 1
             continue
         prev = text[i - 1] if i else ""
-        if c == "_" and not (prev.isalnum() or prev in ")]}'∑∏∫"):
+        if c == "_" and not (prev.isalnum() or prev in ")]}'∑∏∫∇"):
             under = UNDERSCORED.match(text, i)
             if under:
                 found.append(Tok("name", under.group(0), spaced))
@@ -527,6 +533,12 @@ def tokens(text: str) -> list[Tok]:
             found.append(Tok("name", "log*", spaced))
             spaced = False
             i += 4
+            continue
+        decimal = LEADING_DECIMAL.match(text, i)
+        if decimal and not (prev.isalnum() or prev in (")", "]", "}", "_", ".", "'")):
+            found.append(Tok("num", decimal.group(0), spaced))
+            spaced = False
+            i = decimal.end()
             continue
         ident = None if prev.isalnum() else IDENTIFIER.match(text, i)
         if ident and _identifier(ident.group(0)):
@@ -889,6 +901,8 @@ class _Parser:
         after = self.toks[self.i + 1]
         if after.kind in ("num", "name") and not after.spaced:
             return False
+        if after.spaced and len(self.toks[self.i - 1].text) == 1 and after.kind == "name":
+            return True  # z* x: the critical value times x
         if after.kind == "end" or after.spaced:
             return after.kind == "end" or (after.kind == "op" and after.text in RELATIONS)
         return after.kind == "op" and after.text in (")", "]", ",", "}", "/")
@@ -935,6 +949,10 @@ class _Parser:
             return Node("call", kids=[Node("name", t.text), inner])
         if t.text == "...":
             return Node("etc")
+        if t.text == "∇" and self.is_op("_") and not self.tok.spaced:  # ∇_x f, ∇_θ L(θ)
+            self.take()
+            fn = Node("sub", kids=[Node("name", "∇"), self.sub_atom()])
+            return Node("app", kids=[fn, self.power()]) if self.starts_atom() else fn
         if t.text in ("√", "∇"):
             return Node("app", kids=[Node("name", t.text), self.power()])
         raise _Unsaid(f"no rule for {t.text!r} here")
@@ -1061,6 +1079,8 @@ class _Speaker:
     def _decimal(self, text: str) -> str:
         """``1.5``: in Spanish "1 punto 5", which a voice never reads as one thousand five
         hundred."""
+        if text.startswith("."):
+            return f"{self.w('point')} {text[1:]}"
         if self.lang == "es" and re.fullmatch(r"\d+\.\d+", text):
             return text.replace(".", f" {self.w('point')} ")
         return text
@@ -1168,6 +1188,8 @@ class _Speaker:
         base, sub = node.kids
         if base.kind == "name" and base.text == "log":
             return self.w("log-base").format(b=self(sub))
+        if base.kind == "name" and base.text in ("∇", "grad"):
+            return self.w("grad-wrt").format(x=self(sub))
         said = self(base)
         if sub.kind == "name" and (
             sub.text in WORD_SUBSCRIPTS
@@ -1480,19 +1502,22 @@ STRONG = re.compile(
     r"[\^=<>≤≥≈≠→±×∞∑∫√∇∂∈∉⊆⊂⊇⊃∪∩∀∃¬∧∨⌊⌋⌈⌉≪≫∖{}]|[α-ωΑ-Ω]|[a-zA-Z0-9]_[\w{(]|(?<!\w)[a-zA-Z]'"
     rf"|[{_SUP_CHARS}{_SUB_CHARS}]|\d\(|~(?=\d)|(?<!\w)(?:[a-zA-Z]|\d+)!|\)!"
     r"|^\|{1,2}(?=[^\s|])|(?<=[^\s|])\|{1,2}$|\w·\w"  # |w|, ||x||, a·b; a spaced · is prose
-    rf"|(?<![\w.])(?:[a-zA-Z]|{_CALLED})\(|^[-−]\d|\w\*{{1,2}}\w"
+    rf"|(?<![\w.])(?:[a-zA-Z]|{_CALLED})\(|^-\d|\w\*{{1,2}}\w"
+    r"|−(?=[\w(])|(?<=[\w)])−|(?:^|(?<=[-−+*/=<>(]))\.\d+(?![\w.])"  # n−1, U+2212; .5
+    r"|(?<!\w)[a-zA-Z]\*(?=$|[)\],])"  # w*, the optimum
+    r"|(?<!\w)[a-zA-Z]\[|(?<!\w)[a-zA-Z]\w*\[(?!\d+\])[\w+-]+\]"  # x[n], buf[n]; not note[3]
 )
 """A word that is certainly a formula, or part of one."""
 WEAK = re.compile(
     r"(?:\d+(?:[.,]\d+)?[a-zA-Z]?|[a-zA-Z]\d{0,2}|\d+/\d+|log2?|ln|sin|cos|exp|sqrt|lim|sum|mod|"
-    r"[-+*/%&]|\.\.\.|…|[()]+)"
+    r"[-−+*/%&·]|\.\.\.|…|[()]+)"
 )
 """A word a formula may hold that prose holds too: a number, one letter, an operator."""
 QUOTES = "\"'“”‘’«»"
 ARTICLES = frozenset({"a", "A", "I", "y", "o", "e", "u"})
 JOINING = frozenset(
     {"=", "==", "+", "*", "×", "<", ">", "<=", ">=", "≤", "≥", "≠", "!=", "≈", ":="}
-    | {"+=", "-=", "*=", "->", "→", "∈", "∉", "⊆", "⊂", "∪", "∩", "<<", ">>", "^", "⇒", "=>"}
+    | {"−", "+=", "-=", "*=", "->", "→", "∈", "∉", "⊆", "⊂", "∪", "∩", "<<", ">>", "^", "⇒", "=>"}
 )
 """Operators that make the words on both sides of them math: ``y = mx + b``,
 ``alpha + n * beta``; a dash or a slash does not (``input / output``, ``word - here``)."""
@@ -1526,12 +1551,14 @@ def formulas(prose: str) -> list[tuple[int, int]]:
     for k, (_, _, w) in enumerate(words):
         if kinds[k] or not _ident(w):
             continue
+        if _mathword(_core(w)) and "·" in [n for _, _, n in words[max(0, k - 1) : k + 2]]:
+            kinds[k] = "weak"  # eta · 25
         before = k > 0 and words[k - 1][2] in JOINING
         after = k + 1 < len(words) and words[k + 1][2] in JOINING and w[-1] not in ".,;:!?"
         if before or after:
             kinds[k] = "weak"
     runs: list[tuple[int, int]] = []
-    k = 0
+    k = floor = 0
     while k < len(words):
         if kinds[k] == "":
             k += 1
@@ -1550,12 +1577,33 @@ def formulas(prose: str) -> list[tuple[int, int]]:
             b -= 1
         while k < a < b and _depth(words[a:b]) < 0:
             a -= 1  # [a, a + h] = ...: the bracket opens the formula
+        if a < b and _depth(words[a:b]) < 0:
+            a = _opening(words, a, b, floor)
         if any(kinds[n] == "strong" or _is_op(words[n][2]) for n in range(a, b)):
             start, end = _trim(prose, words[a][0], words[b - 1][1])
-            if end > start:
+            if end > start and not RANGE.fullmatch(prose[start:end]):
                 runs.append((start, end))
+                floor = b
         k = j
     return runs
+
+
+RANGE = re.compile(r"\.\d+ [-–] \.\d+")
+"""``.128 - .191``: from one to the other (the end of an address), not a subtraction."""
+
+
+def _opening(words: list[tuple[int, int, str]], a: int, b: int, floor: int) -> int:
+    """Where the call that a run closes starts, up to four words before it: ``Cov(X, Y) =``,
+    with the formula going on after it (``send(pid, keys=True)`` is code, left as written).
+    The run's own start when what is between is prose, or nothing opens it."""
+    for n in range(a - 1, max(floor, a - 4) - 1, -1):
+        word = words[n][2]
+        if _depth(words[n:b]) >= 0:
+            goes_on = any(_depth(words[n:m]) == 0 for m in range(n + 1, b))
+            return n if goes_on and re.match(r"[(\[]*\w+[(\[]", word) else a
+        if not _ident(word):
+            return a
+    return a
 
 
 def _ident(text: str) -> bool:
@@ -1575,7 +1623,7 @@ def _depth(run: list[tuple[int, int, str]]) -> int:
 
 
 def _is_op(text: str) -> bool:
-    return _core(text) in ("+", "-", "*", "/", "%")
+    return _core(text) in ("+", "-", "−", "*", "/", "%", "·")
 
 
 def _core(text: str) -> str:
@@ -1644,24 +1692,160 @@ def _trim(prose: str, start: int, end: int) -> tuple[int, int]:
             return start, end
 
 
-def _known(prose: str, words: Mapping[str, str]) -> list[tuple[int, int]]:
+CONJUNCTION = re.compile(r"(?<![^\s])[yoa](?=\s+[(\[])")
+"""Spanish "y", "o" or "a" before a bracket: ``O(n) y (n - 1)`` is two formulas joined, and
+``de (3, 1) a (0, 2)`` from one to the other, never a letter times a bracket."""
+
+
+def _conjoined(prose: str, start: int, end: int) -> list[tuple[int, int]]:
+    """A Spanish formula split at each conjunction before a bracket. A "y" an operator comes
+    before (``p - y (…)``), or one inside a bracket, is the variable."""
+    out: list[tuple[int, int]] = []
+    at = start
+    for m in CONJUNCTION.finditer(prose, start, end):
+        before = prose[at : m.start()].rstrip()
+        if before.count("(") + before.count("[") != before.count(")") + before.count("]"):
+            continue
+        if before and before[-1] in "-−+*/=<>≤≥≈^·×":
+            continue
+        if before:
+            out.append(_trim(prose, at, at + len(before)))
+        at = m.end() + len(prose[m.end() :]) - len(prose[m.end() :].lstrip())
+    return [*out, _trim(prose, at, end)]
+
+
+def _written(key: str, prose: str, bare: str) -> str:
+    """The pattern ``key`` is found by in ``prose``: itself; or, for a formula written in the
+    map without some of the underscores and stars its text has (``‖x‖2 ≤ 1`` for
+    ``‖x‖_2 ≤ 1``), itself with them."""
+    if bare == prose or key in prose or not re.search(r"[^\w\s.,;:'’*-]", key):
+        return re.escape(key)
+    plain = re.sub(r"[_*]", "", key)
+    return "[_*]*".join(re.escape(c) for c in plain) if plain in bare else re.escape(key)
+
+
+def _known(prose: str, words: Mapping[str, str]) -> list[tuple[int, int, str]]:
     """Where the map's keys are in ``prose``, as written, longest first, each a whole
-    word or words."""
-    taken: list[tuple[int, int]] = []
+    word or words, with the key."""
+    taken: list[tuple[int, int, str]] = []
+    bare = re.sub(r"[_*]", "", prose)
     for key in sorted(words, key=len, reverse=True):
-        for m in re.finditer(re.escape(key), prose):
+        for m in re.finditer(_written(key, prose, bare), prose):
             a, b = m.span()
             if (a and _wordish(prose[a - 1]) and _wordish(key[0])) or (
                 b < len(prose) and _wordish(prose[b]) and _wordish(key[-1])
             ):
                 continue
-            if not any(a < y and x < b for x, y in taken):
-                taken.append((a, b))
+            if _inside_number(prose, a, b):
+                continue
+            if not any(a < y and x < b for x, y, _ in taken):
+                taken.append((a, b, key))
     return taken
+
+
+def _inside_number(prose: str, a: int, b: int) -> bool:
+    """Whether ``prose[a:b]`` starts or ends inside a longer decimal: ``.5`` in ``0.5``,
+    ``x = 0`` in ``x = 0.5``."""
+    if prose[a] == "." and prose[a + 1 : a + 2].isdigit() and prose[a - 1 : a].isdigit():
+        return True
+    if prose[a].isdigit() and re.search(r"\d\.$", prose[max(0, a - 2) : a]):
+        return True
+    return prose[b - 1].isdigit() and re.match(r"\.\d", prose[b : b + 2]) is not None
 
 
 def _wordish(c: str) -> bool:
     return c.isalnum() or c == "_"
+
+
+IPA_ONLY = (
+    "ɐɑɒæɓʙβɔɕçɗɖðʤəɘɚɛɜɝɞɟʄɡɠɢʛɦɧħɥʜɨɪʝɭɬɫɮʟɱɯɰŋɳɲɴøɵɸ"
+    "θœɶʘɹɺɾɻʀʁɽʂʃʈʧʉʊʋⱱʌɣɤʍχʎʏʑʐʒʔʡʕʢǀǁǂǃˈˌːˑʼʴʰʱʲʷˠˤ˞‿"
+)
+"""Letters and marks only the International Phonetic Alphabet uses: one of them makes a
+``/…/`` span a transcription."""
+IPA_SPAN = re.compile(
+    rf"\s?/(?=[^/\n]*[{IPA_ONLY}])[a-zA-Z0-9.{{}}\s{IPA_ONLY}\u0300-\u036f]{{1,80}}/(?![\w/])"
+)
+"""A pronunciation between slashes (``/aɪ dəʊnt nəʊ/``, or an exercise's with its gaps
+numbered, ``/kɑː{{1}}/``), with the space before it. One of plain letters only (``/t/``,
+``and/or``, a path) is not one."""
+
+
+def without_ipa(prose: str, words: Mapping[str, str] | None = None) -> str:
+    """``prose`` without its IPA transcriptions, which a voice would read letter by letter;
+    the word they transcribe stays. One the spoken map has a key for is kept, for the map to
+    read. A parenthesis that holds one goes whole (``(American /oʊ/ for /əʊ/)``), and the
+    places a removed one leaves in a list (``forms: /a/, /b/ and /c/.``) go with it."""
+    words = words or {}
+
+    def gone(m: re.Match[str]) -> str:
+        return m.group(0) if m.group(0).strip() in words else ""
+
+    if not IPA_SPAN.search(prose):
+        return prose
+    out = re.sub(
+        r"\s?\([^()\n]*\)",
+        lambda m: (
+            ""
+            if IPA_SPAN.search(m.group(0)) and not any(k in m.group(0) for k in words)
+            else m.group(0)
+        ),
+        prose,
+    )
+    out = IPA_SPAN.sub(gone, out)
+    tidy = (
+        (r"\s*,(?=\s*[,.;:!?)])", ""),  # a comma before other punctuation
+        (r"\s+(?:and|or|y|o)(?=\s*[,.;:!?)])", ""),  # a conjunction left with nothing after it
+        (r"\s*[:;,](?=\s*[.!?])", ""),  # "forms:." is "forms."
+        (r"\(\s*\)", ""),
+        (r"\s+([,.;:!?)])", r"\1"),
+        (r"[ \t]{2,}", " "),
+    )
+    while True:
+        before = out
+        for pattern, by in tidy:
+            out = re.sub(pattern, by, out)
+        if out == before:
+            return out
+
+
+_ASKING = (
+    "a an the and or but nor of to in on at by for with from as like is are was were be "
+    "between not say than into el la los las un una y e o u ni de del al en por para con "
+    "como es son era entre no que sin se dice suena sounds becomes"
+)
+_FUNCTION_WORDS = frozenset(_ASKING.split())
+_CHAIN = re.compile(rf"(?:{IPA_SPAN.pattern}(?:\s*,)?(?:\s+(?:and|or|y|o|e|u)(?=\s*/))?)+")
+
+
+def broken_by_ipa(prose: str, words: Mapping[str, str] | None = None) -> list[str]:
+    """The places where :func:`without_ipa` takes a word its sentence needs: a transcription
+    that is no word's gloss (``cat /kæt/``) but the sentence's own noun, first in it
+    (``/ɪ/ is short``), after a word that asks for one (``is /ʃiːp/``) or joined to another
+    before more words (``Short /ɪ/ and /ʊ/ have no mark``). A guess for a writer to look
+    at: each as written, with the words beside it."""
+    if not IPA_SPAN.search(prose):
+        return []
+    if words:
+        prose = re.sub("|".join(re.escape(k) for k in sorted(words, key=len)[::-1]), "x", prose)
+    prose = re.sub(
+        r"\([^()\n]*\)", lambda m: " " if IPA_SPAN.search(m.group(0)) else m.group(0), prose
+    )  # a parenthesis goes whole
+    out: list[str] = []
+    for m in _CHAIN.finditer(prose):
+        head = re.search(r"(\S+)\s*$", prose[: m.start()])
+        tail = re.match(r"\s*([^\W\d_][\w'’-]*)", prose[m.end() :])
+        first = head is None or head.group(1)[-1] in ".!?;:"
+        asks = head is not None and head.group(1).strip(QUOTES + "(¿¡").lower() in _FUNCTION_WORDS
+        joined = len(IPA_SPAN.findall(m.group(0))) > 1
+        if asks or (tail and (first or joined)):
+            near = [
+                head.group(1) if head else "",
+                m.group(0).strip(),
+                tail.group(1) if tail else "",
+            ]
+            out.append(" ".join(n for n in near if n))
+    return out
 
 
 def say_prose(
@@ -1669,39 +1853,119 @@ def say_prose(
 ) -> tuple[str, list[tuple[str, Said]]]:
     """``prose`` with each formula in words, and every formula read with its reading. Text
     the book's spoken map (``words``) has a key for is read its way, wherever it is in the
-    prose; a symbol left once the formulas are read is listed as not said with confidence."""
+    prose; a symbol left once the formulas are read is listed as not said with confidence.
+    An IPA transcription between slashes is not read (:func:`without_ipa`)."""
     words = words or {}
+    prose = without_ipa(prose, words)
     known = _known(prose, words)
+    every = [
+        (a, b)
+        for run in formulas(prose)
+        for a, b in (
+            _conjoined(prose, *run) if lang == "es" and prose[slice(*run)] not in words else [run]
+        )
+    ]
     runs = [
         (a, b)
-        for a, b in formulas(prose)
-        if prose[a:b] in words or not any(x < b and a < y for x, y in known)
+        for a, b in every
+        if prose[a:b] in words or not any(x < b and a < y for x, y, _ in known)
     ]
     known = [
-        (x, y)
-        for x, y in known
+        (x, y, key)
+        for x, y, key in known
         if not any(a < y and x < b and not (x <= a and b <= y) for a, b in runs)
     ]
-    spans = sorted(
-        [(a, b, True) for a, b in known]
-        + [(a, b, False) for a, b in runs if not any(x <= a and b <= y for x, y in known)]
-    )
+    runs = [r for r in runs if not any(x <= r[0] and r[1] <= y for x, y, _ in known)]
+    beside = {
+        piece: said
+        for run in every
+        if run not in runs
+        for piece in _around(prose, *run, known)
+        if _certain(prose[slice(*piece)])
+        and (said := _between(prose[slice(*piece)], lang)).confident
+    }
+    spans = sorted(known + [(a, b, "") for a, b in [*runs, *beside]])
     out: list[str] = []
     found: list[tuple[str, Said]] = []
     last = 0
-    for start, end, mapped in spans:
+    for start, end, key in spans:
         formula = prose[start:end]
-        if mapped or formula in words:
-            said = Said(words[formula], True)
+        if key or formula in words:
+            said = Said(words[key or formula], True)
+        elif (start, end) in beside:
+            said = beside[start, end]
         else:
             said = say(formula, lang, partial=True)
         found.append((formula, said))
-        out += [prose[last:start], said.text]
+        if last and prose[last:start].strip() == "·" and lang in LANGS:
+            out += [f" {word('*', lang)} ", said.text]  # a product of two formulas
+            last = end
+            continue
+        out += [_minus(prose[last:start], lang), said.text]
         _leftover(prose[last:start], found)
+        _unread_dot(prose, last, start, bool(last), True, found)
         last = end
-    out.append(prose[last:])
+    out.append(_minus(prose[last:], lang))
     _leftover(prose[last:], found)
+    _unread_dot(prose, last, len(prose), bool(last), False, found)
     return "".join(out), found
+
+
+def _around(
+    prose: str, start: int, end: int, known: list[tuple[int, int, str]]
+) -> list[tuple[int, int]]:
+    """What a formula has beside the parts of it the map says, without the spaces."""
+    out: list[tuple[int, int]] = []
+    at = start
+    for x, y, _ in [*sorted(k for k in known if k[0] < end and start < k[1]), (end, end, "")]:
+        piece = prose[at : max(at, x)]
+        if piece.strip():
+            a = at + len(piece) - len(piece.lstrip())
+            out.append((a, a + len(piece.strip())))
+        at = max(at, y)
+    return out
+
+
+def _certain(text: str) -> bool:
+    """Whether a piece beside mapped words is math for sure (``≤ e^ε``, ``26 · 26 ·``), not
+    the words a map reads the operators of (``was/were`` in ``was/were + participle``)."""
+    words = text.split()
+    return any(_kind(w) == "strong" for w in words) or ("·" in words and all(map(_kind, words)))
+
+
+def _between(text: str, lang: str) -> Said:
+    """A piece of a formula beside one the map says: its operators at either end by their
+    words, the rest by the rules (``≤ e^ε ·``)."""
+    ends = ADDITIVE | MULTIPLICATIVE
+    parts = text.split()
+    lead = [parts.pop(0)] if parts and _ALIASES.get(parts[0], parts[0]) in ends else []
+    trail = [parts.pop()] if parts and _ALIASES.get(parts[-1], parts[-1]) in ends else []
+    rest = say(" ".join(parts), lang, partial=True)
+    if lang not in LANGS:
+        return Said(text, False)
+    said = [word(_ALIASES.get(op, op), lang) for op in lead]
+    said += [rest.text] if rest.text else []
+    said += [word(_ALIASES.get(op, op), lang) for op in trail]
+    return Said(" ".join(said), rest.confident, rest.reason)
+
+
+def _minus(prose: str, lang: str) -> str:
+    """A ``−`` (U+2212) between words, not math on both sides, is still a minus: no other
+    sign is written with it, and a voice skips it."""
+    if "−" not in prose or lang not in LANGS:
+        return prose
+    return re.sub(r"\s*−\s*", f" {word('-', lang)} ", prose)
+
+
+def _unread_dot(
+    prose: str, start: int, end: int, after: bool, before: bool, found: list[tuple[str, Said]]
+) -> None:
+    """A spaced ``·`` beside a formula that is not math on its other side (``x^2 · area``)
+    is a product or a separator, and a voice says neither: not said. Between words of prose
+    it is a separator."""
+    piece = prose[start:end]
+    if (after and re.match(r"\s*·\s", piece)) or (before and re.search(r"\s·\s*$", piece)):
+        found.append(("·", Said("·", False, "a dot beside a formula: a product or a separator")))
 
 
 def _leftover(prose: str, found: list[tuple[str, Said]]) -> None:
