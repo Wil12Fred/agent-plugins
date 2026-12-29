@@ -309,6 +309,8 @@ def _say_item(
         clock += pause
         entry: dict[str, Any] = {
             "lang": segment.lang,
+            # What is said, so a player can show the text it reads, and where.
+            "text": segment.text,
             "start": round(clock, 3),
             "end": round(clock + length, 3),
             "paragraph": segment.paragraph,

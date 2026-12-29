@@ -102,6 +102,8 @@ def test_a_book_is_said_section_by_section_with_its_manifest(
         gap = round(b["start"] - a["end"], 3)
         assert gap == (0.4 if b["paragraph"] != a["paragraph"] else 0.0)
     assert first["seconds"] == pytest.approx(timeline[-1]["end"], abs=0.002)
+    # Each run says what it reads, as the spoken text has it: a player shows it, and where.
+    assert [s["text"] for s in timeline] == [s.text for s in expected[1].segments]
     assert {c["voice"] for c in calls(voice[1])} == {"calm"}
     assert built.said == len(calls(voice[1])) and built.encoded == len(manifest["items"])
 

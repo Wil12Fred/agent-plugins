@@ -879,7 +879,7 @@ and paragraphs 0.4 s apart; `ffmpeg` encodes (without it, it refuses before sayi
 format "bookkit.audio", version 1, book, lang, audience, per, voice, command
 items  locator, title, file, seconds, sha256 (of the file), text_sha256 (of the segments,
        as `spoken --json` gives it), unsaid (what was read without confidence),
-       segments: [{lang, start, end, paragraph, mention?}]
+       segments: [{lang, text, start, end, paragraph, mention?}]
 ```
 
 Every segment's audio is kept in `OUT/.cache` under the hash of its text, language,
