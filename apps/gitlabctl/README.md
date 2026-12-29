@@ -82,6 +82,7 @@ taken, so a header cannot send the token somewhere else.
 |---|---|
 | `GITLAB_HOST` | `gitlab.example.com` or `https://gitlab.example.com`; no path. `http://` only for this machine |
 | `GITLAB_TOKEN` | a personal access token: `read_api` to read, `api` to write. Or name a keyring entry with `GITLAB_KEYRING_SERVICE` and `GITLAB_KEYRING_ACCOUNT` |
+| `GITLAB_TOKEN_ENV` | optional name of the environment variable to read instead of `GITLAB_TOKEN` |
 
 **Neither has a default**, and each error names the variable that fixes it: a guessed host
 answers "project not found" for a project that exists elsewhere. The token goes in the `PRIVATE-TOKEN` header, is never printed, and is removed from every

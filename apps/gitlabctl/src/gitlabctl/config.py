@@ -2,7 +2,8 @@
 
 A client that guessed a host would answer "project not found" for a project that exists on
 another one, which reads exactly like a real answer. So ``GITLAB_HOST`` and ``GITLAB_TOKEN``
-are both required, and each missing one is named in the error.
+are required by default. The operator can name a different token variable with
+``GITLAB_TOKEN_ENV`` or choose a keyring entry.
 
 The token is sent as the ``PRIVATE-TOKEN`` header and is never printed; every error message
 has it removed.
@@ -19,6 +20,7 @@ from opscore.secrets import resolve
 
 HOST_ENV = "GITLAB_HOST"
 TOKEN_ENV = "GITLAB_TOKEN"
+TOKEN_SOURCE_ENV = "GITLAB_TOKEN_ENV"
 KEYRING_ENV = ("GITLAB_KEYRING_SERVICE", "GITLAB_KEYRING_ACCOUNT")
 LOOPBACK = frozenset({"localhost", "127.0.0.1", "::1"})
 
@@ -66,11 +68,17 @@ def base_url() -> str:
 
 
 def token() -> str:
-    """``GITLAB_TOKEN``, or the keyring entry ``GITLAB_KEYRING_SERVICE``/``_ACCOUNT`` names."""
+    """The configured token variable, or the explicitly configured keyring entry."""
+    variable = os.environ.get(TOKEN_SOURCE_ENV, "").strip() or TOKEN_ENV
     service, account = (os.environ.get(name, "").strip() for name in KEYRING_ENV)
     keyring = (service, account) if service and account else None
-    found = resolve(env_var=TOKEN_ENV, keyring=keyring, required=False)
+    found = resolve(env_var=variable, keyring=keyring, required=False)
     if not found:
+        if variable != TOKEN_ENV:
+            raise ConfigError(
+                f"no GitLab token in the variable named by {TOKEN_SOURCE_ENV}",
+                detail="set that variable in .env or the environment",
+            )
         raise ConfigError(
             f"no GitLab token: set {TOKEN_ENV}",
             detail="a personal access token (read_api to read, api to write), or name a "
