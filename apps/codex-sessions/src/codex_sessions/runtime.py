@@ -604,6 +604,31 @@ def _launch(spec: CodexWorker, record: Record, decided: Plan, prompt: str | None
     # Without a first prompt Codex writes no transcript for the session list to find.
     fresh_thread = prompt is None and sid is None
     if fresh_thread:
+        rename = f"{RENAME_PREFIX}{spec.session}"
+        ok, info = type_into(pid, rename)
+        if ok:
+            # tmux confirms key delivery. Wait until Codex clears the command from
+            # its composer, which can still hold /rename while startup finishes.
+            tmux = tmux_ops()
+            deadline = clock() + config.current().worker_ready_wait
+            while tmux.exists(spec.session):
+                screen = tmux.capture(spec.session)
+                if ready(screen) and not drive.unsent(screen, rename):
+                    break
+                if clock() >= deadline:
+                    ok, info = False, "Codex did not clear /rename from the composer"
+                    break
+                pause(0.25)
+            else:
+                ok, info = False, "Codex exited while renaming the thread"
+        if not ok:
+            return _failed(
+                spec,
+                f"launched, but renaming failed: {info}",
+                record=_changed(_record(spec, sid, pid), record),
+                launched=True,
+                warnings=warnings,
+            )
         prompt = STARTUP_CHECK
     if prompt is None:
         warning = _name(spec, sid)
@@ -615,13 +640,6 @@ def _launch(spec: CodexWorker, record: Record, decided: Plan, prompt: str | None
             warnings=warnings + ((warning,) if warning else ()),
         )
     ok, info = type_into(pid, prompt)
-    if ok and fresh_thread:
-        # Codex derives the visible title from the first turn. Rename after the harmless
-        # startup check so a fresh worker has the same label as its tmux/session-manager name.
-        time.sleep(1.0)
-        renamed, rename_info = type_into(pid, f"{RENAME_PREFIX}{spec.session}")
-        if not renamed:
-            warnings += (f"worker {spec.session!r}: could not set Codex title ({rename_info})",)
     found = _thread_of(pid, sid) if ok else sid
     warning = _name(spec, found)
     made = _changed(_record(spec, found, pid), record)
