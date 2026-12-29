@@ -27,15 +27,16 @@ import os
 import shlex
 import shutil
 import subprocess
+import tempfile
 import wave
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from opscore.errors import ConfigError, GuardError, ValidationError
+from opscore.errors import ConfigError, GuardError, NotFoundError, ValidationError
 
 from bookkit.book import Book
-from bookkit.spoken import Segment, SpokenSection, sections, speak
+from bookkit.spoken import Segment, SpokenSection, section_of, sections, speak
 
 FORMAT = "bookkit.audio"
 VERSION = 1
@@ -43,6 +44,8 @@ TTS_ENV = "BOOKKIT_TTS"
 PERS = ("section", "chapter", "book")
 PAUSE = 0.4
 """Seconds of silence between paragraphs (none inside one)."""
+QUOTES = ("«", "»")
+"""Around a run in another language when a paragraph is said in one call (``one_voice``)."""
 RATE = 48000
 """The sample rate every segment is brought to (Opus's own)."""
 TIMEOUT = 600
@@ -65,6 +68,8 @@ class Item:
     seconds: float = 0.0
     sha256: str = ""
     timeline: list[dict[str, Any]] = field(default_factory=list)
+    runs: list[list[dict[str, Any]]] = field(default_factory=list)
+    """With ``one_voice``, each segment's runs in their languages: what a reader shows."""
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -185,13 +190,37 @@ def items(book: Book, lang: str | None, per: str) -> list[Item]:
     return out
 
 
+def one_voice(item: Item, language: str) -> Item:
+    """``item`` said a paragraph at a time by one voice in ``language``: the runs of a paragraph
+    joined into one segment, a run in another language between ``QUOTES`` (a voice that takes
+    instructions is told to say those in their language), each run kept for a reader. Its
+    ``text_sha256`` stays the hash of what is read."""
+    segments: list[Segment] = []
+    runs: list[list[dict[str, Any]]] = []
+    for segment in item.segments:
+        words = segment.text.strip()
+        if not words:
+            continue
+        shown = f"{QUOTES[0]}{words}{QUOTES[1]}" if segment.lang != language else words
+        run: dict[str, Any] = {"lang": segment.lang, "text": words}
+        if segment.mention:
+            run["mention"] = True
+        if segments and segments[-1].paragraph == segment.paragraph:
+            glue = "" if words[0] in ",.;:!?)]»…" else " "
+            last = segments[-1]
+            segments[-1] = last._replace(text=last.text + glue + shown)
+            runs[-1].append(run)
+        else:
+            segments.append(Segment(language, shown, False, segment.paragraph))
+            runs.append([run])
+    return Item(item.locator, item.title, segments, item.text_sha256, item.unsaid, runs=runs)
+
+
 def _within(locator: str, key: str, per: str) -> bool:
     if per == "book":
         return True
     if per == "chapter":
         return locator.partition("#")[0] == key
-    from bookkit.spoken import section_of
-
     return bool(locator) and section_of(locator) == key
 
 
@@ -292,6 +321,76 @@ def _encode(wavs: list[Path], pauses: list[float], target: Path) -> None:
     partial.replace(target)
 
 
+def _say_item(
+    item: Item, argv: list[str], voice: str, cache: Path
+) -> tuple[list[Path], list[float], int]:
+    """Say each segment of ``item``, writing its timeline and length: the WAVs, the silence
+    before each, and how many the command was called for."""
+    wavs: list[Path] = []
+    pauses: list[float] = []
+    said = 0
+    clock, last = 0.0, None
+    for segment in item.segments:
+        wav, called = _say(segment, argv, voice, cache)
+        said += called
+        pause = PAUSE if last is not None and segment.paragraph != last else 0.0
+        last = segment.paragraph
+        length = _seconds(wav)
+        clock += pause
+        entry: dict[str, Any] = {
+            "lang": segment.lang,
+            # What is said, so a player can show the text it reads, and where.
+            "text": segment.text,
+            "start": round(clock, 3),
+            "end": round(clock + length, 3),
+            "paragraph": segment.paragraph,
+        }
+        if segment.mention:
+            entry["mention"] = True
+        if item.runs:
+            entry["runs"] = item.runs[len(item.timeline)]
+        item.timeline.append(entry)
+        clock += length
+        wavs.append(wav)
+        pauses.append(pause)
+    item.seconds = clock
+    return wavs, pauses, said
+
+
+def sample(
+    book: Book,
+    locator: str,
+    out: Path,
+    *,
+    lang: str | None = None,
+    voice: str = "",
+    tts: str | None = None,
+) -> Item:
+    """Say one section (``01-x.md#1.2``, with its subsections, or a chapter's own text,
+    ``01-x.md#1``) into the file ``out``, as the audiobook would. Nothing is played, and
+    only ``out`` is written."""
+    argv = tts_command(tts)
+    _ffmpeg()
+    if out.suffix != ".ogg":
+        raise ValidationError(f"--out {out}: a sample is Ogg Opus, name it .ogg")
+    guard_out(out)
+    made = {i.locator: i for i in items(book, lang, "section")}
+    item = made.get(locator)
+    if item is None:
+        whole = section_of(locator)
+        hint = f"; it is said in {whole}" if whole != locator and whole in made else ""
+        raise NotFoundError(f"{locator} is not a section of {book.meta.id}{hint}")
+    if not item.segments:
+        raise ValidationError(f"{locator} says nothing: there is no audio to make")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="bookkit-") as folder:
+        wavs, pauses, _said = _say_item(item, argv, voice, Path(folder))
+        _encode(wavs, pauses, out)
+    item.file = str(out)
+    item.sha256 = hashlib.sha256(out.read_bytes()).hexdigest()
+    return item
+
+
 def build(
     book: Book,
     out: Path,
@@ -301,6 +400,8 @@ def build(
     voice: str = "",
     tts: str | None = None,
     audience: str | None = None,
+    one: bool = False,
+    chapter: str | None = None,
 ) -> Built:
     """Write the audiobook of ``book`` (already restricted to ``audience`` when one is
     given) under ``out``, and its manifest; refuse before saying anything when the command,
@@ -310,36 +411,21 @@ def build(
     guard_out(out)
     made = items(book, lang, per)
     language = lang or book.meta.language
+    if chapter:
+        made = [i for i in made if i.locator.partition("#")[0] == chapter]
+        if not made:
+            raise NotFoundError(f"no item of {chapter!r} in {book.meta.id}")
+    if one:
+        made = [one_voice(i, language) for i in made]
     out.mkdir(parents=True, exist_ok=True)
     cache = out / CACHE
     cache.mkdir(exist_ok=True)
-    before = _previous(out / MANIFEST, voice, argv, language)
+    before = _previous(out / MANIFEST, voice, argv, language, one)
     said = encoded = 0
     for item in made:
         item.file = file_name(item.locator)
-        wavs: list[Path] = []
-        pauses: list[float] = []
-        clock, last = 0.0, None
-        for segment in item.segments:
-            wav, called = _say(segment, argv, voice, cache)
-            said += called
-            pause = PAUSE if last is not None and segment.paragraph != last else 0.0
-            last = segment.paragraph
-            length = _seconds(wav)
-            clock += pause
-            entry: dict[str, Any] = {
-                "lang": segment.lang,
-                "start": round(clock, 3),
-                "end": round(clock + length, 3),
-                "paragraph": segment.paragraph,
-            }
-            if segment.mention:
-                entry["mention"] = True
-            item.timeline.append(entry)
-            clock += length
-            wavs.append(wav)
-            pauses.append(pause)
-        item.seconds = clock
+        wavs, pauses, called = _say_item(item, argv, voice, cache)
+        said += called
         target = out / item.file
         old = before.get(item.locator)
         fresh = old is not None and old.get("text_sha256") == item.text_sha256 and target.is_file()
@@ -362,6 +448,7 @@ def build(
         "per": per,
         "voice": voice,
         "command": shlex.join(argv),
+        "one_voice": one,
         "items": [i.as_dict() for i in made if i.segments],
     }
     (out / MANIFEST).write_text(
@@ -370,17 +457,21 @@ def build(
     return Built(manifest, said, encoded, removed)
 
 
-def _previous(path: Path, voice: str, argv: list[str], lang: str) -> dict[str, dict[str, Any]]:
+def _previous(
+    path: Path, voice: str, argv: list[str], lang: str, one: bool = False
+) -> dict[str, dict[str, Any]]:
     """The items of the last build in ``path``, when it was made with the same voice,
-    command and language; none otherwise (every item is encoded again)."""
+    command, language and way of saying (one voice or not); none otherwise (every item is
+    encoded again)."""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
-    if (data.get("voice"), data.get("command"), data.get("lang")) != (
+    if (data.get("voice"), data.get("command"), data.get("lang"), bool(data.get("one_voice"))) != (
         voice,
         shlex.join(argv),
         lang,
+        one,
     ):
         return {}
     return {i["locator"]: i for i in data.get("items", []) if isinstance(i, dict)}

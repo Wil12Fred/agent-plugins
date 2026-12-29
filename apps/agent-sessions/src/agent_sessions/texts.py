@@ -23,6 +23,11 @@ DEFAULTS: Mapping[str, str] = {
     "closed": "🗙 Sesión {short} cerrada ({info})",
     "cannot_open": "{engine} no sabe abrir una sesión guardada.",
     "archive_worker": "No se puede archivar `{short}`: es la sesión del worker `{worker}`.",
+    "close_worker": "No se puede cerrar `{short}`: es la sesión del worker `{worker}`.",
+    "typed_worker": "No se envió a `{short}`: es la sesión del worker `{worker}`, que recibe "
+    "mensajes y no comandos (`/…`, `!…`).",
+    "name_taken": "`{name}` es el nombre de un worker: elige otro.",
+    "folder_outside": "No se puede abrir una sesión en {folder}: no es de tus proyectos.",
     "delete_worker": "No se puede eliminar `{short}`: es la sesión del worker `{worker}`.",
     "rename_worker": "No se puede renombrar `{short}`: es la sesión del worker `{worker}`.",
     "still_open": "`{short}` sigue abierta: no terminó de cerrarse. Inténtalo otra vez.",

@@ -11,7 +11,7 @@ import pytest
 from conftest import ALERT_TEXT, ALERTS, CONTROL, QA, TS, TS2, World, route_toml, top
 from opscore.cli import run
 
-from agent_sessions import cli, cli_common
+from agent_sessions import cli, cli_common, cli_routes, engine_limit
 from agent_sessions.core import Seams
 from agent_sessions.ports import Outcome
 from agent_sessions.testing import FakeEngine, FakeWorker, Point, points
@@ -355,6 +355,81 @@ def test_workers_start_brings_up_what_is_not_running_from_the_routes(
     assert invoke("--json", "workers", "start", "--session", "nobody", ok)[0] == 7
 
 
+def test_cli_keeps_a_live_real_runtime_on_its_engine_and_switches_only_when_closed(
+    stack: World, invoke: Invoke, project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule: CLI operations use runtime liveness before limits; closed workers may switch and
+    switch back. The real runtime objects are installed; their tmux seams are tested separately.
+    """
+    from claude_sessions.runtime import RUNTIME as CLAUDE
+    from codex_sessions.runtime import RUNTIME as CODEX
+
+    live = {"claude": True, "codex": False}
+    calls: list[tuple[str, str]] = []
+    records: list[tuple[str, dict[str, Any]]] = []
+
+    def plan(engine: str) -> dict[str, engine_limit.Choice]:
+        return {"tech": engine_limit.Choice(engine, f"plan: {engine}")}
+
+    monkeypatch.setattr(cli_routes.engine_limit, "choices", lambda *a, **k: plan("codex"))
+    monkeypatch.setattr(CLAUDE, "live", lambda spec, record: live["claude"])
+    monkeypatch.setattr(CODEX, "live", lambda spec, record: live["codex"])
+    monkeypatch.setattr(CLAUDE, "inspect", lambda spec, record: Outcome("inject", "idle"))
+    monkeypatch.setattr(CODEX, "inspect", lambda spec, record: Outcome("launch", "closed"))
+
+    def ensure(engine: str, action: str) -> Any:
+        def run(spec: Any, record: Any, *, recent: bool) -> Outcome:
+            calls.append((engine, "ensure"))
+            records.append((engine, dict(record)))
+            return Outcome(action, record={"sid": engine})
+
+        return run
+
+    monkeypatch.setattr(CLAUDE, "ensure", ensure("claude", "idle"))
+    monkeypatch.setattr(CODEX, "ensure", ensure("codex", "launch"))
+    monkeypatch.setattr(
+        CLAUDE,
+        "restart",
+        lambda spec, record, *, wait, fresh=False: (
+            calls.append(("claude", "restart")) or Outcome("relaunch", record={"sid": "claude"})
+        ),
+    )
+    text = (
+        f"[profile.tech]\nengine = \"claude\"\ncwd = \"{project}\"\nlimit = 80\ninstances = 1\n"
+        "[profile.tech.alternative]\nengine = \"codex\"\nmodel = \"test-model\"\n"
+        "[profile.tech.codex]\nsandbox = \"danger-full-access\"\n"
+    )
+    text += route_toml(project, session=None, cwd=None, worker_profile="tech")
+    (stack.tmp / "routes.toml").write_text(text)
+    install(monkeypatch, engines=[], workers=[CLAUDE, CODEX], channels=[stack.chat])
+
+    _, env = invoke("--json", "workers", "status")
+    assert env["data"][0]["runtime"] == "claude"
+    assert "next start would choose codex" in env["data"][0]["engine_reason"]
+    assert invoke("--json", "workers", "start", "--confirm-prod-write")[0] == 0
+    assert calls[-1] == ("claude", "ensure")
+    assert records[-1] == ("claude", {})
+    assert invoke("--json", "workers", "restart", "--confirm-prod-write")[0] == 0
+    assert calls[-1] == ("claude", "restart")
+
+    live["claude"] = False
+    assert invoke("--json", "workers", "start", "--confirm-prod-write")[0] == 0
+    assert calls[-1] == ("codex", "ensure")
+    assert records[-1] == ("codex", {})
+    monkeypatch.setattr(cli_routes.engine_limit, "choices", lambda *a, **k: plan("claude"))
+    assert invoke("--json", "workers", "start", "--confirm-prod-write")[0] == 0
+    assert calls[-1] == ("claude", "ensure")
+    assert records[-1] == ("claude", {"sid": "claude"})
+
+    # A Claude conflict also counts as live, but the pane belongs to Codex.
+    live.update(claude=True, codex=True)
+    monkeypatch.setattr(CLAUDE, "inspect", lambda spec, record: Outcome("conflict", "foreign pane"))
+    monkeypatch.setattr(CODEX, "inspect", lambda spec, record: Outcome("inject", "idle"))
+    monkeypatch.setattr(CODEX, "ensure", ensure("codex", "idle"))
+    assert invoke("--json", "workers", "start", "--confirm-prod-write")[0] == 0
+    assert calls[-1] == ("codex", "ensure")
+
+
 # --- the service and the configuration ---------------------------------------------------
 def test_serve_confirmed_serves(
     stack: World, invoke: Invoke, monkeypatch: pytest.MonkeyPatch
@@ -442,7 +517,6 @@ def test_a_disabled_profile_starts_only_by_name_up_to_its_instances(
     ("argv", "said"),
     [
         (("--profile", "tech", "--session", "other-1"), "cannot be a session of profile 'tech'"),
-        (("--profile", "tech"), "has several sessions: name this one"),
         (("--profile", "nope", "--session", "nope-1"), "'nope' is not a profile"),
         (("--session", "tech-T-9"), "'tech-T-9' is not a worker"),
     ],

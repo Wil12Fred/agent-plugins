@@ -57,37 +57,106 @@ test.describe.serial("a chat from start to forgotten", () => {
     await page.getByRole("button", { name: "Connect" }).click();
     // One list from the start: the server's sessions are there already.
     await expect(page.getByRole("radio", { name: "3 active" })).toBeChecked();
-    // Under the filter, StudyTutor's cells: each engine's plan used, edged in its colour; then one
-    // control that chooses the closed or the active ones. The count is the control's, not a box.
+    // In the bar, after the title and before + and ⋮: each engine's plan used, edged in its colour.
+    // Under the filter, the one control that chooses the closed or the active ones.
     await expect(page.getByTestId("box-chats")).toHaveCount(0);
     await expect(page.getByTestId("box-claude")).toHaveText("45%claude");
     await expect(page.getByTestId("box-codex")).toHaveText("8%chatgpt");
     await expect(page.getByTestId("box-claude")).toHaveCSS("border-top-color", "rgb(193, 95, 60)");
     await expect(page.getByTestId("box-codex")).toHaveCSS("border-top-color", "rgb(0, 0, 0)");
+    // What is heard holds what is seen (WCAG 2.5.3): the box says chatgpt, so does its name.
     await expect(page.getByRole("button", { name: /^Claude weekly limit: 45 percent used/ })).toBeVisible();
+    await expect(page.getByTestId("box-codex")).toHaveAccessibleName(/^ChatGPT /);
     await expect(page.getByRole("radiogroup", { name: "Show" })).toBeVisible();
-    // One line on a narrow phone, nothing past the edge and nothing over another. Before, they took
-    // two lines and touched.
+    // No line of boxes over the search any more: the list starts a line higher.
+    await expect(page.getByTestId("limits-line")).toHaveCount(0);
+    // At a narrow phone and a wide one: title, claude, chatgpt, +, ⋮ in that order, nothing over
+    // another and nothing past the edge; the title whole; the boxes the same size, at least 60 x 36.
     const wide = page.viewportSize()!;
-    await page.setViewportSize({ width: 360, height: wide.height });
     const at = async (id: string) => (await page.getByTestId(id).boundingBox())!;
-    const [claude, codex, closed, active] = [await at("box-claude"), await at("box-codex"), await at("shown-closed"), await at("shown-active")];
-    for (const one of [claude, codex, closed, active]) {
-      expect(one.x + one.width).toBeLessThanOrEqual(360 - 16);
-      expect(Math.abs(one.y + one.height / 2 - (claude.y + claude.height / 2))).toBeLessThan(4);
-      // Low: the figure over its word, tight. They stood 46 tall, more than the filter above them.
-      expect(one.height).toBeLessThanOrEqual(36);
+    const title = page.getByRole("heading", { name: "Chats" });
+    for (const width of [360, 412]) {
+      await page.setViewportSize({ width, height: wide.height });
+      await settle(page);
+      const [name, claude, codex, add, more] = [(await title.boundingBox())!, await at("box-claude"), await at("box-codex"), await at("header-new"), await at("header-more")];
+      const row = [name, claude, codex, add, more];
+      for (let k = 1; k < row.length; k++) expect(row[k].x).toBeGreaterThanOrEqual(row[k - 1].x + row[k - 1].width - 0.5);
+      // The boxes sit against + (the room left goes to the title), not against the title.
+      expect(add.x - (codex.x + codex.width)).toBeLessThanOrEqual(8);
+      expect(more.x + more.width).toBeLessThanOrEqual(width);
+      // The title's words start SPACE.l from the edge: the bar's 4 and its own 12 in.
+      expect(name.x + (await title.evaluate((el) => parseFloat(getComputedStyle(el).paddingLeft)))).toBeGreaterThanOrEqual(15);
+      expect(await title.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
+      expect(Math.abs(claude.width - codex.width)).toBeLessThanOrEqual(1);
+      expect(Math.abs(claude.y - codex.y)).toBeLessThanOrEqual(0.5);
+      expect(claude.width).toBeGreaterThanOrEqual(60);
+      expect(Math.round(claude.height)).toBe(36);
+      // Inside the bar, centred on it with + and ⋮.
+      const bar = add.y + add.height / 2;
+      expect(Math.abs(claude.y + claude.height / 2 - bar)).toBeLessThanOrEqual(1);
+      expect(Math.abs(more.y + more.height / 2 - bar)).toBeLessThanOrEqual(1);
     }
-    // Their height is their text and padding, 1 + 2 + 17 + 13 + 2 + 1: no number set by hand.
-    expect([Math.round(claude.height), Math.round(codex.height)]).toEqual([36, 36]);
-    expect(codex.x).toBeGreaterThanOrEqual(claude.x + claude.width);
-    expect(closed.x).toBeGreaterThanOrEqual(codex.x + codex.width);
-    expect(active.x).toBeGreaterThanOrEqual(closed.x + closed.width);
+    await page.setViewportSize(wide);
+    // A field's edge is seen against what is around it, in light and dark (WCAG 1.4.11, 3:1). It
+    // was 1.31:1 and 1.25:1.
+    const edge = () =>
+      page.getByTestId("list-top").getByLabel("Search").evaluate((field) => {
+        const rgb = (c: string) => (c.match(/\d+(\.\d+)?/g) || []).slice(0, 3).map(Number);
+        const lum = ([r, g, b]: number[]) => {
+          const f = (v: number) => ((v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+          return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b);
+        };
+        const ratio = (a: string, b: string) => {
+          const [x, y] = [lum(rgb(a)), lum(rgb(b))].sort((m, n) => n - m);
+          return (x + 0.05) / (y + 0.05);
+        };
+        let ground: Element | null = field.parentElement;
+        while (ground && getComputedStyle(ground).backgroundColor.replace(/\s/g, "") === "rgba(0,0,0,0)") ground = ground.parentElement;
+        const line = getComputedStyle(field).borderTopColor;
+        return Math.min(ratio(line, getComputedStyle(field).backgroundColor), ratio(line, getComputedStyle(ground || document.body).backgroundColor));
+      });
+    expect(await edge()).toBeGreaterThanOrEqual(3);
+    await page.emulateMedia({ colorScheme: "dark" });
+    await settle(page);
+    expect(await edge()).toBeGreaterThanOrEqual(3);
+    await page.emulateMedia({ colorScheme: "light" });
+    await settle(page);
     await page.setViewportSize(wide);
     // A tap on an engine's box opens its limits.
     await page.getByTestId("box-codex").click();
-    await expect(page.getByText("Codex · weekly")).toBeVisible();
+    await expect(page.getByText("ChatGPT · weekly")).toBeVisible();
     await page.getByRole("button", { name: "Close", exact: true }).click();
+  });
+
+  test("a2. the shared app bar keeps its title, actions and back button inside narrow screens", async () => {
+    const check = async (back: boolean) => {
+      for (const width of [360, 412]) {
+        await page.setViewportSize({ width, height: 844 });
+        await settle(page);
+        const barLocator = page.locator('[data-testid="app-bar"]:visible');
+        const bar = (await barLocator.boundingBox())!;
+        expect(bar.height).toBeGreaterThanOrEqual(56);
+        const title = (await barLocator.getByRole("heading").boundingBox())!;
+        if (!back) expect(title.x).toBeGreaterThanOrEqual(15.5);
+        const more = barLocator.getByTestId("header-more");
+        const moreBox = (await more.boundingBox())!;
+        expect(moreBox.width).toBe(48);
+        expect(moreBox.height).toBe(48);
+        await expect(more.getByTestId("icon-more")).toBeVisible();
+        if (back) {
+          await expect(barLocator.getByTestId("header-back").getByTestId("icon-back")).toBeVisible();
+        }
+        for (const control of (back ? [more] : [barLocator.getByTestId("header-new"), more])) {
+          const box = (await control.boundingBox())!;
+          expect(box.x + box.width).toBeLessThanOrEqual(width);
+        }
+      }
+    };
+    await check(false);
+    await page.getByRole("button", { name: "fix the build, claude, busy" }).click();
+    await check(true);
+    await page.goBack();
+    await page.setViewportSize({ width: 390, height: 844 });
   });
 
   test("b. the models: the default first, an unavailable one shown with why and not choosable", async () => {
@@ -380,7 +449,7 @@ test.describe.serial("a chat from start to forgotten", () => {
     await expect(page.getByLabel("Bash: Run the checks, done")).toBeVisible();
     // How full it is, as it works; and the closed field is one line, whatever it says.
     await expect(page.getByLabel("190,000 of 200,000 tokens of context used, 95 percent", { exact: true })).toHaveText("190k / 200k");
-    expect((await page.getByPlaceholder("Reply (queued)").boundingBox())!.height).toBe(54);
+    expect((await page.getByPlaceholder("Reply", { exact: true }).boundingBox())!.height).toBe(54);
     await expect(page.getByLabel("Edit: /p/app.py, running")).toBeInViewport();
     // Its line folds the steps as a curtain, leaving the newest, and brings them back.
     await page.getByRole("button", { name: /^Fold the \d+ steps$/ }).click();
@@ -522,7 +591,9 @@ test.describe.serial("a chat from start to forgotten", () => {
     await page.getByRole("button", { name: "Remove oops.txt" }).click();
     await page.getByLabel("Reply").fill("slow read this");
     await page.getByRole("button", { name: "Send" }).click();
-    await expect(page.getByText("📎 plan.txt")).toBeVisible();
+    // The file's name under the message, after the file icon: no emoji, which each phone draws its own.
+    await expect(page.getByText("plan.txt", { exact: true })).toBeVisible();
+    await expect(page.getByText(/📎/)).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Remove plan.txt" })).toHaveCount(0);
     await expect.poll(() => commands().filter((c) => c.includes("send")).at(-1)?.at(-1)).toContain("/plan.txt (text/plain");
     const told = commands().filter((c) => c.includes("send")).at(-1)!.at(-1)!;
@@ -572,8 +643,14 @@ test.describe.serial("a chat from start to forgotten", () => {
 
   test("u2. voice mode: a spoken turn is heard, checked, sent, and its answer read aloud", async () => {
     // The fake microphone says one turn: quiet, a tone, then quiet that ends it.
-    const spoken = () => commands().filter((c) => c[0] === "speak").length;
-    const spokenBefore = spoken();
+    // The server caches WAVs by their text, language, and command. Count the browser's audio
+    // request instead of the fake command: a repeated suite run may legitimately serve the cache.
+    let spoken = 0;
+    page.on("request", (request) => {
+      const path = new URL(request.url()).pathname;
+      if (request.method() === "GET" && /^\/v1\/speech\/[0-9a-f]{32}$/.test(path)) spoken += 1;
+    });
+    const spokenBefore = spoken;
     await page.getByRole("button", { name: "Attach", exact: true }).click();
     await page.getByRole("menuitem", { name: "Voice mode" }).click();
     await expect(page.getByLabel("Reply")).toHaveCount(0);
@@ -583,7 +660,7 @@ test.describe.serial("a chat from start to forgotten", () => {
     await expect.poll(() => commands().filter((c) => c.includes("send")).at(-1)?.at(-1)).toContain("hello from the recording");
     await expect(page.getByText("answered: hello from the recording", { exact: false })).toBeVisible({ timeout: 20_000 });
     // The answer goes to the server's voice to be read aloud.
-    await expect.poll(spoken, { timeout: 15_000 }).toBeGreaterThan(spokenBefore);
+    await expect.poll(() => spoken, { timeout: 15_000 }).toBeGreaterThan(spokenBefore);
     await page.getByRole("button", { name: "End voice mode and type" }).click();
     await expect(page.getByLabel("Reply")).toBeVisible();
   });
@@ -721,21 +798,25 @@ test.describe.serial("a chat from start to forgotten", () => {
   });
 
   test("z. a session that waits for a person comes first, says what for, and is not written over", async () => {
+    const permission = { id: "toolu_list", tool: "Shell", text: "git worktree add -b codex/permissions .claude/worktrees/codex-permissions origin/main --with-a-long-option" };
     await page.route("**/v1/sessions", async (route) => {
       const answer = await route.fetch();
       const told = await answer.json();
-      for (const one of told.sessions) if (one.sid === "bbbb2222-y") one.needs = { kind: "permission", text: "approve Bash: make check", since: 1, open: true };
+      for (const one of told.sessions) if (one.sid === "bbbb2222-y") one.needs = { kind: "permission", text: "", since: 1, open: true, permission };
       await route.fulfill({ response: answer, json: told });
     });
+    await page.route("**/v1/sessions/bbbb2222-y/activity", (route) => route.fulfill({ contentType: "text/event-stream", headers: { "Access-Control-Allow-Origin": "*" }, body: `event: activity\ndata: ${JSON.stringify({ running: false, since: "t1", steps: [], needs: { kind: "permission", text: "", since: 1, open: true, permission } })}\n\n` }));
     await show(page, "Archived");
     await show(page, "Active");
     const rows = page.getByRole("button", { name: /, (claude|codex), \w+/ });
-    await expect(rows.first()).toHaveAccessibleName(/Needs your approval$/);
-    await expect(page.getByText("✋ Needs your approval: approve Bash: make check")).toBeVisible();
+    await expect(rows.first()).toHaveAccessibleName(/Needs your approval: Shell: git worktree add/);
+    await expect(page.getByText("Needs your approval: Shell: git worktree add -b codex\/permissions .claude\/worktrees\/codex-permissions origin\/main --with-a-long-option")).toBeVisible();
+    // The hand is drawn, not the emoji ✋.
+    await expect(page.getByTestId("icon-hand").first()).toBeVisible();
+    await expect(page.getByText(/✋/)).toHaveCount(0);
     await settle(page);
     await rows.first().click();
-    await expect(page.getByText("Answer it on the server, in its terminal", { exact: false })).toBeVisible();
-    await expect(page.getByText("It asks nothing", { exact: false })).toHaveCount(0);
+    await expect(page.getByTestId("permission")).toContainText("git worktree add -b codex/permissions");
     // What is written waits for it to be answered: it would be the answer, typed in now.
     await page.getByLabel("Reply").fill("yes");
     await expect(page.getByRole("button", { name: "Send" })).toHaveCount(0);
@@ -743,6 +824,7 @@ test.describe.serial("a chat from start to forgotten", () => {
     await page.getByLabel("Reply").fill("");
     await settle(page);
     await page.goBack();
+    await page.unroute("**/v1/sessions/bbbb2222-y/activity");
     await page.unroute("**/v1/sessions");
   });
 
@@ -759,7 +841,7 @@ test.describe.serial("a chat from start to forgotten", () => {
     await show(page, "Active");
     const rows = page.getByRole("button", { name: /, (claude|codex), \w+/ });
     await expect(rows.first()).toHaveAccessibleName(/A menu is open in its terminal$/);
-    await expect(page.getByText("✋ A menu is open in its terminal")).toBeVisible();
+    await expect(page.getByText("A menu is open in its terminal")).toBeVisible();
     await settle(page);
     await rows.first().click();
     await expect(page.getByText("press Esc in that terminal on the server", { exact: false })).toBeVisible();
@@ -770,7 +852,7 @@ test.describe.serial("a chat from start to forgotten", () => {
     // The list asks again, so the menu it was told of is not carried into the next test.
     await show(page, "Archived");
     await show(page, "Active");
-    await expect(page.getByText("✋ A menu is open in its terminal")).toHaveCount(0);
+    await expect(page.getByText("A menu is open in its terminal")).toHaveCount(0);
   });
 
   test("z2. a form is answered from here: every question first, a refusal keeps what was chosen, and it goes once", async () => {
@@ -804,6 +886,14 @@ test.describe.serial("a chat from start to forgotten", () => {
     await page.getByRole("checkbox", { name: /^Tests/ }).click();
     await page.getByRole("checkbox", { name: "Other" }).click();
     await expect(go).toBeDisabled();
+    // Each choice is drawn, never the marks ☑ ☐ ◉ ○: one radio on, the other off; two boxes ticked,
+    // one not (each question has its Other).
+    const form_ = page.getByRole("radiogroup", { name: "Which part first?" });
+    await expect(form_.getByTestId("icon-radioOn")).toHaveCount(1);
+    await expect(form_.getByTestId("icon-radio")).toHaveCount(2);
+    await expect(page.getByTestId("icon-boxChecked")).toHaveCount(2);
+    await expect(page.getByTestId("icon-box")).toHaveCount(1);
+    await expect(page.getByText(/[☑☐◉○]/)).toHaveCount(0);
     await page.getByLabel("Your own answer: What must pass?").fill("the name\ngate");
     await go.click();
     await expect(page.getByText("Another window has it open.")).toBeVisible();
@@ -829,7 +919,46 @@ test.describe.serial("a chat from start to forgotten", () => {
     await page.unroute("**/v1/sessions/bbbb2222-y/answer");
   });
 
-  test("z5. the closed ones are asked for with one tap; one opened here or with a draft stays, and a draft is there on coming back", async () => {
+  test("z2m. a menu the program draws itself is offered as its form: its rows, and words only where it has a row for them", async () => {
+    const menu = (other: boolean) => ({
+      id: "menu-0123456789ab",
+      questions: [{ header: "Model switch", question: "Switch to the other model and keep going?", multi: false, other, options: [{ label: "Switch automatically", description: "Without asking from now on" }, { label: "Stay on this model", description: "Ask me each time" }] }],
+    });
+    let shown = menu(true);
+    const told = () => ({ running: false, since: "t1", steps: [], needs: { kind: "answer", text: "", since: 1, open: true, form: shown } });
+    await page.route("**/v1/sessions/bbbb2222-y/activity", (route) => route.fulfill({ contentType: "text/event-stream", headers: { "Access-Control-Allow-Origin": "*" }, body: `event: activity\ndata: ${JSON.stringify(told())}\n\n` }));
+    const sent: unknown[] = [];
+    await page.route("**/v1/sessions/bbbb2222-y/answer", async (route) => {
+      if (route.request().method() === "OPTIONS") return route.fallback();
+      sent.push(route.request().postDataJSON());
+      await route.fulfill({ headers: { "Access-Control-Allow-Origin": "*" }, json: { result: "Chosen." } });
+    });
+    await settle(page);
+    await page.getByRole("button", { name: /^write tests, codex, / }).click();
+    // Not "answer it in its terminal": the menu itself, heading, words and rows.
+    await expect(page.getByText("Switch to the other model and keep going?")).toBeVisible();
+    await expect(page.getByText("Answer it on the server, in its terminal", { exact: false })).toHaveCount(0);
+    await expect(page.getByRole("radio", { name: /^Stay on this model/ })).toBeVisible();
+    // Its row for one's own words is the form's Other.
+    await expect(page.getByRole("radio", { name: "Other" })).toBeVisible();
+    await page.getByRole("radio", { name: /^Stay on this model/ }).click();
+    await page.getByRole("button", { name: "Send the answer" }).click();
+    await expect.poll(() => sent).toEqual([{ id: "menu-0123456789ab", answers: [{ choices: [1], text: "" }] }]);
+    await settle(page);
+    await page.goBack();
+    // Control: a menu with no such row has no Other.
+    shown = { ...menu(false), id: "menu-ba9876543210" };
+    await settle(page);
+    await page.getByRole("button", { name: /^write tests, codex, / }).click();
+    await expect(page.getByRole("radio", { name: /^Switch automatically/ })).toBeVisible();
+    await expect(page.getByRole("radio", { name: "Other" })).toHaveCount(0);
+    await settle(page);
+    await page.goBack();
+    await page.unroute("**/v1/sessions/bbbb2222-y/activity");
+    await page.unroute("**/v1/sessions/bbbb2222-y/answer");
+  });
+
+  test("z5. the closed ones are asked for with one tap; opening one does not make it Active, and a draft is there on coming back", async () => {
     await page.route("**/v1/sessions", async (route) => {
       const answer = await route.fetch();
       const told = await answer.json();
@@ -850,7 +979,7 @@ test.describe.serial("a chat from start to forgotten", () => {
     await expect(old).toHaveCount(3);
     await expect(closedOnes).toBeChecked();
     await expect(page.getByRole("button", { name: "write tests, codex, idle" })).toHaveCount(0);
-    // Read and left: it stays, also when the closed ones are hidden again.
+    // Read and left: it remains Closed when the Active tab is selected.
     await settle(page);
     await page.getByRole("button", { name: /^old thing 1, / }).click();
     const reply = page.getByLabel("Reply");
@@ -858,9 +987,9 @@ test.describe.serial("a chat from start to forgotten", () => {
     await settle(page);
     await page.goBack();
     await page.getByRole("radio", { name: /^\d+ active$/ }).click();
-    await expect(old).toHaveCount(1);
+    await expect(old).toHaveCount(0);
     await expect(page.getByRole("button", { name: "write tests, codex, idle" })).toBeVisible();
-    await expect(page.getByRole("radio", { name: "2 closed" })).toBeVisible();
+    await expect(page.getByRole("radio", { name: "3 closed" })).toBeVisible();
     // A search looks through them all, and offers no link.
     await page.getByLabel("Search", { exact: true }).fill("old thing");
     await expect(old).toHaveCount(3);
@@ -879,6 +1008,7 @@ test.describe.serial("a chat from start to forgotten", () => {
     await page.getByRole("radio", { name: "0 active" }).click();
     await page.getByRole("button", { name: "Show all" }).click();
     // What was written and not sent.
+    await page.getByRole("radio", { name: "3 closed" }).click();
     await settle(page);
     await page.getByRole("button", { name: /^old thing 1, / }).click();
     await reply.fill("half a thought,\nand more");
@@ -906,6 +1036,8 @@ test.describe.serial("a chat from start to forgotten", () => {
     await settle(page);
     await page.goBack();
     await expect(page.getByText(/^Draft:/)).toHaveCount(0);
+    // The tab stays where it was left: the tests after this one start from Active.
+    await page.getByRole("radio", { name: /^\d+ active$/ }).click();
     await page.unroute("**/v1/sessions");
   });
 
@@ -1073,6 +1205,8 @@ test.describe.serial("a chat from start to forgotten", () => {
       const answer = await route.fetch();
       const told = await answer.json();
       for (const one of told.sessions) if (one.sid === "dddd4444-w") one.parent = "aaaa1111-x";
+      const child = told.sessions.find((one: { sid: string }) => one.sid === "dddd4444-w");
+      if (child) told.sessions.push({ ...child, sid: "eeee4444-z", short: "eeee4444", title: "orphan child", parent: "gone1111-x", status: "busy" });
       await route.fulfill({ response: answer, json: told });
     });
     await show(page, "Archived");
@@ -1080,6 +1214,11 @@ test.describe.serial("a chat from start to forgotten", () => {
     const mother = page.getByRole("button", { name: /^fix the build, / });
     await expect(mother).toBeVisible();
     await expect(page.getByRole("button", { name: /^left open, / })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /^orphan child, / })).toHaveCount(0);
+    await page.getByLabel("Search").fill("orphan child");
+    await expect(page.getByRole("button", { name: /^orphan child, / })).toBeVisible();
+    await expect(page.getByText(/Opened by another session/)).toBeVisible();
+    await page.getByLabel("Search").fill("");
     await settle(page);
     await mother.click();
     const line = page.getByRole("button", { name: "Running: 1 subagent" });
@@ -1118,7 +1257,8 @@ test.describe.serial("a chat from start to forgotten", () => {
     await expect(stop).toBeVisible();
     await page.getByLabel("Reply").fill("and then this");
     await expect(stop).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Queue message" })).toBeEnabled();
+    // At work and asking nothing: it goes into the work, as typed in its terminal.
+    await expect(page.getByRole("button", { name: "Send" })).toBeEnabled();
     await page.getByLabel("Reply").fill("");
     await stop.click();
     await expect(page.getByText("Stopped.")).toBeVisible();
@@ -1263,6 +1403,35 @@ test.describe.serial("a chat from start to forgotten", () => {
 
   const OPEN = "Open this session in a terminal on the server";
 
+  test("zf2. a stop is drawn on what it stopped, not as a bubble the person never wrote", async () => {
+    const at = (s: number) => new Date(Date.now() - 60_000 + s * 1000).toISOString();
+    const messages = [
+      { role: "user", content: "check the usage boxes", at: at(1) },
+      { role: "user", content: "[Request interrupted by user for tool use]", at: at(2) },
+      { role: "user", content: "fix the bubble first", at: at(3) },
+      { role: "assistant", content: "On it.", at: at(4) },
+    ];
+    await page.route("**/v1/sessions/dddd4444-w/history", (route) => route.fulfill({ headers: { "Access-Control-Allow-Origin": "*" }, json: { engine: "claude", sid: "dddd4444-w", messages } }));
+    await settle(page);
+    await page.getByRole("button", { name: "left open, claude, idle" }).click();
+    await expect(page.getByText("On it.")).toBeVisible();
+    await expect(page.getByText(/Request interrupted/)).toHaveCount(0);
+    await expect(page.getByText("Interrupted", { exact: true })).toHaveCount(1);
+    // On the message it stopped, and not on the one after it: wait for FlatList's layout and
+    // scroll frame before reading coordinates; visibility alone does not promise either.
+    await expect.poll(async () => {
+      const [stopped, mark, next] = await Promise.all([
+        page.getByText("check the usage boxes").boundingBox(),
+        page.getByText("Interrupted", { exact: true }).boundingBox(),
+        page.getByText("fix the bubble first").boundingBox(),
+      ]);
+      return Boolean(stopped && mark && next && stopped.y < mark.y && mark.y < next.y);
+    }).toBe(true);
+    await page.unroute("**/v1/sessions/dddd4444-w/history");
+    await page.goBack();
+    await settle(page);
+  });
+
   test("zg. an open session is closed after a yes: it stays on the screen, closed, and its next message goes", async () => {
     await page.route("**/v1/sessions/dddd4444-w/history", (route) => route.fulfill({ headers: { "Access-Control-Allow-Origin": "*" }, json: { engine: "claude", sid: "dddd4444-w", messages: [{ role: "assistant", content: "Ready when you are.", at: new Date().toISOString() }] } }));
     await settle(page);
@@ -1340,53 +1509,31 @@ test.describe.serial("a chat from start to forgotten", () => {
     await expect(page.getByTestId("queued")).toContainText("Queued");
     await expect(page.getByLabel("Reply")).toHaveValue("");
     expect(sent("then the second")).toBe(false);
-    await expect.poll(() => sent("then the second"), { timeout: 20_000 }).toBe(true);
-    await expect(page.getByTestId("queued")).toHaveCount(0, { timeout: 15_000 });
-    expect(commands().findIndex((c) => c.at(-1) === "slow first")).toBeLessThan(commands().findIndex((c) => c.at(-1) === "then the second"));
-    await settle(page);
-    await page.goBack();
-    // At work: Stop while the box is empty, Queue as soon as something is written; never both.
-    await settle(page);
-    await page.getByRole("button", { name: /^fix the build, / }).click();
-    const stop = page.getByRole("button", { name: "Stop the current work", exact: true });
-    await expect(stop).toBeVisible();
-    await page.getByLabel("Reply").fill("later one");
-    await expect(stop).toHaveCount(0);
-    await page.getByRole("button", { name: "Queue message" }).click();
-    await expect(stop).toBeVisible();
+    // Two in line: only the first can be sent now; any can be taken back to the box. On a phone's
+    // width its buttons stay inside the bubble (2026-12-24: Send now stood half outside).
     await page.getByLabel("Reply").fill("and another");
     await page.getByRole("button", { name: "Queue message" }).click();
     await expect(page.getByTestId("queued")).toHaveCount(2);
     await expect(page.getByTestId("queued").first()).toContainText("Queued · 1 of 2");
     await expect(page.getByPlaceholder("Add to queue (2)")).toBeVisible();
-    // Only the first can be sent now; any can be taken back to the box.
     await expect(page.getByRole("button", { name: "Stop the current work and send this message now" })).toHaveCount(1);
+    const wide = page.viewportSize()!;
+    await page.setViewportSize({ width: 360, height: wide.height });
+    const bubble = (await page.getByTestId("queued").first().boundingBox())!;
+    for (const name of ["Stop the current work and send this message now", "Remove queued message, return it to the input"]) {
+      const box = (await page.getByTestId("queued").first().getByRole("button", { name }).boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(bubble.x);
+      expect(box.x + box.width).toBeLessThanOrEqual(bubble.x + bubble.width);
+    }
+    await page.setViewportSize(wide);
     await page.getByTestId("queued").nth(1).getByRole("button", { name: "Remove queued message, return it to the input" }).click();
     await expect(page.getByTestId("queued")).toHaveCount(1);
     await expect(page.getByLabel("Reply")).toHaveValue("and another");
     await page.getByLabel("Reply").fill("");
-    // The list says so, and nothing of it went while it worked.
-    await settle(page);
-    await page.goBack();
-    await expect(page.getByText("1 queued")).toBeVisible();
-    expect(sent("later one")).toBe(false);
-    await settle(page);
-    await page.getByRole("button", { name: /^fix the build, / }).click();
-    // Stopped by hand, the line waits to be let go.
-    const stops = () => commands().filter((c) => c.includes("stop") && c.includes("aaaa1111-x")).length;
-    const before = stops();
-    await stop.click();
-    await expect(page.getByText("Queue paused: it was stopped.")).toBeVisible();
-    await page.getByRole("button", { name: "Resume" }).click();
-    await expect(page.getByText("Queue paused: it was stopped.")).toHaveCount(0);
-    // Sent now: the work is stopped first. This session says it still works, so it waits its turn.
-    await page.getByRole("button", { name: "Stop the current work and send this message now" }).click();
-    await expect.poll(stops).toBe(before + 2);
-    await expect(page.getByText("Queue paused: it was stopped.")).toHaveCount(0);
-    await page.waitForTimeout(4000);
-    expect(sent("later one")).toBe(false);
-    await page.getByRole("button", { name: "Remove queued message, return it to the input" }).click();
-    await page.getByLabel("Reply").fill("");
+    // Once the first is answered, the next goes by itself, after it.
+    await expect.poll(() => sent("then the second"), { timeout: 20_000 }).toBe(true);
+    await expect(page.getByTestId("queued")).toHaveCount(0, { timeout: 15_000 });
+    expect(commands().findIndex((c) => c.at(-1) === "slow first")).toBeLessThan(commands().findIndex((c) => c.at(-1) === "then the second"));
     await settle(page);
     await page.goBack();
   });
@@ -1448,7 +1595,7 @@ test.describe.serial("a chat from start to forgotten", () => {
     const text = "and then the next thing";
     let busy = true;
     let taken = false;
-    await page.route("**/v1/sessions/bbbb2222-y/activity", (route) => route.fulfill({ contentType: "text/event-stream", headers: cors, body: `event: activity\ndata: ${JSON.stringify({ running: busy || taken, since: taken ? "t2" : "t1", steps: [], needs: null })}\n\n` }));
+    await page.route("**/v1/sessions/bbbb2222-y/activity", (route) => route.fulfill({ contentType: "text/event-stream", headers: cors, body: `event: activity\ndata: ${JSON.stringify({ running: busy, since: taken ? "t2" : "t1", steps: [], needs: null })}\n\n` }));
     await page.route("**/v1/sessions/bbbb2222-y/history", (route) => route.fulfill({ headers: cors, json: { engine: "codex", sid: "bbbb2222-y", messages: [{ role: "assistant", content: "Ready.", at: "2026-01-01T00:00:00Z" }, ...(taken ? [{ role: "user", content: text, at: "2026-01-01T00:01:00Z" }] : [])] } }));
     await page.route("**/v1/sessions/bbbb2222-y/messages", (route) => {
       const method = route.request().method();
@@ -1459,11 +1606,12 @@ test.describe.serial("a chat from start to forgotten", () => {
     await settle(page);
     await page.getByRole("button", { name: /^write tests, codex, / }).click();
     await page.getByLabel("Reply").fill(text);
-    await page.getByRole("button", { name: "Queue message" }).click();
-    await expect(page.getByTestId("queued")).toContainText("Queued");
-    // Idle now: it goes, the session has it, and the server says it is still on its way.
-    busy = false;
+    // At work and asking nothing: it goes into the work at once; the session has it, and the server
+    // says it is still on its way.
+    await page.getByRole("button", { name: "Send" }).click();
     await expect.poll(() => taken, { timeout: 20_000 }).toBe(true);
+    // Its turn ends with the message in its history: drawn there, once, and not as on its way.
+    busy = false;
     await expect(page.getByText(text, { exact: true })).toHaveCount(1, { timeout: 15_000 });
     await expect(page.getByTestId("queued")).toHaveCount(0);
     for (const path of ["activity", "history", "messages"]) await page.unroute(`**/v1/sessions/bbbb2222-y/${path}`);
@@ -1475,13 +1623,14 @@ test.describe.serial("a chat from start to forgotten", () => {
     // Measured on a phone (2026-12-24): only "Answer it on the server, in its terminal", and nothing
     // could be queued while it asked.
     const cors = { "Access-Control-Allow-Origin": "*" };
-    let asking: { id: string; tool: string; text: string } | null = { id: "toolu_ask", tool: "Bash", text: "make check --all" };
+    let asking: { id: string; tool: string; text: string } | null = { id: "toolu_ask", tool: "Shell", text: "git worktree add -b codex/permissions .claude/worktrees/codex-permissions origin/main --with-a-long-option\nReason: prepare the isolated worktree" };
     const answered: Array<{ id: string; allow: boolean }> = [];
     await page.route("**/v1/sessions/bbbb2222-y/activity", (route) => route.fulfill({ contentType: "text/event-stream", headers: cors, body: `event: activity\ndata: ${JSON.stringify({ running: false, since: "t1", steps: [], needs: asking ? { kind: "permission", text: "", since: 1, open: true, permission: asking } : null })}\n\n` }));
     await page.route("**/v1/sessions/bbbb2222-y/permission", (route) => {
       if (route.request().method() === "OPTIONS") return route.fallback();
       const body = route.request().postDataJSON() as { id: string; allow: boolean };
       answered.push(body);
+      if (body.id === "toolu_stale") return route.fulfill({ status: 409, headers: cors, json: { error: { code: "refused", message: "it is no longer asked" } } });
       return route.fulfill({ headers: cors, json: { sid: "bbbb2222-y", allowed: body.allow, result: body.allow ? "Allowed, this once." : "Refused. Tell it what to do instead." } });
     });
     const sent = (text: string) => commands().some((c) => c.includes("send") && c.at(-1) === text);
@@ -1490,8 +1639,9 @@ test.describe.serial("a chat from start to forgotten", () => {
     // What an earlier test left in line goes first: this one starts from an empty line.
     await expect(page.getByTestId("queued")).toHaveCount(0, { timeout: 30_000 });
     const card = page.getByTestId("permission");
-    await expect(card).toContainText("Bash");
-    await expect(card).toContainText("make check --all");
+    await expect(card).toContainText("Shell");
+    await expect(card).toContainText("git worktree add -b codex/permissions");
+    await expect(card).toContainText("Reason: prepare the isolated worktree");
     // Written meanwhile: it waits in line, and nothing goes while the question is open.
     await page.getByLabel("Reply").fill("then do the docs");
     await page.getByRole("button", { name: "Queue message" }).click();
@@ -1504,6 +1654,15 @@ test.describe.serial("a chat from start to forgotten", () => {
     expect(answered[0]).toEqual({ id: "toolu_ask", allow: false });
     await expect(page.getByTestId("permission")).toHaveCount(0);
     await expect(page.getByText("Refused. Tell it what to do instead.")).toBeVisible();
+    // An outdated answer is refused and told to the person; the prompt remains available.
+    asking = { id: "toolu_stale", tool: "Shell", text: "old command" };
+    await settle(page);
+    await page.goBack();
+    await settle(page);
+    await page.getByRole("button", { name: /^write tests, codex, / }).click();
+    await page.getByRole("button", { name: "Allow once: Shell" }).click();
+    await expect(page.getByText("it is no longer asked")).toBeVisible();
+    await expect(page.getByTestId("permission")).toBeVisible();
     // The next one, allowed once.
     asking = { id: "toolu_two", tool: "Write", text: "/p/notes.md" };
     await settle(page);
@@ -1512,8 +1671,8 @@ test.describe.serial("a chat from start to forgotten", () => {
     await page.getByRole("button", { name: /^write tests, codex, / }).click();
     await expect(page.getByTestId("permission")).toContainText("/p/notes.md");
     await page.getByRole("button", { name: "Allow once: Write" }).click();
-    await expect.poll(() => answered.length).toBe(2);
-    expect(answered[1]).toEqual({ id: "toolu_two", allow: true });
+    await expect.poll(() => answered.length).toBe(3);
+    expect(answered[2]).toEqual({ id: "toolu_two", allow: true });
     // Asked nothing any more: what waited goes by itself.
     asking = null;
     await expect.poll(() => sent("then do the docs"), { timeout: 30_000 }).toBe(true);
@@ -1577,10 +1736,12 @@ test.describe.serial("a chat from start to forgotten", () => {
     await settle(page);
     await page.getByRole("button", { name: /^write tests, codex, / }).click();
     await expect(page.getByText("look at this")).toBeVisible();
-    await expect(page.getByText("📎 1 picture", { exact: true })).toBeVisible();
-    await expect(page.getByText("📎 2 pictures", { exact: true })).toBeVisible();
-    // The control: an answer says nothing of pictures.
-    await expect(page.getByText(/📎/)).toHaveCount(2);
+    await expect(page.getByText("1 picture", { exact: true })).toBeVisible();
+    await expect(page.getByText("2 pictures", { exact: true })).toBeVisible();
+    // The control: an answer says nothing of pictures. Each that went is after the file icon.
+    await expect(page.getByTestId("answer").getByText(/picture/)).toHaveCount(0);
+    await expect(page.getByTestId("icon-file")).toHaveCount(2);
+    await expect(page.getByText(/📎/)).toHaveCount(0);
     await page.unroute("**/v1/sessions/bbbb2222-y/history");
     await settle(page);
     await page.goBack();
@@ -1606,31 +1767,21 @@ test.describe.serial("a chat from start to forgotten", () => {
     await page.unroute("**/v1/models");
   });
 
-  test("zp. Send now gives a queued message into the work under way, which goes on", async () => {
-    // Measured on 2026-12-24: typed with Enter while at work, Claude Code takes it at its next
-    // step and Codex into the turn. Stop & send stops it first; this does not.
+  test("zp. what is written while it works, asking nothing, goes into the work at once, which goes on", async () => {
+    // Measured on 2026-12-24: typed with Enter while at work, Claude Code takes it at its next step
+    // and Codex into the turn. The owner (2026-12-26): in the terminal one asks while it works; in
+    // the app it waited in line. Stop & send stops it first; this does not.
     const sent = (text: string) => commands().some((c) => c.includes("send") && c.at(-1) === text);
     const stops = () => commands().filter((c) => c.includes("stop") && c.includes("aaaa1111-x")).length;
     await settle(page);
     await page.getByRole("button", { name: /^fix the build, / }).click();
     await expect(page.getByRole("button", { name: "Stop the current work", exact: true })).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByPlaceholder("Reply", { exact: true })).toBeVisible();
     const before = stops();
     await page.getByLabel("Reply").fill("into the work please");
-    await page.getByRole("button", { name: "Queue message" }).click();
-    await expect(page.getByTestId("queued")).toHaveCount(1);
-    expect(sent("into the work please")).toBe(false);
-    // On a phone's width all three are inside the bubble: they go on to the next line rather than
-    // out of it (2026-12-24: Send now stood half outside).
-    const wide = page.viewportSize()!;
-    await page.setViewportSize({ width: 360, height: wide.height });
-    const bubble = (await page.getByTestId("queued").boundingBox())!;
-    for (const name of ["Send this message now, into the work under way, which goes on", "Stop the current work and send this message now", "Remove queued message, return it to the input"]) {
-      const box = (await page.getByTestId("queued").getByRole("button", { name }).boundingBox())!;
-      expect(box.x).toBeGreaterThanOrEqual(bubble.x);
-      expect(box.x + box.width).toBeLessThanOrEqual(bubble.x + bubble.width);
-    }
-    await page.setViewportSize(wide);
-    await page.getByRole("button", { name: "Send this message now, into the work under way, which goes on" }).click();
+    await expect(page.getByRole("button", { name: "Queue message" })).toHaveCount(0);
+    await page.getByRole("button", { name: "Send" }).click();
+    await expect(page.getByLabel("Reply")).toHaveValue("");
     await expect.poll(() => sent("into the work please"), { timeout: 20_000 }).toBe(true);
     expect(stops()).toBe(before);
     await expect(page.getByTestId("queued")).toHaveCount(0, { timeout: 20_000 });
@@ -1700,7 +1851,7 @@ test.describe.serial("a chat from start to forgotten", () => {
     await badge.click();
     await expect(page.getByRole("heading", { name: "Plan limits" })).toBeVisible();
     await expect(page.getByTestId("limit-claude.week")).toHaveAccessibleName(/^Claude · weekly\. 45% used\. Resets in .*\. As of 1 min ago\.$/);
-    await expect(page.getByTestId("limit-codex.5h")).toHaveAccessibleName("Codex · 5-hour. Reset since it was read. A new reading comes with its next answer.");
+    await expect(page.getByTestId("limit-codex.5h")).toHaveAccessibleName("ChatGPT · 5-hour. Reset since it was read. A new reading comes with its next answer.");
     await page.getByRole("button", { name: "Close", exact: true }).click();
     await settle(page);
     await page.goBack();
@@ -1708,7 +1859,7 @@ test.describe.serial("a chat from start to forgotten", () => {
     await page.getByRole("button", { name: /^write tests, codex, / }).click();
     const both = page.getByTestId("header-limit");
     await expect(both).toHaveText("8% wk · — 5h");
-    await expect(both).toHaveAccessibleName(/^Codex limits: weekly 8 percent used, normal, resets in (4 d 23 h|5 d); 5-hour reset, waiting for a new reading\. Double-tap for details\.$/);
+    await expect(both).toHaveAccessibleName(/^ChatGPT limits: weekly 8 percent used, normal, resets in (4 d 23 h|5 d); 5-hour reset, waiting for a new reading\. Double-tap for details\.$/);
     // It fits whole beside the menu, and the title is still there to read.
     const [wide, menu, title] = [(await both.boundingBox())!, (await page.getByRole("button", { name: "Session options" }).boundingBox())!, (await page.getByRole("heading", { name: /write tests/ }).first().boundingBox())!];
     expect(wide.x + wide.width).toBeLessThanOrEqual(menu.x + 1);

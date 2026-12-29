@@ -30,7 +30,7 @@ plugins/slack-bridge/      Claude Code and Codex: 1 skill — for a session work
 plugins/sdlc/              Claude Code and Codex: 15 skills — Delivery method (SDLC): spec-driven commands, tickets, reviews
 plugins/google-workspace/  Claude Code and Codex: 3 skills — Google Workspace, from public docs
 plugins/browser-automation/ Claude Code and Codex: 3 skills — Browser automation, from public docs
-plugins/ui-review/         Claude Code and Codex: 1 skill, and 1 subagent for Claude Code — Interface review, from public docs
+plugins/ui-review/         Claude Code and Codex: 2 skills, and a reviewer and a designer agent for Claude Code — Interface review and design, from public docs and the course books
 plugins/mobile-release/    Claude Code and Codex: 5 skills — Mobile release, from public docs
 plugins/jira/              Claude Code and Codex: 2 skills — JIRA Cloud API, from public docs
 plugins/gitlab/            Claude Code and Codex: 2 skills — GitLab API, from public docs
@@ -42,6 +42,7 @@ ui/                        what people see, in TypeScript (`ui/README.md`)
 ├── sessions/              the Sessions app, Android and web: every session in one list, read and written to
 └── chat-ui/               the parts of a chat any app can use
 workers/chat/              the session behind a chat that only talks
+workers/ui-ux/             a front end's UI/UX agent, one session per front end (ui-review's method)
 
 apps/                      services and CLIs, sharing `opscore`
 ├── opscore/               errors, output, secrets, env, guard, http, sql guard
@@ -51,7 +52,7 @@ apps/                      services and CLIs, sharing `opscore`
 ├── codex-sessions/        find, drive and supervise Codex sessions (engine and worker plugin)
 ├── agent-sessions/        the session manager: channels, engines and workers joined by routes, a queue and a ledger
 ├── slack-bridge/          Slack as a channel of the session manager, and the `slack-bridge` command
-├── slack-app/             what people see there: buttons, slash commands, windows, Home
+├── slack-app/             what people see there: buttons, windows, Home
 ├── mcp-hub/               one local HTTP service for every installed MCP server, each at /<name>/mcp
 ├── cloudprobe/            GKE + Cloudflare forensics, and a deploy watcher
 ├── gpull/                 read-only Gmail attachments and Drive/Sheets exports
@@ -85,14 +86,14 @@ apps/                      services and CLIs, sharing `opscore`
 | `plugins/agent-toolkit` | 341 |
 | `apps/slack-app` | 39 |
 | `apps/slack-bridge` | 265 unit + 26 integration (parity with the code before the split, standalone, e2e) |
-| `apps/agent-sessions` | 640 + 3 integration |
-| `apps/claude-sessions` | 489 + 7 integration |
-| `apps/codex-sessions` | 218 + 4 integration |
+| `apps/agent-sessions` | 565 + 3 integration |
+| `apps/claude-sessions` | 505 + 7 integration |
+| `apps/codex-sessions` | 252 + 4 integration |
 | `apps/terminals` | 55 + 3 integration |
 | `apps/tests` (`make layers`) | 123 |
 | `apps/mcp-hub` | 31 + 1 integration |
 | `apps/cloudprobe` | 86 |
-| `apps/opscore` | 242 |
+| `apps/opscore` | 290 |
 | `apps/gpull` | 10 |
 | `apps/totalpass` | 102 + 4 integration |
 | `apps/transbank-sandbox` | 72 + 4 integration |
@@ -111,7 +112,7 @@ apps/                      services and CLIs, sharing `opscore`
 | `apps/mathspeech` | 117 |
 | `apps/codemap` | 46 |
 | `apps/warden` | 82 |
-| `ui` (`make ui-check`) | 470 |
+| `ui` (`make ui-check`) | 480 |
 
 ---
 
@@ -228,14 +229,14 @@ codex plugin add payments@agent-plugins
 
 ## This workstation
 
-[`plugins/workstation`](plugins/workstation) is the odd one out: five skills
+[`plugins/workstation`](plugins/workstation) is the odd one out: six skills
 about **Arch machines, KDE and XFCE,** rather than about any project — recovering the
 network after a system update, pacman and wedged devices, enabling or disabling
 a USB webcam per-device when one will not start, why KDE stops opening Slack
 notifications after a Slack update (and a user service that rescues the clicks
 Slack itself swallows), what breaks when the monitor cable moves from
-one GPU to the other, and where a sound setting actually lives when the machine
-keeps forgetting it, converting an Arch derivative running XFCE to plain Arch, and opening a web page
+one GPU to the other, why windows come back small when a monitor wakes up with a
+corrupt EDID, where a sound setting actually lives when the machine keeps forgetting it, converting an Arch derivative running XFCE to plain Arch, and opening a web page
 as its own desktop application with its own icon, profile and user agent.
 
 It is here rather than in a work repository because it is about the machine, not

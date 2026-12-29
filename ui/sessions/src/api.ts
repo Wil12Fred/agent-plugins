@@ -6,12 +6,14 @@ import { openStream, SseDecoder, type XhrLike } from "chat-ui/src/stream";
 import type { VoiceApi } from "chat-ui/src/voice";
 
 import { type PlanLimit } from "./limits";
-import type { Model, SessionEvent } from "./logic";
+import { withStops, type Model, type SessionEvent } from "./logic";
 
 export type Connection = { base: string; token: string };
 export type ApiError = { code: string; message: string };
 
 const TIMEOUT_MS = 8000;
+/** Starting an open machine session may cross a slow local Wi-Fi/mDNS hop. */
+const SEND_TIMEOUT_MS = 30_000;
 /** The machine's sessions are read from their transcripts: the server gives up at 60 s. */
 const MACHINE_TIMEOUT_MS = 70_000;
 /** Typed into the session and read back: the server gives up at 90 s. */
@@ -110,8 +112,11 @@ export function voiceApiOf(connection: Connection, make: () => XMLHttpRequest = 
 }
 
 /** How much of each plan limit is used, as last read on the server, and the server's clock. */
+/** The server asks Claude Code, which takes some 4 s and may take 30 when the machine is busy. */
+const LIMITS_TIMEOUT_MS = 40_000;
+
 export function planLimits(connection: Connection): Promise<{ limits: PlanLimit[]; now: number }> {
-  return call(connection, "GET", "/v1/limits");
+  return call(connection, "GET", "/v1/limits", LIMITS_TIMEOUT_MS);
 }
 
 export function forgetChat(connection: Connection, key: string): Promise<unknown> {
@@ -135,7 +140,7 @@ export type MachineSession = {
   context_window?: number | null;
   updated_at: number | null;
   parent: string | null;
-  /** The sessions it opened, as the app nests them: they are not in the list. */
+  /** The sessions it opened, as the app nests them; an opener-unknown child is kept in the complete list. */
   opened?: MachineSession[];
   /** It runs in a terminal on the server. */
   open?: boolean;
@@ -157,7 +162,9 @@ export type MachineSession = {
 export type Needs = { kind: string; text: string; since: number | null; open: boolean; /** The questions it asks, when they can be answered from here. */ form?: Form | null; /** The call it asks permission for, when that can be answered from here. */ permission?: Permission | null };
 /** `id`: the call's; an answer for another one is refused. `text`: what it would do, in a line. */
 export type Permission = { id: string; tool: string; text: string };
-export type FormQuestion = { header?: string; question: string; multi: boolean; options: { label: string; description?: string }[] };
+/** `other: false`: a menu the program draws itself, read off its screen, which brings its own rows and
+ * takes no words of one's own. */
+export type FormQuestion = { header?: string; question: string; multi: boolean; options: { label: string; description?: string }[]; other?: boolean };
 /** `id`: an answer to another one is refused. */
 export type Form = { id: string; questions: FormQuestion[] };
 /** One for each question, in order: the options chosen, by their place, and one's own words. */
@@ -172,7 +179,7 @@ export type Held = { model?: string; effort?: string; tokens: number | null; win
 /** `agent`: another session's words, written to this one, by who `from` says; `notice`: something that
  * happened to one. */
 /** `images`: pictures the person's message carried, sent from somewhere else (a terminal, the web). */
-export type Said = { role: string; content: string; at?: string; from?: string; images?: number };
+export type Said = { role: string; content: string; at?: string; from?: string; images?: number; interrupted?: boolean; files?: string[] };
 
 export function listMachineSessions(connection: Connection, archived = false): Promise<{ sessions: MachineSession[] }> {
   return call(connection, "GET", archived ? "/v1/sessions?archived=1" : "/v1/sessions", MACHINE_TIMEOUT_MS);
@@ -182,7 +189,7 @@ export type SendState = { state: "none" | "sending" | "done" | "failed"; result:
 
 /** Start a message to a machine session: typed into it when it is open, resumed when not. */
 export function sendToSession(connection: Connection, sid: string, text: string, extra: Extra = {}): Promise<SendState> {
-  return call(connection, "POST", `/v1/sessions/${encodeURIComponent(sid)}/messages`, TIMEOUT_MS, { text, ...extra });
+  return call(connection, "POST", `/v1/sessions/${encodeURIComponent(sid)}/messages`, SEND_TIMEOUT_MS, { text, ...extra });
 }
 
 /** What may go with a message: the ids of files already sent, and the model to go on with. */
@@ -302,8 +309,10 @@ export function lookInside(connection: Connection, sid: string, id: string): Pro
   return call(connection, "GET", `/v1/sessions/${encodeURIComponent(sid)}/inside/${encodeURIComponent(id)}`, MACHINE_TIMEOUT_MS);
 }
 
-export function machineHistory(connection: Connection, sid: string): Promise<{ engine: string; sid: string; messages: Said[] }> {
-  return call(connection, "GET", `/v1/sessions/${encodeURIComponent(sid)}/history`, MACHINE_TIMEOUT_MS);
+/** What a session said, each stop drawn on what it stopped rather than as a message (`withStops`). */
+export async function machineHistory(connection: Connection, sid: string): Promise<{ engine: string; sid: string; messages: Said[] }> {
+  const history = await call<{ engine: string; sid: string; messages: Said[] }>(connection, "GET", `/v1/sessions/${encodeURIComponent(sid)}/history`, MACHINE_TIMEOUT_MS);
+  return { ...history, messages: withStops(history.messages) };
 }
 
 /** The stream so far is kept whole by XMLHttpRequest: past this, start a new one. */

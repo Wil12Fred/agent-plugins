@@ -17,7 +17,8 @@
 import { useEffect, useRef, type ComponentRef, type ReactNode, type Ref, type RefObject } from "react";
 import { AccessibilityInfo, findNodeHandle, Linking, Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 
-import { useChatColors, useChatStyles, type ChatColors } from "../theme";
+import { Icon, type IconName } from "../Icon";
+import { SPACE, useChatColors, useChatStyles, type ChatColors } from "../theme";
 import { meterShare, stateLine } from "./logic";
 import { BARGE_BY_VOICE, type Voice } from "./use-voice";
 
@@ -35,11 +36,12 @@ export type VoiceBarProps = {
 
 export function VoiceBar({ voice, who, onEnd, waiting, namePrefix = "" }: VoiceBarProps) {
   const styles = useChatStyles(makeStyles);
-  const { state, loop, check, setCheck, texts } = voice;
+  const { state, loop, check, setCheck, texts, options } = voice;
   const controls = texts.controls;
   const line = useRef<ComponentRef<typeof Text>>(null);
   const send = useRef<ComponentRef<typeof View>>(null);
-  const said = stateLine(state.phase, who, texts, BARGE_BY_VOICE, state.paused, state.muted);
+  // Over an ear's line the loop says whether speaking over the answer stops it; else the web's microphone does.
+  const said = stateLine(state.phase, who, texts, state.talkOver ?? BARGE_BY_VOICE, state.paused, state.muted);
   const muted = (state.phase === "paused" && state.paused === "muted") || state.muted;
   const listening = state.phase === "listening" || state.phase === "hearing";
 
@@ -57,7 +59,7 @@ export function VoiceBar({ voice, who, onEnd, waiting, namePrefix = "" }: VoiceB
       const box = bar.current as unknown as HTMLElement | null;
       if (!page || !box) return;
       if (!page.activeElement || page.activeElement === page.body) moveFocus(bar);
-      if (state.phase === "speaking") box.scrollIntoView?.({ block: "nearest" });
+      if (state.phase === "speaking" && (options.scrollIntoView ?? true)) box.scrollIntoView?.({ block: "nearest" });
     }, 0);
     return () => clearTimeout(timer);
   }, [state.phase]);
@@ -100,14 +102,14 @@ export function VoiceBar({ voice, who, onEnd, waiting, namePrefix = "" }: VoiceB
       {state.phase === "showing" ? <Text style={styles.heard}>{`“${state.draft}”`}</Text> : null}
       <View style={styles.row}>
         {state.phase === "hearing" ? <VoiceButton {...named(controls.done)} onPress={() => loop.done()} /> : null}
-        {state.phase === "speaking" ? <VoiceButton {...named(controls.stop(who))} onPress={() => loop.stop()} /> : null}
-        {muted ? <VoiceButton ghost={state.phase !== "paused"} {...named(controls.unmute)} onPress={() => loop.resume()} /> : null}
+        {state.phase === "speaking" ? <VoiceButton icon="stop" {...named(controls.stop(who))} onPress={() => loop.stop()} /> : null}
+        {muted ? <VoiceButton icon="mic" ghost={state.phase !== "paused"} {...named(controls.unmute)} onPress={() => loop.resume()} /> : null}
         {state.phase === "paused" && !muted ? <VoiceButton {...named(controls.resume)} onPress={() => loop.resume()} /> : null}
-        {(state.phase === "listening" || state.phase === "paused") && state.reading?.stopped && state.reading.heard < state.reading.sentences.length ? (
+        {(options.showHearRest ?? true) && (state.phase === "listening" || state.phase === "paused") && state.reading?.stopped && state.reading.heard < state.reading.sentences.length ? (
           <VoiceButton ghost {...named(controls.hearRest(who))} onPress={() => loop.hearRest()} />
         ) : null}
-        {state.phase !== "paused" && state.phase !== "checking" && !muted ? <VoiceButton ghost {...named(controls.mute)} onPress={() => loop.pause("muted")} /> : null}
-        <VoiceButton ghost {...named(controls.end)} onPress={end} />
+        {state.phase !== "paused" && state.phase !== "checking" && !muted ? <VoiceButton icon="micOff" ghost {...named(controls.mute)} onPress={() => loop.pause("muted")} /> : null}
+        <VoiceButton icon="close" ghost {...named(controls.end)} onPress={end} />
         <VoiceCheck {...named(controls.check)} checked={check} onChange={setCheck} />
       </View>
     </View>
@@ -127,9 +129,10 @@ function Level({ level }: { level: number | undefined }) {
   );
 }
 
-/** A 48 dp button: filled in the accent colour, or a ghost with a border. */
-function VoiceButton({ label, name, onPress, disabled, ghost, focusRef }: { label: string; name: string; onPress: () => void; disabled?: boolean; ghost?: boolean; focusRef?: Ref<ComponentRef<typeof View>> }) {
+/** A 48 dp button: filled in the accent colour, or a ghost with a border; an icon before its word. */
+function VoiceButton({ label, name, onPress, disabled, ghost, focusRef, icon }: { label: string; name: string; onPress: () => void; disabled?: boolean; ghost?: boolean; focusRef?: Ref<ComponentRef<typeof View>>; icon?: IconName }) {
   const styles = useChatStyles(makeStyles);
+  const colors = useChatColors();
   return (
     <Pressable
       ref={focusRef}
@@ -140,14 +143,18 @@ function VoiceButton({ label, name, onPress, disabled, ghost, focusRef }: { labe
       onPress={onPress}
       style={({ pressed }) => [styles.button, ghost && styles.ghost, disabled && styles.disabled, pressed && styles.pressed]}
     >
-      <Text style={[styles.buttonText, ghost && styles.ghostText]}>{label}</Text>
+      <View style={styles.buttonLine}>
+        {icon ? <Icon name={icon} size={20} color={ghost ? colors.text : colors.onAccent} /> : null}
+        <Text style={[styles.buttonText, ghost && styles.ghostText]}>{label}</Text>
+      </View>
     </Pressable>
   );
 }
 
-/** A choice that is on or off, drawn with the text marks ☐ / ☑ and its word. A 48 dp row. */
+/** A choice that is on or off: the Icon's box, ticked or not, and its word. A 48 dp row. */
 function VoiceCheck({ label, name, checked, onChange }: { label: string; name: string; checked: boolean; onChange: (next: boolean) => void }) {
   const styles = useChatStyles(makeStyles);
+  const colors = useChatColors();
   return (
     <Pressable
       accessibilityRole="checkbox"
@@ -158,9 +165,7 @@ function VoiceCheck({ label, name, checked, onChange }: { label: string; name: s
       onPress={() => onChange(!checked)}
       style={({ pressed }) => [styles.check, pressed && styles.pressed]}
     >
-      <Text style={styles.checkMark} importantForAccessibility="no" accessibilityElementsHidden>
-        {checked ? "☑" : "☐"}
-      </Text>
+      <Icon name={checked ? "boxChecked" : "box"} color={colors.accent} />
       <Text style={styles.checkLabel}>{label}</Text>
     </Pressable>
   );
@@ -223,6 +228,6 @@ const makeStyles = (c: ChatColors) =>
     buttonText: { color: c.onAccent, fontSize: 15, fontWeight: "600" },
     ghostText: { color: c.text, fontWeight: "500" },
     check: { minHeight: 48, flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 4, alignSelf: "flex-start", flexShrink: 1, maxWidth: "100%" },
-    checkMark: { fontSize: 22, color: c.text },
+    buttonLine: { flexDirection: "row", alignItems: "center", gap: SPACE.s },
     checkLabel: { fontSize: 15, color: c.text, flexShrink: 1 },
   });

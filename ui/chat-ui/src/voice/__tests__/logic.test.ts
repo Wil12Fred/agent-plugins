@@ -103,6 +103,13 @@ describe("the words", () => {
     expect(mustCheck("Yes please")).toBe(false);
   });
 
+  it("uses the configured short-turn floor, including zero to turn it off", () => {
+    expect(mustCheck("Yes")).toBe(true);
+    expect(mustCheck("Yes", 0)).toBe(false);
+    expect(mustCheck("One two", 3)).toBe(true);
+    expect(mustCheck("One two three", 3)).toBe(false);
+  });
+
   it("the count has no total until the answer is all there", () => {
     expect(readingLine(2, null, false)).toBe("Reading aloud, sentence 2");
     expect(readingLine(2, 5, false)).toBe("Reading aloud, sentence 2 of 5");
@@ -112,7 +119,7 @@ describe("the words", () => {
   it("the state line says only what is true", () => {
     expect(stateLine("speaking", "Alex", T, true).words).toBe("Alex is speaking — talk or press Stop to interrupt");
     expect(stateLine("speaking", "Alex", T, false).words).toBe("Alex is speaking — press Stop to interrupt");
-    expect(stateLine("paused", "Alex", T, false, "idle")).toEqual({ mark: "⏸", words: "On hold — nothing heard for 2 minutes" });
+    expect(stateLine("paused", "Alex", T, false, "idle")).toEqual({ mark: "⏸\uFE0E", words: "On hold — nothing heard for 2 minutes" });
     expect(stateLine("paused", "Alex", T, false, "left").words).toBe("On hold — you left the screen");
     expect(stateLine("paused", "Alex", T, false, "muted").words).toBe("Muted — the microphone is off");
     expect(stateLine("speaking", "Alex", T, false, "muted", true).words).toBe("Alex is speaking — muted, so it will not listen after");

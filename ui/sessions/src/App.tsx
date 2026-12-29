@@ -22,23 +22,25 @@ import {
   AccessibilityInfo,
   Switch,
   useWindowDimensions,
+  type StyleProp,
+  type TextStyle,
 } from "react-native";
 import { KeyboardAvoidingView, KeyboardProvider } from "react-native-keyboard-controller";
 import { SafeAreaProvider, SafeAreaView, useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { voiceApiOf, planLimits, speechParts, spokenSource, answerForm, answerPermission, changeMode, type FormAnswer, filesOf, switchSession, sessionModels, type SessionModels, actOn, listFolders, startSession, startState, renameSession, type Folder, forgetChat, sendState, sendToSession, listMachineSessions, watchSessions, listModels, machineHistory, normalizeBase, send, watchSession, type Activity, type Connection, type MachineSession, type Needs, type Permission, type Inside, listInside, type Said, type SessionAction, type Step } from "./api";
-import { patched, actionsFor, closingWords, modeChoices, modeWords, effortWord, offeredFor, shortModel, ago, answerOf, answered, arrived, standing, type Stood, foldersFor, matchesSearch, modelName, newKey, orderedModels, projectName, replyOf, sessionHeading, stepLine, stepsToShow, titleOf, type Chat, type Model, labelOf, findNested, insideLine, runningLine, sessionInLink, needWords, nested, withSkill, writtenOf } from "./logic";
+import { patched, actionsFor, closingWords, modeChoices, modeWords, effortWord, offeredFor, shortModel, ago, answerOf, answered, arrived, standing, type Stood, foldersFor, matchesSearch, modelName, newKey, orderedModels, projectName, replyOf, sessionHeading, stepLine, stepsToShow, titleOf, type Chat, type Model, labelOf, findNested, insideLine, runningLine, sessionInLink, needWords, needDetail, nested, withSkill, writtenOf } from "./logic";
 import { attachmentsLeft, forgetAttachments, useAttachments, useSendWhenDue } from "chat-ui/src/attachments";
 import { useVoice, VoiceBar, VOICE_ENGLISH, type Voice, type VoiceOptions } from "chat-ui/src/voice";
 import { draftOf, forgetDrafts, givenBack, keepDraft, useDraft } from "./drafts";
 import { FormView } from "./Form";
 import { InsidePanel } from "./Inside";
-import { ALL, howMany, isActive, labelFor, passes, QUESTIONS, rowsOf, statusOf, toggled, type Filters, type Shown } from "./filters";
+import { ALL, howMany, isActive, isClosed, labelFor, passes, QUESTIONS, rowsOf, statusOf, toggled, type Filters, type Shown } from "./filters";
 import { ConnectorsPanel, FiltersPanel, LimitsPanel, ModelPanel, ModePanel, SkillsPanel } from "./Panels";
 import { boxFor, shownFor, type LimitShown, type PlanLimit } from "./limits";
 import { pop, push, replace, top } from "./nav";
 import { enqueue, first, intoWork, queuedOf as queuedOfSid, forgetQueues, holdFor, pause, queueLine, unqueue, useQueue, useQueueRunner, useQueuesVersion, type Queued } from "./queue";
-import { beginsDay, Day, Icon, type IconName, saidAt, Pulse, setMovingLights, useMovingLights, ChatTheme, Composer, Conversation, From, Mine, Notice, Theirs, Working, Standing, contextGauge, type Listening, COMPACT_SLOP, LINE, MOST_SCALE, RADIUS, SPACE, TIGHT_TEXT, TOUCH } from "chat-ui";
+import { beginsDay, Day, Icon, saidAt, Pulse, setMovingLights, useMovingLights, ChatTheme, Composer, Conversation, From, Mine, Notice, Theirs, Working, Standing, contextGauge, type Listening, AppBar, AppBarButton, APP_BAR_HEIGHT, COMPACT_SLOP, LINE, MOST_SCALE, RADIUS, SPACE, TIGHT_TEXT, TOUCH } from "chat-ui";
 import { usePalette, type Palette } from "./palette";
 import { readConnection, saveConnection, readMoving, saveMoving } from "./store";
 
@@ -79,9 +81,6 @@ function Root() {
   const [modelsError, setModelsError] = useState("");
   const [stack, setStack] = useState<View_[]>([{ name: "chats" }]);
   const view = top(stack);
-  // However it was opened: a tap, a notification, just started.
-  const front = view.name === "session" ? view.session.sid : view.name === "chat" ? view.chat.sid : "";
-  if (front) openedHere.add(front);
   const depth = useRef(stack.length);
   depth.current = stack.length;
   const onWeb = Platform.OS === "web" && typeof window !== "undefined";
@@ -229,7 +228,6 @@ function Root() {
               forgetDrafts();
               forgetQueues();
               forgetAttachments();
-              openedHere.clear();
             }
             await saveConnection(saved);
             setConnection(saved);
@@ -338,37 +336,6 @@ function Root() {
 
 type Styles = ReturnType<typeof makeStyles>;
 
-/** How tall the bar over every screen is: what opens under it starts there. */
-const HEADER_HEIGHT = 56;
-/** The square each button of the bar takes: a thumb's width, the icon in its middle. */
-const HEADER_BUTTON = 48;
-
-/** The title stays in the middle: both sides are as wide as the wider one, `buttons` buttons. A right
- * side too wide for that, `rightButtons`, is its own width: the title then gives way, off the middle,
- * rather than to nothing on a phone. */
-function Header({ styles, title, left, right, buttons = 1, rightButtons }: { styles: Styles; title: string; left?: React.ReactNode; right?: React.ReactNode; buttons?: number; rightButtons?: number }) {
-  const side = { width: HEADER_BUTTON * buttons };
-  const rightSide = rightButtons ? { width: HEADER_BUTTON * rightButtons } : side;
-  return (
-    <View style={styles.header}>
-      <View style={[styles.headerSide, side]}>{left}</View>
-      <Text style={styles.headerTitle} numberOfLines={1} ellipsizeMode="tail" accessibilityRole="header">
-        {title}
-      </Text>
-      <View style={[styles.headerSide, rightSide, { justifyContent: "flex-end" }]}>{right}</View>
-    </View>
-  );
-}
-
-/** A button of the bar: a drawn symbol, named for a screen reader by what it does. */
-function HeaderButton({ styles, icon, label, onPress, disabled = false, testID }: { styles: Styles; icon: IconName; label: string; onPress: () => void; disabled?: boolean; testID?: string }) {
-  return (
-    <Pressable style={[styles.headerButton, disabled && { opacity: 0.4 }]} onPress={onPress} disabled={disabled} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ disabled }} testID={testID}>
-      <Icon name={icon} color={styles.link.color} />
-    </Pressable>
-  );
-}
-
 /** How much of its plan's limit the chat's engine has used, beside its menu: the number, said as used,
  * with "wk" or "5h" so that it is not read as the context; its level in its colour, its icon's shape
  * and its words. A reading that has reset is a dash, one only old is dimmed. Nothing when none was
@@ -401,21 +368,43 @@ const ENGINE_WORD: Record<string, string> = { claude: "claude", codex: "chatgpt"
 /** An engine's box in the list: its plan's most used window, the number in its level's colour, the
  * engine's word under it, the box edged in the engine's colour. A tap opens the limits. Nothing when
  * the server shows no limit of it. */
-function LimitBox({ styles, engine, box, onPress }: { styles: Styles; engine: "claude" | "codex"; box: ReturnType<typeof boxFor>; onPress: () => void }) {
+function LimitBox({ styles, engine, box, onPress, inBar = false }: { styles: Styles; engine: "claude" | "codex"; box: ReturnType<typeof boxFor>; onPress: () => void; inBar?: boolean }) {
   if (!box) return null;
   const colour = box.level === "critical" ? styles.error.color : box.level === "warning" ? styles.warn.color : styles.countFigure.color;
   return (
-    <Pressable style={[styles.countBox, { borderColor: engine === "claude" ? styles.claudeEdge.color : styles.codexEdge.color }, box.stale && { opacity: 0.6 }]} onPress={onPress} hitSlop={COMPACT_SLOP} accessibilityRole="button" accessibilityLabel={box.label} testID={`box-${engine}`}>
+    <Pressable style={[styles.countBox, inBar && styles.barBox, { borderColor: engine === "claude" ? styles.claudeEdge.color : styles.codexEdge.color }, box.stale && { opacity: 0.6 }]} onPress={onPress} hitSlop={inBar ? { top: COMPACT_SLOP, bottom: COMPACT_SLOP } : COMPACT_SLOP} accessibilityRole="button" accessibilityLabel={box.label} testID={`box-${engine}`}>
       <Text style={[styles.countFigure, { color: colour }]} numberOfLines={1} maxFontSizeMultiplier={MOST_SCALE}>{box.figure}</Text>
       <Text style={styles.countWord} numberOfLines={1} maxFontSizeMultiplier={MOST_SCALE}>{ENGINE_WORD[engine]}</Text>
     </Pressable>
   );
 }
 
+/** The engines whose plans the list shows, in this order. */
+const ENGINES = ["claude", "codex"] as const;
+
+/** The engines' boxes, in the bar or on a line: a dash in each while the server is first asked. */
+function LimitBoxes({ styles, plan, onOpen, inBar = false }: { styles: Styles; plan: ReturnType<typeof usePlanLimits>; onOpen: (engine: "claude" | "codex") => void; inBar?: boolean }) {
+  return (
+    <>
+      {ENGINES.map((engine) => {
+        const box = boxFor(plan.limits, engine, plan.now);
+        return box ? (
+          <LimitBox key={engine} styles={styles} engine={engine} box={box} onPress={() => onOpen(engine)} inBar={inBar} />
+        ) : plan.reading ? (
+          <View key={engine} style={[styles.countBox, inBar && styles.barBox]} accessibilityLabel={`${ENGINE_WORD[engine]} limit, being read`} testID={`box-${engine}-reading`}>
+            <Text style={[styles.countFigure, { color: styles.muted.color }]} maxFontSizeMultiplier={MOST_SCALE}>–</Text>
+            <Text style={styles.countWord} numberOfLines={1} maxFontSizeMultiplier={MOST_SCALE}>{ENGINE_WORD[engine]}</Text>
+          </View>
+        ) : null;
+      })}
+    </>
+  );
+}
+
 /** The plan's limits as the server last read them, asked again each minute while a chat is open; its
  * clock is the server's, which `at` and `resets_at` are of. A server that shows none is not asked again. */
-function usePlanLimits(connection: Connection): { limits: PlanLimit[]; now: number; problem: string } {
-  const [got, setGot] = useState<{ limits: PlanLimit[]; skew: number; problem: string }>({ limits: [], skew: 0, problem: "" });
+function usePlanLimits(connection: Connection): { limits: PlanLimit[]; now: number; problem: string; reading: boolean; none: boolean } {
+  const [got, setGot] = useState<{ limits: PlanLimit[]; skew: number; problem: string; asked?: boolean; none?: boolean }>({ limits: [], skew: 0, problem: "" });
   const [, setTick] = useState(0);
   useEffect(() => {
     let live = true;
@@ -423,10 +412,11 @@ function usePlanLimits(connection: Connection): { limits: PlanLimit[]; now: numb
     const look = () => {
       if (off) return;
       planLimits(connection).then(
-        ({ limits, now }) => live && setGot({ limits, skew: now - Date.now() / 1000, problem: "" }),
+        ({ limits, now }) => live && setGot({ limits, skew: now - Date.now() / 1000, problem: "", asked: true }),
         (failed: { code?: string; message?: string }) => {
           off = failed?.code === "not_set";
-          if (live) setGot((was) => ({ ...was, problem: off ? "" : failed?.message || "The limits could not be read." }));
+          // A server that shows none now has none: what it showed before is not kept.
+          if (live) setGot((was) => (off ? { limits: [], skew: 0, problem: "", asked: true, none: true } : { ...was, problem: failed?.message || "The limits could not be read.", asked: true }));
         },
       );
     };
@@ -440,12 +430,7 @@ function usePlanLimits(connection: Connection): { limits: PlanLimit[]; now: numb
       clearInterval(timer);
     };
   }, [connection]);
-  return { limits: got.limits, now: Date.now() / 1000 + got.skew, problem: got.problem };
-}
-
-/** Back one screen: the arrow alone, as on every phone; the gesture and the browser's Back do it too. */
-function BackButton({ styles, label = "Back", onPress }: { styles: Styles; label?: string; onPress: () => void }) {
-  return <HeaderButton styles={styles} icon="back" label={label} onPress={onPress} testID="header-back" />;
+  return { limits: got.limits, now: Date.now() / 1000 + got.skew, problem: got.problem, reading: !got.asked, none: !!got.none };
 }
 
 function Link({ styles, label, onPress, disabled = false }: { styles: Styles; label: string; onPress: () => void; disabled?: boolean }) {
@@ -492,7 +477,7 @@ function ServerView({
 
   return (
     <View style={{ flex: 1 }}>
-      <Header styles={styles} title={onCancel ? "Settings" : "Connect"} left={onCancel ? <BackButton styles={styles} onPress={onCancel} /> : null} />
+      <AppBar title={onCancel ? "Settings" : "Connect"} back={onCancel ? { label: "Back", onPress: onCancel } : undefined} />
       <View style={styles.form}>
         <Text style={styles.section}>Connection</Text>
         <Text style={styles.label}>Address</Text>
@@ -530,9 +515,6 @@ function draftLine(session: MachineSession): string {
   const files = attachmentsLeft(key);
   return draftOf(key).replace(/\s+/g, " ").trim() || (files ? `${files} ${files === 1 ? "file" : "files"}` : "");
 }
-
-/** The sessions opened here since the app started: they stay in the list though they are closed. */
-const openedHere = new Set<string>();
 
 function ChatsView({
   styles,
@@ -631,13 +613,12 @@ function ChatsView({
   const rows = useMemo(() => rowsOf(nested(sessions || [])), [sessions]);
   const searching = search.trim() !== "";
   useQueuesVersion();
-  const stays = (session: MachineSession) => openedHere.has(session.sid) || draftLine(session) !== "" || queueLine(session.sid) !== null;
   // A search looks through them all.
-  const looked = searching ? rows : shownOnes === "active" ? rows.filter((row) => isActive(row, stays)) : shownOnes === "closed" ? rows.filter((row) => !isActive(row, stays)) : rows;
+  const looked = searching ? rows : shownOnes === "active" ? rows.filter(isActive) : shownOnes === "closed" ? rows.filter(isClosed) : rows;
   const shown = looked.filter((row) => passes(row, filters) && matchesSearch({ title: row.heading, project: row.project, name: row.under, sid: row.session.sid, engine: row.agent }, search));
   /** Closed ones and active ones that the other filters let through: what the two buttons show. */
-  const closed = archived || searching ? 0 : rows.filter((row) => passes(row, filters) && !isActive(row, stays)).length;
-  const active = archived || searching ? 0 : rows.filter((row) => passes(row, filters) && isActive(row, stays)).length;
+  const closed = archived || searching ? 0 : rows.filter((row) => passes(row, filters) && isClosed(row)).length;
+  const active = archived || searching ? 0 : rows.filter((row) => passes(row, filters) && isActive(row)).length;
   const chosen = howMany(filters) + (archived ? 1 : 0);
   const narrowed = howMany(filters) > 0 || searching;
   const through = (list: typeof rows) => list.filter((row) => passes(row, filters)).length;
@@ -650,13 +631,13 @@ function ChatsView({
 
   return (
     <View style={{ flex: 1 }}>
-      <Header styles={styles} title={archived ? "Archived" : "Chats"} buttons={2} right={<>
-        <HeaderButton styles={styles} icon="plus" label="New" onPress={() => setPanel("new")} testID="header-new" />
-        <HeaderButton styles={styles} icon="more" label="More options" onPress={() => setPanel("more")} testID="header-more" />
+      <AppBar title={archived ? "Archived" : "Chats"} beside={sessions ? <LimitBoxes styles={styles} plan={plan} onOpen={(engine) => setPanel(`limits:${engine}`)} inBar /> : null} right={<>
+        <AppBarButton icon="plus" accessibilityLabel="New" onPress={() => setPanel("new")} testID="header-new" />
+        <AppBarButton icon="more" accessibilityLabel="More options" onPress={() => setPanel("more")} testID="header-more" />
       </>} />
       <Modal visible={panel === "new"} transparent animationType="none" onRequestClose={() => setPanel(null)}>
         <Pressable style={{ flex: 1 }} onPress={() => setPanel(null)} accessibilityLabel="Close menu">
-          <View style={[styles.menu, { top: insets.top + HEADER_HEIGHT }]} accessibilityRole="menu">
+          <View style={[styles.menu, { top: insets.top + APP_BAR_HEIGHT }]} accessibilityRole="menu">
             <Pressable style={styles.menuItem} onPress={() => open(onNewChat)} accessibilityRole="menuitem" accessibilityLabel="New chat">
               <Text style={styles.text}>New chat</Text>
               <Text style={styles.muted}>Just talks. It can't open the server's files.</Text>
@@ -671,7 +652,7 @@ function ChatsView({
       {/* Pulling the list down reads it again too; a drag cannot be the only way. */}
       <Modal visible={panel === "more"} transparent animationType="none" onRequestClose={() => setPanel(null)}>
         <Pressable style={{ flex: 1 }} onPress={() => setPanel(null)} accessibilityLabel="Close menu">
-          <View style={[styles.menu, { top: insets.top + HEADER_HEIGHT }]} accessibilityRole="menu">
+          <View style={[styles.menu, { top: insets.top + APP_BAR_HEIGHT }]} accessibilityRole="menu">
             <Pressable style={styles.menuItem} onPress={() => open(() => void load())} accessibilityRole="menuitem" accessibilityLabel="Refresh list">
               <Text style={styles.text}>Refresh</Text>
             </Pressable>
@@ -688,7 +669,7 @@ function ChatsView({
           filters={filters}
           onChange={setFilters}
           shown={shownOnes}
-          counts={archived ? (sessions ? { archived: through(rows) } : {}) : { active: through(rows.filter((row) => isActive(row, stays))), closed: through(rows.filter((row) => !isActive(row, stays))), all: through(rows) }}
+          counts={archived ? (sessions ? { archived: through(rows) } : {}) : { active: through(rows.filter(isActive)), closed: through(rows.filter(isClosed)), all: through(rows) }}
           count={sessions ? shown.length : undefined}
           onShown={setShownOnes}
           onClose={() => setPanel(null)} /> : null}
@@ -710,9 +691,7 @@ function ChatsView({
             accessibilityLabel="Search"
           />
           <Pressable style={[styles.filter, chosen > 0 && styles.filterOn]} onPress={() => setPanel("filters")} accessibilityRole="button" accessibilityLabel={chosen ? `Filters, ${chosen} on` : "Filters"}>
-            {[18, 12, 6].map((width) => (
-              <View key={width} style={[styles.filterLine, { width }, chosen > 0 && styles.filterLineOn]} />
-            ))}
+            <Icon name="filter" color={chosen > 0 ? styles.filterOn.borderColor : styles.text.color} />
           </Pressable>
         </View>
         {chosen ? (
@@ -720,27 +699,22 @@ function ChatsView({
             {QUESTIONS.flatMap(({ id }) =>
               filters[id].map((value) => (
                 <Pressable key={`${id}:${value}`} style={styles.chip} hitSlop={6} onPress={() => setFilters(toggled(filters, id, value))} accessibilityRole="button" accessibilityLabel={`Remove the filter ${labelFor(id, value)}`}>
-                  <Text style={styles.chipText} numberOfLines={1}>{`${labelFor(id, value)}  ✕`}</Text>
+                  <Text style={[styles.chipText, { flexShrink: 1 }]} numberOfLines={1}>{labelFor(id, value)}</Text>
+                  <Icon name="close" size={LINE.label.lineHeight} color={styles.chipText.color} />
                 </Pressable>
               )),
             )}
             {archived ? (
               <Pressable style={styles.chip} hitSlop={6} onPress={() => setShownOnes("active")} accessibilityRole="button" accessibilityLabel="Remove the filter Archived">
-                <Text style={styles.chipText}>Archived  ✕</Text>
+                <Text style={styles.chipText}>Archived</Text>
+                <Icon name="close" size={LINE.label.lineHeight} color={styles.chipText.color} />
               </Pressable>
             ) : null}
           </View>
         ) : null}
-        {/* One line at a phone's width: the limits on the left, the choice of closed or active filling
-            the rest; at a larger font the choice goes whole to a line of its own (UI/UX review, 2026-12-26). */}
+        {/* Over the chats, the choice of closed or active, the whole width; the limits went to a line of
+            their own over the search (UI/UX review, 2026-12-26). */}
         <View style={styles.countLine}>
-          {sessions ? (
-            (["claude", "codex"] as const).map((engine) => (
-              <LimitBox key={engine} styles={styles} engine={engine} box={boxFor(plan.limits, engine, plan.now)} onPress={() => setPanel(`limits:${engine}`)} />
-            ))
-          ) : (
-            <Text style={[styles.muted, { alignSelf: "center" }]}>{loading ? "Reading the server's sessions…" : ""}</Text>
-          )}
           {sessions && !archived && !searching && (closed || active) ? (
             <View style={styles.segments} accessibilityRole="radiogroup" accessibilityLabel="Show">
               {([["closed", closed], ["active", active]] as const).map(([to, n]) => {
@@ -808,7 +782,7 @@ function ChatsView({
             contextGauge(session.context_tokens, session.context_window)?.text.replace(" tokens", ""),
           ];
           return (
-            <Pressable style={styles.row} onPress={() => onSession(session, item.heading)} accessibilityRole="button" accessibilityLabel={[item.heading, session.engine, status, session.needs ? needWords(session.needs.kind) : "", draft ? "draft" : "", queued?.text ?? "", within].filter(Boolean).join(", ")}>
+            <Pressable style={styles.row} onPress={() => onSession(session, item.heading)} accessibilityRole="button" accessibilityLabel={[item.heading, session.engine, status, session.needs ? `${needWords(session.needs.kind)}${needDetail(session.needs) ? `: ${needDetail(session.needs)}` : ""}` : "", draft ? "draft" : "", queued?.text ?? "", within].filter(Boolean).join(", ")}>
               <View style={{ flex: 1 }}>
                 <View style={{ flexDirection: "row", gap: 10 }}>
                   {session.status === "busy" ? (
@@ -867,7 +841,7 @@ function PermissionView({ styles, asked, busy, problem, onAnswer }: { styles: St
   return (
     <View style={{ gap: 8 }} testID="permission">
       <Text style={styles.text}>{asked.tool}</Text>
-      {asked.text ? <Text style={styles.asked} numberOfLines={4} selectable>{asked.text}</Text> : null}
+      {asked.text ? <Text style={styles.asked} selectable>{asked.text}</Text> : null}
       {problem ? <Text style={styles.error} accessibilityLiveRegion="polite">{problem}</Text> : null}
       <View style={{ flexDirection: "row", alignItems: "center", justifyContent: "flex-end", gap: 20 }}>
         <Link styles={styles} label="Deny" onPress={() => onAnswer(false)} disabled={busy} />
@@ -879,11 +853,26 @@ function PermissionView({ styles, asked, busy, problem, onAnswer }: { styles: St
   );
 }
 
+/** What a session waits for: the hand, drawn (an emoji is each maker's own), then its words. */
 function Need({ styles, needs, lines }: { styles: Styles; needs: Needs; lines?: number }) {
   return (
-    <Text style={styles.need} numberOfLines={lines} accessibilityLiveRegion="polite">
-      {`✋ ${needWords(needs.kind)}${needs.text ? `: ${needs.text}` : ""}`}
-    </Text>
+    <View style={styles.marked}>
+      <Icon name="hand" size={LINE.label.lineHeight + SPACE.xs} color={styles.need.color} />
+      <Text style={[styles.need, styles.markedText]} numberOfLines={lines} accessibilityLiveRegion="polite">
+        {`${needWords(needs.kind)}${needDetail(needs) ? `: ${needDetail(needs)}` : ""}`}
+      </Text>
+    </View>
+  );
+}
+
+/** What went with a message: the file icon, then the names. */
+function Went({ names, style, color }: { names: string[]; style: StyleProp<TextStyle>; color: string }) {
+  if (!names.length) return null;
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: SPACE.xs }}>
+      <Icon name="file" size={LINE.label.lineHeight} color={color} />
+      <Text style={[style, { flexShrink: 1 }]}>{names.join(", ")}</Text>
+    </View>
   );
 }
 
@@ -1020,7 +1009,7 @@ function StartSessionView({ styles, connection, onBack, onStarted }: { styles: S
   const offered = foldersFor(folders || [], engine, search);
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
-      <Header styles={styles} title="New session" left={<BackButton styles={styles} onPress={onBack} />} />
+      <AppBar title="New session" back={{ label: "Back", onPress: onBack }} />
       <View style={styles.tabs} accessibilityRole="tablist">
         {(["claude", "codex"] as const).map((one) => (
           <Pressable
@@ -1176,7 +1165,7 @@ function QueuedBubble({ styles, item, place, now, onNow, onInto, onRemove }: { s
   return (
     <View style={[styles.queued, failed && styles.queuedFailed]} accessibilityLiveRegion={failed ? "polite" : undefined} testID="queued">
       <Text style={styles.text} selectable accessibilityLabel={`${failed ? "Message not sent" : `Queued message${place ? ` ${place}` : ""}`}: ${item.text}`}>{item.text}</Text>
-      {item.names.length ? <Text style={styles.muted}>{`📎 ${item.names.join(", ")}`}</Text> : null}
+      <Went names={item.names} style={styles.muted} color={styles.muted.color} />
       <Text style={[failed ? styles.danger : styles.muted, { fontSize: 13 }]}>{label}</Text>
       {item.state === "sending" ? null : (
         <View style={styles.queuedActions}>
@@ -1506,6 +1495,10 @@ function MachineSessionView({
   /** At work, or something from here is on its way: what is written now waits its turn. */
   // A prompt open on its screen (a permission, a question) would take a message as its answer.
   const working = running || pending !== null || queue.items.length > 0 || Boolean(needs?.open);
+  /** At work and asking nothing, with nothing of this screen's on its way: what is written goes into
+   * the work under way at once, as it does typed in the terminal (Claude Code takes it at its next
+   * step, Codex into the turn). Over a prompt it would be the answer, so then it waits in line. */
+  const intoNow = running && pending === null && !needs?.open && !queue.paused;
   const reply = (written = typed) => {
     const text = written.trim();
     if (!working) return void one.run(async () => void (await sendReply(written)));
@@ -1518,11 +1511,12 @@ function MachineSessionView({
     if (id) {
       givenBackFiles.set(id, giveBack);
       queuedStood.set(id, standing(messages || []));
+      if (intoNow) intoWork(session.sid, id);
     }
     setTyped("");
     setSent((now) => now + 1);
     const waiting = queuedCount(session.sid);
-    AccessibilityInfo.announceForAccessibility(waiting > 1 ? `Queued, ${waiting} waiting` : "Queued");
+    AccessibilityInfo.announceForAccessibility(intoNow ? "Sent into the work" : waiting > 1 ? `Queued, ${waiting} waiting` : "Queued");
   };
   /** Out of the line, and back in the box: written again from there, or dropped. */
   const takeBack = (item: Queued) => {
@@ -1682,11 +1676,10 @@ function MachineSessionView({
       follow
       onRefresh={load}
       head={<>
-      <Header styles={styles} title={heading} buttons={(planShown?.parts.length ?? 0) > 1 ? 1 : planShown || plan.problem ? 2.5 : 1} rightButtons={(planShown?.parts.length ?? 0) > 1 ? 3.75 : undefined}
-        left={<BackButton styles={styles} label="Back to chats" onPress={onBack} />}
+      <AppBar title={heading} back={{ label: "Back to chats", onPress: onBack }}
         right={<>
           <LimitBadge styles={styles} shown={planShown} problem={plan.problem} onPress={() => setPanel("limits")} />
-          <HeaderButton styles={styles} icon="more" label="Session options" onPress={() => setMenu(true)} disabled={one.busy} testID="header-more" />
+          <AppBarButton icon="more" accessibilityLabel="Session options" onPress={() => setMenu(true)} disabled={one.busy} testID="header-more" />
         </>}
       />
       <View style={{ paddingHorizontal: 16, paddingVertical: 8 }}>
@@ -1706,7 +1699,7 @@ function MachineSessionView({
       </View>
       <Modal visible={menu} transparent animationType="none" onRequestClose={() => setMenu(false)}>
         <Pressable style={{ flex: 1 }} onPress={() => setMenu(false)} accessibilityLabel="Close menu">
-          <View style={[styles.menu, { top: insets.top + HEADER_HEIGHT }]} accessibilityRole="menu">
+          <View style={[styles.menu, { top: insets.top + APP_BAR_HEIGHT }]} accessibilityRole="menu">
             {/* Pulling up at the end does it too; a drag cannot be the only way. */}
             <MenuItem styles={styles} label="Refresh" onPress={() => choose(load)} />
             <MenuItem styles={styles} label="Agents and commands" onPress={() => choose(() => setPanel("inside"))} />
@@ -1762,7 +1755,7 @@ function MachineSessionView({
               {pending === null || arrived(messages || [], stood.current, pending) ? null : (
                 <>
                   {beginsDay(messages || [], pendingAt) ? <Day at={pendingAt} /> : null}
-                  <Mine text={pending} time={saidAt(pendingAt, "mine")}>{pendingFiles.length ? <Text style={styles.sent}>{`📎 ${pendingFiles.join(", ")}`}</Text> : null}</Mine>
+                  <Mine text={pending} time={saidAt(pendingAt, "mine")}><Went names={pendingFiles} style={styles.sent} color={styles.sent.color} /></Mine>
                 </>
               )}
               {pending !== null || running ? (
@@ -1861,13 +1854,13 @@ function MachineSessionView({
           onStop={running && !stopping ? () => void halt() : undefined}
           stopName="Stop the current work"
           queues
-          sendName={working ? "Queue message" : undefined}
+          sendName={working && !intoNow ? "Queue message" : undefined}
           // It keeps its height while some wait: shrinking as it loses the keyboard, it would move
           // the queued ones from under the finger that taps them, and the tap would be lost.
           roomy={queue.items.length > 0}
           label="Reply"
           // One line at any letter size: a longer one wrapped, and the field cut its second line.
-          placeholder={waiting.length ? `Add to queue (${waiting.length})` : working ? "Reply (queued)" : "Reply"}
+          placeholder={waiting.length && !intoNow ? `Add to queue (${waiting.length})` : working && !intoNow ? "Reply (queued)" : "Reply"}
           editable={!(one.busy && pending === null)}
           // An open prompt does not stop writing: what is written waits in line until it is answered.
           blocked={one.busy && pending === null}
@@ -1918,7 +1911,7 @@ function NewChatView({
 }) {
   return (
     <View style={{ flex: 1 }}>
-      <Header styles={styles} title="Choose a model" left={<BackButton styles={styles} onPress={onBack} />} />
+      <AppBar title="Choose a model" back={{ label: "Back", onPress: onBack }} />
       {error ? (
         <View style={{ margin: 16, gap: 8 }}>
           <Text style={styles.error}>{error}</Text>
@@ -1960,11 +1953,11 @@ const dayOver = (said: Said[]) => (item: Said, index: number) => (item.at && beg
 
 /** What the person wrote, and under it what went with it: the files' names when sent from here,
  * and how many pictures when they were pasted somewhere else, which have no name. */
-function Wrote({ styles, content, at, images = 0 }: { styles: Styles; content: string; at?: string; images?: number }) {
+function Wrote({ styles, content, at, images = 0, files = [] }: { styles: Styles; content: string; at?: string; images?: number; files?: string[] }) {
   const wrote = writtenOf(content);
   const pictures = images ? `${images} ${images === 1 ? "picture" : "pictures"}` : "";
-  const went = [...wrote.files, ...(pictures ? [pictures] : [])];
-  return <Mine text={wrote.text} time={saidAt(at, "mine")}>{went.length ? <Text style={styles.sent}>{`📎 ${went.join(", ")}`}</Text> : null}</Mine>;
+  const went = [...wrote.files, ...files, ...(pictures ? [pictures] : [])];
+  return <Mine text={wrote.text} time={saidAt(at, "mine")}><Went names={went} style={styles.sent} color={styles.sent.color} /></Mine>;
 }
 
 /** An answer heard: read in parts by the server's voice. */
@@ -1977,13 +1970,22 @@ function useListening(connection: Connection): Listening {
 function useDrawn(styles: Styles, connection: Connection) {
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
   const listen = useListening(connection);
-  return (item: Said) => {
-    if (item.role === "user") return <Wrote styles={styles} content={item.content} at={item.at} images={item.images} />;
+  const drawn = (item: Said) => {
+    if (item.role === "user") return <Wrote styles={styles} content={item.content} at={item.at} images={item.images} files={item.files} />;
     if (item.role === "notice") return <Notice text={item.content} time={saidAt(item.at, "from")} />;
     if (item.role !== "agent") return <Theirs text={item.content} time={saidAt(item.at, "theirs")} tools listen={listen} />;
     const key = `${item.at} ${item.from} ${item.content}`;
     return <From name={item.from} text={item.content} time={saidAt(item.at, "from")} open={opened.has(key)} onOpen={() => setOpened((was) => new Set(was).add(key))} />;
   };
+  return (item: Said) =>
+    item.interrupted ? (
+      <View>
+        {drawn(item)}
+        <Text style={[styles.stopped, item.role === "user" && { alignSelf: "flex-end" }]}>Interrupted</Text>
+      </View>
+    ) : (
+      drawn(item)
+    );
 }
 
 function ChatView({
@@ -2009,6 +2011,7 @@ function ChatView({
   const [messages, setMessages] = useState<Said[] | null>(opened.sid ? null : []);
   const [menu, setMenu] = useState(false);
   const [typed, setTyped] = useDraft(opened.key);
+  const [pendingFiles, setPendingFiles] = useState<string[]>([]);
   const [pending, setPending] = useState<string | null>(null);
   const [pendingAt, setPendingAt] = useState("");
   const [partial, setPartial] = useState("");
@@ -2043,13 +2046,14 @@ function ChatView({
     const text = written.trim();
     if (!(text || files.ids.length) || pending !== null) return;
     const ids = files.ids;
-    const wrote = [text, ...files.names.map((name) => `📎 ${name}`)].filter(Boolean).join("\n");
+    const names = files.names;
     const before = messages || [];
     const at = new Date().toISOString();
     const giveBack = files.take();
     setTyped("");
     setProblem("");
-    setPending(wrote);
+    setPending(text);
+    setPendingFiles(names);
     setPendingAt(at);
     setPartial("");
     setStage("");
@@ -2065,10 +2069,10 @@ function ChatView({
     setPending(null);
     setPartial("");
     if (outcome.ok) {
-      setMessages([...before, { role: "user", content: wrote, at }, { role: "assistant", content: replyOf(outcome.output, outcome.text), at: new Date().toISOString() }]);
+      setMessages([...before, { role: "user", content: text, at, files: names }, { role: "assistant", content: replyOf(outcome.output, outcome.text), at: new Date().toISOString() }]);
       setChat((now) => ({
         ...now,
-        title: before.length ? now.title : titleOf(text || wrote),
+        title: before.length ? now.title : titleOf(text || names.join(", ")),
         sid: outcome.sid || now.sid,
         ...(outcome.used ? { tokens: outcome.used.tokens, window: outcome.used.window } : {}),
       }));
@@ -2084,7 +2088,7 @@ function ChatView({
 
   const said = messages || [];
   const drawn = useDrawn(styles, connection);
-  const shown: Said[] = pending === null ? said : [...said, { role: "user", content: pending, at: pendingAt }];
+  const shown: Said[] = pending === null ? said : [...said, { role: "user", content: pending, at: pendingAt, files: pendingFiles }];
 
   async function forget() {
     if (!(await confirmed("Delete this chat?", `"${chat.title}"`, "Delete"))) return;
@@ -2105,12 +2109,12 @@ function ChatView({
       follow={pending !== null}
       sent={pending === null ? undefined : shown.length}
       head={<>
-        <Header styles={styles} title={chat.title} left={<BackButton styles={styles} label="Back to chats" onPress={onBack} />}
-          right={<HeaderButton styles={styles} icon="more" label="Chat options" onPress={() => setMenu(true)} disabled={pending !== null} testID="header-more" />}
+        <AppBar title={chat.title} back={{ label: "Back to chats", onPress: onBack }}
+          right={<AppBarButton icon="more" accessibilityLabel="Chat options" onPress={() => setMenu(true)} disabled={pending !== null} testID="header-more" />}
         />
         <Modal visible={menu} transparent animationType="none" onRequestClose={() => setMenu(false)}>
           <Pressable style={{ flex: 1 }} onPress={() => setMenu(false)} accessibilityLabel="Close menu">
-            <View style={[styles.menu, { top: insets.top + HEADER_HEIGHT }]} accessibilityRole="menu">
+            <View style={[styles.menu, { top: insets.top + APP_BAR_HEIGHT }]} accessibilityRole="menu">
               {/* Pulling up at the end does it too; a drag cannot be the only way. */}
               <Pressable style={styles.menuItem} accessibilityRole="menuitem" accessibilityLabel="Refresh chat" onPress={() => {
                 setMenu(false);
@@ -2174,24 +2178,21 @@ function ChatView({
 
 function makeStyles(c: Palette) {
   return StyleSheet.create({
-    screen: { flex: 1, backgroundColor: c.bg },
-    header: { flexDirection: "row", alignItems: "center", height: HEADER_HEIGHT, paddingHorizontal: 4, borderBottomWidth: 1, borderColor: c.border, gap: 4 },
-    headerSide: { flexDirection: "row", alignItems: "center" },
-    headerButton: { width: HEADER_BUTTON, height: HEADER_BUTTON, alignItems: "center", justifyContent: "center" },
-    limit: { height: HEADER_BUTTON, minWidth: HEADER_BUTTON, paddingHorizontal: 4, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 3 },
+    screen: { flex: 1, backgroundColor: c.background },
+    limit: { height: TOUCH.min, minWidth: TOUCH.min, paddingHorizontal: SPACE.xs, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 3 },
     limitText: { fontSize: 13, fontWeight: "600", fontVariant: ["tabular-nums"] },
-    warn: { color: c.warn },
+    warn: { color: c.warnText },
     section: { color: c.text, fontSize: 15, fontWeight: "700" },
-    headerTitle: { flex: 1, textAlign: "center", fontSize: 17, fontWeight: "700", color: c.text },
     link: { color: c.accent, fontSize: 16, fontWeight: "600" },
     form: { padding: 16, gap: 8 },
     label: { color: c.muted, fontSize: 13, fontWeight: "600", marginTop: 8 },
-    field: { backgroundColor: c.card, color: c.text, borderColor: c.border, borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, fontSize: 16 },
+    // Its edge in `muted`: `border` was 1.31:1 (light) and 1.25:1 (dark), and a field's edge needs 3:1 (WCAG 1.4.11).
+    field: { backgroundColor: c.card, color: c.text, borderColor: c.muted, borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10, fontSize: 16 },
     button: { backgroundColor: c.accent, borderRadius: 10, paddingHorizontal: 18, paddingVertical: 12, alignItems: "center", alignSelf: "flex-end" },
     buttonText: { color: c.onAccent, fontSize: 16, fontWeight: "700" },
     menu: { position: "absolute", right: 12, minWidth: 180, maxWidth: 260, backgroundColor: c.card, borderColor: c.border, borderWidth: 1, borderRadius: 12, paddingVertical: 6, elevation: 8, boxShadow: "0 4px 16px rgba(0,0,0,0.25)" },
     menuItem: { paddingHorizontal: 18, paddingVertical: 13 },
-    blocking: { position: "absolute", top: HEADER_HEIGHT, left: 0, right: 0, bottom: 0, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(0,0,0,0.35)" },
+    blocking: { position: "absolute", top: APP_BAR_HEIGHT, left: 0, right: 0, bottom: 0, alignItems: "center", justifyContent: "center", backgroundColor: "rgba(0,0,0,0.35)" },
     blockingCard: { flexDirection: "row", alignItems: "center", gap: 12, maxWidth: "85%", backgroundColor: c.card, borderRadius: 12, padding: 18 },
     naming: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 16, paddingTop: 10 },
     // A line of state, not a message: no border, muted and small, so that it is not
@@ -2205,17 +2206,17 @@ function makeStyles(c: Palette) {
     // Three lines, each shorter: the usual sign for a filter.
     filter: { width: 48, height: 48, borderRadius: 10, borderWidth: 1, borderColor: c.border, backgroundColor: c.card, alignItems: "center", justifyContent: "center", gap: 4 },
     filterOn: { borderColor: c.accent },
-    filterLine: { height: 2, borderRadius: 1, backgroundColor: c.text },
-    filterLineOn: { backgroundColor: c.accent },
-    chip: { maxWidth: "100%", minHeight: 36, justifyContent: "center", paddingHorizontal: 12, borderRadius: 18, borderWidth: 1, borderColor: c.accent, backgroundColor: c.card },
+    chip: { maxWidth: "100%", minHeight: TOUCH.compact, flexDirection: "row", alignItems: "center", gap: SPACE.s, paddingHorizontal: SPACE.m, borderRadius: 18, borderWidth: 1, borderColor: c.accent, backgroundColor: c.card },
     chipText: { color: c.text, fontSize: 14 },
     row: { flexDirection: "row", alignItems: "center", backgroundColor: c.card, borderRadius: 12, borderWidth: 1, borderColor: c.border, padding: 14, gap: 12 },
     draft: { color: c.accent, fontSize: 14 },
     // As high as the boxes, which are their text and padding: nothing here sets a height.
-    countLine: { flexDirection: "row", flexWrap: "wrap", alignItems: "stretch", columnGap: SPACE.s, rowGap: SPACE.s },
+    stopped: { ...LINE.caption, color: c.muted, marginTop: SPACE.xxs, paddingHorizontal: SPACE.xs },
+    countLine: { flexDirection: "row" },
+    barBox: { minWidth: TOUCH.min + SPACE.m, paddingHorizontal: SPACE.xs, marginRight: SPACE.xs },
     // Like StudyTutor's practice table: a rounded cell, the number above, its word under it in muted.
     // 1 + 2 + 17 + 13 + 2 + 1 = 36.
-    countBox: { minWidth: 60, paddingHorizontal: SPACE.s, paddingVertical: SPACE.xxs, alignItems: "center", justifyContent: "center", borderRadius: RADIUS.s, borderWidth: 1, borderColor: c.border, backgroundColor: c.card },
+    countBox: { minWidth: 2 * TOUCH.compact, minHeight: TOUCH.compact, paddingHorizontal: SPACE.s, paddingVertical: SPACE.xxs, alignItems: "center", justifyContent: "center", borderRadius: RADIUS.s, borderWidth: 1, borderColor: c.border, backgroundColor: c.card },
     countFigure: { ...LINE.figure, ...TIGHT_TEXT, fontWeight: "700", fontVariant: ["tabular-nums"], color: c.text },
     countWord: { ...LINE.caption, ...TIGHT_TEXT, color: c.muted },
     claudeEdge: { color: c.claude },
@@ -2227,8 +2228,10 @@ function makeStyles(c: Palette) {
     segmentOn: { backgroundColor: c.accent },
     segmentText: { ...LINE.label, ...TIGHT_TEXT, color: c.text, fontWeight: "500" },
     segmentTextOn: { color: c.onAccent, fontWeight: "700" },
-    countWords: { flexGrow: 1, alignSelf: "center", textAlign: "right" },
+    countWords: { flexGrow: 1, textAlign: "center", textAlignVertical: "center", minHeight: TOUCH.compact, lineHeight: TOUCH.compact },
     need: { color: c.text, fontSize: 14, fontWeight: "700" },
+    marked: { flexDirection: "row", alignItems: "flex-start", gap: SPACE.xs },
+    markedText: { flexShrink: 1, lineHeight: LINE.label.lineHeight + SPACE.xs },
     needs: { marginHorizontal: 16, marginBottom: 4, padding: 10, gap: 4, borderRadius: 10, borderWidth: 1, borderColor: c.accent, backgroundColor: c.card },
     within: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", minHeight: 44, marginTop: 4 },
     withinText: { color: c.accent, fontSize: 14, flexShrink: 1 },

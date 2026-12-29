@@ -1,22 +1,23 @@
 # slack-app
 
 What people see of the session manager in Slack: each session as a card, answers with their buttons,
-the slash commands, the windows and the Home tab. It opens no connection and takes no message:
+the windows and the Home tab. It opens no connection and takes no message:
 [`slack-bridge`](../slack-bridge) does, finds this package by the entry point `slack_bridge.apps`, and
 draws with it.
 
 ```bash
 uv tool install 'apps/slack-bridge[agents,app]'
-slack-bridge check          # "listeners_registered": 18
+slack-bridge check          # "listeners_registered": 15
 ```
 
 | | |
 |---|---|
-| `/sessions [live\|all] [text]` | the sessions as cards; `health` and `help` too |
-| `/process <session> <instruction>` | an instruction to a session |
-| `/new [model] <prompt>` | a new session |
+| Home | the open sessions as cards, and a new one |
+| Messages | the app's private chat with each person: a message opens a session, its thread goes on with it, and what a button of Home answers arrives here |
 | on a card or an answer | Continuar, Última, Compact, Clear, Stop, Cerrar, Archivar |
-| Home | the same list, always there |
+
+It has no slash command: Slack offers an app's commands in every channel of the workspace, and they
+cannot be kept to the app's own tabs.
 
 Who may press a button, where an answer goes and what a session is belong to the bridge and the session
 manager: this package asks them through `slackbridge.surface.Surface`, and calls Slack only with its

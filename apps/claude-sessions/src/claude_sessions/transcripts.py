@@ -15,6 +15,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from opscore import jsonl
+
 from claude_sessions import paths
 
 TAIL_BYTES = 2_000_000
@@ -240,20 +242,23 @@ def last_response(sid: str) -> str | None:
 
 
 def ai_title(transcript: Path) -> str | None:
-    """The Claude-generated title (last ``ai-title`` record), if the session has one."""
+    """The Claude-generated title (last ``ai-title`` record), if the session has one.
+
+    Read back from the end, where the last one is, and only the lines that name one: read whole,
+    110 transcripts took half a second to list (measured 2026-12-26). One without a title is
+    still read through.
+    """
     if not transcript.is_file():
         return None
-    title: str | None = None
-    for line in transcript.open(encoding="utf-8", errors="ignore"):
-        if '"ai-title"' not in line:
-            continue
-        try:
-            record = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if record.get("type") == "ai-title" and record.get("aiTitle"):
-            title = str(record["aiTitle"])
-    return title
+    with transcript.open("rb") as handle:
+        for _, line in jsonl.backward(handle, ('"ai-title"',)):
+            try:
+                record = json.loads(line.decode("utf-8", "ignore"))
+            except json.JSONDecodeError:
+                continue
+            if record.get("type") == "ai-title" and record.get("aiTitle"):
+                return str(record["aiTitle"])
+    return None
 
 
 def first_prompt(transcript: Path) -> str:

@@ -528,6 +528,45 @@ def test_new_accepts_tmux_as_the_terminal(call: Any, monkeypatch: pytest.MonkeyP
     assert code == OK and opened[0][1] == "qwen-support-worker"
 
 
+def test_a_new_tmux_session_is_named_as_a_reopened_one_and_says_how_to_attach(
+    call: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule: without --name, a new session's tmux name is ``claude-<id8>``, as ``reopen``
+    names one, and ``where`` is the ``tmux attach -t`` command. It was ``claude <id8>``, with
+    a space, so ``tmux attach -t claude-<id8>`` failed and ``where`` was empty. Control:
+    with --name the name is kept as given, and a window title keeps the readable form."""
+    import re
+
+    import terminals
+
+    from claude_sessions import delivery
+
+    launched: list[str] = []
+
+    class FakeWorkerTmux:
+        def launch(self, name: str, cwd: str, argv: list[str]) -> tuple[bool, str]:
+            launched.append(name)
+            return True, ""
+
+    monkeypatch.setattr(delivery.cleanenv, "worker_tmux", lambda **_: FakeWorkerTmux())
+    code, answer = call("new", "hola", "--terminal", "tmux", "--confirm-prod-write")
+    assert code == OK and re.fullmatch(r"claude-[0-9a-f]{8}", launched[0])
+    assert answer["data"]["sid"].startswith(launched[0].removeprefix("claude-"))
+    assert answer["data"]["where"] == f"tmux attach -t {launched[0]}"
+    code, answer = call(
+        "new", "hola", "--name", "my-worker", "--terminal", "tmux", "--confirm-prod-write"
+    )
+    assert launched[1] == "my-worker" and answer["data"]["where"] == "tmux attach -t my-worker"
+    titles: list[str] = []
+    monkeypatch.setattr(
+        terminals,
+        "open_terminal",
+        lambda command, cwd, name="", terminal="": (titles.append(name), (True, "ok"))[1],
+    )
+    call("new", "hola", "--terminal", "konsole", "--confirm-prod-write")
+    assert re.fullmatch(r"claude [0-9a-f]{8}", titles[0])
+
+
 def test_new_without_a_prompt_starts_an_interactive_session(
     call: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:

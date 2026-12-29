@@ -17,6 +17,9 @@ bookkit export books/<book> --json out.json   # the bundle (--json - prints it)
 bookkit schema                                # bundle-v1.schema.json, as shipped
 bookkit spoken books/<book> --out dir [--lang es]  # dir/NN-slug.txt, the text a voice reads
 bookkit spoken-check books/<book> [--lang es] # what the spoken text cannot say, by locator
+bookkit narration-source books/<book> [--lang es] [--chapter 01-x.md]  # what a narrator works from
+bookkit narration-check books/<book> [--lang es] [--chapter 01-x.md]   # all that is wrong with it
+bookkit audio-sample books/<book> --section 01-x.md#1.2 --out one.ogg  # one section, to a file
 bookkit audio books/<book> --out dir [--lang es] [--per section|chapter|book] [--voice V]
                                               # the audiobook: Ogg Opus files and manifest.json
 bookkit audiences books/<book> [--topic T]   # who may know what (a topic: who may know it)
@@ -448,8 +451,8 @@ that declares no audiences is public: everything in it is for everyone, as befor
 MCP) works on the book as that audience may read it: the book is written to a temporary
 folder without the chapters, sections and typed blocks it does not see (nor the `spoken`
 block that speaks for a hidden typed block), in the book and every translation, with the
-concept map, hints and spoken map (whose keys are text) cut to what is left, the contents
-regenerated, and `book.toml` naming only titles and descriptions of audiences it knows; that
+concept map, hints and spoken map (whose keys are text) cut to what is left, its `[spoken]`
+table kept (a view is said as the book is; of its `terms`, those the text left holds), the contents regenerated, and `book.toml` naming only titles and descriptions of audiences it knows; that
 book must pass its check, so nothing it holds links out. Only a book that passes its check
 is restricted. The EPUB of a view is `<id>-<audience>.epub`, titled *Title (Audience
 title)*. An id the book does not declare is refused (exit 4); a public book is given whole,
@@ -458,7 +461,11 @@ public).
 
 **The bundle** of a book that declares audiences records, on every outline node, typed
 block, concept (whoever sees one of its sections) and translated node and block, its
-`audiences`: who may see it, in the book's order, so an application can filter; `book`
+`audiences`: who may see it, in the book's order, so an application can filter, and its
+`lowest_audience`: the one of them that includes no other, so an application whose readers
+climb the audiences in order can label a lesson with the step that opens it. It is null when
+there is not exactly one (a part both a client and an unrelated partner see), and only a
+label: the permission is `audiences`. `book`
 carries `audiences` (id, title, description, includes). A view's bundle adds
 `"audience": "<id>"` and names only the audiences it knows, so a staff bundle still says,
 for each part, whether a client may see it. The whole bundle holds everything: give an
@@ -621,7 +628,9 @@ are said:
 1. by the book's **spoken map**, `spoken/<lang>.json`, one per language (the book's own and
    each translation's): `{"exact text": "words"}`, the key a code span's text without its
    backticks, or text in prose as written, found wherever it stands as whole words. A code
-   span's key is matched whole, never inside a longer span;
+   span's key is matched whole, never inside a longer span, and a key that starts or ends
+   with a number never inside a longer decimal (`.5` is not found in `0.5`); a formula's key
+   written without its text's `_` and `*` is found too;
 2. else by the rules ([mathspeech](../mathspeech/README.md)), deterministic, in English and Spanish:
 
 | written | English | Spanish |
@@ -640,7 +649,14 @@ are said:
 | `sum_{i=1}^{n} a_i`, `lim_{x->0} f(x)`, `dL/dv` | the sum from i equals 1 to n of a sub i, the limit as x tends to 0 of f of x, the derivative of L with respect to v | la suma desde i igual a 1 hasta n de …, el límite cuando x tiende a 0 de …, la derivada de L respecto de v |
 | `[0, 1)`, `(a, b)`, `α`, `±`, `∞` | the interval from 0, included, to 1, excluded; the pair a, b; alpha; plus or minus; infinity | el intervalo de 0, incluido, a 1, excluido; el par a, b; alfa; más o menos; infinito |
 | `node.next`, `find_min()`, `__hash__`, `count += 1` | node dot next, find min, dunder hash, count is increased by 1 | node punto next, … |
-| `1,000`, `1.5` | 1000, 1.5 | 1000, 1 punto 5 |
+| `∇f`, `∇_x f` | the gradient of f, the gradient with respect to x of f | el gradiente de f, el gradiente respecto de x de f |
+| `1,000`, `1.5`, `.5` | 1000, 1.5, point 5 | 1000, 1 punto 5, punto 5 |
+
+In prose, `−` (U+2212) is always a minus, a spaced `·` is *times* between math and a
+separator between words (beside one formula only, it is **unsaid**), `x[n]` is *x at n*
+(`note[3]` stays), `a[l..r]` *a at l to r*, `w*` *w star*, and a Spanish *y* or *o* before a bracket joins two formulas
+(`O(n) y (n - 1)`). Stars and underscores that belong to formulas (`a*b + c*d`,
+`∑_(i,j) w_(i,j)`) are not taken for emphasis.
 
 A span of plain words (`hash table`) is read as it is, and one of words around formulas
 (`K_n has (n-1)!/2`) as prose. A span the rules cannot read with confidence (a file name, a
@@ -712,11 +728,45 @@ lang = { example = "en", mistake = "en" }
 ```
 
 Its text fields are read in that language, its label (*Ejemplo.*) in the section's, and a
-`<span lang="es">` inside it marks a run back. The spoken text reads each run with that
-language's rules and labels (`O(n)` in an English run is *big O of n*) and keeps where each
+`<span lang="es">` inside it marks a run back.
+
+A translation that keeps some of the book's text as it is (an English course's Spanish
+translation keeps its headings, exercises and rules in English) says so once:
+
+```toml
+[spoken]
+untranslated = true
+```
+
+and in each translation a heading's title, a typed block's text field (an option, a hint,
+a solution, an accepted answer, a figure's caption or alt, a declared kind's field, its
+title, an entity's name, alias or attribute value) or a shaped object's text left exactly as
+the book has it is read in the book's language; what it did translate, and the labels (*Ejercicio*, *Pista:*), stay in the
+translation's. The book's own spoken text does not change. A heading or block is matched
+by its locator, a block by its kind and id. It is off by default: a Spanish heading
+identical to the English one (*Variables*) would be read in English.
+
+Code words and product names inside another language's text are read in theirs when the
+book lists them, by language:
+
+```toml
+[spoken]
+terms = { en = ["pull request", "while", "node.next"] }
+```
+
+A term is read in its language wherever a text in another one holds it exactly as written,
+as whole words of prose or as a whole code span; the spoken map's words for it win. There is
+no list of its own: nothing is read so unless the book declares it. `check` refuses a
+language that is not a tag, a value that is not a list of text, and a term in two languages.
+
+The spoken text reads each run with that language's rules, labels and spoken map (`O(n)` in
+an English run is *big O of n*, and `=` is the English map's *means* where the Spanish map
+says *significa*) and keeps where each
 run starts and ends, so an audiobook gives it to the voice of its language: the text files
 of `bookkit spoken` have no marks, and the spoken chapter's `marked` text splits into
-`(language, text)` segments (`spoken.segments`). The EPUB gives the span a real `lang` (a
+`(language, text)` segments (`spoken.segments`). The punctuation a run starts with
+(the period after an English title in a Spanish heading) ends the run before it, so no voice
+is asked to say a lone period and the one before pauses for it. The EPUB gives the span a real `lang` (a
 screen reader switches voice).
 
 `check` refuses a span whose `lang` is not a language tag, one not closed on its line, one
@@ -740,11 +790,80 @@ read: a voice would say it letter by letter. The word it transcribes stays; a pa
 holding one goes whole, and so do the places it leaves in a list (`forms: /a/, /b/ and /c/.`
 is read *forms.*). A span is a transcription when it holds a letter only IPA uses, so `/t/`,
 `and/or` and a path are read as before; one the spoken map has a key for is read the map's way.
+A sentence whose noun is the transcription loses it (*Short /ɪ/ and /ʊ/ have no mark*):
+`spoken-check` lists it as `MAYBE`, without failing, for the writer to give it a `spoken`
+block or the transcription its words in the map.
 
 Which runs are in another language is said by these marks, never guessed. `spoken-check`
 does list, as `MAYBE` and without failing, a run in English or Spanish text that looks
 written in the other and is not marked: three words or more between punctuation, quotes or
 emphasis, two of them words only the other language uses often and none of the section's.
+
+### Narration
+
+A section read as written is not a section explained: a narration rewrites it for the ear,
+in each language, and the spoken text reads it instead. It lives beside the book, one file
+per chapter and language, `narration/<lang>/<NN-slug>.md` (the book's language or a
+translation's):
+
+```markdown
+## <a id="1.11"></a>Los verbos <span lang="en">have</span> y <span lang="en">has</span>
+<!-- source: 3f2a9c1b07de words: 412 -->
+
+En esta lección aprendes a decir qué tienes y quién es tu familia.
+
+[[exercises]]
+```
+
+An entry is a heading of the book's level with the book's anchor and the title to say
+(read under the book's label, *Sección 1 punto 11: …*); the line after it is its **stamp**;
+then paragraphs, read as a `spoken` block is (spans and mentions, nothing else). It replaces
+the reading of its heading and its own text up to the next heading, but not its
+subsections (each is an entry of its own) nor its exercises: each is still read as the book
+has it, answered in place, where `[[exercises]]` (every one not yet placed) or
+`[[exercise <id>]]` puts it, the rest after the narration. What the text it replaces could
+not say is no longer unsaid.
+
+The stamp's `source` is the first 12 hex digits of the SHA-256 of what the entry replaces:
+the heading line and every line to the next heading, outside fences, without each
+`exercise` fence and the `spoken` fence right after one, each line stripped, empty lines
+dropped, joined by newlines. An entry whose source changed is **stale** and is not played,
+nor one without a stamp: the section is read as written, so nothing out of date is said.
+`spoken --json` gives each entry's state (`played`, `stale`, `unstamped`, `unknown`, or a
+`problem` in the file) as `narration`. `bookkit narration-source <book> [--lang]
+[--chapter]` gives, for each heading, the reading a narration replaces (runs as `<span
+lang>`), its `source`, its `words` (without the label) and its exercises' ids: what a
+narrator writes from and stamps with. A book without a `narration` folder is read as before.
+
+**`check` holds a narration's form** (rules `narration` and `lang-span`), since what is
+malformed is said wrong or never heard, with nothing to tell the writer: a file of a language
+or a chapter the book lacks; a heading without the book's anchor, of an anchor the book lacks,
+at another level, narrated twice or without a title; a missing stamp; an exercise mark that is
+unknown, not a paragraph of its own, or names an exercise its section lacks or one already
+placed; a comment inside a line of text; a span as in prose. A **stale** entry passes: it is
+not played, so the book says nothing wrong, and refusing it would fail the check at every edit
+of a narrated section (and with it scaffolding and export) until someone narrated it again.
+Freshness is a report.
+
+**`narration-check` is that report**, for whoever writes narrations: the form, and
+
+- a stale entry (`narration-stale`), an error;
+- an entry's length (`narration-length`): the words of its title and body over the words of
+  the reading it replaces, counted in the book now, not read from the stamp. Outside 0.8 to
+  2.5 is a warning, outside 0.5 to 4 an error; a source under 50 words may have a narration
+  up to 50 words longer whatever the ratio, as a heading alone still needs a sentence. The
+  limits are first guesses, to be set by measured narrations;
+- every item of `spoken-check`, narrated section or not, an error;
+- the headings without an entry (`missing`), which are read as written: listed, no error.
+
+It checks every language unless `--lang` names one, and exits non-zero on an error. `--json`
+gives `{book, problems, languages: [{lang, ok, entries: [{locator, state, words,
+source_words, ratio}], problems, warnings, missing, unsaid}]}`, `state` being `fresh`,
+`stale`, `unstamped` or `unknown`; the outer `problems` are the files of no language or
+chapter of the book, reported when neither `--lang` nor `--chapter` is given.
+
+An audience's view (*Audiences*) of a book that declares audiences leaves its narrations
+out: with `--audience` such a book is read as written.
 
 ## Audio
 
@@ -760,8 +879,17 @@ and paragraphs 0.4 s apart; `ffmpeg` encodes (without it, it refuses before sayi
 format "bookkit.audio", version 1, book, lang, audience, per, voice, command
 items  locator, title, file, seconds, sha256 (of the file), text_sha256 (of the segments,
        as `spoken --json` gives it), unsaid (what was read without confidence),
-       segments: [{lang, start, end, paragraph, mention?}]
+       segments: [{lang, text, start, end, paragraph, mention?, runs?}]
 ```
+
+`--one-voice` says each paragraph in one call, in the item's language: a run in another language
+goes between « and » (`Lo correcto es «She works at a university.»`), for a voice that speaks both
+and is told, by the command's own arguments, to say what is quoted in its language
+(`BOOKKIT_TTS="speak --voice serena --instructions '…'"`). The intonation then carries across the
+change of language, where two voices joined run by run restart it. Each segment keeps its runs
+(`runs: [{lang, text, mention?}]`), so a reader still shows each in its language; `text_sha256` is
+the hash of what is read, as without it. `--chapter NN-slug.md` builds that chapter's items only,
+in an `OUT` of their own (a build removes the files its manifest does not list).
 
 Every segment's audio is kept in `OUT/.cache` under the hash of its text, language,
 mention, voice and command: a rebuild says only what changed, and an item whose text did
@@ -769,6 +897,11 @@ not change is not encoded again (another voice or command is another build). A f
 book no longer makes is removed. **Audio never goes into a repository**: `OUT` inside a git
 work tree is refused unless git ignores it. A reader app syncs by the manifest: an item
 whose `text_sha256` changed is stale, and one with `unsaid` 0 is ready.
+
+`bookkit audio-sample --section 01-x.md#1.2 --out one.ogg` says one section the same way, its
+narration included, into that one file: what to listen to before building a book. It plays
+nothing, refuses without `--out`, and leaves no cache or manifest; a subsection is said in its
+section.
 
 ## EPUB
 
@@ -787,7 +920,8 @@ build reproducible.
 ```
 format "bookkit.bundle", version 1
 book         id, title, language, version, levels, description, author, entity_types?,
-             block_fields?, block_types?, exercise_types?, level_texts?, retired?
+             block_fields?, block_types?, exercise_types?, level_texts?, retired?,
+             spoken_lang?, spoken_mention?
 chapters     file, number, title, preamble, front_matter (optional: the file's front matter)
 outline      locator, file, anchor, depth, title (no * or `), parent, text
 concepts     id, title, level, sections
@@ -798,8 +932,8 @@ spoken       optional, `export --spoken`: {lang: {chapters: [file, text], unsaid
 audience     optional, `export --audience`: the audience the bundle holds
 ```
 
-In a book that declares audiences, `book.audiences`, and an `audiences` list on each outline
-node, concept, block and translated node and block (*Audiences*).
+In a book that declares audiences, `book.audiences`, and an `audiences` list and a
+`lowest_audience` on each outline node, concept, block and translated node and block (*Audiences*).
 
 A node's `text` is its heading line up to the next heading, byte for byte but for its
 audience mark: the mark is who may read the section, given in `audiences`, not text a reader
@@ -1017,7 +1151,7 @@ read with `safe_load` only).
 
 ## Tests
 
-609 offline tests: every rule refused on a mutation of the good fixture book
+696 offline tests: every rule refused on a mutation of the good fixture book
 (`tests/fixtures/books/good` has every block kind and a figure spec; `bad-exercise` breaks
 four rules at once), the EPUB checks each shown to fail, the bundle against its schema,
 scaffolding and the MCP round trip, the read-only server a host mounts, the spoken rules on the owner's examples in both
@@ -1054,4 +1188,8 @@ fixture that passes, the output held to `tools/skillcheck.py`, code blocks byte 
 exercises, hints and spoken blocks absent, links kept inside or naming the book, an
 audience's skill without what it may not see beside the whole one, `--check` green on fresh
 output and red on an edit, a missing, an extra file and a stale folder, a folder without the
-marker refused, and every kind and a translation rendered.
+marker refused, and every kind and a translation rendered; and narrations
+(`tests/test_narration.py`, `tests/test_narration_check.py`): what is played and what is not,
+each form rule refused beside a narration that passes, a stale entry that passes `check` and
+fails the report, each length limit on both sides, and a sample said by a fake voice; and declared terms, emphasis
+beside formulas and a sentence that needs its transcription, each beside its control.

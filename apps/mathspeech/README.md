@@ -9,7 +9,7 @@ reading an answer aloud.
 ```python
 from mathspeech import say, say_prose
 
-say("O(n log n)", "en").text            # 'big O of n log n'
+say("O(n log n)", "en").text  # 'big O of n log n'
 said, readings = say_prose("Each step costs O(1), so n steps cost O(n).", "es")
 # said: the prose with each formula in words; readings: (formula, Said) for each one
 ```
@@ -20,6 +20,8 @@ said, readings = say_prose("Each step costs O(1), so n steps cost O(n).", "es")
 - `say_prose(prose, lang, words=None)` reads each formula found in a run of prose and leaves
   the words around them as they are. `words` maps exact text to its words, and wins over the
   rules wherever that text stands (a book's spoken map).
+- `broken_by_ipa(prose, words=None)` lists the places where leaving a transcription between
+  slashes unread takes a word its sentence needs.
 - `formulas(prose)` gives the spans `say_prose` would read.
 - `LANGS` is `("en", "es")`. Any other language reads every formula as not said.
 

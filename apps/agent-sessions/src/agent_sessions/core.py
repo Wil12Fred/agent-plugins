@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import time
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from logging import getLogger
 from pathlib import Path
 from typing import Any
 
+from agent_sessions import engine_limit
 from agent_sessions import routes as routes_mod
+from agent_sessions import scope as scope_mod
 from agent_sessions import settings as settings_mod
 from agent_sessions.alerts import Limits
 from agent_sessions.catchup import CatchUp
@@ -17,6 +19,7 @@ from agent_sessions.conversation import Dedup, Start, in_thread
 from agent_sessions.delivery import Delivery
 from agent_sessions.following import Follower
 from agent_sessions.items import ItemLedger
+from agent_sessions.managed import RoutedWorkers
 from agent_sessions.notices import Notices
 from agent_sessions.opening import Opener
 from agent_sessions.ports import Channel
@@ -55,6 +58,22 @@ class Core:
     limits: Limits
     dedup: Dedup
     seams: Seams
+    views: dict[str, Core] = field(default_factory=dict, compare=False, repr=False)
+
+    def seen_by(self, client: str) -> Core:
+        """This session manager as the channel ``client`` sees it: the sessions of its projects.
+        The same one each time: what it follows is remembered there."""
+        if client not in self.views:
+            sessions = self.sessions.seen_by(scope_mod.of(self.settings, client))
+            self.views[client] = replace(
+                self,
+                sessions=sessions,
+                opener=Opener(sessions, self.seams.sleep, self.seams.monotonic),
+                follower=Follower(
+                    sessions, self.seams.start, self.seams.sleep, self.seams.monotonic
+                ),
+            )
+        return self.views[client]
 
     @property
     def ledger(self) -> ItemLedger:
@@ -92,7 +111,13 @@ def worker_of(routes: Routes, records: AlertStore) -> Callable[[str], str | None
 
     def find(sid: str) -> str | None:
         for name, route in sorted(routes.workers(records.instances(), records.engines()).items()):
-            if route.runtime.owns(records.worker_record(name), sid):
+            profile = routes.profiles.get(route.profile)
+            record = records.worker_record(
+                name,
+                route.runtime.key,
+                default_engine=profile.engine if profile is not None else "",
+            )
+            if route.runtime.owns(record, sid):
                 return name
         return None
 
@@ -134,21 +159,22 @@ def audience(plugins: Registry) -> Callable[[], str]:
     return label
 
 
-def sessions_only(settings: Settings, seams: Seams | None = None) -> Sessions:
+def sessions_only(settings: Settings, seams: Seams | None = None, *, client: str = "") -> Sessions:
     """Sessions without the rest: a routes file that does not validate must not stop a listing.
     The routes are read when something is archived, and then they must."""
     seams = seams or Seams()
     plugins = registry(settings, seams)
 
-    def find(sid: str) -> str | None:
+    def load() -> tuple[Routes, AlertStore]:
         routes = routes_mod.load(settings, plugins.workers())
-        return worker_of(routes, store(settings, routes, seams))(sid)
+        return routes, store(settings, routes, seams)
 
     def apps() -> Callable[[dict[str, Any]], str]:
-        routes = routes_mod.load(settings, plugins.workers())
-        return app_of(routes, store(settings, routes, seams))
+        return app_of(*load())
 
-    return Sessions(plugins.engines, settings, find, audience(plugins), apps)
+    workers = RoutedWorkers(load, settings["launch_grace"])
+    found = Sessions(plugins.engines, settings, workers, audience(plugins), apps)
+    return found.seen_by(scope_mod.of(settings, client, required=True)) if client else found
 
 
 def build(
@@ -164,12 +190,16 @@ def build(
     plugins = registry(settings, seams)
     settings = settings.with_channels(plugins.channels())
     routes = routes_mod.load(settings, plugins.workers())
+    routes = replace(
+        routes,
+        planned=engine_limit.choices(routes.profiles, settings["limits_command"]),
+    )
     routes_mod.check_via(routes, plugins.channels())
     records = store(settings, routes, seams)
     sessions = Sessions(
         plugins.engines,
         settings,
-        worker_of(routes, records),
+        RoutedWorkers(lambda: (routes, records), settings["launch_grace"]),
         audience(plugins),
         lambda: app_of(routes, records),
     )
@@ -189,9 +219,10 @@ def build(
         seams=seams,
     )
     for channel in plugins.channels():
+        seen = core.seen_by(channel.key)  # one given a project that is not there stops the start
         bind = getattr(channel, "bind", None)
         if bind is not None:
-            bind(core)
+            bind(seen)
     return core
 
 

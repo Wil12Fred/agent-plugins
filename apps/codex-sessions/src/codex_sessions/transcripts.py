@@ -16,9 +16,11 @@ import json
 import os
 import re
 from dataclasses import dataclass
+from io import BufferedIOBase
 from pathlib import Path
 from typing import Any
 
+from opscore import jsonl
 from opscore.errors import BridgeError, NotFoundError, ValidationError
 from opscore.said import Said
 
@@ -161,6 +163,185 @@ def parse_session(path: Path) -> CodexSession | None:
     )
 
 
+_PROMPT_MARKS = ('"user_message"', '"role":"user"')
+_HEAD_MARKS = ('"session_meta"', *_PROMPT_MARKS)
+"""What a line of the head must hold to describe the session or open it.
+
+Codex writes its JSON compact, letters unescaped, so a record of these kinds holds its mark as
+written here; a mark inside a string is escaped (``\\"role\\":\\"user\\"``) and does not."""
+_TAIL_MARKS = (
+    '"turn_context"',
+    '"token_count"',
+    '"agent_message"',
+    '"task_complete"',
+    '"assistant"',
+)
+"""What a line must hold to change what :func:`parse_session` keeps last."""
+_PROMPT_BYTES = tuple(mark.encode() for mark in _PROMPT_MARKS)
+_KIND = b'"type":"'
+_COMPACTED = b'compacted"'
+
+
+def _compacted(line: bytes) -> bool:
+    """A ``compacted`` record, which :func:`parse_session` passes over.
+
+    It holds the history it replaced as JSON of its own, every mark in it, and is the largest
+    line there is: measured on 2026-12-26, 25 MB of a 26 MB transcript, and parsing it was most of
+    the time. Its kind is the first ``"type"`` of the line, as Codex writes the record's own keys
+    before its payload.
+    """
+    kind = line.find(_KIND)
+    return kind >= 0 and line.startswith(_COMPACTED, kind + len(_KIND))
+
+
+def _record(line: bytes) -> Any:
+    """The record of a line as :func:`parse_session` reads it; ``None`` when it does not parse,
+    or is one that one passes over (:func:`_compacted`)."""
+    if _compacted(line):
+        return None
+    try:
+        return json.loads(line.decode("utf-8", "ignore"))
+    except json.JSONDecodeError:
+        return None
+
+
+def scan_session(path: Path) -> CodexSession | None:
+    """:func:`parse_session`'s answer, field for field, read from both ends of the transcript.
+
+    What it keeps first (the session's description, its opening prompt) is read from the start
+    until found; what it keeps last (the answer, the context, where and with what model it last
+    ran) from the end back until found. Only a line that could change one is parsed. Measured on
+    2026-12-26, 192 transcripts, 1 GB: 2.3 s read whole, 0.09 s so. A transcript that lacks one
+    of them is still read through, from that end: one opened by an agent has its first prompt a
+    person wrote, if any, near its end.
+    """
+    match = UUID_RE.search(path.name)
+    sid = match.group(1) if match else None
+    try:
+        with path.open("rb") as handle:
+            meta_at, meta, first_user = _head(handle)
+            last_response, tokens, window, cwd, model = _back(handle, meta_at, meta)
+            mtime = os.fstat(handle.fileno()).st_mtime
+    except OSError:
+        return None
+    sid = meta.get("id") or sid
+    if not sid:
+        return None
+    return CodexSession(
+        sid=sid,
+        path=path,
+        cwd=cwd,
+        started_at=meta.get("timestamp") or None,
+        model=model,
+        originator=meta.get("originator") or None,
+        first_user=first_user,
+        last_response=last_response,
+        mtime=mtime,
+        parent=meta.get("parent_thread_id") or None,
+        context_tokens=tokens,
+        context_window=window,
+    )
+
+
+def _head(handle: BufferedIOBase) -> tuple[int, dict[str, Any], str]:
+    """``(offset, payload)`` of the first ``session_meta`` (``-1``, ``{}``: none) and the first
+    prompt a person wrote, reading on from the start until both are found."""
+    meta_at, meta, first_user = -1, {}, ""
+    for at, line in jsonl.forward(handle, _HEAD_MARKS):
+        if meta_at >= 0 and first_user:
+            break
+        if _compacted(line):
+            continue
+        if meta_at >= 0 and not any(mark in line for mark in _PROMPT_BYTES):
+            continue  # a later session_meta: a subagent's holds its parent's, and is large
+        if (record := _record(line)) is None:
+            continue
+        rtype = record.get("type")
+        raw_payload = record.get("payload")
+        payload: dict[str, Any] = raw_payload if isinstance(raw_payload, dict) else {}
+        if rtype == "session_meta" and meta_at < 0:
+            meta_at, meta = at, payload
+        elif first_user:
+            continue
+        elif rtype == "event_msg" and payload.get("type") == "user_message":
+            message = payload.get("message") or ""
+            if _is_user_prompt(message):
+                first_user = message
+        elif (
+            rtype == "response_item"
+            and payload.get("type") == "message"
+            and payload.get("role") == "user"
+        ):
+            text = _content_text(payload.get("content"))
+            if _is_user_prompt(text):
+                first_user = text
+    return meta_at, meta, first_user
+
+
+_UNSET: Any = object()
+
+
+def _back(handle: BufferedIOBase, meta_at: int, meta: dict[str, Any]) -> tuple[Any, ...]:
+    """``(last_response, tokens, window, cwd, model)`` as :func:`parse_session` ends with them.
+
+    Each is the last value that one kept, so reading back the first found is it. ``cwd`` and
+    ``model`` are a ``turn_context``'s, or the first ``session_meta``'s where none after it says;
+    ``model`` falls back to that one's ``git`` only when nothing at all said one.
+    """
+    last_response: Any = _UNSET
+    tokens: Any = _UNSET
+    window: Any = _UNSET
+    cwd: Any = _UNSET
+    model: Any = _UNSET
+    for at, line in jsonl.backward(handle, (*_TAIL_MARKS, '"session_meta"')):
+        if at == meta_at:
+            if cwd is _UNSET and meta.get("cwd"):
+                cwd = meta["cwd"]
+            if model is _UNSET and meta.get("model"):
+                model = meta["model"]
+        if _UNSET not in (last_response, tokens, window, cwd, model):
+            break
+        if (record := _record(line)) is None:
+            continue
+        rtype = record.get("type")
+        raw_payload = record.get("payload")
+        payload: dict[str, Any] = raw_payload if isinstance(raw_payload, dict) else {}
+        if rtype == "turn_context":
+            if cwd is _UNSET and payload.get("cwd"):
+                cwd = payload["cwd"]
+            if model is _UNSET and payload.get("model"):
+                model = payload["model"]
+        elif rtype == "event_msg":
+            ptype = payload.get("type")
+            if ptype == "token_count" and isinstance(payload.get("info"), dict):
+                info = payload["info"]
+                last = info.get("last_token_usage") or {}
+                if tokens is _UNSET and last.get("total_tokens"):
+                    tokens = last["total_tokens"]
+                if window is _UNSET and info.get("model_context_window"):
+                    window = info["model_context_window"]
+            elif ptype == "agent_message" and last_response is _UNSET:
+                last_response = payload.get("message") or _UNSET
+            elif ptype == "task_complete" and last_response is _UNSET:
+                last_response = payload.get("last_agent_message") or _UNSET
+        elif (
+            rtype == "response_item"
+            and payload.get("type") == "message"
+            and payload.get("role") == "assistant"
+            and last_response is _UNSET
+        ):
+            last_response = _content_text(payload.get("content")) or _UNSET
+    if model is _UNSET:
+        raw_git = meta.get("git")
+        model = (raw_git.get("model") if isinstance(raw_git, dict) else None) or None
+    return tuple(
+        fallback if value is _UNSET else value
+        for value, fallback in zip(
+            (last_response, tokens, window, cwd, model), ("", None, None, None, None), strict=True
+        )
+    )
+
+
 def history(path: Path) -> list[dict[str, str]]:
     """What was said: ``{role, content, at}``, oldest first; not the tools, nor what Codex adds
     to a prompt."""
@@ -189,7 +370,7 @@ _cache: dict[Path, tuple[tuple[int, int], CodexSession | None]] = {}
 
 
 def _parsed(path: Path) -> CodexSession | None:
-    """:func:`parse_session`, re-read only when the file changed (they reach 50+ MB)."""
+    """:func:`scan_session`, re-read only when the file changed (they reach 50+ MB)."""
     try:
         stat = path.stat()
     except OSError:
@@ -197,7 +378,7 @@ def _parsed(path: Path) -> CodexSession | None:
     version = (stat.st_mtime_ns, stat.st_size)
     cached = _cache.get(path)
     if cached is None or cached[0] != version:
-        cached = (version, parse_session(path))
+        cached = (version, scan_session(path))
         _cache[path] = cached
     return cached[1]
 

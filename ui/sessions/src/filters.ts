@@ -28,13 +28,22 @@ export function statusOf(session: { status: string; chat?: object | null }): str
   return session.chat && session.status === "closed" ? "idle" : session.status;
 }
 
-/** Whether a row is there without asking for the closed ones: it is not closed, it needs somebody,
- * or it was opened here or has a draft (`stays`): what one has just read does not vanish. */
-export function isActive<S extends Session>(row: Row<S>, stays: (session: S) => boolean): boolean {
-  return statusOf(row.session) !== "closed" || Boolean(row.session.needs) || stays(row.session);
+/** A parent field is the engine's proof that this is a subsession, even when its opener is absent. */
+export function isSubsession<S extends Session>(row: Row<S>): boolean {
+  return Boolean(row.session.parent);
 }
 
-type Session = { sid: string; short: string; engine: string; name?: string | null; title?: string | null; project: string | null; model: string | null; status: string; app?: string | null; updated_at: number | null; parent?: string | null; needs?: object | null; chat?: object | null };
+/** Whether a row belongs to Active. A subsession is only inside its opener or in the complete list. */
+export function isActive<S extends Session>(row: Row<S>): boolean {
+  return !isSubsession(row) && statusOf(row.session) !== "closed";
+}
+
+/** Closed counts contain sessions, not orphaned subsessions kept for search and the complete list. */
+export function isClosed<S extends Session>(row: Row<S>): boolean {
+  return !isSubsession(row) && statusOf(row.session) === "closed";
+}
+
+type Session = { sid: string; short: string; engine: string; name?: string | null; title?: string | null; project: string | null; model: string | null; status: string; app?: string | null; updated_at: number | null; parent?: string | null; needs?: object | null; chat?: object | null; orphaned?: boolean };
 
 /** A row of the list. `project` is its whole path, "" when it works in none. */
 export type Row<S> = { key: string; heading: string; under: string; origin: string; project: string; agent: string; at: number; session: S };
@@ -52,7 +61,7 @@ export function askedOf(title: string | null | undefined): string {
   if (/^<subagent_notification>/.test(asked)) return "A subagent's task";
   // A title is on one line: what went with the message begins where a line did.
   const wrote = writtenOf(asked.replace(/ ?(Attached (?:by the user|files, on this computer):) - /, "\n\n$1\n- ").trimStart());
-  return wrote.text.trim() || (wrote.files.length ? `📎 ${wrote.files.join(", ")}` : asked);
+  return wrote.text.trim() || (wrote.files.length ? `Attached: ${wrote.files.join(", ")}` : asked);
 }
 
 /** The sessions as rows: the ones that wait for a person first, then the newest. Whose each is, its worker declares (`app`): no application is
@@ -63,7 +72,8 @@ export function rowsOf<S extends Session>(sessions: S[]): Row<S>[] {
       const origin = one.app || "";
       const { heading, under } = sessionHeading({ ...one, title: askedOf(one.title) });
       // An application's own folder is no project of anybody's.
-      return { key: `${one.engine}:${one.sid}`, heading, under, origin, project: !origin ? one.project || "" : "", agent: agentOf(one.engine, one.model), at: one.updated_at || 0, session: one };
+      const parentNote = one.orphaned && one.parent ? `Opened by another session (${one.parent.slice(0, 8)})` : "";
+      return { key: `${one.engine}:${one.sid}`, heading, under: [under, parentNote].filter(Boolean).join(" · "), origin, project: !origin ? one.project || "" : "", agent: agentOf(one.engine, one.model), at: one.updated_at || 0, session: one };
     })
     .sort((a, b) => Number(Boolean(b.session.needs)) - Number(Boolean(a.session.needs)) || b.at - a.at);
 }

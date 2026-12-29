@@ -444,6 +444,41 @@ def test_the_bundle_records_who_may_see_each_part() -> None:
     assert data["translations"]["es"]["outline"][3]["audiences"] == ["cs", "dev"]
 
 
+def test_each_part_names_its_lowest_audience_and_never_guesses() -> None:
+    """Rule: ``lowest_audience`` is the one audience of a part that includes no other of
+    them, on every kind of part and in a translation; null where an unrelated audience sees
+    it too, since neither comes first. Taking the first declared would label those client."""
+    data = bundle.export(support())
+    assert bundle.validate(data) == []
+    nodes = {n["locator"]: n for n in data["outline"]}
+    assert nodes[f"{B1}#1.2.1"]["lowest_audience"] == "cs"
+    blocks = {b["id"]: b["lowest_audience"] for b in data["blocks"]}
+    assert blocks["ex-reset-for-client"] == "staff"
+    concepts = {c["id"]: c["lowest_audience"] for c in data["concepts"]}
+    assert concepts["tables"] == "dev"
+    assert data["translations"]["es"]["outline"][3]["lowest_audience"] == "cs"
+    everyone = nodes[f"{B1}#1"]
+    assert {"client", "partner"} <= set(everyone["audiences"])
+    assert everyone["lowest_audience"] is None
+    parts = [*data["outline"], *data["concepts"], *data["blocks"]]
+    for text in data["translations"].values():
+        parts += [*text["outline"], *text["blocks"]]
+    for part in parts:
+        assert part["lowest_audience"] is None or part["lowest_audience"] in part["audiences"]
+
+
+def test_a_view_names_the_lowest_audience_among_those_it_knows() -> None:
+    """Rule: a view's ``lowest_audience`` is one its reader knows, so it tells nothing of the
+    others: staff, who does not know partner, sees client first where the whole bundle has
+    null; and a book without audiences carries no such field."""
+    staff = bundle.export(support(), audience="staff")
+    first = {n["locator"]: n["lowest_audience"] for n in staff["outline"]}
+    assert first[f"{B1}#1"] == "client"
+    assert set(first.values()) <= {"client", "staff"}
+    public = bundle.export(read(FIXTURES / "good"))
+    assert not any("lowest_audience" in n or "audiences" in n for n in public["outline"])
+
+
 @pytest.mark.parametrize("who", sorted(SECRETS))
 def test_a_bundle_for_one_audience_holds_only_what_it_may_see(who: str) -> None:
     """Rule: ``export --audience`` (with the spoken text) holds nothing outside it, names it,
@@ -459,6 +494,58 @@ def test_a_bundle_for_one_audience_holds_only_what_it_may_see(who: str) -> None:
     assert [a["id"] for a in data["book"]["audiences"]] == known
     for node in data["outline"]:
         assert who in node["audiences"] and set(node["audiences"]) <= set(known)
+
+
+def test_a_view_is_read_aloud_as_the_book_is(copy_book: Callable[[str], Path]) -> None:
+    """Rule: a view keeps ``[spoken]``, so each section it holds whole is said as in the book,
+    run by run, in every language. A view that lost the table said an English definition
+    with the Spanish voice. Control: without the table the same sections are said otherwise."""
+    book = copy_book("support")
+
+    def said(of: Any) -> dict[tuple[str, str], str]:
+        return {
+            (lang, s.locator): s.text_sha256
+            for lang in spoken.languages(of)
+            for s in spoken.sections(spoken.speak(of, lang), of)
+        }
+
+    plain = said(read(book))
+    edit(
+        book / "book.toml",
+        "[translations]",
+        '[spoken]\nlang = { definition = "es" }\nmention = "emphasis"\nuntranslated = true\n\n'
+        "[translations]",
+    )
+    whole = said(read(book))
+    with audience.view(read(book), "dev") as shown:
+        assert shown.meta.spoken_lang == (("definition", "es"),)
+        assert shown.meta.spoken_mention == "emphasis" and shown.meta.spoken_untranslated
+        seen = said(shown)
+    whole_sections = {(lang, f"{B1}#{n}") for lang in ("en", "es") for n in ("1.1", "1.2")}
+    assert whole_sections <= set(seen)
+    for key in whole_sections:
+        assert seen[key] == whole[key], key
+    assert any(plain[key] != whole[key] for key in whole_sections)
+    assert bundle.validate(bundle.export(read(book), audience="staff")) == []
+
+
+def test_a_view_keeps_only_the_spoken_terms_its_text_holds(
+    copy_book: Callable[[str], Path],
+) -> None:
+    """Rule: ``[spoken] terms`` reach a view only where its text has the word: one from a
+    hidden section would name what the reader may not know. Control: a word it reads stays."""
+    book = copy_book("support")
+    edit(
+        book / "book.toml",
+        "[translations]",
+        '[spoken]\nterms = { es = ["settlement", "password"] }\n\n[translations]',
+    )
+    assert check(read(book)).problems == []
+    with audience.view(read(book), "client") as shown:
+        assert shown.meta.spoken_terms == (("es", "password"),)
+        assert "settlement" not in (shown.path / "book.toml").read_text(encoding="utf-8")
+    with audience.view(read(book), "partner") as shown:
+        assert ("es", "settlement") in shown.meta.spoken_terms
 
 
 def test_a_bundle_for_staff_lets_an_app_filter_down_to_client() -> None:

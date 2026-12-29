@@ -40,6 +40,14 @@ export type VoiceOptions = {
   endSilenceMs: number;
   /** "Check before sending" when the person has not chosen. */
   checkByDefault: boolean;
+  /** Fewer words than this are held for checking. Zero disables the short-turn hold. */
+  holdUnderWords?: number;
+  /** Whether the bar offers the control to hear the unread remainder. */
+  showHearRest?: boolean;
+  /** Whether another app sound puts voice mode on hold. */
+  holdOnSound?: boolean;
+  /** Whether the bar scrolls itself into view while an answer is read. */
+  scrollIntoView?: boolean;
   /** The detector's numbers the app changes (the rest stay `VAD`'s). */
   vad?: Partial<Vad>;
 };
@@ -162,8 +170,9 @@ function cutLine(line: string, whole: boolean): string[] {
 // ---------------------------------------------------------------------------------------------
 
 /** Fewer than two words is shown for checking even when checking is off: a cough is never sent. */
-export function mustCheck(text: string): boolean {
-  return text.trim().split(/\s+/).filter((word) => /[\p{L}\p{N}]/u.test(word)).length < 2;
+export function mustCheck(text: string, underWords = 2): boolean {
+  if (underWords <= 0) return false;
+  return text.trim().split(/\s+/).filter((word) => /[\p{L}\p{N}]/u.test(word)).length < underWords;
 }
 
 export type Phase = "off" | "starting" | "listening" | "hearing" | "writing" | "checking" | "showing" | "sending" | "speaking" | "paused";
@@ -253,12 +262,12 @@ export const VOICE_ENGLISH: VoiceTexts = {
     bar: "Voice mode",
     draft: "What you said, to check",
     done: { label: "Done", name: "Done speaking" },
-    stop: (who) => ({ label: "■ Stop", name: `Stop ${who} speaking` }),
-    mute: { label: "🎤 Mute", name: "Mute the microphone" },
-    unmute: { label: "🎤 Unmute", name: "Unmute the microphone" },
+    stop: (who) => ({ label: "Stop", name: `Stop ${who} speaking` }),
+    mute: { label: "Mute", name: "Mute the microphone" },
+    unmute: { label: "Unmute", name: "Unmute the microphone" },
     resume: { label: "Resume", name: "Resume voice mode" },
     hearRest: (who) => ({ label: "Hear the rest", name: `Hear the rest of what ${who} said` }),
-    end: { label: "✕ End", name: "End voice mode and type" },
+    end: { label: "End", name: "End voice mode and type" },
     check: { label: "Check before sending", name: "Check before sending" },
     again: { label: "Say it again", name: "Say it again" },
     addTo: { label: "Add to it", name: "Add to it" },
@@ -279,6 +288,11 @@ export function stateLine(phase: Phase, who: string, texts: VoiceTexts, bargeByV
   return muted && ["writing", "checking", "showing", "sending"].includes(phase) ? { ...line, words: `${line.words} ${texts.line.mutedAfter}` } : line;
 }
 
+/** ▶ and ⏸ have an emoji form, which a phone may draw in colour and larger than the word beside them:
+ * U+FE0E asks for the text form (ui/DESIGN.md, a status mark in running text). ● and ◌ have none. */
+const SPEAKING_MARK = "\u25B6\uFE0E";
+const PAUSED_MARK = "\u23F8\uFE0E";
+
 function lineOf(phase: Phase, who: string, texts: VoiceTexts, bargeByVoice: boolean, paused: Paused, muted: boolean): { mark: string; words: string } {
   const words = texts.line;
   switch (phase) {
@@ -295,9 +309,9 @@ function lineOf(phase: Phase, who: string, texts: VoiceTexts, bargeByVoice: bool
     case "sending":
       return { mark: "◌", words: words.answering(who) };
     case "speaking":
-      return { mark: "▶", words: muted ? words.speakingMuted(who) : words.speaking(who, bargeByVoice) };
+      return { mark: SPEAKING_MARK, words: muted ? words.speakingMuted(who) : words.speaking(who, bargeByVoice) };
     case "paused":
-      return { mark: "⏸", words: paused === "muted" ? words.muted : words.held[paused] };
+      return { mark: PAUSED_MARK, words: paused === "muted" ? words.muted : words.held[paused] };
     default:
       return { mark: "◌", words: words.starting };
   }

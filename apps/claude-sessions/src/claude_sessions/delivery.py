@@ -200,11 +200,11 @@ def _runtime_environment(model: str, via: str) -> dict[str, str]:
             raise ValidationError(
                 f"--backend must be claude-code or gateway:<profile>, got {via!r}"
             )
-        return backend.profile_environment(via.removeprefix(backend.GATEWAY_PREFIX))
+        return backend.profile_environment(via.removeprefix(backend.GATEWAY_PREFIX), model=model)
     provider_env = backend.inferred_environment(model) if model else {}
     lookup_environment = {**os.environ, **provider_env}
     context_env = backend.context_environment(model, lookup_environment) if model else {}
-    return {**provider_env, **context_env}
+    return {**provider_env, **context_env, **backend.qwen_environment(model)}
 
 
 def open_terminal_session(
@@ -271,15 +271,18 @@ def open_terminal_session(
     if prompt:
         command += f" {shlex.quote(prompt)}"
 
-    title = name or f"claude {sid[:8]}"
     if terminal == "tmux":
         # A new session is often launched from inside Claude Code. Use the same clean
         # tmux environment as managed workers so CLAUDECODE/session variables from the
         # parent do not turn it into a child session or suppress project customizations.
+        # Its tmux name is the one :func:`reopen` gives, with no space: ``tmux attach -t`` it.
+        title = name or f"claude-{sid[:8]}"
         ok, where = cleanenv.worker_tmux(
             extra_environment={**cleanenv.forwarded_environment(), **runtime_environment}
         ).launch(title, str(cwd), shlex.split(command))
+        where = f"tmux attach -t {shlex.quote(title)}" if ok else where
     else:
+        title = name or f"claude {sid[:8]}"
         ok, where = terminals.open_terminal(command, cwd, name=title, terminal=terminal)
     return (sid if ok else None), where
 
@@ -417,7 +420,7 @@ def structured_command(
 
 
 def stream_headless(
-    command: list[str], cwd: Path, *, via: str = "", timeout: float | None = None
+    command: list[str], cwd: Path, *, via: str = "", model: str = "", timeout: float | None = None
 ) -> Iterator[dict[str, Any]]:
     """The JSON lines of a headless ``claude -p``, as they come. A line that is not JSON is
     skipped; the process is killed when ``timeout`` (default: the resume limit) passes, and
@@ -430,10 +433,12 @@ def stream_headless(
     limit = paths.RESUME_TIMEOUT if timeout is None else timeout
     try:
         configured = {} if via else backend.worker_environment()
+        if model:
+            configured.pop(backend.CLAUDE_DISABLE_ARTIFACT_ENV, None)
         environment = {
             **cleanenv.clean_environ(os.environ),
             **configured,
-            **_runtime_environment("", via),
+            **(_runtime_environment(model, via) if via else backend.qwen_environment(model)),
         }
     except BridgeError as exc:  # a backend that will not configure: nothing is started
         reason = f"{exc.message} ({exc.detail})" if exc.detail else exc.message

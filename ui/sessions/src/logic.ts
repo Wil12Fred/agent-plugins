@@ -98,6 +98,21 @@ export function closingWords(title: string, mode: string, asks: boolean): string
   ].join(" ");
 }
 
+/** What Claude Code writes down when the person stops it: as if the person had said it. */
+const STOPPED = /^\[Request interrupted by user( for tool use)?\]$/;
+
+/** A history with each stop on what it stopped: Claude Code writes a stop down as a message of
+ * the person's, which drawn as one is a bubble they never wrote. It goes, and what came before it
+ * is marked `interrupted`, as the terminal shows it. A stop with nothing before it just goes. */
+export function withStops<M extends { role: string; content: string; interrupted?: boolean }>(history: M[]): M[] {
+  const kept: M[] = [];
+  for (const one of history) {
+    if (one.role !== "user" || !STOPPED.test(one.content.trim())) kept.push(one);
+    else if (kept.length) kept[kept.length - 1] = { ...kept[kept.length - 1], interrupted: true };
+  }
+  return kept;
+}
+
 /** Where a history stood when something was sent: how many messages it had, and when the last one
  * was said. A long one is read by its newest 200, and its number then stays the same. */
 export type Stood = { count: number; at: string };
@@ -195,28 +210,28 @@ function givenTo(list: string): string[] {
 }
 
 /** The sessions a person opened, each with the ones it `opened` in turn: those are seen inside it.
- * One whose opener is not listed stays, or nobody would find it; so does one in a circle. One that
- * waits for a person makes the one it is in wait too. */
-export function nested<S extends { sid: string; parent?: string | null; needs?: object | null }>(sessions: S[]): (S & { opened: S[] })[] {
+ * A known child never gets a list row of its own. A child whose opener is absent is kept as an
+ * explicitly marked orphan so search and Active and closed can still find it. */
+export function nested<S extends { sid: string; parent?: string | null; needs?: object | null }>(sessions: S[]): (S & { opened: S[]; orphaned?: boolean })[] {
   const known = new Map(sessions.map((one) => [one.sid, one]));
-  const within = (one: S): boolean => {
+  const orphaned = (one: S): boolean => {
+    if (!one.parent) return false;
     const seen = new Set([one.sid]);
-    let up = one.parent ? known.get(one.parent) : undefined;
-    if (!up) return false;
+    let up = known.get(one.parent);
     while (up) {
-      if (seen.has(up.sid)) return false;
+      if (seen.has(up.sid)) return true;
       seen.add(up.sid);
       up = up.parent ? known.get(up.parent) : undefined;
     }
-    return true;
+    return Boolean(up) || !known.has(one.parent);
   };
-  const inner = sessions.filter(within);
-  const build = (one: S): S & { opened: S[] } => {
-    const opened = inner.filter((child) => child.parent === one.sid).map(build);
+  const children = (parent: string) => sessions.filter((child) => child.parent === parent && !orphaned(child));
+  const build = (one: S): S & { opened: S[]; orphaned?: boolean } => {
+    const opened = children(one.sid).map(build);
     const asks = !one.needs && opened.some((child) => child.needs);
     return { ...one, opened, ...(asks ? { needs: { kind: "inside", text: "", since: null, open: false } } : {}) };
   };
-  return sessions.filter((one) => !inner.includes(one)).map(build);
+  return sessions.filter((one) => !one.parent || orphaned(one)).map((one) => ({ ...build(one), ...(one.parent ? { orphaned: true } : {}) }));
 }
 
 /** The session a link asks for: `sessions://<anything readable>?s=<id>`, which a notification
@@ -256,6 +271,12 @@ export function runningLine(opened: { status: string; needs?: unknown }[], runni
 /** What a session waits for, in words. */
 export function needWords(kind: string): string {
   return kind === "permission" ? "Needs your approval" : kind === "answer" ? "Asks you something" : kind === "inside" ? "A session it opened needs you" : kind === "dialog" ? "A menu is open in its terminal" : "Waits for you";
+}
+
+/** The useful detail of a wait, including the call Codex puts outside `needs.text`. */
+export function needDetail(needs: { kind: string; text?: string | null; permission?: { tool?: string | null; text?: string | null } | null }): string {
+  if (needs.kind === "permission" && needs.permission) return [needs.permission.tool, needs.permission.text].filter(Boolean).join(": ");
+  return needs.text || "";
 }
 
 /** A model's name for the person: its label, or its id when it is none of the list. */

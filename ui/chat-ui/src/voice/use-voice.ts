@@ -13,7 +13,7 @@ import { FETCH_SOUND, keep } from "../keep";
 import { soundTurn } from "../Media";
 import type { MediaSource } from "../media-types";
 import type { VoiceOptions, VoiceTexts } from "./logic";
-import { clipEar, VOICE_OFF, VoiceLoop, type Clip, type Ear, type Mic, type SendMeta, type Speaker, type VoiceApi, type VoiceState } from "./loop";
+import { clipEar, VOICE_OFF, VoiceLoop, type BargeMode, type Clip, type Ear, type Mic, type SendMeta, type Speaker, type VoiceApi, type VoiceState } from "./loop";
 
 /** Barge-in by voice: the web's echo-cancelled microphone only. */
 export const BARGE_BY_VOICE = Platform.OS === "web";
@@ -185,6 +185,7 @@ export type Voice = {
   setCheck: (on: boolean) => void;
   /** The words of the bar, as given. */
   texts: VoiceTexts;
+  options: VoiceOptions;
 };
 
 export type UseVoiceProps = {
@@ -200,10 +201,15 @@ export type UseVoiceProps = {
   keepCheck?: (on: boolean) => Promise<void> | void;
   /** What hears a turn, in the place of the microphone's whole clip sent to `api.hear`. */
   ear?: Ear;
+  /** Over an ear's line (`Ear.voice`): what speaking over this answer does, the echo check's
+   * result, and stopping an answer still being written when it is spoken over (`LoopDeps`). */
+  barge?: () => BargeMode;
+  echoed?: (echoed: boolean) => void;
+  cancel?: () => void;
 };
 
 /** Voice mode for a screen. The loop is made once, with the screen; what is given is read when used. */
-export function useVoice({ api, options: given, texts, send, announce, readCheck, keepCheck, ear }: UseVoiceProps): Voice {
+export function useVoice({ api, options: given, texts, send, announce, readCheck, keepCheck, ear, barge, echoed, cancel }: UseVoiceProps): Voice {
   const mic = useMic();
   const speaker = useSpeaker();
   const [state, setState] = useState<VoiceState>(VOICE_OFF);
@@ -211,8 +217,8 @@ export function useVoice({ api, options: given, texts, send, announce, readCheck
   const checkNow = useRef(check);
   const touched = useRef(false);
   checkNow.current = check;
-  const now = useRef({ api, given, texts, send, announce, readCheck, keepCheck, ear });
-  now.current = { api, given, texts, send, announce, readCheck, keepCheck, ear };
+  const now = useRef({ api, given, texts, send, announce, readCheck, keepCheck, ear, barge, echoed, cancel });
+  now.current = { api, given, texts, send, announce, readCheck, keepCheck, ear, barge, echoed, cancel };
 
   useEffect(() => {
     let live = true;
@@ -243,6 +249,13 @@ export function useVoice({ api, options: given, texts, send, announce, readCheck
       level: () => (now.current.ear ?? fromClip).level(),
       end: () => (now.current.ear ?? fromClip).end(),
       drop: () => (now.current.ear ?? fromClip).drop(),
+      get voice() {
+        return now.current.ear?.voice;
+      },
+      ended: (listener) => {
+        const ended = now.current.ear?.ended;
+        return ended ? ended(listener) : () => {};
+      },
     };
     return new VoiceLoop({
       ear: heard,
@@ -260,6 +273,9 @@ export function useVoice({ api, options: given, texts, send, announce, readCheck
       onState: setState,
       announce: (text) => now.current.announce(text),
       soundTurn,
+      barge: () => now.current.barge?.() ?? "off",
+      echoed: (heard) => now.current.echoed?.(heard),
+      cancel: () => now.current.cancel?.(),
     });
   }, [mic, speaker]);
 
@@ -275,5 +291,5 @@ export function useVoice({ api, options: given, texts, send, announce, readCheck
     };
   }, [loop]);
 
-  return { state, loop, check, setCheck, texts };
+  return { state, loop, check, setCheck, texts, options: given };
 }

@@ -164,15 +164,128 @@ def test_a_kind_the_book_reads_in_english_is_english_in_the_translation(
     assert ("en", "Calcula 2 plus 3 x 4.") in parts  # its formula in English too
     ejemplo = next(k for k, (_, text) in enumerate(parts) if text.endswith("Ejemplo."))
     assert parts[ejemplo][0] == "es" and parts[ejemplo + 1][0] == "en"
-    assert ("es", "Solución. Primero la multiplicación") in parts
+    assert ("es", "Solución. Primero la multiplicación,") in parts
+
+
+def untranslated(book: Path) -> Path:
+    """The Spanish translation leaves the heading of 1.1.1 and its exercise's prompt, first
+    option and hint as the book has them: an English course keeps its examples."""
+    edit(book / "translations/es/01-numbers.md", "1.1.1 Leer numerales", "1.1.1 Reading numerals")
+    edit(
+        book / "translations/es/01-numbers.md",
+        "prompt: ¿Qué vale la cifra `5` en `352`?",
+        "prompt: |\n  What does the digit `5` stand for in `352`?",
+    )
+    edit(
+        book / "translations/es/01-numbers.md",
+        "Cuenta las posiciones desde la derecha.",
+        "Count the places from the right.",
+    )
+    return book
+
+
+def test_text_a_translation_leaves_as_the_book_s_is_read_in_the_book_s_language(
+    copy_book: Callable[[str], Path],
+) -> None:
+    """``[spoken] untranslated = true``: a heading's title, a block's field or an option the
+    Spanish translation left exactly as the English book has them is English, read in
+    English; the labels (*Ejercicio*, *Pista*) and what it did translate stay Spanish."""
+    book = untranslated(copy_book("good"))
+    with (book / "book.toml").open("a", encoding="utf-8") as toml:
+        toml.write("\n[spoken]\nuntranslated = true\n")
+    assert rules(book) == []
+    parts = pairs(spoken.segments(chapter(book, "es").marked, "es"))
+    assert ("en", "Reading numerals.") in parts  # its period too: no segment of its own
+    assert ("en", "What does the digit 5 stand for in 352?") in parts
+    assert ("en", "Count the places from the right.") in parts
+    pista = next(k for k, (_, text) in enumerate(parts) if text.endswith("Pista:"))
+    assert parts[pista][0] == "es" and parts[pista + 1][0] == "en"
+    assert not any(lang == "en" and "multiplicación" in text for lang, text in parts)
+    assert [lang for lang, _ in pairs(spoken.segments(chapter(book).marked, "en"))] == ["en"] * len(
+        spoken.segments(chapter(book).marked, "en")
+    )  # the book itself is unchanged
+
+
+ENTITY = """
+```entity
+id: digit
+type: word
+name: "digit"
+text: "{text}"
+attrs: {{"examples": ["The digit 5 stands for fifty."], "register": "neutral"}}
+source: ["https://example.org/digits"]
+checked: 2026-12-24
+```
+"""
+
+
+def test_an_entity_s_name_and_attributes_left_as_the_book_s_are_read_in_its_language(
+    copy_book: Callable[[str], Path],
+) -> None:
+    """An entity's name, aliases and attribute values left as the book has them are the
+    book's text too: with ``[spoken] untranslated`` they are read in English, its translated
+    text in Spanish."""
+    book = copy_book("good")
+    with (book / "book.toml").open("a", encoding="utf-8") as toml:
+        toml.write(
+            '\n[[entity_types]]\nid = "word"\ntitle = "Word"\n'
+            'attrs = { "examples" = "list", "register" = "text" }\n'
+            "\n[spoken]\nuntranslated = true\n"
+        )
+    for path, text in (
+        ("01-numbers.md", "A sign for a number."),
+        (ES1, "Un signo para un número."),
+    ):
+        with (book / path).open("a", encoding="utf-8") as chapter_file:
+            chapter_file.write(ENTITY.format(text=text))
+    assert rules(book) == []
+    parts = pairs(spoken.segments(chapter(book, "es").marked, "es"))
+    said = " ".join(text for lang, text in parts if lang == "en")
+    assert "digit" in said and "The digit 5 stands for fifty" in said and "neutral" in said
+    assert any(lang == "es" and "Un signo para un número" in text for lang, text in parts)
+
+
+def test_a_run_in_another_language_is_read_by_that_language_s_map(
+    copy_book: Callable[[str], Path],
+) -> None:
+    """``=`` is *significa* in the Spanish map and *means* in the English one: in an English
+    run of the Spanish text it is *means*; outside it, *significa*."""
+    book = copy_book("good")
+    (book / "spoken").mkdir()
+    (book / "spoken/en.json").write_text('{"=": "means"}', encoding="utf-8")
+    (book / "spoken/es.json").write_text('{"=": "significa"}', encoding="utf-8")
+    edit(
+        book / ES1,
+        ES_LINE,
+        f'{ES_LINE}\nAsí: `a` = `b`. <span lang="en">Then `big` = `large`.</span>',
+    )
+    parts = pairs(spoken.segments(chapter(book, "es").marked, "es"))
+    assert ("en", "Then big means large.") in parts
+    assert any(lang == "es" and "Así: a significa b." in text for lang, text in parts)
+
+
+def test_without_untranslated_a_translation_is_read_in_its_language(
+    copy_book: Callable[[str], Path],
+) -> None:
+    """Control: the same translation, without the setting, is read all in Spanish."""
+    book = untranslated(copy_book("good"))
+    assert rules(book) == []
+    parts = pairs(spoken.segments(chapter(book, "es").marked, "es"))
+    assert {lang for lang, _ in parts} == {"es"}
 
 
 @pytest.mark.parametrize(
     ("table", "said"),
     [
+        ('untranslated = "yes"', "spoken.untranslated must be true or false"),
         ('lang = { sample = "en" }', "'sample' is not a kind of block"),
         ('lang = { example = "English" }', "'English' is not a language tag"),
         ('voice = "x"', "unknown key spoken.'voice'"),
+        ('terms = ["while"]', "spoken.terms must be a table of language = list"),
+        ('terms = { english = ["while"] }', "'english' is not a language tag"),
+        ('terms = { en = "while" }', "spoken.terms.en must be a list of non-empty text"),
+        ('terms = { en = ["while "] }', "without spaces around it"),
+        ('terms = { en = ["while"], es = ["while"] }', "'while' is in both en and es"),
     ],
 )
 def test_a_spoken_table_out_of_shape_is_refused(
@@ -182,6 +295,28 @@ def test_a_spoken_table_out_of_shape_is_refused(
     with (book / "book.toml").open("a", encoding="utf-8") as toml:
         toml.write(f"\n[spoken]\n{table}\n")
     assert said in messages(book)
+
+
+def test_a_declared_term_is_read_in_its_language(copy_book: Callable[[str], Path]) -> None:
+    """``[spoken] terms``: code words and product names inside Spanish are read in English,
+    in prose and as a whole code span, only as declared; the spoken map still wins."""
+    book = copy_book("good")
+    line = "Escribe `node.next` o while en Toolbox, no whiles ni `prev.next`; usa merge."
+    edit(book / ES1, ES_LINE, f"{ES_LINE}\n{line}")
+    before = pairs(spoken.segments(chapter(book, "es").marked, "es"))
+    assert {lang for lang, _ in before} == {"es"}  # control: nothing is guessed
+    english = chapter(book).marked
+    with (book / "book.toml").open("a", encoding="utf-8") as toml:
+        toml.write('\n[spoken]\nterms = { en = ["node.next", "while", "Toolbox", "merge"] }\n')
+    (book / "spoken").mkdir(exist_ok=True)
+    (book / "spoken/es.json").write_text('{"merge": "fusiona"}', encoding="utf-8")
+    assert rules(book) == []
+    parts = pairs(spoken.segments(chapter(book, "es").marked, "es"))
+    assert [t for lang, t in parts if lang == "en"] == ["node dot next", "while", "Toolbox,"]
+    assert any(
+        lang == "es" and "no whiles ni prev punto next; usa fusiona." in t for lang, t in parts
+    )
+    assert chapter(book).marked == english  # the book's own language: as before
 
 
 # --- the marks ---------------------------------------------------------------------------
@@ -207,6 +342,14 @@ def test_segments_split_by_language_mention_and_paragraph() -> None:
     ]
     assert spoken.plain_text(marked) == "Uno two tres four cinco  seis\n\nUsa an antes"
     assert spoken.segments("solo texto", "es") == [spoken.Segment("es", "solo texto")]
+    # a run of only punctuation ends the run before it, never a segment of its own
+    assert spoken.segments(f"Sección 1: {o}en{s}Be here{c}. Usa {o}en{s}is{c}, no", "es") == [
+        spoken.Segment("es", "Sección 1:"),
+        spoken.Segment("en", "Be here."),
+        spoken.Segment("es", "Usa"),
+        spoken.Segment("en", "is,"),
+        spoken.Segment("es", "no"),
+    ]
     assert spoken.Segment("en", "an", True, 2).as_dict() == {
         "lang": "en",
         "text": "an",
@@ -357,7 +500,7 @@ def test_a_spoken_block_reads_its_spans(copy_book: Callable[[str], Path]) -> Non
     assert "En pasado se dice She lived here, con lived." in said.text
     assert "<span" not in said.text
     parts = spoken.segments(said.marked, "es")
-    assert ("en", "She lived here") in [(s.lang, s.text) for s in parts]
+    assert ("en", "She lived here,") in [(s.lang, s.text) for s in parts]
     assert [(s.lang, s.text) for s in parts if s.mention] == [("en", "lived")]
 
 
