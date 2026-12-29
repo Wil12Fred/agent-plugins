@@ -155,6 +155,8 @@ def list_sessions(
             continue
         if sid in archived and not agent.get("pid"):
             continue
+        found = transcripts.find_session(sid)
+        given_name = noted.given_name(found) if found else ""
         rows.append(
             _row(
                 sid,
@@ -165,11 +167,9 @@ def list_sessions(
                 title=_title_for(sid, cwd, titles),
                 project=cwd,
                 pid=agent.get("pid"),
-                name=str(agent.get("name") or ""),
+                name=given_name or str(agent.get("name") or ""),
                 updated_at=_transcript_mtime(sid, cwd),
-                held=noted.held(found)
-                if (found := transcripts.find_session(sid))
-                else noted.Held(),
+                held=noted.held(found) if found else noted.Held(),
                 needs=asked.get(sid),
                 opening=transcripts.first_prompt(found) if found else "",
                 running=inside.running(sid) if agent.get("pid") else None,
