@@ -1,6 +1,7 @@
 # The coordinator as a worker of the session manager (`apps/agent-sessions`): one session per
-# machine, kept alive by the service once `enabled` is true. It stays false until the hand-opened
-# coordinator is replaced by this one: with both, the service would start a second coordinator.
+# machine, started and kept alive by the service in tmux (`tmux attach -t agent-sessions`), like
+# the machine's other single-session workers. Close a hand-opened coordinator before the service
+# starts this one: two would answer as the same coordinator.
 #
 # What this machine must add, and nothing here names: this file among the project's routes in the
 # session manager's projects index, the `sessions` capability's server, and `instructions_file`
@@ -9,8 +10,18 @@
 [profile.agent-sessions]
 agent = "{project}/workers/agent-sessions"   # by folder: one agents_dir serves every project
 engine = "claude"
-enabled = false
+enabled = true
 instances = 1
 terminal = "tmux"
 cwd = "{project}"
 permission_mode = "auto"
+limit = 80
+
+[profile.agent-sessions.alternative]
+engine = "codex"
+model = "gpt-6.2-sol"
+
+[profile.agent-sessions.codex]
+sandbox = "danger-full-access"
+approval = "on-request"
+config = ['mcp_servers.sessions.default_tools_approval_mode="approve"']

@@ -39,8 +39,8 @@ Option → environment → `$XDG_CONFIG_HOME/codex-sessions/config.toml` (or the
 | `timeout` | `CODEX_SESSIONS_TIMEOUT` | `900` | seconds a `codex exec` may take |
 | `wait` | `CODEX_SESSIONS_WAIT` | `900` | seconds to wait for an open session |
 | `poll` | `CODEX_SESSIONS_POLL` | `3` | seconds between looks |
-| `start_window` | `CODEX_SESSIONS_START_WINDOW` | `120` | how late a client marks its session |
-| `active_window` | `CODEX_SESSIONS_ACTIVE_WINDOW` | `10` | how recent a transcript counts as busy |
+| `start_window` | `CODEX_SESSIONS_START_WINDOW` | `120` | legacy compatibility setting; it does not decide whether a thread is open |
+| `active_window` | `CODEX_SESSIONS_ACTIVE_WINDOW` | `10` | activity fallback for details; it does not decide whether a thread is open or busy in a row |
 | `worker_ready_wait` | `CODEX_SESSIONS_WORKER_READY_WAIT` | `20` | how long a launched worker may take to take a prompt |
 | `reply_language` | `CODEX_SESSIONS_REPLY_LANGUAGE` | | asks `send` and `new` for a language |
 | `reply_suffix` | `CODEX_SESSIONS_REPLY_SUFFIX` | | added to every instruction |
@@ -87,6 +87,12 @@ a relaunch waits for it (then terminates it), and meanwhile any other resume of 
 conflict that keeps the prompt queued. A turn cut short stays open in the transcript; only a turn
 written by the running process counts. `restart` waits for a turn to end and resumes the thread
 (`fresh`: a new one); a dialog is not waited for, since nothing in it ends by itself.
+
+An interactive worker's permission prompt is read from its terminal because Codex does not store it
+in `state_5.sqlite`. Listings, activity and events expose `needs` with `kind="permission"` and
+`permission={id, tool, text}`; `text` retains the complete command and reason, or the complete MCP
+question and fields. `answer_permission` re-reads the terminal before typing option 1 (or ESC to
+refuse), and refuses without typing if the dialog changed.
 
 ### A headless worker: one keyed session
 
@@ -149,6 +155,10 @@ worker's own `model`, `sandbox` and `config` win, so a deployment can correct a 
 Codex takes no per-session skill list (it reads `.agents/skills`): a profile's skills are
 reported as a warning. `mcp_servers = { <capability> = <url> }` maps the capabilities.
 
+The Sessions API's model switch is the same operation as typing `/model` in an open Codex
+terminal. It refuses a running turn, a non-terminal `codex exec` holder, and models or efforts
+absent from `codex debug models`; listed local models are valid when Codex reports them.
+
 ## Library
 
 | Module | Does |
@@ -173,10 +183,46 @@ transcripts of a machine): 192 transcripts, 1 GB, were listed in 2.3 s and are i
 on 2026-12-26). One that never says something, as one opened by an agent with no prompt a person
 wrote, is still read through from that end.
 
-A client that could be two sessions, or a session that could be two clients, is never typed
-into or ended: the pid would be a guess.
+### Open, busy, idle and closed
 
-A client is paired with its thread by the answers it showed: it logs each one's time and size under
-its pid, and the transcript has the same. Only a client that showed nothing yet is paired by when
-it started. After `/resume` inside a client, the new thread is known once it has answered twice; after
-`/new`, the client is nobody's until then.
+The primary source of whether a thread is open, and of the PID offered for it, is the kernel's file
+descriptor table. A thread is **open** when a running Codex process has its
+`sessions/.../rollout-<timestamp>-<sid>.jsonl` file in `/proc/<pid>/fd`, and the corresponding
+`/proc/<pid>/fdinfo/<fd>` access mode is read-write (`O_RDWR`). A read-only descriptor held by an
+editor or an inspection tool does not count. A process that has gone away while `/proc` is read is
+ignored. **Busy** means open plus the turn state in Codex's turn log; **idle** means open with no
+running turn; **closed** means no process holds the rollout, regardless of its age. Codex clients
+started without `-c` overrides can delegate to a shared `codex app-server --listen unix://` daemon:
+the daemon may hold a rollout after the client closes, which is not proof that a person can type to
+that thread. For an interactive client that holds no rollout, the old answer-evidence and start-time
+matching is retained as the one documented exception; it identifies the client, not a file holder.
+
+Codex 0.177.4 was measured before this definition was implemented:
+
+| Case | Observation |
+| --- | --- |
+| New interactive client before its first message | No rollout is held, so no thread is listed. |
+| First answer | Its rollout is held read-write. |
+| `/new`, before the new answer | The old rollout remains held. |
+| `/new`, after the new answer | Both rollouts remain held at least 20 seconds. |
+| Client closed | Neither rollout remains held. |
+| `codex exec`, during / after its turn | Its rollout is held read-write during the turn, then no process holds it. |
+| 11 current interactive clients | 11 of 11 mapped to one read-write rollout each; each matched its `resume` argument and worker record. None of the other 95 threads was held. |
+| Plain client using the shared app-server | The client held no rollout; the daemon held it, including after client close. This is not client liveness. |
+| Client with `-c` overrides | The client held its own rollout read-write. |
+| `/resume` to another thread; client with subagents | Not measured in the throwaway run. The unit contract excludes child rollouts from the displayed root. |
+
+One client can hold more than one root rollout after `/new`, but it displays and accepts input for
+only one. The matcher chooses that root from the newest answer the client displayed, using
+`evidence.py`; if that does not distinguish roots, it uses the newest rollout write. A tie gets no
+PID. A rollout whose `attached_thread_parent_id` or `thread_spawn_edges` identifies it as a child is
+not a second displayed session. Those tables describe parentage, not liveness.
+
+Codex's `state_5.sqlite` `threads` table has no active or PID column. Its app-server
+`ThreadStatus` (`notLoaded`, `idle`, `systemError`, `active`) is local to the server connection:
+an independently started app-server reported `notLoaded` for all 100 threads, including the 11
+held by other Codex processes. The daemon protocol also reports `activeFlags` such as
+`waitingOnApproval` and `waitingOnUserInput`, with `thread/status/changed` and
+`item/commandExecution/requestApproval`; it is the eventual source for daemon-owned threads, but
+the daemon socket was not accessible from a plain client (WebSocket handshake failed), so it is
+documented only and not used here.

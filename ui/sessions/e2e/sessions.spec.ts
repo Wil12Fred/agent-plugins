@@ -81,6 +81,8 @@ test.describe.serial("a chat from start to forgotten", () => {
       const [name, claude, codex, add, more] = [(await title.boundingBox())!, await at("box-claude"), await at("box-codex"), await at("header-new"), await at("header-more")];
       const row = [name, claude, codex, add, more];
       for (let k = 1; k < row.length; k++) expect(row[k].x).toBeGreaterThanOrEqual(row[k - 1].x + row[k - 1].width - 0.5);
+      // The boxes sit against + (the room left goes to the title), not against the title.
+      expect(add.x - (codex.x + codex.width)).toBeLessThanOrEqual(8);
       expect(more.x + more.width).toBeLessThanOrEqual(width);
       // The title's words start SPACE.l from the edge: the bar's 4 and its own 12 in.
       expect(name.x + (await title.evaluate((el) => parseFloat(getComputedStyle(el).paddingLeft)))).toBeGreaterThanOrEqual(15);
@@ -124,6 +126,37 @@ test.describe.serial("a chat from start to forgotten", () => {
     await page.getByTestId("box-codex").click();
     await expect(page.getByText("ChatGPT · weekly")).toBeVisible();
     await page.getByRole("button", { name: "Close", exact: true }).click();
+  });
+
+  test("a2. the shared app bar keeps its title, actions and back button inside narrow screens", async () => {
+    const check = async (back: boolean) => {
+      for (const width of [360, 412]) {
+        await page.setViewportSize({ width, height: 844 });
+        await settle(page);
+        const barLocator = page.locator('[data-testid="app-bar"]:visible');
+        const bar = (await barLocator.boundingBox())!;
+        expect(bar.height).toBeGreaterThanOrEqual(56);
+        const title = (await barLocator.getByRole("heading").boundingBox())!;
+        if (!back) expect(title.x).toBeGreaterThanOrEqual(15.5);
+        const more = barLocator.getByTestId("header-more");
+        const moreBox = (await more.boundingBox())!;
+        expect(moreBox.width).toBe(48);
+        expect(moreBox.height).toBe(48);
+        await expect(more.getByTestId("icon-more")).toBeVisible();
+        if (back) {
+          await expect(barLocator.getByTestId("header-back").getByTestId("icon-back")).toBeVisible();
+        }
+        for (const control of (back ? [more] : [barLocator.getByTestId("header-new"), more])) {
+          const box = (await control.boundingBox())!;
+          expect(box.x + box.width).toBeLessThanOrEqual(width);
+        }
+      }
+    };
+    await check(false);
+    await page.getByRole("button", { name: "fix the build, claude, busy" }).click();
+    await check(true);
+    await page.goBack();
+    await page.setViewportSize({ width: 390, height: 844 });
   });
 
   test("b. the models: the default first, an unavailable one shown with why and not choosable", async () => {
@@ -610,8 +643,14 @@ test.describe.serial("a chat from start to forgotten", () => {
 
   test("u2. voice mode: a spoken turn is heard, checked, sent, and its answer read aloud", async () => {
     // The fake microphone says one turn: quiet, a tone, then quiet that ends it.
-    const spoken = () => commands().filter((c) => c[0] === "speak").length;
-    const spokenBefore = spoken();
+    // The server caches WAVs by their text, language, and command. Count the browser's audio
+    // request instead of the fake command: a repeated suite run may legitimately serve the cache.
+    let spoken = 0;
+    page.on("request", (request) => {
+      const path = new URL(request.url()).pathname;
+      if (request.method() === "GET" && /^\/v1\/speech\/[0-9a-f]{32}$/.test(path)) spoken += 1;
+    });
+    const spokenBefore = spoken;
     await page.getByRole("button", { name: "Attach", exact: true }).click();
     await page.getByRole("menuitem", { name: "Voice mode" }).click();
     await expect(page.getByLabel("Reply")).toHaveCount(0);
@@ -621,7 +660,7 @@ test.describe.serial("a chat from start to forgotten", () => {
     await expect.poll(() => commands().filter((c) => c.includes("send")).at(-1)?.at(-1)).toContain("hello from the recording");
     await expect(page.getByText("answered: hello from the recording", { exact: false })).toBeVisible({ timeout: 20_000 });
     // The answer goes to the server's voice to be read aloud.
-    await expect.poll(spoken, { timeout: 15_000 }).toBeGreaterThan(spokenBefore);
+    await expect.poll(() => spoken, { timeout: 15_000 }).toBeGreaterThan(spokenBefore);
     await page.getByRole("button", { name: "End voice mode and type" }).click();
     await expect(page.getByLabel("Reply")).toBeVisible();
   });
@@ -759,24 +798,25 @@ test.describe.serial("a chat from start to forgotten", () => {
   });
 
   test("z. a session that waits for a person comes first, says what for, and is not written over", async () => {
+    const permission = { id: "toolu_list", tool: "Shell", text: "git worktree add -b codex/permissions .claude/worktrees/codex-permissions origin/main --with-a-long-option" };
     await page.route("**/v1/sessions", async (route) => {
       const answer = await route.fetch();
       const told = await answer.json();
-      for (const one of told.sessions) if (one.sid === "bbbb2222-y") one.needs = { kind: "permission", text: "approve Bash: make check", since: 1, open: true };
+      for (const one of told.sessions) if (one.sid === "bbbb2222-y") one.needs = { kind: "permission", text: "", since: 1, open: true, permission };
       await route.fulfill({ response: answer, json: told });
     });
+    await page.route("**/v1/sessions/bbbb2222-y/activity", (route) => route.fulfill({ contentType: "text/event-stream", headers: { "Access-Control-Allow-Origin": "*" }, body: `event: activity\ndata: ${JSON.stringify({ running: false, since: "t1", steps: [], needs: { kind: "permission", text: "", since: 1, open: true, permission } })}\n\n` }));
     await show(page, "Archived");
     await show(page, "Active");
     const rows = page.getByRole("button", { name: /, (claude|codex), \w+/ });
-    await expect(rows.first()).toHaveAccessibleName(/Needs your approval$/);
-    await expect(page.getByText("Needs your approval: approve Bash: make check")).toBeVisible();
+    await expect(rows.first()).toHaveAccessibleName(/Needs your approval: Shell: git worktree add/);
+    await expect(page.getByText("Needs your approval: Shell: git worktree add -b codex\/permissions .claude\/worktrees\/codex-permissions origin\/main --with-a-long-option")).toBeVisible();
     // The hand is drawn, not the emoji ✋.
     await expect(page.getByTestId("icon-hand").first()).toBeVisible();
     await expect(page.getByText(/✋/)).toHaveCount(0);
     await settle(page);
     await rows.first().click();
-    await expect(page.getByText("Answer it on the server, in its terminal", { exact: false })).toBeVisible();
-    await expect(page.getByText("It asks nothing", { exact: false })).toHaveCount(0);
+    await expect(page.getByTestId("permission")).toContainText("git worktree add -b codex/permissions");
     // What is written waits for it to be answered: it would be the answer, typed in now.
     await page.getByLabel("Reply").fill("yes");
     await expect(page.getByRole("button", { name: "Send" })).toHaveCount(0);
@@ -784,6 +824,7 @@ test.describe.serial("a chat from start to forgotten", () => {
     await page.getByLabel("Reply").fill("");
     await settle(page);
     await page.goBack();
+    await page.unroute("**/v1/sessions/bbbb2222-y/activity");
     await page.unroute("**/v1/sessions");
   });
 
@@ -917,7 +958,7 @@ test.describe.serial("a chat from start to forgotten", () => {
     await page.unroute("**/v1/sessions/bbbb2222-y/answer");
   });
 
-  test("z5. the closed ones are asked for with one tap; one opened here or with a draft stays, and a draft is there on coming back", async () => {
+  test("z5. the closed ones are asked for with one tap; opening one does not make it Active, and a draft is there on coming back", async () => {
     await page.route("**/v1/sessions", async (route) => {
       const answer = await route.fetch();
       const told = await answer.json();
@@ -938,7 +979,7 @@ test.describe.serial("a chat from start to forgotten", () => {
     await expect(old).toHaveCount(3);
     await expect(closedOnes).toBeChecked();
     await expect(page.getByRole("button", { name: "write tests, codex, idle" })).toHaveCount(0);
-    // Read and left: it stays, also when the closed ones are hidden again.
+    // Read and left: it remains Closed when the Active tab is selected.
     await settle(page);
     await page.getByRole("button", { name: /^old thing 1, / }).click();
     const reply = page.getByLabel("Reply");
@@ -946,9 +987,9 @@ test.describe.serial("a chat from start to forgotten", () => {
     await settle(page);
     await page.goBack();
     await page.getByRole("radio", { name: /^\d+ active$/ }).click();
-    await expect(old).toHaveCount(1);
+    await expect(old).toHaveCount(0);
     await expect(page.getByRole("button", { name: "write tests, codex, idle" })).toBeVisible();
-    await expect(page.getByRole("radio", { name: "2 closed" })).toBeVisible();
+    await expect(page.getByRole("radio", { name: "3 closed" })).toBeVisible();
     // A search looks through them all, and offers no link.
     await page.getByLabel("Search", { exact: true }).fill("old thing");
     await expect(old).toHaveCount(3);
@@ -967,6 +1008,7 @@ test.describe.serial("a chat from start to forgotten", () => {
     await page.getByRole("radio", { name: "0 active" }).click();
     await page.getByRole("button", { name: "Show all" }).click();
     // What was written and not sent.
+    await page.getByRole("radio", { name: "3 closed" }).click();
     await settle(page);
     await page.getByRole("button", { name: /^old thing 1, / }).click();
     await reply.fill("half a thought,\nand more");
@@ -994,6 +1036,8 @@ test.describe.serial("a chat from start to forgotten", () => {
     await settle(page);
     await page.goBack();
     await expect(page.getByText(/^Draft:/)).toHaveCount(0);
+    // The tab stays where it was left: the tests after this one start from Active.
+    await page.getByRole("radio", { name: /^\d+ active$/ }).click();
     await page.unroute("**/v1/sessions");
   });
 
@@ -1161,6 +1205,8 @@ test.describe.serial("a chat from start to forgotten", () => {
       const answer = await route.fetch();
       const told = await answer.json();
       for (const one of told.sessions) if (one.sid === "dddd4444-w") one.parent = "aaaa1111-x";
+      const child = told.sessions.find((one: { sid: string }) => one.sid === "dddd4444-w");
+      if (child) told.sessions.push({ ...child, sid: "eeee4444-z", short: "eeee4444", title: "orphan child", parent: "gone1111-x", status: "busy" });
       await route.fulfill({ response: answer, json: told });
     });
     await show(page, "Archived");
@@ -1168,6 +1214,11 @@ test.describe.serial("a chat from start to forgotten", () => {
     const mother = page.getByRole("button", { name: /^fix the build, / });
     await expect(mother).toBeVisible();
     await expect(page.getByRole("button", { name: /^left open, / })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: /^orphan child, / })).toHaveCount(0);
+    await page.getByLabel("Search").fill("orphan child");
+    await expect(page.getByRole("button", { name: /^orphan child, / })).toBeVisible();
+    await expect(page.getByText(/Opened by another session/)).toBeVisible();
+    await page.getByLabel("Search").fill("");
     await settle(page);
     await mother.click();
     const line = page.getByRole("button", { name: "Running: 1 subagent" });
@@ -1366,11 +1417,16 @@ test.describe.serial("a chat from start to forgotten", () => {
     await expect(page.getByText("On it.")).toBeVisible();
     await expect(page.getByText(/Request interrupted/)).toHaveCount(0);
     await expect(page.getByText("Interrupted", { exact: true })).toHaveCount(1);
-    // On the message it stopped, and not on the one after it: the control.
-    const stopped = await page.getByText("check the usage boxes").boundingBox();
-    const mark = await page.getByText("Interrupted", { exact: true }).boundingBox();
-    const next = await page.getByText("fix the bubble first").boundingBox();
-    expect(stopped && mark && next && stopped.y < mark.y && mark.y < next.y).toBe(true);
+    // On the message it stopped, and not on the one after it: wait for FlatList's layout and
+    // scroll frame before reading coordinates; visibility alone does not promise either.
+    await expect.poll(async () => {
+      const [stopped, mark, next] = await Promise.all([
+        page.getByText("check the usage boxes").boundingBox(),
+        page.getByText("Interrupted", { exact: true }).boundingBox(),
+        page.getByText("fix the bubble first").boundingBox(),
+      ]);
+      return Boolean(stopped && mark && next && stopped.y < mark.y && mark.y < next.y);
+    }).toBe(true);
     await page.unroute("**/v1/sessions/dddd4444-w/history");
     await page.goBack();
     await settle(page);
@@ -1567,13 +1623,14 @@ test.describe.serial("a chat from start to forgotten", () => {
     // Measured on a phone (2026-12-24): only "Answer it on the server, in its terminal", and nothing
     // could be queued while it asked.
     const cors = { "Access-Control-Allow-Origin": "*" };
-    let asking: { id: string; tool: string; text: string } | null = { id: "toolu_ask", tool: "Bash", text: "make check --all" };
+    let asking: { id: string; tool: string; text: string } | null = { id: "toolu_ask", tool: "Shell", text: "git worktree add -b codex/permissions .claude/worktrees/codex-permissions origin/main --with-a-long-option\nReason: prepare the isolated worktree" };
     const answered: Array<{ id: string; allow: boolean }> = [];
     await page.route("**/v1/sessions/bbbb2222-y/activity", (route) => route.fulfill({ contentType: "text/event-stream", headers: cors, body: `event: activity\ndata: ${JSON.stringify({ running: false, since: "t1", steps: [], needs: asking ? { kind: "permission", text: "", since: 1, open: true, permission: asking } : null })}\n\n` }));
     await page.route("**/v1/sessions/bbbb2222-y/permission", (route) => {
       if (route.request().method() === "OPTIONS") return route.fallback();
       const body = route.request().postDataJSON() as { id: string; allow: boolean };
       answered.push(body);
+      if (body.id === "toolu_stale") return route.fulfill({ status: 409, headers: cors, json: { error: { code: "refused", message: "it is no longer asked" } } });
       return route.fulfill({ headers: cors, json: { sid: "bbbb2222-y", allowed: body.allow, result: body.allow ? "Allowed, this once." : "Refused. Tell it what to do instead." } });
     });
     const sent = (text: string) => commands().some((c) => c.includes("send") && c.at(-1) === text);
@@ -1582,8 +1639,9 @@ test.describe.serial("a chat from start to forgotten", () => {
     // What an earlier test left in line goes first: this one starts from an empty line.
     await expect(page.getByTestId("queued")).toHaveCount(0, { timeout: 30_000 });
     const card = page.getByTestId("permission");
-    await expect(card).toContainText("Bash");
-    await expect(card).toContainText("make check --all");
+    await expect(card).toContainText("Shell");
+    await expect(card).toContainText("git worktree add -b codex/permissions");
+    await expect(card).toContainText("Reason: prepare the isolated worktree");
     // Written meanwhile: it waits in line, and nothing goes while the question is open.
     await page.getByLabel("Reply").fill("then do the docs");
     await page.getByRole("button", { name: "Queue message" }).click();
@@ -1596,6 +1654,15 @@ test.describe.serial("a chat from start to forgotten", () => {
     expect(answered[0]).toEqual({ id: "toolu_ask", allow: false });
     await expect(page.getByTestId("permission")).toHaveCount(0);
     await expect(page.getByText("Refused. Tell it what to do instead.")).toBeVisible();
+    // An outdated answer is refused and told to the person; the prompt remains available.
+    asking = { id: "toolu_stale", tool: "Shell", text: "old command" };
+    await settle(page);
+    await page.goBack();
+    await settle(page);
+    await page.getByRole("button", { name: /^write tests, codex, / }).click();
+    await page.getByRole("button", { name: "Allow once: Shell" }).click();
+    await expect(page.getByText("it is no longer asked")).toBeVisible();
+    await expect(page.getByTestId("permission")).toBeVisible();
     // The next one, allowed once.
     asking = { id: "toolu_two", tool: "Write", text: "/p/notes.md" };
     await settle(page);
@@ -1604,8 +1671,8 @@ test.describe.serial("a chat from start to forgotten", () => {
     await page.getByRole("button", { name: /^write tests, codex, / }).click();
     await expect(page.getByTestId("permission")).toContainText("/p/notes.md");
     await page.getByRole("button", { name: "Allow once: Write" }).click();
-    await expect.poll(() => answered.length).toBe(2);
-    expect(answered[1]).toEqual({ id: "toolu_two", allow: true });
+    await expect.poll(() => answered.length).toBe(3);
+    expect(answered[2]).toEqual({ id: "toolu_two", allow: true });
     // Asked nothing any more: what waited goes by itself.
     asking = null;
     await expect.poll(() => sent("then do the docs"), { timeout: 30_000 }).toBe(true);

@@ -15,6 +15,7 @@ export { Dots, Pulse, setMovingLights, useMovingLights } from "./Pulse";
 export { Formula, inlineBox, lineHeightFor, typesetLineHeight } from "./Formula";
 export * from "./maths-block";
 export { Icon, type IconName } from "./Icon";
+export { AppBar, AppBarButton, type AppBarBack, type AppBarProps } from "./AppBar";
 export { InlineMarkdown, Markdown, Typeset, type MarkdownProps } from "./Markdown";
 export { grownWidth, type Media, type MediaSource, type ResolveMedia } from "./media-types";
 export { ChatMedia, MediaList, stopSound } from "./Media";

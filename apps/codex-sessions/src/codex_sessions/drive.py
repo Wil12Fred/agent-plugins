@@ -21,7 +21,7 @@ from opscore.errors import BridgeError, NotFoundError
 from opscore.said import Said, said
 
 from codex_sessions import config, structured
-from codex_sessions.processes import live_pid
+from codex_sessions.processes import held_pid, live_pid
 from codex_sessions.transcripts import CodexSession, describe, find_session, last_turn, progress
 
 NOT_FOUND, FAILED, REFUSED, UNFINISHED = 2, 3, 7, 8
@@ -261,6 +261,12 @@ def dispatch(
         return 0, latest(session)
     pid = live_pid(session)
     if not pid:
+        held = held_pid(session)
+        if held:
+            return UNFINISHED, said(
+                "Codex is busy in a non-terminal process; wait for it to finish.",
+                "codex.busy",
+            )
         return resume(session, instruction, suffix=suffix, model=model, effort=effort)
     _, before, _ = last_turn(session.path)
     ok, info = send_live(pid, instruction)

@@ -51,10 +51,12 @@ def health(gateway: Gateway) -> dict[str, Any]:
 
 def describe(gateway: Gateway, name: str) -> dict[str, Any]:
     profile = gateway.profile(name)
+    window = None
     try:
         opened = gateway.backend(profile)
         translated = gateway.translator(opened) is not None
         full = opened.full_fidelity
+        window = service.context_window(opened, profile.model)
         problem = ""
     except ConfigError as exc:
         translated, full, problem = False, False, exc.message
@@ -67,6 +69,7 @@ def describe(gateway: Gateway, name: str) -> dict[str, Any]:
         "translated": translated,
         "full_fidelity": full,
         "problem": problem,
+        **({"context_window": window} if window is not None else {}),
     }
 
 

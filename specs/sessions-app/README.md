@@ -48,6 +48,12 @@ that day), so they are asked for.
 
 ## Agreed and not built
 
+- **Keep an accepted message sent when the connection drops.** If the server has accepted a
+  message and the app loses its connection while waiting for or receiving the reply, keep the
+  message in the conversation and out of the composer. Recover the reply or its current state
+  when the connection returns, without sending the message again. If the send is confirmed to
+  have failed, restore the text and attachments so the person can retry.
+
 - **Restart a session** a person opened: close it and open the same conversation again, in tmux. The
   question before it says that the old window loses the session.
 

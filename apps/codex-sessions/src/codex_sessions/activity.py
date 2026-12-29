@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from codex_sessions import config, state, transcripts
+from codex_sessions import config, permissions, state, transcripts
 
 MOST_STEPS = 30
 MOST_INSIDE = 60
@@ -115,12 +115,15 @@ def activity(sid: str) -> dict[str, Any]:
     if not running:
         steps = [{**s, "state": "stopped"} if s["state"] == "running" else s for s in steps]
     known = held(path)
-    return {
+    now = {
         "running": running,
         "since": since,
         "steps": steps,
         **({"held": known} if known else {}),
     }
+    if asked := permissions.asking(sid):
+        now["needs"] = asked
+    return now
 
 
 def inside(sid: str) -> list[dict[str, Any]]:
