@@ -66,7 +66,7 @@ Slack's own values are in `$XDG_CONFIG_HOME/slack-channel/config.toml` (or
 |---|---|
 | `SLACK_BOT_TOKEN` | `xoxb-…`. **The bridge posts with this one.** Reply parsing separates your instructions from the bridge's own posts by `bot_id`/`app_id`; posting as the user makes them indistinguishable and the parser re-ingests its own output in a loop. |
 | `SLACK_APP_TOKEN` | `xapp-…` with `connections:write`, for Socket Mode |
-| `SLACK_CHANNEL_ID` | the private session-control channel. Everything else is ignored |
+| `SLACK_CHANNEL_ID` | the private session-control channel, where the bridge also says how it is. Any other channel is ignored unless a route claims it; the app's Messages tab is taken from the people named below |
 | `SLACK_ALLOWED_USER_IDS` | Slack **user ids** allowed to drive sessions. An allowlist, not a channel check |
 
 ### Optional

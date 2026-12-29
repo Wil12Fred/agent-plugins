@@ -52,7 +52,7 @@ apps/                      services and CLIs, sharing `opscore`
 ├── codex-sessions/        find, drive and supervise Codex sessions (engine and worker plugin)
 ├── agent-sessions/        the session manager: channels, engines and workers joined by routes, a queue and a ledger
 ├── slack-bridge/          Slack as a channel of the session manager, and the `slack-bridge` command
-├── slack-app/             what people see there: buttons, slash commands, windows, Home
+├── slack-app/             what people see there: buttons, windows, Home
 ├── mcp-hub/               one local HTTP service for every installed MCP server, each at /<name>/mcp
 ├── cloudprobe/            GKE + Cloudflare forensics, and a deploy watcher
 ├── gpull/                 read-only Gmail attachments and Drive/Sheets exports
@@ -87,8 +87,8 @@ apps/                      services and CLIs, sharing `opscore`
 | `apps/slack-app` | 39 |
 | `apps/slack-bridge` | 265 unit + 26 integration (parity with the code before the split, standalone, e2e) |
 | `apps/agent-sessions` | 565 + 3 integration |
-| `apps/claude-sessions` | 496 + 7 integration |
-| `apps/codex-sessions` | 251 + 4 integration |
+| `apps/claude-sessions` | 505 + 7 integration |
+| `apps/codex-sessions` | 252 + 4 integration |
 | `apps/terminals` | 55 + 3 integration |
 | `apps/tests` (`make layers`) | 123 |
 | `apps/mcp-hub` | 31 + 1 integration |
@@ -230,14 +230,14 @@ codex plugin add payments@agent-plugins
 
 ## This workstation
 
-[`plugins/workstation`](plugins/workstation) is the odd one out: five skills
+[`plugins/workstation`](plugins/workstation) is the odd one out: six skills
 about **Arch machines, KDE and XFCE,** rather than about any project — recovering the
 network after a system update, pacman and wedged devices, enabling or disabling
 a USB webcam per-device when one will not start, why KDE stops opening Slack
 notifications after a Slack update (and a user service that rescues the clicks
 Slack itself swallows), what breaks when the monitor cable moves from
-one GPU to the other, and where a sound setting actually lives when the machine
-keeps forgetting it, converting an Arch derivative running XFCE to plain Arch, and opening a web page
+one GPU to the other, why windows come back small when a monitor wakes up with a
+corrupt EDID, where a sound setting actually lives when the machine keeps forgetting it, converting an Arch derivative running XFCE to plain Arch, and opening a web page
 as its own desktop application with its own icon, profile and user agent.
 
 It is here rather than in a work repository because it is about the machine, not

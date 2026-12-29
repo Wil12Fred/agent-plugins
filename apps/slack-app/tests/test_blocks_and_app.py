@@ -166,8 +166,8 @@ class TestBoltApp:
         self, bridge: Bridge, slack: FakeSlack
     ) -> None:
         app = build_app(bridge.channel, lambda message: None)
-        # 3 slash commands + 10 button actions + the ⋯ menu + 2 modals + 2 events
-        assert len(app._listeners) == 18
+        # 10 button actions + the ⋯ menu + 2 modals + 2 events
+        assert len(app._listeners) == 15
         assert slack.calls == []
 
 
@@ -310,6 +310,28 @@ def test_menu_close_asks_for_confirmation_and_closes_nothing(menu: Any) -> None:
     buttons = [e for b in payload["blocks"] if b["type"] == "actions" for e in b["elements"]]
     assert [b["action_id"] for b in buttons] == ["sess_close"]
     assert buttons[0]["value"] == SID and "confirm" in buttons[0]
+
+
+def test_a_button_of_home_answers_in_the_chat_of_who_pressed_it(
+    tmp_path: Path, slack: FakeSlack, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule: what one person asked for in Home is not posted where others read it. Control: a
+    button of a message answers under that message."""
+    monkeypatch.setattr(actions, "_bg", lambda fn: fn())
+    app = _FakeApp()
+    actions.register(app, Bridge(tmp_path, slack).surface)  # type: ignore[arg-type]
+
+    def press(**where: Any) -> str:
+        app.handlers["sess_last"](
+            ack=lambda: None,
+            body={"user": {"id": HUMAN}, "actions": [{"value": SID}], **where},
+            logger=getLogger("t"),
+        )
+        return str(slack.posts[-1]["channel"])
+
+    assert press(container={"type": "view", "view_id": "V0"}) == f"D{HUMAN}"
+    message = {"type": "message", "message_ts": "1.1", "channel_id": CONTROL}
+    assert press(container=message, channel={"id": CONTROL}) == CONTROL
 
 
 def test_a_stranger_presses_nothing(menu: Any) -> None:

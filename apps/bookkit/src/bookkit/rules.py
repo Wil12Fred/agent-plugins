@@ -24,6 +24,8 @@
   ``concepts.json`` titles only concepts the book titles;
 * language spans (``<span lang>``): a language tag, closed on their line, never nested;
   a translation keeps the book's;
+* narrations (:func:`bookkit.narration_check.form`): well formed, of headings and exercises
+  the book has; a stale one passes, since it is not played;
 * audiences (:mod:`bookkit.audience`): every mark names a declared audience, nothing is
   more open than its parent, an exercise is shown only to audiences taught its concept, and
   no link leads an audience into a section it may not read;
@@ -43,7 +45,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from bookkit import knowledge
+from bookkit import knowledge, narration_check
 from bookkit.book import (
     BLOCK_ID,
     CHAPTER_FILE,
@@ -192,6 +194,7 @@ def check(book: Book) -> Report:
     _sources(book, problems)
     _lang_spans(book, problems)
     _spoken(book, problems)
+    problems += narration_check.form(book)
     problems += knowledge.book_problems(book)
     problems += audience_problems(book)
     problems += knowledge.audience_problems(book)

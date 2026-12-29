@@ -64,6 +64,7 @@ class AlertStore:
         self._launched: dict[str, float] = {}
         self._instances: dict[str, str] = {}
         self._engines: dict[str, str] = {}
+        self._engine_workers: dict[str, dict[str, dict[str, Any]]] = {}
         self._forgotten: set[str] = set()
         """Sessions forgotten here and not saved yet: a read of the file must not bring them
         back."""
@@ -113,8 +114,22 @@ class AlertStore:
         }
         engines |= {n: self._engines[n] for n in self._unsaved_workers if n in self._engines}
         self._engines = engines
+        self._engine_workers = {
+            str(name): {str(engine): dict(record) for engine, record in records.items() if record}
+            for name, records in (own.get("worker_engines") or {}).items()
+            if isinstance(records, dict)
+        }
+        self._engine_workers.update(
+            {n: self._engine_workers[n] for n in self._unsaved_workers if n in self._engine_workers}
+        )
         for name in self._forgotten:
-            for table in (self._instances, self._engines, self._workers, self._launched):
+            for table in (
+                self._instances,
+                self._engines,
+                self._workers,
+                self._launched,
+                self._engine_workers,
+            ):
                 table.pop(name, None)
         pending = {k: list(v) for k, v in (own.get("pending") or {}).items() if v}
         for name in self._unsaved_queues:
@@ -196,6 +211,7 @@ class AlertStore:
             **({"launched": self._launched} if self._launched else {}),
             **({"instances": self._instances} if self._instances else {}),
             **({"engines": self._engines} if self._engines else {}),
+            **({"worker_engines": self._engine_workers} if self._engine_workers else {}),
         }
         # Not mkstemp: its mode would take the file away from whoever could read it before.
         tmp = self.path.with_suffix(self.path.suffix + ".tmp")
@@ -255,16 +271,31 @@ class AlertStore:
             return None if self._expired(thread, alert, limit) else dict(alert)
 
     # --- worker records -------------------------------------------------------
-    def worker_record(self, name: str) -> dict[str, Any]:
+    def worker_record(
+        self, name: str, engine: str = "", *, default_engine: str = ""
+    ) -> dict[str, Any]:
         """What its runtime recorded for worker ``name`` (empty when nothing)."""
         with self._reading():
+            if engine and (records := self._engine_workers.get(name)) is not None:
+                return dict(records.get(engine) or {})
+            if engine and default_engine and engine != default_engine:
+                return {}
             return dict(self._workers.get(name) or {})
 
-    def remember_worker(self, name: str, record: Record) -> None:
-        if not record or self.worker_record(name) == dict(record):
+    def remember_worker(self, name: str, record: Record, engine: str = "") -> None:
+        if not record or self.worker_record(name, engine) == dict(record):
             return
         with self._changing():
             self._workers[name] = dict(record)
+            if engine:
+                self._engine_workers.setdefault(name, {})[engine] = dict(record)
+            self._unsaved_workers.add(name)
+
+    def remember_engine(self, name: str, engine: str) -> None:
+        if not engine or self._engines.get(name) == engine:
+            return
+        with self._changing():
+            self._engines[name] = engine
             self._unsaved_workers.add(name)
 
     def remember_launch(self, name: str) -> None:
@@ -303,11 +334,12 @@ class AlertStore:
                 table.pop(name, None)
         return not self.problem
 
-    def reset_worker(self, name: str) -> None:
+    def reset_worker(self, name: str, *, preserve_record: bool = False) -> None:
         """Forget what a runtime recorded for ``name`` and when it was launched: it is about to
         be started on another engine, whose runtime must not be handed the other's record."""
         with self._changing():
-            self._workers.pop(name, None)
+            if not preserve_record:
+                self._workers.pop(name, None)
             self._launched.pop(name, None)
             self._unsaved_workers.add(name)
 

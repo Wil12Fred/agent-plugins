@@ -186,6 +186,9 @@ class FakeWorker:
     def inspect(self, spec: FakeSpec, record: Record) -> Outcome:
         return self.outcome
 
+    def live(self, spec: FakeSpec, record: Record) -> bool:
+        return self.outcome.action in {"inject", "idle", "busy", "conflict"}
+
     def restart(self, spec: FakeSpec, record: Record, *, wait: float) -> Outcome:
         return self.restarted
 
@@ -459,6 +462,7 @@ def check_worker(
     assert runtime.same(spec, runtime.parse(dict(raw), "here")[0]), "equal keys share a worker"
     assert not runtime.same(spec, runtime.parse(dict(other), "here")[0]), "these must not"
     assert isinstance(runtime.summary(spec), dict), "summary must be a dict"
+    assert callable(getattr(runtime, "live", None)), "worker runtime must report liveness"
     assert not runtime.owns({}, UNKNOWN), "an empty record owns nothing"
     try:
         runtime.parse(dict(invalid), "HERE")

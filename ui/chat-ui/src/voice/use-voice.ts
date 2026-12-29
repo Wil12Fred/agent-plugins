@@ -185,6 +185,7 @@ export type Voice = {
   setCheck: (on: boolean) => void;
   /** The words of the bar, as given. */
   texts: VoiceTexts;
+  options: VoiceOptions;
 };
 
 export type UseVoiceProps = {
@@ -290,5 +291,5 @@ export function useVoice({ api, options: given, texts, send, announce, readCheck
     };
   }, [loop]);
 
-  return { state, loop, check, setCheck, texts };
+  return { state, loop, check, setCheck, texts, options: given };
 }

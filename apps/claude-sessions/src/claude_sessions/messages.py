@@ -60,6 +60,7 @@ ES: Mapping[str, str] = {
     "claude.form_gone": "Esa pregunta ya no está abierta.",
     "claude.form_unfit": "Las respuestas no encajan con las preguntas.",
     "claude.form_answered": "Respondido.",
+    "claude.menu_chosen": "Elegido.",
     "claude.form_otherwise": (
         "Quedó respondido, pero no como elegiste: mira qué entendió la sesión."
     ),

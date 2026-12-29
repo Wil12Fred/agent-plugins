@@ -367,6 +367,21 @@ export class VoiceLoop {
     });
   }
 
+  /** Have the app speak first, then listen again unless `muted` was requested. */
+  speak(text: string, { muted = false }: { muted?: boolean } = {}): void {
+    const sentences = sentencesOf(text, true);
+    if (!sentences.length) return;
+    const phase = this.state.phase;
+    if (!["off", "listening", "paused", "speaking"].includes(phase)) return;
+    const quiet = muted || this.state.muted || (phase === "paused" && this.state.paused === "muted");
+    if (phase === "speaking") this.cutReading("stop");
+    this.halt();
+    this.parts.clear();
+    if (quiet) this.quietMute = true;
+    this.set({ ...this.state, phase: "sending", muted: quiet, failure: "", denied: false, level: undefined, draft: "", reading: { sentences, at: -1, heard: 0, done: true, stopped: false } });
+    void this.pump(this.gen);
+  }
+
   /** The words under check, taken away by "End". */
   takeDraft(): string {
     const draft = this.state.phase === "checking" || this.state.phase === "paused" ? this.state.draft : "";
@@ -549,7 +564,7 @@ export class VoiceLoop {
     this.extra = heard?.extra;
     const words = [this.prefix, text].filter(Boolean).join(" ");
     this.prefix = "";
-    if (this.deps.check() || mustCheck(words)) {
+    if (this.deps.check() || mustCheck(words, this.deps.options.holdUnderWords ?? 2)) {
       this.set({ ...this.state, phase: "checking", draft: words });
       return;
     }
@@ -704,11 +719,20 @@ export class VoiceLoop {
     this.deps.soundTurn?.end(this.otherSound);
   }
 
-  /** Another sound of the app began (an answer's Play, a recording): voice mode is put on hold, the
-   * microphone too, so what it plays is not heard as a turn. */
-  private readonly otherSound = () => {
+  /** Another sound of the app began: by default voice mode is put on hold; otherwise its microphone
+   * closes until that sound ends, so what it plays is not heard as a turn. */
+  private readonly otherSound: (() => void) & { resume?: () => void } = () => {
     this.soundHeld = false;
-    this.pause("sound");
+    if (this.deps.options.holdOnSound ?? true) this.pause("sound");
+    else {
+      this.stopTicker();
+      this.otherSound.resume = () => {
+        this.otherSound.resume = undefined;
+        if (this.state.phase === "listening" || this.state.phase === "hearing") void this.listen();
+        else if (this.state.phase === "speaking") void this.listenOver(this.gen);
+      };
+      void this.dropMic();
+    }
   };
 
   private async dropMic(): Promise<void> {

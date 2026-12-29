@@ -72,11 +72,16 @@ def test_it_refuses_only_when_no_engine_can_run(tmp_path: Path) -> None:
     assert [w for w in warnings if w.startswith("cli-one is not installed")]
 
 
-def test_on_start_workers_come_first_then_what_they_missed(tmp_path: Path, project: Path) -> None:
+@pytest.mark.parametrize("start_workers", [True, False])
+def test_on_start_catch_up_runs_even_with_separate_worker_startup(
+    tmp_path: Path, project: Path, start_workers: bool
+) -> None:
+    """Rule: a separate startup unit owns the worker sweep; catch-up still delivers."""
     world = World(tmp_path, route_toml(project))
     world.chat.past[ALERTS] = [top(ALERT_TEXT)]
-    service.start_up(world.core)
-    assert world.worker.calls == [("ensure", False), ("deliver", False)]
+    service.start_up(world.core, start_workers=start_workers)
+    expected = [("ensure", False)] if start_workers else []
+    assert world.worker.calls == [*expected, ("deliver", False)]
 
 
 def test_the_drainer_outlives_a_bad_pass(world: World, monkeypatch: pytest.MonkeyPatch) -> None:

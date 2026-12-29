@@ -14,15 +14,24 @@ Enter after it, which is all that every terminal can be given. Measured with Cla
   down and one up go between them, and also where a question needs no key at all;
 * a form of more than one question ends at ``Submit answers``, its first row;
 * words longer than :data:`MOST_WORDS` were not tried.
+
+A menu Claude Code draws itself (a model switch, a choice it asks before going on) is no call and is
+written nowhere: it is read off the screen (:func:`menu_on_screen`) and shown as a form of one
+question; its last row, when it is for one's own words ("Type something else"), is the form's row of
+words, typed into as a form's is. Its answer is the arrows to the row and the Enter; it was taken
+once the menu is gone from the screen.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
+import re
 import time
 from collections.abc import Sequence
 from typing import Any
 
+import terminals
 from opscore.said import Said, said
 
 from claude_sessions import live, paths, transcripts
@@ -34,6 +43,92 @@ STILL = DOWN + UP
 MOST_OPTIONS, MOST_WORDS = 8, 1000
 PAUSE, PATIENCE, STEP = 1.0, 10.0, 0.25
 """Seconds for the form to show the next question, until it must have gone, and between looks."""
+
+
+MENU = "menu-"
+"""The id of a menu read off the screen begins so; a form's is its call's, ``toolu_…``."""
+FOOTER = re.compile(r"\benter to select\b", re.IGNORECASE)
+ROW = re.compile(r"^\s*(?:[❯›>]\s*)?(\d{1,2})\.\s+(\S.*?)\s*$")
+OWN = re.compile(r"^(type something|something else|other)\b", re.IGNORECASE)
+"""A menu's row for one's own words."""
+MOST_WORDS_LINES = 8
+"""How far above its rows a menu's words and heading are looked for, up to its rule."""
+EDGE = re.compile(r"^[\s─━═\-]*$")
+
+
+def menu_on_screen(shown: str | None) -> dict[str, Any] | None:
+    """The menu Claude Code draws on ``shown``, as a form of one question, or ``None``.
+
+    The last ``enter to select`` line ends it; above it, rows numbered from 1, each maybe followed
+    by lines that say more of it; above those, its words (a ``│`` before each is the box it is
+    drawn in) and, first, its heading (``Ask · Model switch``) up to a rule or an empty line."""
+    lines = (shown or "").splitlines()
+    end = next((i for i in range(len(lines) - 1, -1, -1) if FOOTER.search(lines[i])), None)
+    if end is None:
+        return None
+    rows: list[dict[str, str]] = []
+    at = end - 1
+    told: list[str] = []
+    while at >= 0:
+        line = lines[at]
+        found = ROW.match(line)
+        if found:
+            rows.insert(
+                0,
+                {
+                    "n": found.group(1),
+                    "label": found.group(2),
+                    "description": " ".join(reversed(told)),
+                },
+            )
+            told = []
+        elif not rows and not told and EDGE.match(line):
+            pass  # an empty line or a rule between the rows and the footer
+        elif (
+            line.strip()
+            and line.startswith((" " * 4, "\t"))
+            and not line.lstrip().startswith("│")
+        ):
+            told.append(line.strip())
+        else:
+            break
+        at -= 1
+    if (
+        not rows
+        or [r["n"] for r in rows] != [str(n + 1) for n in range(len(rows))]
+        or len(rows) > MOST_OPTIONS
+    ):
+        return None
+    words: list[str] = [*reversed(told)]
+    heading = ""
+    top = max(-1, at - MOST_WORDS_LINES)
+    while at > top and not (lines[at].strip() and EDGE.match(lines[at])):
+        text = lines[at].strip().lstrip("│").strip()
+        if text:
+            words.insert(0, text)
+        at -= 1
+    if words and "·" in words[0] and len(words) > 1:
+        heading = words.pop(0).split("·", 1)[1].strip() or words[0]
+    question = " ".join(words)
+    # Its last row may be one's own words ("Type something else"), drawn as a form's: the row of
+    # words, not a choice, and typed into as a form's is.
+    own = len(rows) > 1 and OWN.match(rows[-1]["label"]) is not None
+    options = [
+        {"label": r["label"], "description": r["description"]} for r in rows[: -1 if own else None]
+    ]
+    key = json.dumps([heading, question, options], ensure_ascii=False).encode()
+    return {
+        "id": MENU + hashlib.sha256(key).hexdigest()[:12],
+        "questions": [
+            {
+                "header": heading,
+                "question": question,
+                "multi": False,
+                "options": options,
+                "other": own,
+            }
+        ],
+    }
 
 
 def _form(call: dict[str, Any]) -> dict[str, Any] | None:
@@ -108,15 +203,28 @@ def pending(sid: str, lines: Sequence[str]) -> dict[str, Any] | None:
     return _form(call) if call and str(call["id"]) not in ended else written
 
 
+def on_screen(sid: str, file: dict[str, Any] | None) -> dict[str, Any] | None:
+    """The menu the session ``sid`` shows, when it waits on what is no form or permission."""
+    needs = live.needs(file) if file else None
+    pid = file.get("pid") if file else None
+    if not needs or not needs["open"] or needs["kind"] not in ("answer", "dialog") or not pid:
+        return None
+    return menu_on_screen(terminals.screen(int(pid)))
+
+
 def _open(sid: str) -> tuple[dict[str, Any] | None, dict[str, dict[str, Any]]]:
-    """The form on the session's screen now, and the answered ones."""
+    """The form on the session's screen now, and the answered ones; a menu Claude Code draws, when
+    there is no form."""
     path = transcripts.find_session(sid)
     lines = transcripts.tail(path) if path else []
     form, ended = pending(sid, lines), _read(lines)[1]
     file = next((d for d in live.session_files() if d.get("sessionId") == sid), None)
     needs = live.needs(file) if file else None
     shown = needs is not None and needs["open"] and needs["kind"] == "answer"
-    return (form if shown else None), ended
+    if form is None or not shown:
+        menu = on_screen(sid, file)
+        return menu, ended
+    return form, ended
 
 
 def _keys(question: dict[str, Any], answer: Any) -> str | None:
@@ -132,6 +240,8 @@ def _keys(question: dict[str, Any], answer: Any) -> str | None:
     if any(type(c) is not int or not 0 <= c < count for c in chosen) or len(words) > MOST_WORDS:
         return None
     chosen = sorted(set(chosen))
+    if question.get("other") is False:  # a menu: its rows, and no words of one's own
+        return STILL + DOWN * chosen[0] if len(chosen) == 1 and not words else None
     if not question["multi"]:
         if len(chosen) + bool(words) != 1:
             return None
@@ -199,7 +309,12 @@ def answer(sid: str, form_id: str, answers: Any) -> tuple[bool, bool, str]:
                 said("could not type into the live session: {info}", "claude.not_typed", info=why),
             )
     started = time.monotonic()
-    while time.monotonic() - started < PATIENCE:
+    while form_id.startswith(MENU) and time.monotonic() - started < PATIENCE:
+        now, _ = _open(sid)
+        if now is None or now["id"] != form_id:
+            return True, False, Said("Chosen.", "claude.menu_chosen")
+        time.sleep(STEP)
+    while not form_id.startswith(MENU) and time.monotonic() - started < PATIENCE:
         _, ended = _open(sid)
         if form_id in ended:
             if _as_meant(form, answers, ended[form_id]):

@@ -36,7 +36,7 @@ export type VoiceBarProps = {
 
 export function VoiceBar({ voice, who, onEnd, waiting, namePrefix = "" }: VoiceBarProps) {
   const styles = useChatStyles(makeStyles);
-  const { state, loop, check, setCheck, texts } = voice;
+  const { state, loop, check, setCheck, texts, options } = voice;
   const controls = texts.controls;
   const line = useRef<ComponentRef<typeof Text>>(null);
   const send = useRef<ComponentRef<typeof View>>(null);
@@ -59,7 +59,7 @@ export function VoiceBar({ voice, who, onEnd, waiting, namePrefix = "" }: VoiceB
       const box = bar.current as unknown as HTMLElement | null;
       if (!page || !box) return;
       if (!page.activeElement || page.activeElement === page.body) moveFocus(bar);
-      if (state.phase === "speaking") box.scrollIntoView?.({ block: "nearest" });
+      if (state.phase === "speaking" && (options.scrollIntoView ?? true)) box.scrollIntoView?.({ block: "nearest" });
     }, 0);
     return () => clearTimeout(timer);
   }, [state.phase]);
@@ -105,7 +105,7 @@ export function VoiceBar({ voice, who, onEnd, waiting, namePrefix = "" }: VoiceB
         {state.phase === "speaking" ? <VoiceButton icon="stop" {...named(controls.stop(who))} onPress={() => loop.stop()} /> : null}
         {muted ? <VoiceButton icon="mic" ghost={state.phase !== "paused"} {...named(controls.unmute)} onPress={() => loop.resume()} /> : null}
         {state.phase === "paused" && !muted ? <VoiceButton {...named(controls.resume)} onPress={() => loop.resume()} /> : null}
-        {(state.phase === "listening" || state.phase === "paused") && state.reading?.stopped && state.reading.heard < state.reading.sentences.length ? (
+        {(options.showHearRest ?? true) && (state.phase === "listening" || state.phase === "paused") && state.reading?.stopped && state.reading.heard < state.reading.sentences.length ? (
           <VoiceButton ghost {...named(controls.hearRest(who))} onPress={() => loop.hearRest()} />
         ) : null}
         {state.phase !== "paused" && state.phase !== "checking" && !muted ? <VoiceButton icon="micOff" ghost {...named(controls.mute)} onPress={() => loop.pause("muted")} /> : null}

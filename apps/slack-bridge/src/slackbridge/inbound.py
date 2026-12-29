@@ -52,6 +52,7 @@ def message(event: dict[str, Any], bot_user_id: str, channel: str = "") -> Messa
         reply_count=int(event.get("reply_count") or 0),
         attachments=tuple(SlackFile.of(f) for f in event.get("files") or [] if isinstance(f, dict)),
         plain=not event.get("subtype"),
+        direct=event.get("channel_type") == "im",
     )
 
 
