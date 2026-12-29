@@ -890,6 +890,10 @@ change of language, where two voices joined run by run restart it. Each segment 
 (`runs: [{lang, text, mention?}]`), so a reader still shows each in its language; `text_sha256` is
 the hash of what is read, as without it. `--chapter NN-slug.md` builds that chapter's items only,
 in an `OUT` of their own (a build removes the files its manifest does not list).
+The manifest is written again after each item, whole to `manifest.json.part` and then renamed,
+with `complete: false` until the last item: a long build can be followed and its finished items
+published while it runs (items not reached yet keep the last build's entry while their file is
+there). An interrupted build resumes from its cache.
 
 Every segment's audio is kept in `OUT/.cache` under the hash of its text, language,
 mention, voice and command: a rebuild says only what changed, and an item whose text did

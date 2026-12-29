@@ -304,3 +304,29 @@ def test_one_voice_joins_a_paragraph_and_quotes_the_other_language() -> None:
     assert {s.lang for s in said.segments} == {"es"} and not any(s.mention for s in said.segments)
     assert said.runs[0][2] == {"lang": "en", "text": "a", "mention": True}
     assert said.text_sha256 == item.text_sha256
+
+
+@encodes
+def test_the_manifest_is_written_after_each_item_and_marked_complete_at_the_end(
+    copy_book: Callable[[str], Path],
+    voice: tuple[str, Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A long build can be followed and published item by item: after each item the manifest
+    lists what is made so far, with its times, and is never half written."""
+    written: list[dict[str, object]] = []
+    real = audio._write_manifest
+
+    def spy(out: Path, manifest: dict[str, object]) -> None:
+        written.append(json.loads(json.dumps(manifest)))
+        real(out, manifest)
+
+    monkeypatch.setattr(audio, "_write_manifest", spy)
+    out = tmp_path / "audio"
+    built = build(copy_book("good"), out, voice[0])
+    n = len(built.manifest["items"])
+    assert [m["complete"] for m in written] == [False] * n + [True]
+    assert [len(m["items"]) for m in written[:-1]] == list(range(1, n + 1))  # type: ignore[arg-type]
+    assert not (out / "manifest.json.part").exists()
+    assert json.loads((out / "manifest.json").read_text(encoding="utf-8"))["complete"] is True
