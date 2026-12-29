@@ -32,6 +32,16 @@ ES: Mapping[str, str] = {
     "codex.progress": "⏳ Codex sigue trabajando. Último avance ({when}):\n{note}",
     "codex.no_answer": "(no hay respuesta previa en esa sesión)",
     "codex.not_typed": "No pude inyectar en la sesión Codex viva: {info}",
+    "codex.busy": "Codex está ocupado en otro proceso; espera a que termine.",
+    "codex.switch_busy": (
+        "Codex está ocupado; espera a que termine su turno para cambiar el modelo."
+    ),
+    "codex.switch_closed": "La sesión Codex no está abierta en un terminal.",
+    "codex.switch_bad": "Ese modelo o esfuerzo no está disponible en esta instalación de Codex.",
+    "codex.permission_gone": "Ese permiso ya no se está pidiendo.",
+    "codex.permission_not_typed": "No se pudo responder en su terminal: {info}",
+    "codex.permission_allowed": "Permitido, esta vez.",
+    "codex.permission_denied": "Rechazado.",
     "codex.archived": "📦 Sesión `{short}` archivada (el transcript no se borró).",
     "codex.renamed": "✏️ La sesión `{short}` ahora se llama «{name}».",
     "codex.not_renamed": "Codex no renombró `{short}`: {why}",

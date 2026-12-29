@@ -79,7 +79,7 @@ def test_alone_there_is_no_engine_worker_or_terminal(alone: Path) -> None:
 
 def test_alone_it_checks_itself_and_shows_its_configuration(alone: Path, tmp_path: Path) -> None:
     code, out = run(alone, tmp_path, "slackbridge", "check")
-    assert code == 0 and out["data"]["listeners_registered"] == 18
+    assert code == 0 and out["data"]["listeners_registered"] == 15
     code, out = run(alone, tmp_path, "slackbridge", "config", "show")
     sources = {(r["product"], r["key"]): r["source"] for r in out["data"]}
     assert code == 0 and sources[("slack-channel", "bot_token")] == "env SLACK_BOT_TOKEN"

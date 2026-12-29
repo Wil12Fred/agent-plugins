@@ -517,6 +517,13 @@ class ClaudeRuntime:
             return _failed(spec, decision.reason, action="conflict", warnings=warnings)
         return Outcome(decision.action, decision.reason, warnings=warnings)
 
+    def live(self, spec: ClaudeWorker, record: Record) -> bool:
+        """Whether this runtime has a process in the named tmux session."""
+        if spec.terminal != "tmux":
+            return False
+        decision = _decide_tmux(spec, record, recent=False)
+        return bool(decision.pid) or decision.action in {"inject", "busy", "conflict"}
+
     restarts_fresh = True
     """:meth:`restart` takes ``fresh``."""
 
@@ -635,7 +642,9 @@ class ClaudeRuntime:
             emit(name, data)
 
         try:
-            lines = delivery.stream_headless(command, spec.cwd, via=spec.backend)
+            lines = delivery.stream_headless(
+                command, spec.cwd, via=spec.backend, model=spec.model or ""
+            )
             found, result = structured.relay(
                 lines, said, resumed=bool(sid), session_id=sid or fresh
             )

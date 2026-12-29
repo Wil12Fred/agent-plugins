@@ -36,6 +36,20 @@ def notice(task: str, status: str, kind: str = "queue-operation") -> dict[str, A
     return {"type": kind, "content": text, "message": {"content": text}}
 
 
+def task_stop(task: str, task_type: str = "local_bash") -> dict[str, Any]:
+    return {
+        "type": "user",
+        "timestamp": AT,
+        "message": {"role": "user", "content": []},
+        "toolUseResult": {
+            "message": f"Successfully stopped task: {task} (command)",
+            "task_id": task,
+            "task_type": task_type,
+            "command": "sleep 9",
+        },
+    }
+
+
 @pytest.fixture
 def tasks(tmp_path: Path) -> Path:
     folder = tmp_path / "tasks"
@@ -70,6 +84,36 @@ def test_a_command_runs_until_its_notice_says_how_it_ended(told: Any, tasks: Pat
     told(*records, *ends, notice("task4", "completed", kind="user"))
     assert states() == {"task1": "done", "task2": "failed", "task3": "stopped", "task4": "running"}
     assert inside.inside(SID)[0]["id"] == "task4"  # what runs comes first
+
+
+def test_task_stop_ends_command_without_notification(told: Any, tasks: Path) -> None:
+    """Rule: TaskStop's structured result ends its command even when Claude writes no notification;
+    the screenshot failure was a stopped command left forever under Running."""
+    told(
+        call("c", command="sleep 9"),
+        left("c", "task1", str(tasks / "task1")),
+        task_stop("task1"),
+    )
+    assert states() == {"task1": "stopped"}
+    assert inside.running(SID) is None
+
+
+def test_task_stop_result_ends_a_subagent_without_a_task_notification(told: Any) -> None:
+    """Rule: a stopped subagent is not counted as running when its TaskStop result is its only
+    end record; the same structured result covers local_agent as local_bash."""
+    folder = told(task_stop("agent1", "local_agent"))
+    file = folder / "agent-agent1.jsonl"
+    file.write_text(json.dumps({"type": "assistant", "message": {"content": []}}))
+    file.with_suffix(".meta.json").write_text(json.dumps({"description": "Worker"}))
+    assert states() == {"agent1": "stopped"}
+    assert inside.running(SID) is None
+
+
+def test_a_command_without_a_stop_result_stays_running(told: Any, tasks: Path) -> None:
+    """Rule: the TaskStop fix must not hide a genuinely running command."""
+    told(call("c", command="sleep 9"), left("c", "task1", str(tasks / "task1")))
+    assert states() == {"task1": "running"}
+    assert inside.running(SID) == {"agents": 0, "commands": 1}
 
 
 @pytest.mark.parametrize("began", [None, BEGAN + 60])

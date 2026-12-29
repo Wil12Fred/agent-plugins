@@ -302,6 +302,29 @@ def test_api_call_a_list_param_repeats_and_a_number_is_text(sent: list[Any]) -> 
     assert sent[0].params == {"fields": ["summary", "status"]}
 
 
+def test_api_call_binary_requires_a_destination(sent: list[Any]) -> None:
+    """Rule: binary API responses must be persisted explicitly, never returned as text."""
+    envelope, is_error = _api(
+        "jira_api_call",
+        {
+            "name": "get-issue",
+            "params": {"issueIdOrKey": "PROJ-1"},
+            "output_mode": "binary",
+        },
+        allow_writes=False,
+    )
+    assert is_error and envelope["error"] == "ValidationError"
+    assert "output_path" in envelope["message"]
+    assert sent == []
+
+
+def test_api_call_output_options_are_part_of_the_tool_schema() -> None:
+    """Rule: clients can discover the response format and destination without guessing."""
+    properties = API_BY_NAME["jira_api_call"].properties
+    assert properties["output_mode"]["enum"] == ["json", "binary"]
+    assert properties["output_path"]["type"] == "string"
+
+
 @pytest.mark.parametrize(
     ("name", "values", "error"),
     [
