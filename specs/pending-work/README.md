@@ -8,7 +8,7 @@ branch. The row on main tracks the proposal's status on main.
 
 | Branch | Status | Scope and reference |
 | --- | --- | --- |
-| `bookkit-audio-manifest-progress` | idea | Write an atomic audio manifest after each item, mark it complete at the end, and build contiguous parts independently. See the [BookKit audio guide](../../apps/bookkit/README.md). |
+| `bookkit-audio-manifest-progress` | done | Write an atomic audio manifest after each item, mark it complete at the end, and build contiguous parts independently. See the [BookKit audio guide](../../apps/bookkit/README.md). |
 | `bookkit-percent` | idea | Apply narration replacements to audience views and speech checks, and improve spoken numbers, symbols, and code. See the [BookKit spec](../bookkit/README.md). |
 | `bookkit-worker` | idea | Define the agent, launch profile, and prompt for the worker that owns BookKit. See [Agents and workers](../agents-and-workers/README.md). |
 | `codex/rows` | idea | Share one transcript-tail read per Claude listing row across activity, forms, permissions, mode, and context while preserving the returned fields. See the [Claude sessions package](../../apps/claude-sessions/README.md). |

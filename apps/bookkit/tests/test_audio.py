@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 from conftest import FIXTURES, edit
-from opscore.errors import ConfigError, GuardError, ValidationError
+from opscore.errors import ConfigError, GuardError, NotFoundError, ValidationError
 
 from bookkit import audio, spoken
 from bookkit.book import read
@@ -304,3 +304,59 @@ def test_one_voice_joins_a_paragraph_and_quotes_the_other_language() -> None:
     assert {s.lang for s in said.segments} == {"es"} and not any(s.mention for s in said.segments)
     assert said.runs[0][2] == {"lang": "en", "text": "a", "mention": True}
     assert said.text_sha256 == item.text_sha256
+
+
+@encodes
+def test_the_manifest_is_written_after_each_item_and_marked_complete_at_the_end(
+    copy_book: Callable[[str], Path],
+    voice: tuple[str, Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A long build can be followed and published item by item: after each item the manifest
+    lists what is made so far, with its times, and is never half written."""
+    written: list[dict[str, object]] = []
+    real = audio._write_manifest
+
+    def spy(out: Path, manifest: dict[str, object]) -> None:
+        written.append(json.loads(json.dumps(manifest)))
+        real(out, manifest)
+
+    monkeypatch.setattr(audio, "_write_manifest", spy)
+    out = tmp_path / "audio"
+    built = build(copy_book("good"), out, voice[0])
+    n = len(built.manifest["items"])
+    assert [m["complete"] for m in written] == [False] * n + [True]
+    assert [len(m["items"]) for m in written[:-1]] == list(range(1, n + 1))  # type: ignore[arg-type]
+    assert not (out / "manifest.json.part").exists()
+    assert json.loads((out / "manifest.json").read_text(encoding="utf-8"))["complete"] is True
+
+
+@encodes
+def test_parts_split_the_items_into_consecutive_runs(
+    copy_book: Callable[[str], Path], voice: tuple[str, Path], tmp_path: Path
+) -> None:
+    """--part K/N builds the K-th of N consecutive slices, so N builds together make the whole."""
+    book = copy_book("good")
+    whole = [i["locator"] for i in build(book, tmp_path / "all", voice[0]).manifest["items"]]
+    pieces = [
+        [
+            i["locator"]
+            for i in build(book, tmp_path / f"p{k}", voice[0], part=(k, 2)).manifest["items"]
+        ]
+        for k in (1, 2)
+    ]
+    assert pieces[0] + pieces[1] == whole and pieces[0] and pieces[1]
+
+
+@encodes
+def test_sections_build_only_the_items_named(
+    copy_book: Callable[[str], Path], voice: tuple[str, Path], tmp_path: Path
+) -> None:
+    """--section builds just the items named, so one section can be said again on its own."""
+    book = copy_book("good")
+    whole = [i["locator"] for i in build(book, tmp_path / "all", voice[0]).manifest["items"]]
+    one = build(book, tmp_path / "one", voice[0], sections=[whole[-1]]).manifest["items"]
+    assert [i["locator"] for i in one] == [whole[-1]]
+    with pytest.raises(NotFoundError):
+        build(book, tmp_path / "none", voice[0], sections=["99-none.md#99.1"])

@@ -419,6 +419,15 @@ def audio_sample(
     )
 
 
+def _part(given: str | None) -> tuple[int, int] | None:
+    if not given:
+        return None
+    k, sep, n = given.partition("/")
+    if not sep or not k.isdigit() or not n.isdigit():
+        raise ValidationError(f"--part must be K/N, such as 2/3, not {given!r}")
+    return int(k), int(n)
+
+
 @app.command("audio")
 def audio_command(
     book: BookArg,
@@ -458,6 +467,22 @@ def audio_command(
             "--chapter", help="Only this chapter's items (NN-slug.md), in an OUT of their own."
         ),
     ] = None,
+    part: Annotated[
+        str | None,
+        typer.Option(
+            "--part",
+            help="K/N: only the K-th of N consecutive parts of the items, in an OUT of their "
+            "own, so N builds can run at once (each with its own voice worker).",
+        ),
+    ] = None,
+    section: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--section",
+            help="Only this item (01-x.md#1.2), again for more, in an OUT of their own: to say "
+            "one section again without the rest of its chapter.",
+        ),
+    ] = None,
 ) -> None:
     """The audiobook: the spoken text said by a local voice, one Ogg Opus file per section
     (or chapter, or book), and manifest.json with each file's length, hashes and segments.
@@ -474,6 +499,8 @@ def audio_command(
                 audience=for_audience,
                 one=one_voice,
                 chapter=chapter,
+                part=_part(part),
+                sections=section or None,
             )
         except ValueError as exc:  # a language the book is not in
             raise NotFoundError(str(exc)) from None

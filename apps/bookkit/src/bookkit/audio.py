@@ -402,6 +402,8 @@ def build(
     audience: str | None = None,
     one: bool = False,
     chapter: str | None = None,
+    part: tuple[int, int] | None = None,
+    sections: list[str] | None = None,
 ) -> Built:
     """Write the audiobook of ``book`` (already restricted to ``audience`` when one is
     given) under ``out``, and its manifest; refuse before saying anything when the command,
@@ -415,6 +417,19 @@ def build(
         made = [i for i in made if i.locator.partition("#")[0] == chapter]
         if not made:
             raise NotFoundError(f"no item of {chapter!r} in {book.meta.id}")
+    if sections:
+        known = {i.locator for i in made}
+        missing = [s for s in sections if s not in known]
+        if missing:
+            raise NotFoundError(f"no item {', '.join(missing)} in {book.meta.id}")
+        wanted = set(sections)
+        made = [i for i in made if i.locator in wanted]
+    if part:
+        k, n = part
+        if not 1 <= k <= n:
+            raise ValidationError(f"--part must be K/N with 1 <= K <= N, not {k}/{n}")
+        size = -(-len(made) // n)
+        made = made[(k - 1) * size : k * size]
     if one:
         made = [one_voice(i, language) for i in made]
     out.mkdir(parents=True, exist_ok=True)
@@ -422,7 +437,35 @@ def build(
     cache.mkdir(exist_ok=True)
     before = _previous(out / MANIFEST, voice, argv, language, one)
     said = encoded = 0
-    for item in made:
+
+    def manifest_of(done: list[Item], complete: bool) -> dict[str, Any]:
+        # While building, the items not reached yet are listed as the last build had them, when
+        # their file is still there: a reader of OUT never loses a section mid-build.
+        listed = [i.as_dict() for i in done if i.segments]
+        if not complete:
+            reached = {i.locator for i in done}
+            listed += [
+                old
+                for i in made
+                if i.locator not in reached
+                and (old := before.get(i.locator)) is not None
+                and (out / str(old.get("file", ""))).is_file()
+            ]
+        return {
+            "format": FORMAT,
+            "version": VERSION,
+            "book": book.meta.id,
+            "lang": language,
+            "audience": audience,
+            "per": per,
+            "voice": voice,
+            "command": shlex.join(argv),
+            "one_voice": one,
+            "complete": complete,
+            "items": listed,
+        }
+
+    for index, item in enumerate(made):
         item.file = file_name(item.locator)
         wavs, pauses, called = _say_item(item, argv, voice, cache)
         said += called
@@ -433,28 +476,25 @@ def build(
             _encode(wavs, pauses, target)
             encoded += 1
         item.sha256 = hashlib.sha256(target.read_bytes()).hexdigest() if target.is_file() else ""
+        # After each item: what is made so far, with its times, so a long build can be followed
+        # and published item by item; written whole to a temporary file, then put in place.
+        _write_manifest(out, manifest_of(made[: index + 1], complete=False))
     files = {item.file for item in made}
     removed = []
     for old_file in sorted(out.glob("*.ogg")):
         if old_file.name not in files:
             old_file.unlink()
             removed.append(old_file.name)
-    manifest = {
-        "format": FORMAT,
-        "version": VERSION,
-        "book": book.meta.id,
-        "lang": language,
-        "audience": audience,
-        "per": per,
-        "voice": voice,
-        "command": shlex.join(argv),
-        "one_voice": one,
-        "items": [i.as_dict() for i in made if i.segments],
-    }
-    (out / MANIFEST).write_text(
-        json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
-    )
+    manifest = manifest_of(made, complete=True)
+    _write_manifest(out, manifest)
     return Built(manifest, said, encoded, removed)
+
+
+def _write_manifest(out: Path, manifest: dict[str, Any]) -> None:
+    """``manifest`` as OUT's manifest.json, never half written: a temporary file, then a rename."""
+    partial = out / f"{MANIFEST}.part"
+    partial.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    os.replace(partial, out / MANIFEST)
 
 
 def _previous(
