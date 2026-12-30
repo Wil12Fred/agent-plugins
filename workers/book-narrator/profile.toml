@@ -1,0 +1,43 @@
+# The book narrator: a keyed profile of the session manager (`apps/agent-sessions`). It writes the
+# audiobook narration of a batch of book sections, what a narrator reads aloud and explains to a
+# listener with no screen, and answers with one JSON object (`book-narrator.schema.json`).
+#
+# Read in place: ~/.config/agent-sessions/projects.toml lists this checkout, and `{project}` is its
+# path. Its caller is `bookkit narrate`: one key per batch (`narrate-<uuid>`), sent the request
+# described in `book-narrator.input.schema.json`, read, and closed. The model and the effort are
+# chosen per request (`--model`, `--effort`).
+#
+# The agent knows no book and no house style: each request carries the book's own narration
+# guides, so the style is the content repository's and nothing private lives here.
+
+[profile.book-narrator]
+keyed = true
+app = "bookkit"                        # whose sessions these are, in any listing of them
+terminal = "headless"                  # a turn answers and exits (codex, claude)
+instances = 3                          # batches at once
+archive_offline_after = "5m"
+archive_idle_after = "5m"
+output_schema = "{project}/workers/book-narrator/book-narrator.schema.json"
+instructions_file = "{project}/workers/book-narrator/book-narrator.md"
+mcp_config = "{project}/workers/book-narrator/book-narrator.mcp.json"  # no server: only so that --strict-mcp-config keeps the account's connectors away
+cwd = "/var/tmp/book-narrator"         # its own, EMPTY (`mkdir -p` it once): everything it needs comes in the request (codex needs it outside any repository)
+sandbox = "read-only"                  # codex: writes nothing
+# It is sent text and answers from it: no built-in tool on either engine and no MCP server.
+tools = []
+gateway_url = "http://127.0.0.1:4140"
+gateway_key_env = "MODEL_GATEWAY_KEY"
+gateway_profile = "local"
+allow = ["claude:*", "codex:*", "gateway-chat:local"]
+default = "claude:opus"
+
+[profile.book-narrator.claude]
+settings = "{project}/workers/book-narrator/book-narrator.settings.json"
+setting_sources = "project"            # the cwd is an empty folder: no project settings either
+permission_mode = "dontAsk"
+tools = []
+restricted = true                      # no cross-session socket, no user plugins, hooks or memory
+disable_slash_commands = true
+
+[[profile.book-narrator.models]]
+id = "gateway-chat:local"
+label = "Local model"

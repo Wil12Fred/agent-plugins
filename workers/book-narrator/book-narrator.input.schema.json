@@ -1,0 +1,65 @@
+{
+  "$comment": "The request `bookkit narrate` sends the book narrator, as JSON text: one batch of sections of one book, in book order, with the book's own narration guides. Not enforced by the engine (only the answer is); the caller validates it before sending.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format", "book", "lang", "book_lang", "guides", "sections"],
+  "properties": {
+    "format": {"const": "book-narrator.request/1"},
+    "book": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title"],
+      "properties": {
+        "id": {"type": "string", "description": "The book's id, as in its book.toml."},
+        "title": {"type": "string", "description": "The book's title in the narration's language."}
+      }
+    },
+    "lang": {"type": "string", "description": "The narration's language (en, es): the language every entry is written in."},
+    "book_lang": {"type": "string", "description": "The book's own language; when it differs from lang, each section's text is the book's translation into lang."},
+    "guides": {
+      "type": "array",
+      "minItems": 1,
+      "description": "The book's narration guides, whole, in the order they apply: the style guide, its version in lang, the settled conventions. They are the only rules; a later one wins over an earlier one it contradicts.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "text"],
+        "properties": {
+          "name": {"type": "string", "description": "The guide's file name, as NARRATION.md."},
+          "text": {"type": "string", "description": "The guide's whole text, Markdown."}
+        }
+      }
+    },
+    "sections": {
+      "type": "array",
+      "minItems": 1,
+      "description": "The sections to narrate, in book order; earlier and later ones only as context when listed here.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["locator", "title", "word_range", "exercises", "text", "original", "reading", "attempt", "problems", "previous"],
+        "properties": {
+          "locator": {"type": "string", "description": "The section's place, as 01-a1-foundations.md#1.1; given back unchanged in the answer."},
+          "title": {"type": "string", "description": "The section's title in lang, as the book writes it, with any part in another language already marked."},
+          "word_range": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["min", "max"],
+            "properties": {
+              "min": {"type": "integer", "minimum": 0},
+              "max": {"type": "integer", "minimum": 0}
+            },
+            "description": "How many words the entry's title and paragraphs may have together."
+          },
+          "exercises": {"type": "integer", "minimum": 0, "description": "How many exercises the section holds; above 0, the entry ends with one sentence that leads into them (exercises_lead_in)."},
+          "text": {"type": "string", "description": "The section in lang, as the book holds it (Markdown and its typed blocks): what is narrated."},
+          "original": {"type": ["string", "null"], "description": "The same section in book_lang when lang is a translation, for reference only; null otherwise."},
+          "reading": {"type": "string", "description": "What the player reads aloud for this section today, without a narration: what the entry replaces."},
+          "attempt": {"type": "integer", "minimum": 1, "maximum": 3, "description": "1 for a first try; 2 or 3 when an earlier answer for this section failed the checks."},
+          "problems": {"type": "array", "items": {"type": "string"}, "description": "What the checks found in the last answer for this section, one problem each; empty on a first try."},
+          "previous": {"type": ["string", "null"], "description": "The last answer's entry for this section, as it would be written, when attempt is above 1; null otherwise."}
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,40 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["entries"],
+  "properties": {
+    "entries": {
+      "type": "array",
+      "description": "One entry per section of the request, in the same order, none left out and none added.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["locator", "title", "paragraphs", "exercises_lead_in", "notes"],
+        "properties": {
+          "locator": {"type": "string", "description": "The section's locator, copied exactly from the request."},
+          "title": {"type": "string", "description": "A natural spoken title in the narration's language, any part in another language marked as the guides say."},
+          "paragraphs": {
+            "type": "array",
+            "minItems": 1,
+            "description": "The body, one idea per paragraph, in the order it is read.",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["sentences"],
+              "properties": {
+                "sentences": {
+                  "type": "array",
+                  "minItems": 1,
+                  "description": "The paragraph's sentences in order, each whole with its final mark, each at most about 200 characters; a sentence in another language is one item of its own, marked.",
+                  "items": {"type": "string"}
+                }
+              }
+            }
+          },
+          "exercises_lead_in": {"type": ["string", "null"], "description": "When the section has exercises, the one sentence that leads into them (the caller adds the exercises mark after it); null when it has none."},
+          "notes": {"type": ["string", "null"], "description": "Anything you were unsure how to narrate in this section, for a reviewer; null when nothing."}
+        }
+      }
+    }
+  }
+}
