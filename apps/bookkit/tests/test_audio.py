@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pytest
 from conftest import FIXTURES, edit
-from opscore.errors import ConfigError, GuardError, ValidationError
+from opscore.errors import ConfigError, GuardError, NotFoundError, ValidationError
 
 from bookkit import audio, spoken
 from bookkit.book import read
@@ -347,3 +347,16 @@ def test_parts_split_the_items_into_consecutive_runs(
         for k in (1, 2)
     ]
     assert pieces[0] + pieces[1] == whole and pieces[0] and pieces[1]
+
+
+@encodes
+def test_sections_build_only_the_items_named(
+    copy_book: Callable[[str], Path], voice: tuple[str, Path], tmp_path: Path
+) -> None:
+    """--section builds just the items named, so one section can be said again on its own."""
+    book = copy_book("good")
+    whole = [i["locator"] for i in build(book, tmp_path / "all", voice[0]).manifest["items"]]
+    one = build(book, tmp_path / "one", voice[0], sections=[whole[-1]]).manifest["items"]
+    assert [i["locator"] for i in one] == [whole[-1]]
+    with pytest.raises(NotFoundError):
+        build(book, tmp_path / "none", voice[0], sections=["99-none.md#99.1"])

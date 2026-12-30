@@ -403,6 +403,7 @@ def build(
     one: bool = False,
     chapter: str | None = None,
     part: tuple[int, int] | None = None,
+    sections: list[str] | None = None,
 ) -> Built:
     """Write the audiobook of ``book`` (already restricted to ``audience`` when one is
     given) under ``out``, and its manifest; refuse before saying anything when the command,
@@ -416,6 +417,13 @@ def build(
         made = [i for i in made if i.locator.partition("#")[0] == chapter]
         if not made:
             raise NotFoundError(f"no item of {chapter!r} in {book.meta.id}")
+    if sections:
+        known = {i.locator for i in made}
+        missing = [s for s in sections if s not in known]
+        if missing:
+            raise NotFoundError(f"no item {', '.join(missing)} in {book.meta.id}")
+        wanted = set(sections)
+        made = [i for i in made if i.locator in wanted]
     if part:
         k, n = part
         if not 1 <= k <= n:

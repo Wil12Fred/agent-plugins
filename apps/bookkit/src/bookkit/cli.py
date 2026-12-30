@@ -475,6 +475,14 @@ def audio_command(
             "own, so N builds can run at once (each with its own voice worker).",
         ),
     ] = None,
+    section: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--section",
+            help="Only this item (01-x.md#1.2), again for more, in an OUT of their own: to say "
+            "one section again without the rest of its chapter.",
+        ),
+    ] = None,
 ) -> None:
     """The audiobook: the spoken text said by a local voice, one Ogg Opus file per section
     (or chapter, or book), and manifest.json with each file's length, hashes and segments.
@@ -492,6 +500,7 @@ def audio_command(
                 one=one_voice,
                 chapter=chapter,
                 part=_part(part),
+                sections=section or None,
             )
         except ValueError as exc:  # a language the book is not in
             raise NotFoundError(str(exc)) from None
