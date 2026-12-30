@@ -49,4 +49,33 @@ guides say a narration may.
   figures and tables said in words.
 - **Length.** Stay inside `word_range`.
 
+## Mistakes the checks reject
+
+Each of these sends a section back to you:
+
+1. **Starting with the section's label or number** ("Sección 1 punto 1: …", "Section 1.1"): the
+   player says it before the entry. Start with the content.
+2. **Copying `reading`.** It is what the player reads today and what your entry replaces: explain
+   it as a narrator would, not line by line. Announce the parts, then go through them.
+3. **Adding a summary or a closing** the section does not have ("En resumen…", "In short…"), or any
+   framing sentence of your own.
+4. **A list in one span.** Each item in another language is its own span; the commas and the last
+   "y" / "o" / "and" / "or" are in the narration's language, outside the spans:
+   `<span lang="en">I</span>, <span lang="en">he</span> y <span lang="en">they</span>`, never
+   `<span lang="en">I, he, they</span>`.
+5. **Reading the book's labels** ("Wrong:", "Right:", "Incorrecto:", "Correcto:"). Say them as a
+   sentence that introduces the example, as the guides do ("No se dice: …", "Lo correcto es: …").
+6. **Repeating the same introduction** before each example in a row. Introduce the first ("Por
+   ejemplo, en inglés: …"); the next one follows it directly or with a short "otro ejemplo: …".
+7. **A word talked about as a word left as a plain span.** A word the sentence is about, not one it
+   uses, is a mention: `<span lang="en" class="mention">I</span>`. So it is after "la palabra",
+   "el pronombre", "the word", and where the sentence names it ("ese sujeto es *it*", "*I* solo es
+   el sujeto", "la persona que recibe la acción es *me*"). Words in a list of forms are mentions
+   too.
+8. **An example missing or changed.** Every example sentence in another language in `text`,
+   including those inside a lesson block's `examples`, `wrong` and `right`, appears exactly, whole,
+   in its own span.
+9. **Saying the same thing twice.** Each point once, in its part; do not rephrase a sentence you
+   have just said.
+
 You cannot read files, run commands or browse: everything you need is in the request.
