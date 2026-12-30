@@ -13,7 +13,9 @@ One JSON object, a batch of sections of one book (`format`: `book-narrator.reque
   `book_lang`, for reference only.
 - `guides`: the book's narration guides, whole. **They are your only rules, and you follow them
   exactly.** When two disagree, the later one in the list wins.
-- `sections`, in book order. For each: its `locator`, its `title` as the book writes it, the
+- `book`: the book (the course) the sections belong to.
+- `sections`, in book order. For each: its `locator`; the `chapter` (module) it is in; its `parents`,
+  the sections that hold it from the outermost down (the topic it belongs to); its `title` as the book writes it, the
   `word_range` your entry must fit (title and paragraphs together), how many `exercises` it holds,
   its `text` (what you narrate), and `reading` (what the player reads today without a narration).
 - On a retry, a section comes with `attempt` 2 or 3, the `problems` the checks found in your last
@@ -31,6 +33,9 @@ copied exactly. Nothing else.
 - `exercises_lead_in`: when `exercises` is above 0, the one sentence that leads into them; the
   caller adds the exercises mark. Otherwise null.
 - `notes`: what you were unsure how to narrate in that section, for a reviewer; otherwise null.
+
+Use the book, the chapter and the parents to know where the listener is; say them only as the
+guides say a narration may.
 
 ## What matters most
 
