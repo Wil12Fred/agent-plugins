@@ -307,9 +307,51 @@ def _say(
     return target, True
 
 
+def _joined(wavs: list[Path], pauses: list[float], into: Path) -> bool:
+    """``wavs`` and their pauses written one after the other into one WAV at ``into``, when
+    they share one PCM format (else ``False``): joined here, the samples reach the encoder as
+    the voice made them. Joined in ffmpeg's filter graph (concat with generated silence), the
+    voice came out with a metallic edge the single files do not have."""
+    shape = None
+    try:
+        for wav in wavs:
+            with wave.open(str(wav), "rb") as w:
+                params = (w.getnchannels(), w.getsampwidth(), w.getframerate())
+            if shape is None:
+                shape = params
+            elif params != shape:
+                return False
+    except (wave.Error, EOFError):
+        return False
+    if shape is None:
+        return False
+    channels, width, rate = shape
+    with wave.open(str(into), "wb") as out:
+        out.setnchannels(channels)
+        out.setsampwidth(width)
+        out.setframerate(rate)
+        for wav, pause in zip(wavs, pauses, strict=True):
+            if pause > 0:
+                out.writeframes(b"\0" * (int(round(rate * pause)) * channels * width))
+            with wave.open(str(wav), "rb") as w:
+                out.writeframes(w.readframes(w.getnframes()))
+    return True
+
+
 def _encode(wavs: list[Path], pauses: list[float], target: Path, bitrate: str = BITRATE) -> None:
     """``wavs`` one after the other, ``pauses[k]`` seconds of silence before the k-th, as
     Ogg Opus at ``target`` (``bitrate``, 48k by default: transparent for speech)."""
+    partial = target.with_suffix(".part.ogg")
+    whole = target.with_suffix(".part.wav")
+    try:
+        if _joined(wavs, pauses, whole):
+            command = [_ffmpeg(), "-v", "error", "-y", "-i", str(whole), "-ac", "1"]
+            command += ["-c:a", "libopus", "-b:a", bitrate, str(partial)]
+            _run_ffmpeg(command, partial)
+            partial.replace(target)
+            return
+    finally:
+        whole.unlink(missing_ok=True)
     command = [_ffmpeg(), "-v", "error", "-y"]
     labels: list[str] = []
     filters: list[str] = []
@@ -324,16 +366,19 @@ def _encode(wavs: list[Path], pauses: list[float], target: Path, bitrate: str = 
         labels.append(f"[s{index}]")
         index += 1
     graph = ";".join([*filters, f"{''.join(labels)}concat=n={len(labels)}:v=0:a=1[out]"])
-    partial = target.with_suffix(".part.ogg")
     command += ["-filter_complex", graph, "-map", "[out]", "-c:a", "libopus", "-b:a", bitrate]
-    done = subprocess.run([*command, str(partial)], capture_output=True, text=True, check=False)
+    _run_ffmpeg([*command, str(partial)], partial)
+    partial.replace(target)
+
+
+def _run_ffmpeg(command: list[str], partial: Path) -> None:
+    done = subprocess.run(command, capture_output=True, text=True, check=False)
     if done.returncode != 0:
         partial.unlink(missing_ok=True)
         reason = done.stderr.strip().splitlines()
         raise ValidationError(
             "ffmpeg could not encode the audio: " + (reason[-1] if reason else "")
         )
-    partial.replace(target)
 
 
 def _say_item(

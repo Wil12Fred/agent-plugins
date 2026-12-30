@@ -380,3 +380,33 @@ def test_runs_give_the_command_each_paragraph_s_runs_as_json(
     assert built.manifest["items"]
     with pytest.raises(ValidationError):
         build(book, tmp_path / "no", voice[0], runs=True)
+
+
+def test_wavs_are_joined_with_their_pauses_before_encoding(tmp_path: Path) -> None:
+    """The segments and their pauses are joined here into one WAV, sample for sample."""
+    import wave as wav_module
+
+    from bookkit.audio import _joined
+
+    paths = []
+    for n, frames in enumerate((240, 480)):
+        path = tmp_path / f"{n}.wav"
+        with wav_module.open(str(path), "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(24000)
+            w.writeframes(b"\x01\x00" * frames)
+        paths.append(path)
+    into = tmp_path / "whole.wav"
+    assert _joined(paths, [0.0, 0.01], into)
+    with wav_module.open(str(into), "rb") as w:
+        data = w.readframes(w.getnframes())
+    assert len(data) == 2 * (240 + 240 + 480)
+    assert data[: 2 * 240] == b"\x01\x00" * 240 and data[2 * 240 : 2 * 480] == b"\0" * (2 * 240)
+    other = tmp_path / "other.wav"
+    with wav_module.open(str(other), "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(16000)
+        w.writeframes(b"\0\0" * 10)
+    assert not _joined([paths[0], other], [0.0, 0.0], tmp_path / "no.wav")
