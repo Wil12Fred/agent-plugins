@@ -492,6 +492,12 @@ def audio_command(
             "the other language between quotes: for a command that says each run its own way.",
         ),
     ] = False,
+    bitrate: Annotated[
+        str,
+        typer.Option(
+            "--bitrate", help="The Opus bitrate of each file, like 48k (default) or 128k."
+        ),
+    ] = "48k",
 ) -> None:
     """The audiobook: the spoken text said by a local voice, one Ogg Opus file per section
     (or chapter, or book), and manifest.json with each file's length, hashes and segments.
@@ -511,6 +517,7 @@ def audio_command(
                 part=_part(part),
                 sections=section or None,
                 runs=runs,
+                bitrate=bitrate,
             )
         except ValueError as exc:  # a language the book is not in
             raise NotFoundError(str(exc)) from None

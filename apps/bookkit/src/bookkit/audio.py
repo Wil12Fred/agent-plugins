@@ -24,6 +24,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -42,6 +43,7 @@ FORMAT = "bookkit.audio"
 VERSION = 1
 TTS_ENV = "BOOKKIT_TTS"
 PERS = ("section", "chapter", "book")
+BITRATE = "48k"
 PAUSE = 0.4
 """Seconds of silence between paragraphs (none inside one)."""
 QUOTES = ("«", "»")
@@ -305,9 +307,9 @@ def _say(
     return target, True
 
 
-def _encode(wavs: list[Path], pauses: list[float], target: Path) -> None:
+def _encode(wavs: list[Path], pauses: list[float], target: Path, bitrate: str = BITRATE) -> None:
     """``wavs`` one after the other, ``pauses[k]`` seconds of silence before the k-th, as
-    Ogg Opus at ``target``."""
+    Ogg Opus at ``target`` (``bitrate``, 48k by default: transparent for speech)."""
     command = [_ffmpeg(), "-v", "error", "-y"]
     labels: list[str] = []
     filters: list[str] = []
@@ -323,7 +325,7 @@ def _encode(wavs: list[Path], pauses: list[float], target: Path) -> None:
         index += 1
     graph = ";".join([*filters, f"{''.join(labels)}concat=n={len(labels)}:v=0:a=1[out]"])
     partial = target.with_suffix(".part.ogg")
-    command += ["-filter_complex", graph, "-map", "[out]", "-c:a", "libopus", "-b:a", "48k"]
+    command += ["-filter_complex", graph, "-map", "[out]", "-c:a", "libopus", "-b:a", bitrate]
     done = subprocess.run([*command, str(partial)], capture_output=True, text=True, check=False)
     if done.returncode != 0:
         partial.unlink(missing_ok=True)
@@ -419,6 +421,7 @@ def build(
     part: tuple[int, int] | None = None,
     sections: list[str] | None = None,
     runs: bool = False,
+    bitrate: str = BITRATE,
 ) -> Built:
     """Write the audiobook of ``book`` (already restricted to ``audience`` when one is
     given) under ``out``, and its manifest; refuse before saying anything when the command,
@@ -445,6 +448,8 @@ def build(
             raise ValidationError(f"--part must be K/N with 1 <= K <= N, not {k}/{n}")
         size = -(-len(made) // n)
         made = made[(k - 1) * size : k * size]
+    if not re.fullmatch(r"[1-9][0-9]{0,2}k", bitrate):
+        raise ValidationError(f"--bitrate is like 48k or 128k, not {bitrate!r}")
     if runs and not one:
         raise ValidationError("--runs needs --one-voice: the runs are a one-voice paragraph's")
     if one:
@@ -490,7 +495,7 @@ def build(
         old = before.get(item.locator)
         fresh = old is not None and old.get("text_sha256") == item.text_sha256 and target.is_file()
         if wavs and not fresh:
-            _encode(wavs, pauses, target)
+            _encode(wavs, pauses, target, bitrate)
             encoded += 1
         item.sha256 = hashlib.sha256(target.read_bytes()).hexdigest() if target.is_file() else ""
         # After each item: what is made so far, with its times, so a long build can be followed
