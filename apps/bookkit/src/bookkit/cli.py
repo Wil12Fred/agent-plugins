@@ -483,6 +483,15 @@ def audio_command(
             "one section again without the rest of its chapter.",
         ),
     ] = None,
+    runs: Annotated[
+        bool,
+        typer.Option(
+            "--runs",
+            help="With --one-voice, give the command each paragraph's runs as JSON on stdin "
+            "({lang, runs: [{lang, text, mention?}]}) with --runs, instead of the text with "
+            "the other language between quotes: for a command that says each run its own way.",
+        ),
+    ] = False,
 ) -> None:
     """The audiobook: the spoken text said by a local voice, one Ogg Opus file per section
     (or chapter, or book), and manifest.json with each file's length, hashes and segments.
@@ -501,6 +510,7 @@ def audio_command(
                 chapter=chapter,
                 part=_part(part),
                 sections=section or None,
+                runs=runs,
             )
         except ValueError as exc:  # a language the book is not in
             raise NotFoundError(str(exc)) from None

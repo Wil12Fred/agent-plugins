@@ -253,10 +253,19 @@ def _seconds(path: Path) -> float:
             raise ValidationError(f"{path} is not audio ffprobe can read") from None
 
 
-def _say(segment: Segment, argv: list[str], voice: str, cache: Path) -> tuple[Path, bool]:
+def _say(
+    segment: Segment,
+    argv: list[str],
+    voice: str,
+    cache: Path,
+    runs: list[dict[str, Any]] | None = None,
+) -> tuple[Path, bool]:
     """The WAV of one segment: from the cache, else from the command. ``True`` when the
-    command was called."""
-    key = json.dumps([segment.lang, segment.text, segment.mention, voice, argv], ensure_ascii=False)
+    command was called. With ``runs``, the command gets them on stdin as JSON (``--runs``),
+    each in its language, instead of the text with the other language between quotes."""
+    key = json.dumps(
+        [segment.lang, segment.text, segment.mention, voice, argv, runs], ensure_ascii=False
+    )
     target = cache / f"{hashlib.sha256(key.encode('utf-8')).hexdigest()}.wav"
     if target.is_file() and target.stat().st_size > 0:
         return target, False
@@ -266,10 +275,14 @@ def _say(segment: Segment, argv: list[str], voice: str, cache: Path) -> tuple[Pa
         call += ["--voice", voice]
     if segment.mention:
         call.append("--mention")
+    said = segment.text
+    if runs is not None:
+        call.append("--runs")
+        said = json.dumps({"lang": segment.lang, "runs": runs}, ensure_ascii=False)
     try:
         done = subprocess.run(
             call,
-            input=segment.text,
+            input=said,
             capture_output=True,
             text=True,
             timeout=TIMEOUT,
@@ -322,7 +335,7 @@ def _encode(wavs: list[Path], pauses: list[float], target: Path) -> None:
 
 
 def _say_item(
-    item: Item, argv: list[str], voice: str, cache: Path
+    item: Item, argv: list[str], voice: str, cache: Path, runs: bool = False
 ) -> tuple[list[Path], list[float], int]:
     """Say each segment of ``item``, writing its timeline and length: the WAVs, the silence
     before each, and how many the command was called for."""
@@ -331,7 +344,8 @@ def _say_item(
     said = 0
     clock, last = 0.0, None
     for segment in item.segments:
-        wav, called = _say(segment, argv, voice, cache)
+        given = item.runs[len(item.timeline)] if runs and item.runs else None
+        wav, called = _say(segment, argv, voice, cache, given)
         said += called
         pause = PAUSE if last is not None and segment.paragraph != last else 0.0
         last = segment.paragraph
@@ -404,6 +418,7 @@ def build(
     chapter: str | None = None,
     part: tuple[int, int] | None = None,
     sections: list[str] | None = None,
+    runs: bool = False,
 ) -> Built:
     """Write the audiobook of ``book`` (already restricted to ``audience`` when one is
     given) under ``out``, and its manifest; refuse before saying anything when the command,
@@ -430,6 +445,8 @@ def build(
             raise ValidationError(f"--part must be K/N with 1 <= K <= N, not {k}/{n}")
         size = -(-len(made) // n)
         made = made[(k - 1) * size : k * size]
+    if runs and not one:
+        raise ValidationError("--runs needs --one-voice: the runs are a one-voice paragraph's")
     if one:
         made = [one_voice(i, language) for i in made]
     out.mkdir(parents=True, exist_ok=True)
@@ -467,7 +484,7 @@ def build(
 
     for index, item in enumerate(made):
         item.file = file_name(item.locator)
-        wavs, pauses, called = _say_item(item, argv, voice, cache)
+        wavs, pauses, called = _say_item(item, argv, voice, cache, runs)
         said += called
         target = out / item.file
         old = before.get(item.locator)

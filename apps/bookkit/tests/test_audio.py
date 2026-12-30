@@ -30,7 +30,7 @@ import argparse, json, sys, wave
 p = argparse.ArgumentParser()
 p.add_argument("--log"); p.add_argument("--lang"); p.add_argument("--out")
 p.add_argument("--voice", default=""); p.add_argument("--mention", action="store_true")
-p.add_argument("--fail", default="")
+p.add_argument("--fail", default=""); p.add_argument("--runs", action="store_true")
 a = p.parse_args()
 text = sys.stdin.read()
 if a.fail and a.fail in text:
@@ -38,6 +38,8 @@ if a.fail and a.fail in text:
     print("the voice cannot say that", file=sys.stderr); sys.exit(1)
 with open(a.log, "a", encoding="utf-8") as log:
     said = {"lang": a.lang, "voice": a.voice, "mention": a.mention, "text": text}
+    if a.runs:
+        said["runs"] = True
     log.write(json.dumps(said) + "\\n")
 with wave.open(a.out, "wb") as w:
     w.setnchannels(1); w.setsampwidth(2); w.setframerate(24000)
@@ -360,3 +362,21 @@ def test_sections_build_only_the_items_named(
     assert [i["locator"] for i in one] == [whole[-1]]
     with pytest.raises(NotFoundError):
         build(book, tmp_path / "none", voice[0], sections=["99-none.md#99.1"])
+
+
+@encodes
+def test_runs_give_the_command_each_paragraph_s_runs_as_json(
+    copy_book: Callable[[str], Path], voice: tuple[str, Path], tmp_path: Path
+) -> None:
+    """--runs hands the command a paragraph's runs, each in its language, instead of quotes."""
+    book = copy_book("good")
+    built = build(book, tmp_path / "out", voice[0], one=True, runs=True)
+    made = calls(voice[1])
+    assert made and all(c.get("runs") for c in made)
+    for call in made:
+        given = json.loads(str(call["text"]))
+        assert given["lang"] == call["lang"]
+        assert given["runs"] and all({"lang", "text"} <= set(r) for r in given["runs"])
+    assert built.manifest["items"]
+    with pytest.raises(ValidationError):
+        build(book, tmp_path / "no", voice[0], runs=True)
