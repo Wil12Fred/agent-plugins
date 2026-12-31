@@ -651,8 +651,8 @@ test.describe.serial("a chat from start to forgotten", () => {
       if (request.method() === "GET" && /^\/v1\/speech\/[0-9a-f]{32}$/.test(path)) spoken += 1;
     });
     const spokenBefore = spoken;
-    await page.getByRole("button", { name: "Attach", exact: true }).click();
-    await page.getByRole("menuitem", { name: "Voice mode" }).click();
+    // Voice mode is the disc beside the composer (2026-12-31), no longer in the + menu.
+    await page.getByRole("button", { name: "Voice mode", exact: true }).click();
     await expect(page.getByLabel("Reply")).toHaveCount(0);
     // A session is told what to do: what was heard waits to be checked.
     await expect(page.getByLabel("What you said, to check")).toHaveValue("hello from the recording", { timeout: 15_000 });
@@ -1146,7 +1146,7 @@ test.describe.serial("a chat from start to forgotten", () => {
     const entry = (now: string) => page.getByRole("menuitem", { name: `Permission, ${now}` });
     await expect(page.getByText(/ · idle$/)).toBeVisible();
     await add.click();
-    await expect(page.getByRole("menuitem")).toHaveText([/Photo or video/, /File/, /Skill/, /Connectors/, /Permission\s*Auto/, /Voice mode/]);
+    await expect(page.getByRole("menuitem")).toHaveText([/Photo or video/, /File/, /Skill/, /Connectors/, /Permission\s*Auto/]);
     await entry("Auto").click();
     await expect(page.getByRole("radio", { name: /^Auto/ })).toBeChecked();
     await page.getByRole("radio", { name: /^Plan/ }).click();

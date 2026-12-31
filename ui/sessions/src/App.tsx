@@ -1874,17 +1874,16 @@ function MachineSessionView({
             { label: "Skill", icon: "skill", apart: true, onPress: () => setPanel("skills") },
             ...(session.project ? [{ label: "Connectors", icon: "connectors" as const, onPress: () => setPanel("connectors"), ...(status === "busy" ? { disabled: true, detail: "When it finishes" } : {}) }] : []),
             ...(mode?.now ? [{ label: "Permission", icon: "permission" as const, detail: modeWords(mode.now).name, onPress: () => setPanel("mode") }] : []),
-            {
-              label: "Voice mode",
-              icon: "voice",
-              apart: true,
-              onPress: () => {
-                Keyboard.dismiss();
-                setVoiceOn(true);
-                voice.loop.on();
-              },
-            },
           ]}
+          // Voice mode beside the composer, as Study Tutor's Talk (owner, 2026-12-31), not in the + menu.
+          talk={{
+            name: "Voice mode",
+            onPress: () => {
+              Keyboard.dismiss();
+              setVoiceOn(true);
+              voice.loop.on();
+            },
+          }}
         />
       ) : null}
       {doing !== null || saving || switching || changing ? <Blocking styles={styles} text={changing ? "Changing the permission…" : switching ? "Changing it in the session…" : saving ? "Saving the name…" : DOING_LABEL[doing as SessionAction]} /> : null}

@@ -45,9 +45,12 @@ export type ComposerProps = {
   /** Stays open with nothing written: a screen that is only for writing. */
   roomy?: boolean;
   recording?: Recording | null;
+  /** Voice mode's way in: its mark in a disc beside the card, at its right, level with the card's own
+   * buttons; not while the field is being written in. Absent, there is none. */
+  talk?: { onPress: () => void; name?: string; disabled?: boolean };
 };
 
-export function Composer({ value, onChange, onSend, onStop: stop, queues = false, label, placeholder, sendLabel = "Send", sendName, stopName, editable = true, blocked = false, maxLength, attached = [], onRemove, onRetry, actions = [], onRecord, model, roomy = false, recording }: ComposerProps) {
+export function Composer({ value, onChange, onSend, onStop: stop, queues = false, label, placeholder, sendLabel = "Send", sendName, stopName, editable = true, blocked = false, maxLength, attached = [], onRemove, onRetry, actions = [], onRecord, model, roomy = false, recording, talk }: ComposerProps) {
   const styles = useChatStyles(makeStyles);
   const colors = useChatColors();
   const [adding, setAdding] = useState(false);
@@ -100,8 +103,10 @@ export function Composer({ value, onChange, onSend, onStop: stop, queues = false
           ))}
         </View>
       ) : null}
+      {/* The card, and voice mode's disc beside it; always in this row, so the field keeps its place. */}
+      <View style={styles.row}>
       {recording ? (
-        <View style={[styles.card, styles.line]}>
+        <View style={[styles.card, styles.grow, styles.line]}>
           <View style={styles.dot} />
           <Text style={styles.recording} accessibilityLiveRegion="polite">{`Recording ${clock(recording.seconds)}`}</Text>
           <Pressable style={styles.plain} onPress={recording.onCancel} accessibilityRole="button" accessibilityLabel="Cancel the recording">
@@ -115,7 +120,7 @@ export function Composer({ value, onChange, onSend, onStop: stop, queues = false
           </Pressable>
         </View>
       ) : (
-        <View style={[styles.card, focused && styles.cardFocused, wide && styles.over]}>
+        <View style={[styles.card, styles.grow, focused && styles.cardFocused, wide && styles.over]}>
           <TextInput
             ref={field}
             style={[styles.field, wide ? styles.fieldWide : { marginLeft: actions.length ? BESIDE + 10 : 8, marginRight: BESIDE * besides + 4 }]}
@@ -126,14 +131,28 @@ export function Composer({ value, onChange, onSend, onStop: stop, queues = false
             }}
             onFocus={() => setFocused(true)}
             onBlur={() => setFocused(false)}
-            placeholder={placeholder}
-            placeholderTextColor={styles.note.color}
+            // The placeholder is drawn over the field on one line, cut at its end ("Ask about Engl…"):
+            // a field's own wraps on a phone, and its second line is cut by the field's height.
+            accessibilityHint={value === "" ? placeholder : undefined}
             multiline
             maxLength={maxLength}
             editable={editable}
             autoCapitalize="sentences"
             accessibilityLabel={label}
           />
+          {placeholder && value === "" ? (
+            <Text
+              style={[styles.placeholder, wide ? styles.placeholderWide : { left: (actions.length ? BESIDE + 10 : 8) + 6, right: BESIDE * besides + 4 + 6 }]}
+              numberOfLines={1}
+              ellipsizeMode="tail"
+              pointerEvents="none"
+              accessible={false}
+              importantForAccessibility="no"
+              aria-hidden
+            >
+              {placeholder}
+            </Text>
+          ) : null}
           <View style={[styles.left, wide && { right: BESIDE * besides + 10 }]} pointerEvents="box-none" {...KEEPS_FOCUS}>
             {actions.length ? (
               <Pressable style={[styles.add, !editable && styles.off]} disabled={!editable} onPress={() => setAdding(true)} hitSlop={6} accessibilityRole="button" accessibilityLabel="Attach">
@@ -167,6 +186,21 @@ export function Composer({ value, onChange, onSend, onStop: stop, queues = false
           </View>
         </View>
       )}
+      {/* Gone while one writes (the keyboard up): the field has the whole width then. */}
+      {talk && !focused ? (
+        <Pressable
+          style={[styles.add, styles.talk, (talk.disabled || !editable) && styles.off]}
+          disabled={talk.disabled || !editable}
+          onPress={talk.onPress}
+          hitSlop={6}
+          accessibilityRole="button"
+          accessibilityLabel={talk.name ?? "Talk instead of typing"}
+          accessibilityState={{ disabled: Boolean(talk.disabled || !editable) }}
+        >
+          <Icon name="voice" size={22} color={colors.accent} />
+        </Pressable>
+      ) : null}
+      </View>
       <Modal visible={adding} transparent animationType="none" onRequestClose={() => setAdding(false)}>
         <Pressable style={styles.shade} onPress={() => setAdding(false)} accessibilityLabel="Close">
           <View style={styles.sheet} accessibilityRole="menu">
@@ -238,6 +272,13 @@ const GROWS = Platform.OS === "web" ? ({ fieldSizing: "content" } as object) : {
 const makeStyles = (c: ChatColors) =>
   StyleSheet.create({
     composer: { gap: 8, padding: 10 },
+    row: { flexDirection: "row", alignItems: "flex-end", gap: 8 },
+    grow: { flex: 1, minWidth: 0 },
+    // Level with the card's buttons: as far from the row's foot as they are from the card's.
+    talk: { marginBottom: EDGE + 1 },
+    // Where the field's own text starts: its margin and padding, on one line at its first line.
+    placeholder: { position: "absolute", top: 15, color: c.muted, fontSize: 16, lineHeight: 24 },
+    placeholderWide: { left: 16, right: 16, top: 14, lineHeight: 23 },
     card: { backgroundColor: c.card, borderColor: c.border, borderWidth: 1, borderRadius: 28 },
     cardFocused: { borderColor: c.muted },
     line: { flexDirection: "row", alignItems: "center", gap: 8, padding: EDGE, paddingLeft: 18 },
