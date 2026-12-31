@@ -15,11 +15,12 @@ Enter after it, which is all that every terminal can be given. Measured with Cla
 * a form of more than one question ends at ``Submit answers``, its first row;
 * words longer than :data:`MOST_WORDS` were not tried.
 
-A menu Claude Code draws itself (a model switch, a choice it asks before going on) is no call and is
+A menu Claude Code draws itself (a model switch, how to resume a long session) is no call and is
 written nowhere: it is read off the screen (:func:`menu_on_screen`) and shown as a form of one
 question; its last row, when it is for one's own words ("Type something else"), is the form's row of
-words, typed into as a form's is. Its answer is the arrows to the row and the Enter; it was taken
-once the menu is gone from the screen.
+words, typed into as a form's is. Its answer is the arrows to the row, from the one its cursor is on
+(it may start at the choice in force), and the Enter; it was taken once the menu is gone from the
+screen.
 """
 
 from __future__ import annotations
@@ -47,7 +48,8 @@ PAUSE, PATIENCE, STEP = 1.0, 10.0, 0.25
 
 MENU = "menu-"
 """The id of a menu read off the screen begins so; a form's is its call's, ``toolu_…``."""
-FOOTER = re.compile(r"\benter to select\b", re.IGNORECASE)
+FOOTER = re.compile(r"\benter to (?:select|confirm)\b", re.IGNORECASE)
+"""``confirm`` ends the menu that asks how to resume a long session (2026-12-31)."""
 ROW = re.compile(r"^\s*(?:[❯›>]\s*)?(\d{1,2})\.\s+(\S.*?)\s*$")
 OWN = re.compile(r"^(type something|something else|other)\b", re.IGNORECASE)
 """A menu's row for one's own words."""
@@ -59,9 +61,11 @@ EDGE = re.compile(r"^[\s─━═\-]*$")
 def menu_on_screen(shown: str | None) -> dict[str, Any] | None:
     """The menu Claude Code draws on ``shown``, as a form of one question, or ``None``.
 
-    The last ``enter to select`` line ends it; above it, rows numbered from 1, each maybe followed
-    by lines that say more of it; above those, its words (a ``│`` before each is the box it is
-    drawn in) and, first, its heading (``Ask · Model switch``) up to a rule or an empty line."""
+    The last ``enter to select`` or ``enter to confirm`` line ends it; above it, rows numbered from
+    1, each maybe followed by lines that say more of it; above those, its words (a ``│`` before each
+    is the box it is drawn in) and, first, its heading (``Ask · Model switch``) up to a rule or an
+    empty line.
+    ``at``: the row its cursor is on."""
     lines = (shown or "").splitlines()
     end = next((i for i in range(len(lines) - 1, -1, -1) if FOOTER.search(lines[i])), None)
     if end is None:
@@ -79,6 +83,7 @@ def menu_on_screen(shown: str | None) -> dict[str, Any] | None:
                     "n": found.group(1),
                     "label": found.group(2),
                     "description": " ".join(reversed(told)),
+                    "on": "yes" if line.lstrip()[0] in "❯›>" else "",
                 },
             )
             told = []
@@ -99,6 +104,9 @@ def menu_on_screen(shown: str | None) -> dict[str, Any] | None:
         or len(rows) > MOST_OPTIONS
     ):
         return None
+    at_row = next((i for i, r in enumerate(rows) if r["on"]), None)
+    if at_row is None:
+        return None  # the arrows are counted from the cursor: with none seen, any row is a guess
     words: list[str] = [*reversed(told)]
     heading = ""
     top = max(-1, at - MOST_WORDS_LINES)
@@ -126,6 +134,7 @@ def menu_on_screen(shown: str | None) -> dict[str, Any] | None:
                 "multi": False,
                 "options": options,
                 "other": own,
+                "at": at_row,
             }
         ],
     }
@@ -227,6 +236,11 @@ def _open(sid: str) -> tuple[dict[str, Any] | None, dict[str, dict[str, Any]]]:
     return form, ended
 
 
+def _to(at: int, row: int) -> str:
+    """The arrows from the row ``at`` to ``row``."""
+    return DOWN * (row - at) if row >= at else UP * (at - row)
+
+
 def _keys(question: dict[str, Any], answer: Any) -> str | None:
     """What to type before the Enter that ends a question; ``None``: the answer does not fit it."""
     if not isinstance(answer, dict):
@@ -240,12 +254,13 @@ def _keys(question: dict[str, Any], answer: Any) -> str | None:
     if any(type(c) is not int or not 0 <= c < count for c in chosen) or len(words) > MOST_WORDS:
         return None
     chosen = sorted(set(chosen))
+    at = question.get("at", 0)  # a form's cursor starts at its first row
     if question.get("other") is False:  # a menu: its rows, and no words of one's own
-        return STILL + DOWN * chosen[0] if len(chosen) == 1 and not words else None
+        return STILL + _to(at, chosen[0]) if len(chosen) == 1 and not words else None
     if not question["multi"]:
         if len(chosen) + bool(words) != 1:
             return None
-        return DOWN * count + words if words else STILL + DOWN * chosen[0]
+        return _to(at, count) + words if words else STILL + _to(at, chosen[0])
     if not chosen and not words:
         return None
     ticks = "".join(f"{c + 1}{STILL}" for c in chosen)

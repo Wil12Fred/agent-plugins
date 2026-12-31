@@ -101,10 +101,11 @@ typed would answer the prompt, and the Enter could approve it.
 When what is open is a form of questions, `activity` adds `needs.form`: `{id, questions: [{header,
 question, multi, options: [{label, description}]}]}`. `forms.answer` answers it with keys in the
 terminal, and calls it answered only once the transcript says so. A menu Claude Code draws itself
-(a model switch, any numbered menu ending in "enter to select") is in no transcript: it is read off
-the session's screen and given as a form of one question, `id` `menu-…`, its row for one's own words
-(when it has one) as the form's `other: true`; it is answered with the same keys, and taken once it
-is gone from the screen. A form with previews has none: it is answered in the terminal.
+(a model switch, how to resume a long session: any numbered menu ending in "enter to select" or
+"enter to confirm") is in no transcript: it is read off the session's screen and given as a form of
+one question, `id` `menu-…`, its row for one's own words (when it has one) as the form's `other:
+true` and the row its cursor is on as `at`; it is answered with the same keys, and taken once it is
+gone from the screen. A form with previews has none: it is answered in the terminal.
 
 When it is a permission prompt (`waitingFor: "permission prompt"`), `activity` and the listing add
 `needs.permission: {id, tool, text}`: the last call of the transcript that has no result, which

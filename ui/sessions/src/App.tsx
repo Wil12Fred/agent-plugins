@@ -1128,7 +1128,7 @@ const ACTION_LABEL: Record<SessionAction, string> = { compact: "Compact", close:
 /** What a session that waits on a menu of its own is told: Claude Code says only that one is open, never
  * what it is, and the terminal may show nothing (measured on a phone, 2026-12-25: nothing on its screen,
  * every message queued behind it). */
-const DIALOG_OPEN = "It asks nothing. Claude Code says so even when its terminal shows no menu: press Esc in that terminal on the server. What you write here waits until it closes.";
+const DIALOG_OPEN = "What it asks could not be read from here: answer it in its terminal on the server. If it shows no menu, press Esc in that terminal on the server. What you write here waits until it closes.";
 
 /** Yes or no before a write that cannot be undone; the browser's own dialog on the web. */
 function confirmed(question: string, detail: string, yes: string): Promise<boolean> {

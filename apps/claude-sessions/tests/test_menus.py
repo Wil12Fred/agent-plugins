@@ -57,6 +57,7 @@ def test_a_menu_on_the_screen_is_one_question_with_no_words_of_ones_own() -> Non
         GONE,
         "1. a list in an answer\n2. is no menu\n",  # numbered, but nothing selects it
         MENU.replace("❯ 1.", "❯ 2.", 1),  # rows that do not start at 1
+        MENU.replace("❯ 1.", "  1.", 1),  # no cursor: the arrows would start at a guess
     ],
 )
 def test_what_is_no_menu_is_not_offered(shown: str | None) -> None:

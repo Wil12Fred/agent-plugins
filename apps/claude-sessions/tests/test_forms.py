@@ -242,3 +242,58 @@ def test_the_keys_reach_the_terminal_as_keys(
     # Control: a message, typed as such, still has no ESC in it: there it would be a key.
     live.send_live(7, "uno \x1b[D dos")
     assert given[-1] == "uno [D dos"
+
+
+RESUME = f"""  enter to select, said an older answer
+
+{"─" * 80}
+  This session is 3d 15h old and 941.2k tokens.
+
+  Resuming the full session uses a lot of your usage limits. Resuming from a summary uses less.
+
+  ❯ 1. Resume from summary (instant, recommended)
+    2. Resume full session as-is
+    3. Don't ask again
+
+  enter to confirm · esc to cancel
+"""
+
+
+def test_the_menu_that_asks_how_to_resume_is_a_form(
+    screen: Screen, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule: a menu ending in "enter to confirm" is offered too. Seen (2026-12-31): a long session
+    opened again waited at this one, and the app said a menu was open and not what it asked.
+    Control: a screen with no menu offers none."""
+    shown = [RESUME]
+    monkeypatch.setattr(terminals, "screen", lambda pid: shown[0])
+    screen.state["waitingFor"] = "dialog open"
+    form = activity.activity(SID)["needs"]["form"]
+    (asked,) = form["questions"]
+    assert asked["question"].startswith("This session is 3d 15h old")
+    assert [o["label"] for o in asked["options"]] == [
+        "Resume from summary (instant, recommended)",
+        "Resume full session as-is",
+        "Don't ask again",
+    ]
+    screen.ends = 1
+    assert forms.answer(SID, form["id"], [{"choices": [1], "text": ""}])[:2] == (True, False)
+    assert screen.typed == [J + D]
+    screen.state = {"status": "waiting", "waitingFor": "dialog open"}
+    shown[0] = "  nothing to choose\n"
+    assert "form" not in activity.activity(SID)["needs"]
+
+
+@pytest.mark.parametrize(("chosen", "typed"), [(0, forms.UP), (1, ""), (2, D)])
+def test_a_menu_is_answered_from_where_its_cursor_is(
+    screen: Screen, monkeypatch: pytest.MonkeyPatch, chosen: int, typed: str
+) -> None:
+    """Rule: the arrows are counted from the row the cursor is on: counted from the first, a menu
+    that starts at the choice in force would take another row than the person's."""
+    moved = RESUME.replace("❯ 1.", "  1.").replace("  2. Resume", "❯ 2. Resume")
+    monkeypatch.setattr(terminals, "screen", lambda pid: moved)
+    screen.state["waitingFor"], screen.ends = "dialog open", 1
+    form = forms.menu_on_screen(moved)
+    assert form is not None
+    assert forms.answer(SID, form["id"], [{"choices": [chosen], "text": ""}])[0] is True
+    assert screen.typed == [J + typed]
