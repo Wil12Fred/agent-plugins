@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import contextlib
 import json
+import logging
 import subprocess
 import tempfile
 import threading
@@ -50,6 +51,8 @@ from queue import Empty, Queue
 from typing import IO, Any
 
 from codex_sessions.structured import environment
+
+_log = logging.getLogger(__name__)
 
 IDLE = 600.0
 """A process with no turn for this long is closed (a learner who left)."""
@@ -270,6 +273,37 @@ def _usage(token_usage: Mapping[str, Any]) -> dict[str, int]:
     }
 
 
+MCP_SETTLED = ("ready", "failed")
+
+
+def mcp_ready(connection: Connection, sid: str, servers: Sequence[str], deadline: float) -> None:
+    """Wait until each of ``servers`` has started for the thread ``sid`` just loaded. The
+    app-server does not wait: a turn sent before its MCP servers are ready runs without
+    their tools, and says nothing of it (measured 2026-12-31, a cold tutor server: 1-14 s).
+    A server that failed is said in the log and the turn goes on without it, as ``exec``'s
+    would; raises :class:`Failed` past ``deadline`` or when the process ends."""
+    waiting = set(servers)
+    while waiting:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise Failed(f"MCP server(s) {', '.join(sorted(waiting))} not ready in time")
+        try:
+            message = connection.inbox.get(timeout=min(left, 0.2))
+        except Empty:
+            continue
+        if message is ENDED:
+            raise Failed("codex app-server ended" + connection.last_words())
+        params = message.get("params") or {}
+        if message.get("method") != "mcpServer/startupStatus/updated":
+            continue
+        if not isinstance(params, Mapping) or params.get("threadId") not in (sid, None):
+            continue
+        if params.get("status") in MCP_SETTLED:
+            waiting.discard(str(params.get("name") or ""))
+            if params.get("status") == "failed":
+                _log.warning("MCP server %s failed: %s", params.get("name"), params.get("error"))
+
+
 def turn_lines(
     connection: Connection,
     thread: Mapping[str, Any],
@@ -278,11 +312,13 @@ def turn_lines(
     prompt: str,
     schema: Any,
     timeout: float,
+    servers: Sequence[str] = (),
 ) -> Iterator[dict[str, Any]]:
     """One turn on ``connection``, as ``exec --json`` lines (see the module's docstring).
 
     ``thread``: what ``thread/start`` and ``thread/resume`` are given (cwd, model, sandbox,
-    approvals, instructions); ``resume``: the thread to continue, ``""`` for a new one."""
+    approvals, instructions); ``resume``: the thread to continue, ``""`` for a new one;
+    ``servers``: the MCP servers a thread loaded here starts, waited for before the turn."""
     began = time.monotonic()
     with connection.lock:
         connection.used = time.monotonic()
@@ -293,8 +329,11 @@ def turn_lines(
             except Empty:
                 break
         try:
-            if resume and resume not in connection.loaded:
-                connection.call("thread/resume", {"threadId": resume, **thread})
+            loading = resume not in connection.loaded if resume else True
+            if resume and loading:
+                connection.call(
+                    "thread/resume", {"threadId": resume, **thread, "excludeTurns": True}
+                )
                 sid = resume
             elif resume:
                 sid = resume
@@ -303,6 +342,8 @@ def turn_lines(
                 sid = str((answer.get("thread") or {}).get("id") or "")
                 if not sid:
                     raise Failed("thread/start gave no thread id")
+            if loading:
+                mcp_ready(connection, sid, servers, began + timeout)
         except Failed as exc:
             message = str(exc)
             if "no rollout found" in message or "not found" in message:

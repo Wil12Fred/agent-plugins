@@ -35,6 +35,18 @@ def note(entry):
         out.write(json.dumps(entry) + "\n")
 def say(message):
     sys.stdout.write(json.dumps(message) + "\n"); sys.stdout.flush()
+def mcp(sid):
+    # As a cold server: told some time after the thread, ready (or failed) later still.
+    if not os.environ.get("FAKE_CODEX_MCP"):
+        return
+    import time
+    say({{"method": "mcpServer/startupStatus/updated", "params": {{"threadId": sid,
+         "name": "study-tutor", "status": "starting"}}}})
+    time.sleep(0.3)
+    status = "failed" if scenario == "mcp-failed" else "ready"
+    note({{"event": "mcp-" + status}})
+    say({{"method": "mcpServer/startupStatus/updated", "params": {{"threadId": sid,
+         "name": "study-tutor", "status": status}}}})
 note({{"argv": sys.argv[1:], "thread_var": os.environ.get("CODEX_THREAD_ID")}})
 if sys.argv[1:2] != ["app-server"]:
     sys.exit(2)
@@ -48,12 +60,14 @@ for line in sys.stdin:
         say({{"id": ident, "result": {{"userAgent": "fake"}}}})
     elif method == "thread/start":
         say({{"id": ident, "result": {{"thread": {{"id": "{thread}"}}}}}})
+        mcp("{thread}")
     elif method == "thread/resume":
         if scenario == "unknown-thread":
             said = "no rollout found for thread id x"
             say({{"id": ident, "error": {{"code": -32600, "message": said}}}})
         else:
             say({{"id": ident, "result": {{"thread": {{"id": params["threadId"]}}}}}})
+            mcp(params["threadId"])
     elif method == "turn/start":
         sid = params["threadId"]
         say({{"id": ident, "result": {{"turn": {{"id": "turn-1", "status": "inProgress"}}}}}})
@@ -234,6 +248,7 @@ def test_a_recorded_thread_is_resumed_once(tmp_path: Path, fake_codex: Path) -> 
     converse(spec, answer.record)
     (resume,) = requests(fake_codex, "thread/resume")
     assert resume["threadId"] == EARLIER and resume["sandbox"] == "read-only"
+    assert resume["excludeTurns"] is True  # its history stays where it is
     # A resumed thread has its history: it is not sent again.
     assert "not again" not in requests(fake_codex, "turn/start")[0]["input"][0]["text"]
 
@@ -289,3 +304,42 @@ def test_an_idle_process_is_closed(tmp_path: Path, fake_codex: Path) -> None:
     (connection,) = appserver.POOL.running.values()
     appserver.POOL.sweep(now=connection.used + appserver.IDLE + 1)
     assert appserver.POOL.running == {} and not connection.alive()
+
+
+# --- the thread's MCP servers -------------------------------------------------
+def with_mcp(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> workerspec.CodexWorker:
+    monkeypatch.setenv("FAKE_CODEX_MCP", "1")
+    servers = {"mcpServers": {"study-tutor": {"command": "/bin/true", "args": [], "env": {}}}}
+    path = tmp_path / "tutor.mcp.json"
+    path.write_text(json.dumps(servers), encoding="utf-8")
+    return worker(tmp_path, mcp_config=str(path))
+
+
+def order(log: Path) -> list[str]:
+    return [e.get("event") or e.get("method") or "launch" for e in logged(log)]
+
+
+@pytest.mark.parametrize("record", [{}, {"sid": EARLIER, "transcripts": [EARLIER]}])
+def test_a_thread_loaded_here_has_its_mcp_servers_ready_before_the_turn(
+    tmp_path: Path, fake_codex: Path, monkeypatch: pytest.MonkeyPatch, record: Any
+) -> None:
+    """Failure it prevents: the app-server sends a turn before its MCP servers are up, and the
+    model answers without their tools ("I can't see your courses"), saying nothing of it.
+    Rule: a new or resumed thread's turn waits for each server's ready (or failed); a thread
+    already loaded does not wait again."""
+    spec = with_mcp(tmp_path, monkeypatch)
+    answer, _ = converse(spec, record)
+    assert answer.error == "", answer.message
+    seen = order(fake_codex)
+    assert seen.index("mcp-ready") < seen.index("turn/start")
+    converse(spec, answer.record)
+    assert order(fake_codex).count("mcp-ready") == 1
+
+
+def test_a_failed_mcp_server_does_not_stop_the_turn(
+    tmp_path: Path, fake_codex: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    spec = with_mcp(tmp_path, monkeypatch)
+    monkeypatch.setenv("FAKE_CODEX_SCENARIO", "mcp-failed")
+    answer, _ = converse(spec, {})
+    assert answer.error == "" and answer.output == {"reply": "Red", "words": 1}

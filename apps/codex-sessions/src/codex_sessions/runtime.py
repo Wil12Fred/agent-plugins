@@ -997,6 +997,11 @@ def app_server_turn(
         thread["model"] = spec.model
     if instructions is not None:
         thread["developerInstructions"] = instructions
+    servers = (
+        list(workerspec.mcp_servers(spec.mcp_config, spec.session))
+        if spec.mcp_config is not None
+        else []
+    )
 
     def lines() -> Iterator[dict[str, Any]]:
         try:
@@ -1006,7 +1011,13 @@ def app_server_turn(
             return
         failed = False
         for line in appserver.turn_lines(
-            connection, thread, resume=sid, prompt=prompt, schema=schema, timeout=settings.timeout
+            connection,
+            thread,
+            resume=sid,
+            prompt=prompt,
+            schema=schema,
+            timeout=settings.timeout,
+            servers=servers,
         ):
             failed = failed or line.get("type") == "exited"
             yield line
