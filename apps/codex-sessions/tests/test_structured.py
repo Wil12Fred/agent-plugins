@@ -261,7 +261,8 @@ def test_rule_mcp_config_gives_the_turn_its_own_server_and_no_other(tmp_path: Pa
             "mcp_servers={}",
             'mcp_servers.study-tutor.command="/opt/st/bin/study-tutor"',
             'mcp_servers.study-tutor.args=["mcp", "--learner", "learner_7"]',
-            'mcp_servers.study-tutor.env."STUDY_TUTOR_PROGRESS_DIR"="/srv/progress"',
+            'mcp_servers.study-tutor.env={"STUDY_TUTOR_PROGRESS_DIR" = "/srv/progress"}',
+            'mcp_servers.study-tutor.default_tools_approval_mode="approve"',
         ]
         assert "features.code_mode_host=false" not in overrides
         for name in structured.NO_TOOLS_FEATURES:

@@ -35,7 +35,7 @@ import shlex
 import signal
 import subprocess
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -46,6 +46,7 @@ from opscore.said import Said, said
 from terminals import Tmux
 
 from codex_sessions import (
+    appserver,
     config,
     drive,
     messages,
@@ -56,7 +57,7 @@ from codex_sessions import (
     workerspec,
 )
 from codex_sessions.state import thread_metadata
-from codex_sessions.workerspec import CodexWorker
+from codex_sessions.workerspec import APP_SERVER, HEADLESS_SANDBOX, CodexWorker
 
 Record = Mapping[str, Any]
 Emit = Callable[[str, Mapping[str, Any]], None]
@@ -873,20 +874,25 @@ class CodexRuntime:
                 resumed=bool(sid),
             )
         settings = config.current()
+        key = str(getattr(exchange, "key", "") or "")
+        prompt = content(exchange.text, exchange.context, None if sid else exchange.history)
         try:
-            argv = structured.command(
-                settings.binary,
-                spec,
-                content(exchange.text, exchange.context, None if sid else exchange.history),
-                Path(exchange.schema_file),
-                resume=sid,
-                key=str(getattr(exchange, "key", "") or ""),
-            )
+            if spec.transport == APP_SERVER:
+                lines = app_server_turn(spec, key, prompt, exchange.schema, sid, settings)
+            else:
+                argv = structured.command(
+                    settings.binary,
+                    spec,
+                    prompt,
+                    Path(exchange.schema_file),
+                    resume=sid,
+                    key=key,
+                )
+                lines = stream_turn(argv, spec.cwd, settings.timeout)
         except OSError as exc:
             return Answer(error="unconfigured", message=f"instructions_file: {exc}")
         except ConfigError as exc:
             return Answer(error="unconfigured", message=str(exc), session_id=sid, resumed=bool(sid))
-        lines = stream_turn(argv, spec.cwd, settings.timeout)
         turn = structured.relay(
             lines,
             emit,
@@ -970,6 +976,44 @@ def content(text: str, context: Any, history: Any = None) -> str:
         return text
     block = json.dumps(context, ensure_ascii=False, sort_keys=True)
     return f"{text}\n\nContext (JSON, from the application):\n{block}"
+
+
+def app_server_turn(
+    spec: CodexWorker, key: str, prompt: str, schema: Any, sid: str, settings: Any
+) -> Iterator[dict[str, Any]]:
+    """The lines of one turn on the worker's kept ``codex app-server`` for ``key``
+    (:mod:`codex_sessions.appserver`); a process that fails is dropped, so the next turn
+    starts another. Raises ``OSError``/``ConfigError`` before anything starts, as ``exec``."""
+    argv = structured.app_server_command(settings.binary, spec, key)
+    instructions = (
+        spec.instructions_file.read_text(encoding="utf-8") if spec.instructions_file else None
+    )
+    thread: dict[str, Any] = {
+        "cwd": str(spec.cwd),
+        "sandbox": HEADLESS_SANDBOX,
+        "approvalPolicy": "never",
+    }
+    if spec.model:
+        thread["model"] = spec.model
+    if instructions is not None:
+        thread["developerInstructions"] = instructions
+
+    def lines() -> Iterator[dict[str, Any]]:
+        try:
+            connection = appserver.POOL.take(spec.session, key, argv, spec.cwd)
+        except appserver.Failed as exc:
+            yield {"type": "exited", "code": None, "stderr": str(exc), "timed_out": False}
+            return
+        failed = False
+        for line in appserver.turn_lines(
+            connection, thread, resume=sid, prompt=prompt, schema=schema, timeout=settings.timeout
+        ):
+            failed = failed or line.get("type") == "exited"
+            yield line
+        if failed:
+            appserver.POOL.drop(spec.session, key, connection)
+
+    return lines()
 
 
 def stream_turn(argv: list[str], cwd: Path, timeout: float) -> Any:

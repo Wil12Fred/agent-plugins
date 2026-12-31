@@ -146,6 +146,34 @@ resume` prints a warning that the thread "is configured to ask a human for appro
 `approval_policy="never"` (harmless: read-only, nothing to approve); the model list comes from
 a `debug` subcommand, not a stable interface; without it the profile's own list is used.
 
+### `transport = "app-server"`: a kept process per key
+
+`transport = "app-server"` (a headless worker only; `exec` by default) runs the same turn on a
+kept `codex app-server` (JSON-RPC over stdio, `codex_sessions.appserver`): one process per
+worker and key, so a key's MCP server answers for that key alone; it stays up between messages
+with the thread loaded and its MCP servers started, and the answer streams
+(`item/agentMessage/delta`, relayed as a `json.delta` each time the object grows). A process
+idle for 10 minutes is closed; one that dies, or whose launch changed (the instructions or MCP
+file), is replaced on the next turn. A thread `codex exec` wrote is resumed (`thread/resume`),
+so switching transport keeps a key's conversation.
+
+The app-server has no `--ignore-user-config`: it is started with the same `-c` overrides as
+`exec` (read-only, approvals never, `mcp_servers={}` then the worker's own servers, every
+built-in tool off with `tools = []`, the instructions) and `features.memories=false`; a request
+the server makes of the client (an approval) is refused. The user's own `model` and
+`model_reasoning_effort` still apply where the worker sets none.
+
+Measured with codex-cli 0.180.0 (2026-12-31, a tutor's instructions, schema and MCP server, the
+account's default model at low effort): after the first turn, first text 0.9-1.5 s and the
+whole answer 2.0-2.6 s, against 4-6 s and 5-7 s with `exec resume`. A slower model keeps its own
+thinking time (gpt-6.2-sol: first text about 4 s; a turn that calls a tool 25-30 s).
+
+An `mcp_config` server's `env` is one inline table (`-c mcp_servers.<n>.env={"K" = "v"}`): as
+dotted keys (`env."K"="v"`) Codex 0.180.0 gives the server no variable, and a server that needs
+one closes before the handshake, so the turn runs with no tool and says nothing of it. Its tools
+are approved (`default_tools_approval_mode="approve"`): with approvals never and nobody to ask,
+Codex refuses every call otherwise.
+
 ## Running a worker as an agent
 
 `agent = "<absolute folder>"` runs the worker as that agent profile (`opscore.agentprofile`),
@@ -174,6 +202,7 @@ absent from `codex debug models`; listed local models are valid when Codex repor
 | `workerspec` | a worker's route keys, their validation, its `codex` command line |
 | `runtime` | the worker plugin, under the `agent_sessions.workers` entry point as `codex` |
 | `structured` | a headless keyed turn: its `codex exec` command, its JSONL read as `start`, `json.delta`, `usage`; failures as contract codes |
+| `appserver` | the kept `codex app-server` per key of a `transport = "app-server"` worker; a turn on it as `exec`'s JSONL |
 
 A listed session is read from the two ends of its transcript (`transcripts.scan_session`): its
 description and first prompt from the start, its answer, context, folder and model from the end

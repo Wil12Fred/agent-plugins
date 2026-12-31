@@ -39,6 +39,7 @@ from typing import Any
 
 from opscore.env import env_file_names
 from opscore.errors import ConfigError
+from opscore.jsonschema import partial
 
 from codex_sessions.workerspec import HEADLESS_SANDBOX, CodexWorker, mcp_servers
 
@@ -112,32 +113,24 @@ def mcp_overrides(spec: CodexWorker, key: str) -> list[str]:
     for name, server in mcp_servers(spec.mcp_config, spec.session, text).items():
         flags += ["-c", f"mcp_servers.{name}.command={_toml(server['command'])}"]
         flags += ["-c", f"mcp_servers.{name}.args={json.dumps(server['args'], ensure_ascii=False)}"]
-        for variable, value in server["env"].items():
-            flags += ["-c", f"mcp_servers.{name}.env.{json.dumps(variable)}={_toml(value)}"]
+        if server["env"]:
+            # One inline table: a dotted `env."NAME"=...` reaches Codex 0.180.0 as no variable
+            # at all, and the server, missing its folders, closes before the handshake
+            # (measured 2026-12-31, exec and app-server alike: the turn ran with no tool).
+            table = ", ".join(f"{_toml(k)} = {_toml(v)}" for k, v in server["env"].items())
+            flags += ["-c", f"mcp_servers.{name}.env={{{table}}}"]
+        # Nobody is there to approve a call, and approvals are never asked: without this every
+        # tool of the worker's own server is refused ("requires approval, but approval policy
+        # is never", measured 2026-12-31). Only these servers are given; no other tool is.
+        flags += ["-c", f'mcp_servers.{name}.default_tools_approval_mode="approve"']
     return flags
 
 
-def command(
-    binary: str,
-    spec: CodexWorker,
-    prompt: str,
-    schema_file: Path,
-    *,
-    resume: str = "",
-    key: str = "",
-) -> list[str]:
-    """One headless turn: ``codex exec`` (a new session) or ``codex exec resume <id>``.
-
-    No user configuration (so no MCP server and no model or approval of the user's), no
-    execpolicy rules, read-only, approvals never; the prompt after ``--`` (one that starts
-    with a dash is text, not an option)."""
+def overrides(spec: CodexWorker, key: str = "") -> list[str]:
+    """The ``-c`` overrides every headless turn runs under, by ``exec`` or the app-server:
+    read-only, approvals never, ``mcp_servers={}`` and then the worker's own servers only,
+    every built-in tool off when ``tools = []``, the worker's instructions."""
     flags = [
-        "--json",
-        "--skip-git-repo-check",
-        "--ignore-user-config",
-        "--ignore-rules",
-        "--output-schema",
-        str(schema_file),
         "-c",
         f"sandbox_mode={_toml(HEADLESS_SANDBOX)}",
         "-c",
@@ -159,14 +152,46 @@ def command(
             for arg in ("-c", f"features.{name}=false")
         ]
         flags += ["-c", 'web_search="disabled"']
-    if spec.model:
-        flags += ["--model", spec.model]
     if spec.instructions_file is not None:
         text = spec.instructions_file.read_text(encoding="utf-8")
         flags += ["-c", f"developer_instructions={_toml(text)}"]
+    return flags
+
+
+def command(
+    binary: str,
+    spec: CodexWorker,
+    prompt: str,
+    schema_file: Path,
+    *,
+    resume: str = "",
+    key: str = "",
+) -> list[str]:
+    """One headless turn: ``codex exec`` (a new session) or ``codex exec resume <id>``.
+
+    No user configuration (so no MCP server and no model or approval of the user's), no
+    execpolicy rules, :func:`overrides`; the prompt after ``--`` (one that starts with a dash
+    is text, not an option)."""
+    flags = [
+        "--json",
+        "--skip-git-repo-check",
+        "--ignore-user-config",
+        "--ignore-rules",
+        "--output-schema",
+        str(schema_file),
+        *overrides(spec, key),
+    ]
+    if spec.model:
+        flags += ["--model", spec.model]
     if resume:
         return [binary, "exec", "resume", *flags, "--", resume, prompt]
     return [binary, "exec", "--sandbox", HEADLESS_SANDBOX, *flags, "--", prompt]
+
+
+def app_server_command(binary: str, spec: CodexWorker, key: str = "") -> list[str]:
+    """The kept process of a ``transport = "app-server"`` worker, for one key."""
+    # It has no --ignore-user-config: the user's memories are kept out here.
+    return [binary, "app-server", *overrides(spec, key), "-c", "features.memories=false"]
 
 
 def private_test() -> Callable[[str], bool]:
@@ -268,11 +293,14 @@ def relay(
 ) -> Turn:
     """Read one turn's lines: ``start`` once the thread is known, then one ``status``
     ``prompt`` (contract v1.1: "thinking" - the CLI says nothing of its stages), ``json.delta``
-    with the object when the answer arrives (in one piece: the CLI streams no partial
-    message), ``usage`` at the end - once the lines are over (the process has ended, so its
-    transcript is written), with what ``measure(thread)`` adds (:func:`rollout_context`)."""
+    with the object as it grows (``agent_message.delta`` lines, from the app-server) or when the
+    answer arrives (in one piece: ``exec`` streams no partial message), ``usage`` at the end -
+    once the lines are over (the process has ended, so its transcript is written), with
+    what ``measure(thread)`` adds (:func:`rollout_context`)."""
     turn = Turn()
     began = time.monotonic()
+    streamed, streaming = "", None
+    shown: Any = None
     for line in lines:
         kind = line.get("type")
         if kind == "thread.started" and not turn.thread:
@@ -281,12 +309,21 @@ def relay(
                 emit("start", {"session_id": turn.thread, "resumed": resumed})
                 elapsed = round((time.monotonic() - began) * 1000)
                 emit("status", {"stage": "prompt", "elapsed_ms": elapsed})
+        elif kind == "agent_message.delta":
+            if line.get("item") != streaming:  # another message: "I'll look that up", then JSON
+                streaming, streamed = line.get("item"), ""
+            streamed += str(line.get("delta") or "")
+            found = partial(streamed)
+            if isinstance(found, dict) and found != shown:
+                shown = found
+                emit("json.delta", {"partial": found})
         elif kind == "item.completed":
             item = line.get("item") or {}
             if isinstance(item, Mapping) and item.get("type") == "agent_message":
                 turn.text = str(item.get("text") or "")
                 found = parsed(turn.text)
-                if isinstance(found, dict):
+                if isinstance(found, dict) and found != shown:
+                    shown = found
                     emit("json.delta", {"partial": found})
         elif kind == "turn.completed":
             turn.completed = True

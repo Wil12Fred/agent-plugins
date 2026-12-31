@@ -36,6 +36,11 @@ TERMINALS = ("tmux", "headless")
 ``headless``: no process between turns, each message of a keyed session one ``codex exec`` (or
 ``codex exec resume``) that answers and exits (:mod:`codex_sessions.structured`)."""
 HEADLESS = "headless"
+TRANSPORTS = ("exec", "app-server")
+"""How a headless worker's turn runs: one ``codex exec`` each (default), or on a kept ``codex
+app-server`` per key, whose thread and MCP servers stay up between turns and whose answer
+streams (:mod:`codex_sessions.appserver`)."""
+APP_SERVER = "app-server"
 HEADLESS_SANDBOX = "read-only"
 """The only sandbox a headless (keyed) worker runs in: its end users are not its owner."""
 HEADLESS_REFUSED = ("profile", "config", "agent", "mcp_servers")
@@ -57,6 +62,7 @@ KEYS = frozenset(
         "instructions_file",
         "tools",
         "mcp_config",
+        "transport",
     }
 )
 CODEX_AGENT_KEYS = frozenset({"model", "sandbox", "reasoning_effort"})
@@ -106,6 +112,8 @@ class CodexWorker:
     """A headless worker's MCP servers: the profile's ``mcp_config`` (the shared ``mcpServers``
     JSON, read again on every turn), local commands only; ``{key}`` in it is the turn's key
     (:func:`codex_sessions.structured.mcp_overrides`). ``None``: no MCP server at all."""
+    transport: str = "exec"
+    """A headless worker's :data:`TRANSPORTS`."""
 
     @property
     def headless(self) -> bool:
@@ -153,6 +161,8 @@ class CodexWorker:
             found["instructions_file"] = str(self.instructions_file)
         if self.mcp_config:
             found["mcp_config"] = str(self.mcp_config)
+        if self.headless:
+            found["transport"] = self.transport
         return found
 
     def same(self, other: CodexWorker) -> bool:
@@ -162,12 +172,14 @@ class CodexWorker:
             self.terminal,
             self.instructions_file,
             self.mcp_config,
+            self.transport,
             self.launch_flags(),
         ) == (
             other.cwd,
             other.terminal,
             other.instructions_file,
             other.mcp_config,
+            other.transport,
             other.launch_flags(),
         )
 
@@ -231,7 +243,7 @@ def parse(raw: Mapping[str, Any], where: str) -> tuple[CodexWorker, list[str]]:
         return _headless(raw, where, session, cwd), warnings
     if "mcp_config" in raw:
         warnings.append(f"{where}: 'mcp_config' applies to a headless Codex worker; ignored")
-    for only_headless in ("instructions_file", "tools"):
+    for only_headless in ("instructions_file", "tools", "transport"):
         if only_headless in raw:
             raise ConfigError(
                 f"{where}: key {only_headless!r} applies to a headless worker",
@@ -316,6 +328,7 @@ def _headless(raw: Mapping[str, Any], where: str, session: str, cwd: Path) -> Co
     if "mcp_config" in raw:
         mcp_config = Path(_text(raw["mcp_config"], where, "mcp_config")).expanduser()
         mcp_servers(mcp_config, where)  # refused now, not on a learner's first turn
+    transport = _one_of(raw, "transport", where, TRANSPORTS) or "exec"
     empty_folder(cwd, where)
     return CodexWorker(
         session=session,
@@ -327,6 +340,7 @@ def _headless(raw: Mapping[str, Any], where: str, session: str, cwd: Path) -> Co
         instructions_file=instructions,
         tools=tools,
         mcp_config=mcp_config,
+        transport=transport,
     )
 
 
