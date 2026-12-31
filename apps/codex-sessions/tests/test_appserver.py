@@ -35,10 +35,13 @@ def note(entry):
         out.write(json.dumps(entry) + "\n")
 def say(message):
     sys.stdout.write(json.dumps(message) + "\n"); sys.stdout.flush()
+told = []
 def mcp(sid):
-    # As a cold server: told some time after the thread, ready (or failed) later still.
-    if not os.environ.get("FAKE_CODEX_MCP"):
+    # As a cold server: told some time after the thread, ready (or failed) later still. The
+    # servers are the process's: a later thread is told nothing.
+    if not os.environ.get("FAKE_CODEX_MCP") or told:
         return
+    told.append(sid)
     import time
     say({{"method": "mcpServer/startupStatus/updated", "params": {{"threadId": sid,
          "name": "study-tutor", "status": "starting"}}}})
@@ -343,3 +346,18 @@ def test_a_failed_mcp_server_does_not_stop_the_turn(
     monkeypatch.setenv("FAKE_CODEX_SCENARIO", "mcp-failed")
     answer, _ = converse(spec, {})
     assert answer.error == "" and answer.output == {"reply": "Red", "words": 1}
+
+
+def test_a_later_thread_of_the_process_does_not_wait_for_its_started_servers(
+    tmp_path: Path, fake_codex: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Failure it prevents: a new conversation on a process whose MCP servers already started
+    waited for a notice that never comes, and its first answer never came (live, 2026-12-31).
+    Rule: the servers are the process's; a later thread waits only for those not yet started."""
+    spec = with_mcp(tmp_path, monkeypatch)
+    first, _ = converse(spec, {})
+    assert first.error == ""
+    answer, _ = converse(spec, {"transcripts": [THREAD]})  # a new conversation: no current one
+    assert answer.error == "", answer.message
+    assert len(requests(fake_codex, "thread/start")) == 2
+    assert order(fake_codex).count("mcp-ready") == 1

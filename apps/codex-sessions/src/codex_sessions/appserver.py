@@ -97,6 +97,9 @@ class Connection:
         self.write_lock = threading.Lock()
         self.next_id = 0
         self.loaded: set[str] = set()
+        self.mcp_settled: set[str] = set()
+        """MCP servers this process has started (ready or failed): they serve every thread of
+        it, and a later thread is told nothing of them (measured 2026-12-31)."""
         self.used = time.monotonic()
         threading.Thread(target=self._read, daemon=True, name="codex-app-server").start()
 
@@ -274,15 +277,20 @@ def _usage(token_usage: Mapping[str, Any]) -> dict[str, int]:
 
 
 MCP_SETTLED = ("ready", "failed")
+MCP_WAIT = 60.0
+"""The longest a turn waits for its MCP servers (a cold tutor server took 14 s): past it the turn
+fails and says why, rather than thinking until its own timeout."""
 
 
 def mcp_ready(connection: Connection, sid: str, servers: Sequence[str], deadline: float) -> None:
     """Wait until each of ``servers`` has started for the thread ``sid`` just loaded. The
     app-server does not wait: a turn sent before its MCP servers are ready runs without
     their tools, and says nothing of it (measured 2026-12-31, a cold tutor server: 1-14 s).
+    The servers are the process's: once started for its first thread, a later thread is told
+    nothing, so only those this process has not started yet are waited for.
     A server that failed is said in the log and the turn goes on without it, as ``exec``'s
     would; raises :class:`Failed` past ``deadline`` or when the process ends."""
-    waiting = set(servers)
+    waiting = set(servers) - connection.mcp_settled
     while waiting:
         left = deadline - time.monotonic()
         if left <= 0:
@@ -299,6 +307,7 @@ def mcp_ready(connection: Connection, sid: str, servers: Sequence[str], deadline
         if not isinstance(params, Mapping) or params.get("threadId") not in (sid, None):
             continue
         if params.get("status") in MCP_SETTLED:
+            connection.mcp_settled.add(str(params.get("name") or ""))
             waiting.discard(str(params.get("name") or ""))
             if params.get("status") == "failed":
                 _log.warning("MCP server %s failed: %s", params.get("name"), params.get("error"))
@@ -343,7 +352,7 @@ def turn_lines(
                 if not sid:
                     raise Failed("thread/start gave no thread id")
             if loading:
-                mcp_ready(connection, sid, servers, began + timeout)
+                mcp_ready(connection, sid, servers, min(began + timeout, began + MCP_WAIT))
         except Failed as exc:
             message = str(exc)
             if "no rollout found" in message or "not found" in message:
