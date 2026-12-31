@@ -72,7 +72,7 @@ function lineEar() {
   };
 }
 
-function rig({ mode = "on" as BargeMode } = {}) {
+function rig({ mode = "on" as BargeMode, greet }: { mode?: BargeMode; greet?: () => Promise<void> } = {}) {
   const line = lineEar();
   const sent: [string, SendMeta][] = [];
   const echoes: boolean[] = [];
@@ -101,6 +101,7 @@ function rig({ mode = "on" as BargeMode } = {}) {
     barge: () => modeNow,
     echoed: (heard) => echoes.push(heard),
     cancel: () => cancels.push(1),
+    greet,
   });
   return { loop, line, speaker, sent, echoes, cancels, setMode: (next: BargeMode) => (modeNow = next), reply: async (text: string, done = true) => (answerOf?.(text, done), await flush()) };
 }
@@ -334,4 +335,40 @@ it("a line that reads: the server's parts are followed, no sound is asked for, a
   expect(r.loop.current.phase).toBe("listening");
   expect(r.line.played).toEqual([]);
   expect(r.speaker.play).not.toHaveBeenCalled();
+});
+
+it("opens with the owner's greeting, read over the line as an answer, then listens; nothing is sent", async () => {
+  let given: (() => void) | null = null;
+  const r = rig({ greet: () => new Promise<void>((resolve) => (given = resolve)) });
+  r.loop.on();
+  r.loop.greet();
+  await flush();
+  expect(r.loop.current.phase).toBe("sending");
+  r.loop.linePart(100001, "Hi Ana, what shall we practise?");
+  await flush();
+  await r.line.startPart();
+  expect(r.loop.current.phase).toBe("speaking");
+  r.loop.lineDone();
+  given!();
+  await r.line.endPart();
+  await flush();
+  expect(r.loop.current.phase).toBe("listening");
+  expect(r.sent).toEqual([]);
+});
+
+it("a greeting that fails is not the person's: the loop just listens", async () => {
+  const r = rig({ greet: async () => Promise.reject(new Error("no tutor")) });
+  r.loop.on();
+  r.loop.greet();
+  await flush();
+  await flush();
+  expect(r.loop.current).toMatchObject({ phase: "listening", failure: "" });
+});
+
+it("without a greeting to give, greet does nothing", async () => {
+  const r = rig();
+  r.loop.on();
+  r.loop.greet();
+  await flush();
+  expect(r.loop.current.phase).not.toBe("sending");
 });

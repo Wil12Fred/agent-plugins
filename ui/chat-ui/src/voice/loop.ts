@@ -170,6 +170,9 @@ export type LoopDeps = {
   /** The person spoke over an answer still being written: the owner stops writing it, so the new
    * turn is not queued behind it. */
   cancel?: () => void;
+  /** The owner's greeting as voice mode opens (`greet`): an answer nobody asked for aloud, which it
+   * gives as any answer (`answer`, or `linePart`/`lineDone`) and resolves once it is all there. */
+  greet?: () => Promise<void>;
   now?: () => number;
   setTimer?: (run: () => void, ms: number) => unknown;
   clearTimer?: (timer: unknown) => void;
@@ -385,6 +388,36 @@ export class VoiceLoop {
     if (quiet) this.quietMute = true;
     this.set({ ...this.state, phase: "sending", muted: quiet, failure: "", denied: false, level: undefined, draft: "", reading: { sentences, at: -1, heard: 0, done: true, stopped: false } });
     void this.pump(this.gen);
+  }
+
+  /** Voice mode opens with the owner's greeting (`LoopDeps.greet`): read as any answer, spoken over
+   * as one, then the loop listens. A greeting that fails is not the person's: the loop just listens.
+   * Only as voice mode starts or listens, before a word is said. */
+  greet(): void {
+    const greet = this.deps.greet;
+    if (!greet || !["starting", "listening"].includes(this.state.phase)) return;
+    this.halt();
+    const gen = this.gen;
+    this.parts.clear();
+    this.lineNs = [];
+    const mine = ++this.sends;
+    this.set({ ...this.state, phase: "sending", draft: "", failure: "", level: undefined, reading: null });
+    void greet().then(
+      () => {
+        if (gen !== this.gen) return;
+        const reading = this.state.reading;
+        if (!reading) {
+          void this.listen();
+          return;
+        }
+        if (!reading.done) this.set({ ...this.state, reading: { ...reading, done: true } });
+        void this.pump(gen);
+      },
+      () => {
+        if (gen !== this.gen || this.cancelled === mine) return;
+        void this.listen();
+      },
+    );
   }
 
   /** The words under check, taken away by "End". */

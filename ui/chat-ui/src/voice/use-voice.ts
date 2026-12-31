@@ -200,15 +200,17 @@ export type UseVoiceProps = {
   barge?: () => BargeMode;
   echoed?: (echoed: boolean) => void;
   cancel?: () => void;
+  /** The owner's greeting as voice mode opens (`VoiceLoop.greet`, `LoopDeps.greet`). */
+  greet?: () => Promise<void>;
 };
 
 /** Voice mode for a screen. The loop is made once, with the screen; what is given is read when used. */
-export function useVoice({ api, options: given, texts, send, announce, ear, barge, echoed, cancel }: UseVoiceProps): Voice {
+export function useVoice({ api, options: given, texts, send, announce, ear, barge, echoed, cancel, greet }: UseVoiceProps): Voice {
   const mic = useMic();
   const speaker = useSpeaker();
   const [state, setState] = useState<VoiceState>(VOICE_OFF);
-  const now = useRef({ api, given, texts, send, announce, ear, barge, echoed, cancel });
-  now.current = { api, given, texts, send, announce, ear, barge, echoed, cancel };
+  const now = useRef({ api, given, texts, send, announce, ear, barge, echoed, cancel, greet });
+  now.current = { api, given, texts, send, announce, ear, barge, echoed, cancel, greet };
 
   const loop = useMemo(() => {
     const fromClip = clipEar(mic, (clip) => now.current.api.hear(clip));
@@ -243,6 +245,7 @@ export function useVoice({ api, options: given, texts, send, announce, ear, barg
       barge: () => now.current.barge?.() ?? "off",
       echoed: (heard) => now.current.echoed?.(heard),
       cancel: () => now.current.cancel?.(),
+      greet: () => now.current.greet?.() ?? Promise.resolve(),
     });
   }, [mic, speaker]);
 
