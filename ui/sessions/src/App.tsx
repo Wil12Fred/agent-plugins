@@ -928,7 +928,7 @@ const NO_MODELS: SessionModels = { default: "", models: [] };
 const REPLY_LIMIT_MS = 17 * 60_000;
 /** A session is told what to do: what was heard is shown to check before it goes, and a pause to
  * think is not the end of the turn. */
-const VOICE_OPTIONS: VoiceOptions = { endSilenceMs: 1500, checkByDefault: true };
+const VOICE_OPTIONS: VoiceOptions = { endSilenceMs: 1500 };
 
 /** A new session on the server: which program, in which of the folders it trusts, and what to do. */
 function StartSessionView({ styles, connection, onBack, onStarted }: { styles: Styles; connection: Connection; onBack: () => void; onStarted: (session: MachineSession) => void }) {

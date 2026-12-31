@@ -1,8 +1,7 @@
 /* Voice mode's bar on a screen: the hook with a fake microphone (expo-audio's, mocked) and a fake
- * server; its words are the app's; Check before sending starts as the app chose and is kept where the
- * app keeps it; End gives back the words being checked. */
+ * server; its words are the app's; End gives back the words being checked. */
 
-import { act, useState } from "react";
+import { act } from "react";
 import { createRoot, type Root, type TestInstance } from "test-renderer";
 
 const mockMic = { level: -70 };
@@ -31,40 +30,15 @@ const api: VoiceApi = {
   parts: jest.fn(async (sentence: string) => [sentence]),
   source: (id: string) => ({ uri: id }),
 };
-const kept: boolean[] = [];
 const said: string[] = [];
 let ended: string | null = null;
-
-function Screen({ checkByDefault }: { checkByDefault: boolean }) {
-  const [on, setOn] = useState(true);
-  const voice = useVoice({
-    api,
-    options: { endSilenceMs: 1200, checkByDefault },
-    texts: TEXTS,
-    send: async () => {},
-    announce: (text) => said.push(text),
-    readCheck: () => undefined,
-    keepCheck: (one) => void kept.push(one),
-  });
-  return on ? (
-    <VoiceBar
-      voice={voice}
-      who="Sam"
-      namePrefix="Chat: "
-      onEnd={(draft) => {
-        ended = draft;
-        setOn(false);
-      }}
-    />
-  ) : null;
-}
 
 let root: Root;
 beforeEach(() => {
   jest.useFakeTimers();
   root = createRoot();
   mockMic.level = -70;
-  kept.length = said.length = 0;
+  said.length = 0;
   ended = null;
 });
 afterEach(async () => {
@@ -90,7 +64,7 @@ async function tick(ms: number) {
 it("listens with the app's words, holds a word for checking, and End gives it back", async () => {
   let voice: { loop: { on: () => void } } | null = null;
   function Starting() {
-    const one = useVoice({ api, options: { endSilenceMs: 1200, checkByDefault: false }, texts: TEXTS, send: async () => {}, announce: (text) => said.push(text) });
+    const one = useVoice({ api, options: { endSilenceMs: 1200 }, texts: TEXTS, send: async () => {}, announce: (text) => said.push(text) });
     voice = one;
     return <VoiceBar voice={one} who="Sam" onEnd={(draft) => (ended = draft)} />;
   }
@@ -100,7 +74,6 @@ it("listens with the app's words, holds a word for checking, and End gives it ba
   expect(labelled("Voice mode")).toHaveLength(1);
   expect(words()).toContain("Listening — go on");
   expect(said).toEqual(["Listening"]);
-  expect(labelled("Check before sending")[0].props.accessibilityState).toEqual({ checked: false });
   // One word ("Hmm") is always checked.
   await tick(400);
   mockMic.level = -25;
@@ -111,16 +84,4 @@ it("listens with the app's words, holds a word for checking, and End gives it ba
   expect(labelled("Send what you said")).toHaveLength(1);
   await press("End voice mode and type");
   expect(ended).toBe("Hmm");
-});
-
-it("Check before sending starts as the app chose, and a change is kept", async () => {
-  await act(async () => root.render(<Screen checkByDefault />));
-  await tick(100);
-  expect(labelled("Chat: Check before sending")[0].props.accessibilityState).toEqual({ checked: true });
-  await press("Chat: Check before sending");
-  await tick(100);
-  expect(labelled("Chat: Check before sending")[0].props.accessibilityState).toEqual({ checked: false });
-  expect(kept).toEqual([false]);
-  await press("Chat: End voice mode and type");
-  expect(ended).toBe("");
 });

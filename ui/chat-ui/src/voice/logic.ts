@@ -38,8 +38,6 @@ export const VAD: Vad = {
 export type VoiceOptions = {
   /** The silence that ends a turn. */
   endSilenceMs: number;
-  /** "Check before sending" when the person has not chosen. */
-  checkByDefault: boolean;
   /** Fewer words than this are held for checking. Zero disables the short-turn hold. */
   holdUnderWords?: number;
   /** Whether the bar offers the control to hear the unread remainder. */
@@ -217,7 +215,6 @@ export type VoiceTexts = {
     resume: VoiceControl;
     hearRest: (who: string) => VoiceControl;
     end: VoiceControl;
-    check: VoiceControl;
     again: VoiceControl;
     addTo: VoiceControl;
     send: VoiceControl;
@@ -268,7 +265,6 @@ export const VOICE_ENGLISH: VoiceTexts = {
     resume: { label: "Resume", name: "Resume voice mode" },
     hearRest: (who) => ({ label: "Hear the rest", name: `Hear the rest of what ${who} said` }),
     end: { label: "End", name: "End voice mode and type" },
-    check: { label: "Check before sending", name: "Check before sending" },
     again: { label: "Say it again", name: "Say it again" },
     addTo: { label: "Add to it", name: "Add to it" },
     send: { label: "Send", name: "Send what you said" },

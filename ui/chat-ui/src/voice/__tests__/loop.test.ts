@@ -4,11 +4,13 @@ import { VOICE_ENGLISH, type VoiceOptions } from "../logic";
 import { clipEar, VoiceLoop, type Heard, type SendMeta, type VoiceApi, type VoiceState } from "../loop";
 
 const FAILURES = VOICE_ENGLISH.failures;
-const TUTOR: VoiceOptions = { endSilenceMs: 1200, checkByDefault: false };
+const TUTOR: VoiceOptions = { endSilenceMs: 1200 };
 
 type Rig = ReturnType<typeof rig>;
 
-function rig({ check = false, barge = true, heard = "I would like a table for two.", fail = 0, extra = undefined as unknown, options = TUTOR } = {}) {
+function rig({ check = false, barge = true, heard = "I would like a table for two.", fail = 0, extra = undefined as unknown, options: given = TUTOR } = {}) {
+  // Every turn held for checking: what a turn too short to send gets (`holdUnderWords`).
+  const options = check ? { ...given, holdUnderWords: 100 } : given;
   let failures = fail;
   let level = -70;
   const said: string[] = [];
@@ -57,7 +59,6 @@ function rig({ check = false, barge = true, heard = "I would like a table for tw
     options,
     texts: VOICE_ENGLISH,
     bargeByVoice: barge,
-    check: () => check,
     send: (text, meta) =>
       new Promise<void>((resolve, reject) => {
         sent.push([text, meta]);
@@ -153,7 +154,7 @@ it("listens, hears, sends, reads the answer sentence by sentence, then listens a
   expect(r.said).toEqual(["Listening", "Listening"]);
 });
 
-it("with checking on, the words wait; Send, Say it again and Add to it", async () => {
+it("a turn held for checking waits; Send, Say it again and Add to it", async () => {
   const r = rig({ check: true });
   r.loop.on();
   await flush();
@@ -194,13 +195,13 @@ it("can speak first and then listen again, without cutting off a person already 
 });
 
 it("holds the configured number of words, and zero accepts a one-word turn", async () => {
-  const held = rig({ heard: "Yes", options: { endSilenceMs: 1200, checkByDefault: false, holdUnderWords: 2 } });
+  const held = rig({ heard: "Yes", options: { endSilenceMs: 1200, holdUnderWords: 2 } });
   held.loop.on();
   await flush();
   await speak(held);
   expect(held.loop.current.phase).toBe("checking");
 
-  const accepted = rig({ heard: "Yes", options: { endSilenceMs: 1200, checkByDefault: false, holdUnderWords: 0 } });
+  const accepted = rig({ heard: "Yes", options: { endSilenceMs: 1200, holdUnderWords: 0 } });
   accepted.loop.on();
   await flush();
   await speak(accepted);
@@ -305,7 +306,7 @@ it("another sound puts it on hold, microphone and all; Mute and Unmute; off stop
 });
 
 it("can close the microphone for another sound without putting voice mode on hold", async () => {
-  const r = rig({ options: { endSilenceMs: 1200, checkByDefault: false, holdOnSound: false } });
+  const r = rig({ options: { endSilenceMs: 1200, holdOnSound: false } });
   r.loop.on();
   await flush();
   await speak(r);
@@ -506,7 +507,7 @@ it("no recording says the microphone failed and listens again; an ear's other fa
 });
 
 it("the silence that ends a turn is the app's", async () => {
-  const r = rig({ options: { endSilenceMs: 1800, checkByDefault: true } });
+  const r = rig({ options: { endSilenceMs: 1800 } });
   r.loop.on();
   await flush();
   await speak(r, 1500);

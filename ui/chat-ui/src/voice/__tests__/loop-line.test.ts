@@ -6,7 +6,7 @@
 import { VOICE_ENGLISH, type VoiceOptions } from "../logic";
 import { VoiceLoop, type BargeMode, type Ear, type Heard, type SendMeta, type VoiceApi } from "../loop";
 
-const TUTOR: VoiceOptions = { endSilenceMs: 1200, checkByDefault: false };
+const TUTOR: VoiceOptions = { endSilenceMs: 1200 };
 
 function lineEar() {
   let level = -70;
@@ -16,6 +16,8 @@ function lineEar() {
   const played: string[] = [];
   const modes: BargeMode[] = [];
   let ends: (() => void)[] = [];
+  const followed: number[] = [];
+  const starts: (() => void)[] = [];
   let up = true;
   const ear: Ear & { starts: number; hushes: number } = {
     starts: 0,
@@ -37,6 +39,12 @@ function lineEar() {
         for (const one of ends.splice(0)) one();
       },
       barge: (mode) => void modes.push(mode),
+      part: (n, started) =>
+        new Promise<void>((resolve) => {
+          followed.push(n);
+          starts.push(started);
+          ends.push(resolve);
+        }),
       on: (event, listener) => {
         listeners[event].add(listener);
         return () => listeners[event].delete(listener);
@@ -46,6 +54,11 @@ function lineEar() {
   return {
     ear,
     played,
+    followed,
+    startPart: async () => {
+      starts.shift()?.();
+      await flush();
+    },
     modes,
     setLevel: (db: number) => (level = db),
     say: (text: string) => (words = { text }),
@@ -75,7 +88,6 @@ function rig({ mode = "on" as BargeMode } = {}) {
     options: TUTOR,
     texts: VOICE_ENGLISH,
     bargeByVoice: false,
-    check: () => false,
     send: (text, meta) =>
       new Promise<void>((resolve) => {
         sent.push([text, meta]);
@@ -271,7 +283,6 @@ it("on the web's own barge-in too, an answer still written stops, and its stoppe
     options: TUTOR,
     texts: VOICE_ENGLISH,
     bargeByVoice: true,
-    check: () => false,
     send: (text) =>
       new Promise<void>((_, reject) => {
         sent.push(text);
@@ -299,4 +310,28 @@ it("on the web's own barge-in too, an answer still written stops, and its stoppe
   level = -70;
   await tick(2300);
   expect(sent).toEqual(["Inside, please.", "Inside, please."]);
+});
+
+it("a line that reads: the server's parts are followed, no sound is asked for, and speaking begins with the voice", async () => {
+  const r = rig();
+  r.loop.on();
+  await flush();
+  await speak(r);
+  expect(r.loop.current.phase).toBe("sending");
+  r.loop.linePart(100001, "Of course.");
+  r.loop.linePart(100002, "Inside or outside?");
+  await flush();
+  expect(r.line.followed).toEqual([100001]);
+  expect(r.loop.current.phase).toBe("sending");
+  await r.line.startPart();
+  expect(r.loop.current).toMatchObject({ phase: "speaking", talkOver: true });
+  await r.line.endPart();
+  expect(r.line.followed).toEqual([100001, 100002]);
+  await r.line.startPart();
+  r.loop.lineDone();
+  await r.line.endPart();
+  await flush();
+  expect(r.loop.current.phase).toBe("listening");
+  expect(r.line.played).toEqual([]);
+  expect(r.speaker.play).not.toHaveBeenCalled();
 });

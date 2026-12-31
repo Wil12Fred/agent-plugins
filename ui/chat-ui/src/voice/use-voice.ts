@@ -1,5 +1,4 @@
-/* Voice mode on a screen: the loop with the real microphone and speaker, its state for the bar, and
- * "Check before sending", kept where the app keeps it.
+/* Voice mode on a screen: the loop with the real microphone and speaker, and its state for the bar.
  *
  * The microphone is the one the voice notes use (expo-audio), with level metering on. On the web the
  * browser is asked for echo cancellation, so the answer read aloud is not heard as the person; a
@@ -181,8 +180,6 @@ function useSpeaker(): Speaker {
 export type Voice = {
   state: VoiceState;
   loop: VoiceLoop;
-  check: boolean;
-  setCheck: (on: boolean) => void;
   /** The words of the bar, as given. */
   texts: VoiceTexts;
   options: VoiceOptions;
@@ -196,9 +193,6 @@ export type UseVoiceProps = {
   send: (text: string, meta: SendMeta) => Promise<void>;
   /** Tells a screen reader. */
   announce: (text: string) => void;
-  /** "Check before sending" as the person last chose it here, if they did; and where it is kept. */
-  readCheck?: () => Promise<boolean | null | undefined> | boolean | null | undefined;
-  keepCheck?: (on: boolean) => Promise<void> | void;
   /** What hears a turn, in the place of the microphone's whole clip sent to `api.hear`. */
   ear?: Ear;
   /** Over an ear's line (`Ear.voice`): what speaking over this answer does, the echo check's
@@ -209,38 +203,12 @@ export type UseVoiceProps = {
 };
 
 /** Voice mode for a screen. The loop is made once, with the screen; what is given is read when used. */
-export function useVoice({ api, options: given, texts, send, announce, readCheck, keepCheck, ear, barge, echoed, cancel }: UseVoiceProps): Voice {
+export function useVoice({ api, options: given, texts, send, announce, ear, barge, echoed, cancel }: UseVoiceProps): Voice {
   const mic = useMic();
   const speaker = useSpeaker();
   const [state, setState] = useState<VoiceState>(VOICE_OFF);
-  const [check, setCheckState] = useState(given.checkByDefault);
-  const checkNow = useRef(check);
-  const touched = useRef(false);
-  checkNow.current = check;
-  const now = useRef({ api, given, texts, send, announce, readCheck, keepCheck, ear, barge, echoed, cancel });
-  now.current = { api, given, texts, send, announce, readCheck, keepCheck, ear, barge, echoed, cancel };
-
-  useEffect(() => {
-    let live = true;
-    Promise.resolve()
-      .then(() => now.current.readCheck?.())
-      .then((kept) => {
-        // A choice made meanwhile wins over the one read.
-        if (live && !touched.current && typeof kept === "boolean") setCheckState(kept);
-      })
-      .catch(() => {});
-    return () => {
-      live = false;
-    };
-  }, []);
-
-  const setCheck = useCallback((on: boolean) => {
-    touched.current = true;
-    setCheckState(on);
-    Promise.resolve()
-      .then(() => now.current.keepCheck?.(on))
-      .catch(() => {});
-  }, []);
+  const now = useRef({ api, given, texts, send, announce, ear, barge, echoed, cancel });
+  now.current = { api, given, texts, send, announce, ear, barge, echoed, cancel };
 
   const loop = useMemo(() => {
     const fromClip = clipEar(mic, (clip) => now.current.api.hear(clip));
@@ -268,7 +236,6 @@ export function useVoice({ api, options: given, texts, send, announce, readCheck
         return now.current.texts;
       },
       bargeByVoice: BARGE_BY_VOICE,
-      check: () => checkNow.current,
       send: (text, meta) => now.current.send(text, meta),
       onState: setState,
       announce: (text) => now.current.announce(text),
@@ -291,5 +258,5 @@ export function useVoice({ api, options: given, texts, send, announce, readCheck
     };
   }, [loop]);
 
-  return { state, loop, check, setCheck, texts, options: given };
+  return { state, loop, texts, options: given };
 }

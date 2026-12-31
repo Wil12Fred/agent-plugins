@@ -73,6 +73,10 @@ export type EarVoice = {
   /** `barged`: the line stopped the voice and a turn is open on the ear, the person speaking (its
    * level, then `end`, as a turn the loop started). `echo`: in mode "test", the voice came back. */
   on: (event: "barged" | "echo", listener: () => void) => () => void;
+  /** A line that reads by itself: follows part `n`, which the server queued on it (`linePart`).
+   * `started` is called when it begins to sound; resolves when heard to its end or stopped,
+   * rejects when it could not be played. */
+  part?: (n: number, started: () => void) => Promise<void>;
 };
 
 export type Mic = {
@@ -150,8 +154,6 @@ export type LoopDeps = {
   texts: VoiceTexts;
   /** The microphone stays open while the answer is read, and speaking stops it (the web only). */
   bargeByVoice: boolean;
-  /** Check before sending, as set now. */
-  check: () => boolean;
   /** The owner sends the words; it calls `answer` as the reply comes and resolves once it is all
    * there, or rejects (it shows its own failure). */
   send: (text: string, meta: SendMeta) => Promise<void>;
@@ -194,6 +196,8 @@ export class VoiceLoop {
   private quietMute = false;
   private playing = false;
   private parts = new Map<number, Promise<string[]>>();
+  /** The line's numbers of the parts the server reads by itself (`linePart`), in order. */
+  private lineNs: number[] = [];
   private soundHeld = false;
   /** The answer is read over the ear's line: its barge-in and echo are listened to. */
   private overLine: (() => void) | null = null;
@@ -377,6 +381,7 @@ export class VoiceLoop {
     if (phase === "speaking") this.cutReading("stop");
     this.halt();
     this.parts.clear();
+    this.lineNs = [];
     if (quiet) this.quietMute = true;
     this.set({ ...this.state, phase: "sending", muted: quiet, failure: "", denied: false, level: undefined, draft: "", reading: { sentences, at: -1, heard: 0, done: true, stopped: false } });
     void this.pump(this.gen);
@@ -387,6 +392,26 @@ export class VoiceLoop {
     const draft = this.state.phase === "checking" || this.state.phase === "paused" ? this.state.draft : "";
     this.off();
     return draft;
+  }
+
+  /** The server reads the answer over the line by itself (a line that reads, `EarVoice.part`): a
+   * part it has queued, `n` its number on the line, `text` its words. No sound is asked for. */
+  linePart(n: number, text: string): void {
+    if (this.state.phase !== "sending" && this.state.phase !== "speaking") return;
+    const reading = this.state.reading ?? { sentences: [], at: -1, heard: 0, done: false, stopped: false };
+    if (reading.stopped) return;
+    this.lineNs.push(n);
+    this.set({ ...this.state, reading: { ...reading, sentences: [...reading.sentences, text], done: false } });
+    void this.pump(this.gen);
+  }
+
+  /** Every part the server reads is told (`linePart`): once they are heard, the loop listens again. */
+  lineDone(): void {
+    if (this.state.phase !== "sending" && this.state.phase !== "speaking") return;
+    const reading = this.state.reading ?? { sentences: [], at: -1, heard: 0, done: false, stopped: false };
+    if (reading.stopped) return;
+    this.set({ ...this.state, reading: { ...reading, done: true } });
+    void this.pump(this.gen);
   }
 
   /** The reply as it comes, the whole of it so far; `done` once it is all there. */
@@ -564,7 +589,7 @@ export class VoiceLoop {
     this.extra = heard?.extra;
     const words = [this.prefix, text].filter(Boolean).join(" ");
     this.prefix = "";
-    if (this.deps.check() || mustCheck(words, this.deps.options.holdUnderWords ?? 2)) {
+    if (mustCheck(words, this.deps.options.holdUnderWords ?? 2)) {
       this.set({ ...this.state, phase: "checking", draft: words });
       return;
     }
@@ -596,6 +621,7 @@ export class VoiceLoop {
     this.cutWhy = undefined;
     this.extra = undefined;
     this.parts.clear();
+    this.lineNs = [];
     const mine = ++this.sends;
     this.set({ ...this.state, phase: "sending", draft: "", failure: "", reading: null });
     try {
@@ -645,17 +671,32 @@ export class VoiceLoop {
       return;
     }
     this.playing = true;
-    if (this.state.phase !== "speaking") {
+    const n = this.lineNs[next];
+    const speaking = () => {
+      if (gen !== this.gen || this.state.phase === "speaking") return;
       this.set({ ...this.state, phase: "speaking" });
       this.holdSound();
       this.watchLine();
       void this.listenOver(gen);
-    }
-    this.set({ ...this.state, reading: { ...reading, at: next } });
+    };
+    // Read by the line itself: speaking once its voice begins (until then the answer is awaited).
+    if (n === undefined) speaking();
+    this.set({ ...this.state, reading: { ...(this.state.reading as Reading), at: next } });
     // The next sentence's sound is asked for while this one is heard.
-    if (next + 1 < reading.sentences.length) void this.partsOf(next + 1, reading.sentences[next + 1]);
+    if (n === undefined && next + 1 < reading.sentences.length) void this.partsOf(next + 1, reading.sentences[next + 1]);
     try {
-      const ids = await this.partsOf(next, reading.sentences[next]);
+      const voice = this.deps.ear.voice;
+      if (n !== undefined) {
+        if (!voice?.part) throw new Error("the line does not read");
+        await voice.part(n, () => {
+          speaking();
+          if (!this.lineSounding) {
+            this.lineSounding = true;
+            if (this.lineMode === "on" && !this.state.muted) this.set({ ...this.state, talkOver: true });
+          }
+        });
+      }
+      const ids = n === undefined ? await this.partsOf(next, reading.sentences[next]) : [];
       for (const id of ids) {
         if (gen !== this.gen || this.state.reading?.stopped) return;
         const voice = this.overLine ? this.deps.ear.voice : undefined;
