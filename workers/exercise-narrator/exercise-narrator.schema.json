@@ -1,0 +1,21 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["entries"],
+  "properties": {
+    "entries": {
+      "type": "array",
+      "description": "One entry per exercise of the request, in the same order, none left out and none added.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "spoken", "notes"],
+        "properties": {
+          "id": {"type": "string", "description": "The exercise's id, copied exactly from the request."},
+          "spoken": {"type": "string", "description": "What a voice says to set the exercise, in the request's language: plain sentences, no Markdown, every word of the exercise kept, each blank said as a blank, each option said with its letter; never the answer."},
+          "notes": {"type": ["string", "null"], "description": "Anything you were unsure how to say in this exercise, for a reviewer; null when nothing."}
+        }
+      }
+    }
+  }
+}

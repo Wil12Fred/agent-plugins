@@ -26,6 +26,7 @@ from bookkit import (
     config,
     contents,
     epub,
+    exercise_narration,
     knowledge,
     narration_check,
     rules,
@@ -33,6 +34,7 @@ from bookkit import (
     search,
     skill,
     spoken,
+    workers,
 )
 from bookkit import audio as bookkit_audio
 from bookkit.book import Book, SkillDeclaration, chapter_files, read, read_meta
@@ -382,6 +384,94 @@ def narration_check_command(
     if failed:
         total = len(stray) + sum(len(r.problems) + len(r.unsaid) for r in reports)
         raise ValidationError(f"{total} problem(s) in the narration of {', '.join(failed)}")
+
+
+@app.command("narrate-exercises")
+def narrate_exercises(
+    bank: Annotated[Path, typer.Argument(help="The exercise bank: a JSON list of exercises.")],
+    lang: Annotated[
+        str, typer.Option("--lang", help="The language of the words (the course's).")
+    ] = "en",
+    where: Annotated[
+        list[str] | None,
+        typer.Option("--where", help="FIELD=VALUE (FIELD may be a|b, any of them); repeatable."),
+    ] = None,
+    model: Annotated[
+        str, typer.Option("--model", help="codex:<model> or claude:<model>.")
+    ] = "codex:gpt-5.6-luna",
+    effort: Annotated[
+        str | None, typer.Option("--effort", help="The model's reasoning effort.")
+    ] = "low",
+    batch: Annotated[int, typer.Option("--batch", help="Exercises per request.")] = 20,
+    parallel: Annotated[int, typer.Option("--workers", help="Requests at once.")] = 4,
+    until: Annotated[
+        str | None, typer.Option("--until", help="HH:MM: no batch starts after it.")
+    ] = None,
+    limit: Annotated[
+        int | None, typer.Option("--limit", help="At most this many exercises.")
+    ] = None,
+    redo: Annotated[
+        bool, typer.Option("--redo", help="Narrate again those already in the map.")
+    ] = False,
+    guides: Annotated[
+        list[Path] | None,
+        typer.Option("--guide", help="A house guide sent with each request; repeatable."),
+    ] = None,
+    worker: Annotated[
+        Path | None, typer.Option("--worker-dir", help="The exercise-narrator worker's folder.")
+    ] = None,
+    dry_run: Annotated[
+        bool, typer.Option("--dry-run", help="Only say what would be narrated.")
+    ] = False,
+) -> None:
+    """Write what a voice says to set each exercise of a bank into its spoken map,
+    `spoken/<lang>.json` beside it, with the exercise-narrator worker: batches sent several at
+    once, each answer checked by script, only the exercises that failed sent again (three
+    attempts in all); one that still fails is left out, and listed. Several runs on the same
+    bank share the work out."""
+    if not bank.is_file():
+        raise NotFoundError(f"no exercise bank at {bank}")
+    wanted: dict[str, str] = {}
+    for one in where or []:
+        field_name, equals, value = one.partition("=")
+        if not equals or not field_name:
+            raise ValidationError(f"--where takes FIELD=VALUE, not {one!r}")
+        wanted[field_name] = value
+    try:
+        chosen = workers.Model.parse(model, effort)
+        items = exercise_narration.todo(bank, lang, wanted, redo=redo, limit=limit)
+    except ValueError as exc:
+        raise ValidationError(str(exc)) from None
+    out = exercise_narration.map_path(bank, lang)
+    if dry_run:
+        get_output().result(
+            {"bank": str(bank), "map": str(out), "exercises": [str(i["id"]) for i in items]},
+            human=f"{len(items)} exercise(s) to narrate into {out}",
+        )
+        return
+    results = exercise_narration.narrate(
+        bank,
+        lang,
+        items,
+        chosen,
+        batch=batch,
+        parallel=parallel,
+        until=workers.deadline(until),
+        guides=guides or (),
+        worker=worker,
+        log=lambda line: print(line, file=sys.stderr, flush=True),
+    )
+    failed = [r for r in results if r.problems]
+    lines = [f"{len(results) - len(failed)} of {len(results)} narrated into {out}"]
+    lines += [f"left out {r.key}: {'; '.join(r.problems)}" for r in failed]
+    get_output().result(
+        {
+            "map": str(out),
+            "narrated": [r.key for r in results if not r.problems],
+            "left_out": [{"id": r.key, "problems": r.problems} for r in failed],
+        },
+        human="\n".join(lines),
+    )
 
 
 @app.command("audio-sample")
