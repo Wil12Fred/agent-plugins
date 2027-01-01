@@ -244,6 +244,9 @@ class Exchange:
     """What was said before, as the application keeps it: ``{role, content}``, ``user`` and
     ``assistant`` in turn. ``None``: it did not say. An engine that remembers by itself needs it
     only when it starts a conversation that is not new; one that does not, every time."""
+    effort: str = ""
+    """How long the model is told to think on this turn (one of the model's ``efforts``, such as
+    ``low`` or ``high``); ``""``: its own default. An engine that cannot be told ignores it."""
     stop: threading.Event | None = None
     """Set when the application gives the turn up: an engine that can stops it where it is (not
     started yet: never started) and answers ``cancelled``; one that cannot ends it as usual."""

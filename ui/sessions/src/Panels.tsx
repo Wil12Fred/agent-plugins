@@ -2,13 +2,16 @@
  * the model it goes on with. Each a list over the screen. */
 
 import { useChatStyles, type ChatColors } from "chat-ui";
+
+// The model panel is chat-ui's (2027-01-01): the same in the tutor of Study Tutor.
+export { ModelPanel, type ModelPanelProps } from "chat-ui";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ActivityIndicator, FlatList, Modal, Pressable, StyleSheet, Switch, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { ALL, choicesOf, howMany, passes, QUESTIONS, SHOWN, toggled, type Filters, type Question, type Row, type Shown } from "./filters";
 import { hasReset, levelOf, limitWords, ordered, type PlanLimit } from "./limits";
-import { connectorNote, effortWord, modeChoices, modeWords } from "./logic";
+import { connectorNote, modeChoices, modeWords } from "./logic";
 import { listConnectors, listSkills, switchConnector, type Connection, type Connector, type ModelChoice, type Skill } from "./api";
 
 const said = (error: unknown, otherwise: string) => (error as { message?: string }).message || otherwise;
@@ -239,51 +242,6 @@ export function ConnectorsPanel({ connection, engine, cwd, onClose }: { connecti
               <Text style={styles.note}>{item.on ? "On" : "Off"}</Text>
             )}
           </View>
-        )}
-      />
-    </Panel>
-  );
-}
-
-export type ModelPanelProps = {
-  models: ModelChoice[];
-  /** What is meant by choosing none. */
-  unchosen: string;
-  chosen: string;
-  note: string;
-  onPick: (id: string) => void;
-  /** Those of the model in use; none: it cannot be told how hard to think. */
-  efforts?: string[];
-  /** The one in use, when it is known. */
-  effort?: string;
-  onEffort?: (effort: string) => void;
-  onClose: () => void;
-};
-
-export function ModelPanel({ models, unchosen, chosen, note, onPick, efforts = [], effort = "", onEffort, onClose }: ModelPanelProps) {
-  const styles = useChatStyles(makeStyles);
-  return (
-    <Panel title="Model" note={note} onClose={onClose}>
-      {efforts.length && onEffort ? (
-        <View style={styles.efforts} accessibilityRole="radiogroup" accessibilityLabel="Effort">
-          <Text style={styles.note}>Effort: how long it thinks</Text>
-          <View style={styles.chips}>
-            {efforts.map((one) => (
-              <Pressable key={one} style={[styles.chip, one === effort && styles.chipOn]} onPress={() => onEffort(one)} accessibilityRole="radio" accessibilityState={{ checked: one === effort }} aria-checked={one === effort} accessibilityLabel={`${effortWord(one)} effort`}>
-                <Text style={one === effort ? styles.chipTextOn : styles.chipText}>{effortWord(one)}</Text>
-              </Pressable>
-            ))}
-          </View>
-        </View>
-      ) : null}
-      <FlatList
-        data={[...(unchosen ? [{ id: "", label: unchosen }] : []), ...models]}
-        keyExtractor={(one) => one.id}
-        renderItem={({ item }) => (
-          <Pressable style={[styles.row, styles.beside]} onPress={() => onPick(item.id)} accessibilityRole="radio" accessibilityState={{ checked: item.id === chosen }} aria-checked={item.id === chosen} accessibilityLabel={item.label}>
-            <Text style={[styles.name, styles.words]}>{item.label}</Text>
-            {item.id === chosen ? <Text style={styles.link}>✓</Text> : null}
-          </Pressable>
         )}
       />
     </Panel>

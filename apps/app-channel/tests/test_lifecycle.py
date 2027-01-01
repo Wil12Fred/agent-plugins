@@ -429,3 +429,21 @@ def test_a_turn_given_up_reaches_its_engine_and_one_not_begun_never_does(world: 
     assert events[-1][1]["code"] == "cancelled"
     assert len(world.talker.exchanges) == asked
     assert pool.cancel("u1") is False
+
+
+def test_a_messages_effort_goes_to_its_turn_and_stays_the_keys(world: World) -> None:
+    """2027-01-01: the effort a message gives reaches the engine, is kept for the key, and the
+    next message without one goes on with it; one not of the form is refused."""
+    pool = world.channel.pool("tutor")
+    ticket = pool.begin("u1", None, "high")
+    pool.run(ticket, "hello", None, lambda n, d: None)
+    assert world.talker.exchanges[-1][2].effort == "high"
+    say(pool, "u1")
+    assert world.talker.exchanges[-1][2].effort == "high"
+    ticket = pool.begin("u1", None, "low")
+    pool.run(ticket, "hello", None, lambda n, d: None)
+    assert world.talker.exchanges[-1][2].effort == "low"
+    assert pool.store.get("u1").effort == "low"
+    with pytest.raises(ChannelError) as bad:
+        pool.begin("u1", None, "Very High!")
+    assert bad.value.status == 400

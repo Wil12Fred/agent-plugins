@@ -345,6 +345,7 @@ def turn_lines(
     timeout: float,
     servers: Sequence[str] = (),
     stop: threading.Event | None = None,
+    effort: str = "",
 ) -> Iterator[dict[str, Any]]:
     """One turn on ``connection``, as ``exec --json`` lines (see the module's docstring).
 
@@ -400,6 +401,8 @@ def turn_lines(
                 "threadId": sid,
                 "input": [{"type": "text", "text": prompt, "text_elements": []}],
                 "outputSchema": schema,
+                # For this turn and the thread's later ones; "": the thread's own.
+                **({"effort": effort} if effort else {}),
             },
         )
         usage: Mapping[str, Any] = {}

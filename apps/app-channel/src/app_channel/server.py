@@ -1,7 +1,9 @@
 """The HTTP surface, on the standard library's threading server. Loopback, one bearer key.
 
 =====================================================  =========================================
-``POST   /v1/apps/<profile>/sessions/<key>/messages``  ``{"text", "context"?, "model"?}`` -> an
+``POST   /v1/apps/<profile>/sessions/<key>/messages``  ``{"text", "context"?, "model"?,
+                                                       "effort"?}`` (``effort``: this turn's and
+                                                       the key's from then on) -> an
                                                        event stream: ``start {session_id,
                                                        resumed}``, ``status {stage, …}``…
                                                        (the engine's, unchanged),
@@ -18,7 +20,8 @@
                                                        again, or none (a new one next, on
                                                        ``model``)
 ``GET    /v1/apps/<profile>/models``                   ``{"models": [{id, label, engine,
-                                                       available, reason, context_window}],
+                                                       available, reason, context_window,
+                                                       efforts?}],
                                                        "default"}``
 ``PUT    /v1/apps/<profile>/presence/<key>``           ``{"online": bool}`` -> ``{"state"}``
 ``GET    /v1/apps/<profile>/sessions``                 ``{"sessions": [{key, state,
@@ -194,8 +197,8 @@ class Handler(BaseHTTPRequestHandler):
         channel = self.server.channel
         if method == "POST" and (found := MESSAGES.match(path)):
             pool = channel.pool(found.group(1))
-            text, context, model, history = _message(body)
-            ticket = pool.begin(found.group(2), model)
+            text, context, model, history, effort = _message(body)
+            ticket = pool.begin(found.group(2), model, effort)
             try:
                 chunks = turn_events(pool, ticket, text, context, history)
             except BaseException:
@@ -252,17 +255,20 @@ def _history(raw: Any) -> History:
     return tuple(dict(one) for one in raw)
 
 
-def _message(body: Any) -> tuple[str, Any, str | None, History]:
+def _message(body: Any) -> tuple[str, Any, str | None, History, str | None]:
     if not isinstance(body, dict) or not isinstance(body.get("text"), str):
         raise invalid('expected {"text": "...", "context": <any JSON>, "model": "<engine:model>"}')
     if not body["text"].strip():
         raise invalid("text is empty")
-    if stray := sorted(set(body) - {"text", "context", "model", "history"}):
+    if stray := sorted(set(body) - {"text", "context", "model", "history", "effort"}):
         raise invalid(f"unknown key {stray[0]!r}")
     model = body.get("model")
     if model is not None and (not isinstance(model, str) or not model.strip()):
         raise invalid("model must be an engine:model id")
-    return body["text"], body.get("context"), model, _history(body.get("history"))
+    effort = body.get("effort")
+    if effort is not None and not isinstance(effort, str):
+        raise invalid("effort is how long the model thinks, such as low or high")
+    return body["text"], body.get("context"), model, _history(body.get("history")), effort
 
 
 class ChannelServer(ThreadingHTTPServer):

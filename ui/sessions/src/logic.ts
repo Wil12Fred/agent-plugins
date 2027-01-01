@@ -314,6 +314,7 @@ export function shortModel(name: string, models: Choice[]): string {
   return labelOf(name, models).replace(/ \((latest|local GPU)\)$/, "");
 }
 
+/** As chat-ui's model panel says it (kept here too: this file loads no component). */
 export function effortWord(effort: string): string {
   return effort === "xhigh" ? "Extra high" : effort ? effort[0].toUpperCase() + effort.slice(1) : "";
 }

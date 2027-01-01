@@ -41,6 +41,7 @@ from claude_sessions import (
     noted,
     paths,
     structured,
+    switch,
     tmuxworker,
     worker,
     workerspec,
@@ -607,7 +608,10 @@ class ClaudeRuntime:
             return Answer(error="invalid_request", message=HEADLESS_ONLY)
         sid = str(record.get("sid") or "")
         fresh = "" if sid else str(uuid.uuid4())
+        effort = str(getattr(exchange, "effort", "") or "")
         with keyed_mcp_config(spec, str(getattr(exchange, "key", "") or "")) as flags:
+            # How long it thinks on this turn (2027-01-01); "": the client's own.
+            flags = [*flags, "--effort", effort] if effort else flags
             return self._converse(spec, record, exchange, emit, sid, fresh, flags)
 
     def _converse(
@@ -685,6 +689,7 @@ class ClaudeRuntime:
                 "available": found,
                 "reason": reason,
                 "context_window": self._windows.get(alias),
+                "efforts": list(switch.EFFORTS),
                 **({"category": category} if category else {}),
             }
             for alias, label in MODEL_ALIASES

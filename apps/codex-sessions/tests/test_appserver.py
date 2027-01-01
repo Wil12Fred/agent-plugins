@@ -160,6 +160,7 @@ class Exchange:
         self.key, self.text, self.context, self.history = key, text, None, history
         self.schema, self.schema_file = SCHEMA, SCHEMA_FILE
         self.stop = stop
+        self.effort = ""
 
 
 def converse(spec: Any, record: Any, text: str = "Name one.", **more: Any) -> tuple[Any, list]:
@@ -424,3 +425,13 @@ def test_a_turn_given_up_in_the_mcp_wait_leaves_the_next_one_its_tools(
     assert again.error == "", again.message
     assert time.monotonic() - began < 5
     assert len(requests(fake_codex, "thread/resume")) == 1
+
+
+def test_a_turns_effort_is_told_to_the_app_server(tmp_path: Path, fake_codex: Path) -> None:
+    """2027-01-01: the exchange's effort goes in ``turn/start``; none, no ``effort``."""
+    exchange = Exchange("Name one.")
+    exchange.effort = "high"
+    RUNTIME.converse(worker(tmp_path), {}, exchange, lambda n, d: None)
+    converse(worker(tmp_path), {})
+    first, second = requests(fake_codex, "turn/start")
+    assert first["effort"] == "high" and "effort" not in second

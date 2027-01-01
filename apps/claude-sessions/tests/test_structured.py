@@ -41,6 +41,7 @@ class Exchange:
     schema_file: Path
     context: Any = None
     history: Any = None
+    effort: str = ""
 
 
 def headless(tmp_path: Path, **keys: Any) -> ClaudeWorker:
@@ -55,6 +56,7 @@ def run(
     stream: list[dict[str, Any]],
     context: Any = None,
     history: Any = None,
+    effort: str = "",
 ) -> tuple[Any, list[tuple[str, Any]], list[str]]:
     commands: list[list[str]] = []
 
@@ -64,7 +66,7 @@ def run(
 
     monkeypatch.setattr(delivery, "stream_headless", fake)
     events: list[tuple[str, Any]] = []
-    exchange = Exchange("u1", "Greet me", SCHEMA, spec.cwd / "s.json", context, history)
+    exchange = Exchange("u1", "Greet me", SCHEMA, spec.cwd / "s.json", context, history, effort)
     answer = RUNTIME.converse(spec, record, exchange, lambda n, d: events.append((n, d)))
     return answer, events, commands[0]
 
@@ -473,3 +475,13 @@ def test_the_keyed_copy_is_removed_when_the_turn_raises(
             spec, {}, Exchange("u1", "hi", SCHEMA, tmp_path / "s.json"), lambda n, d: None
         )
     assert seen and not seen[0].exists() and list(copies.iterdir()) == []
+
+
+def test_a_turns_effort_is_told_to_the_client(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """2027-01-01: the exchange's effort is ``--effort`` on this turn; none, no flag."""
+    _, _, told = run(monkeypatch, headless(tmp_path), {}, lines(), effort="high")
+    assert told[told.index("--effort") + 1] == "high"
+    _, _, plain = run(monkeypatch, headless(tmp_path), {}, lines())
+    assert "--effort" not in plain

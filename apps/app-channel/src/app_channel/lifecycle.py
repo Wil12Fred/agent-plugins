@@ -31,6 +31,7 @@ earlier transcript resumes it on its own model. Each model's engine record is ke
 from __future__ import annotations
 
 import json
+import re
 import secrets
 import threading
 import time
@@ -56,6 +57,10 @@ OWN_EVENTS = frozenset({"done", "error"})
 """Sent by the channel alone, from the engine's answer."""
 
 
+EFFORT = re.compile(r"[a-z]{1,16}")
+"""An effort's form (``low``, ``xhigh``…): what it means is the engine's."""
+
+
 class ChannelError(Exception):
     """Refused before any stream: a contract code, an HTTP status, and whether to retry."""
 
@@ -74,6 +79,8 @@ class Ticket:
     key: str
     resumed: bool
     model: str = ""
+    effort: str = ""
+    """How long the model thinks on this turn (the message's, else the key's)."""
     turn: str = ""
     """This turn's own id (given in the stream's ``x-turn`` header): what gives it up, and no
     later turn of the key."""
@@ -147,8 +154,18 @@ class Pool:
     def models(self) -> dict[str, Any]:
         """What the profile offers now (discovered, allowed), and its default."""
         rows, default = catalog.profile_models(self.profile)
-        keep = ("id", "label", "engine", "category", "available", "reason", "context_window")
-        said = [{k: r.get(k) for k in keep if k != "category" or k in r} for r in rows]
+        keep = (
+            "id",
+            "label",
+            "engine",
+            "category",
+            "available",
+            "reason",
+            "context_window",
+            "efforts",
+        )
+        optional = ("category", "efforts")  # said only when the engine says them
+        said = [{k: r.get(k) for k in keep if k not in optional or k in r} for r in rows]
         return {"models": said, "default": default}
 
     def _offered(self, model: str) -> str:
@@ -201,13 +218,15 @@ class Pool:
         return replace(entry, model=model, current="", record=record, records=records)
 
     # --- a turn --------------------------------------------------------------------
-    def begin(self, key: str, model: str | None = None) -> Ticket:
+    def begin(self, key: str, model: str | None = None, effort: str | None = None) -> Ticket:
         """Admit one message of ``key``: live now, a slot freed when needed; refused when the
         key is mid-turn or every live session is, for a model the profile does not offer, or
         for another model than its current transcript's."""
         _session(self.name, key)
         if model is not None:
             self._offered(model)
+        if effort is not None and not EFFORT.fullmatch(effort):
+            raise ChannelError("invalid_request", f"effort {effort!r} is not one", 400)
         with self.lock:
             now = self.clock()
             self._sweep(now)
@@ -241,12 +260,14 @@ class Pool:
                     last_seen_at=now,
                     online=True,
                     model=chosen,
+                    # A message's effort is the key's from then on (2027-01-01).
+                    effort=base.effort if effort is None else effort,
                 )
             )
             self.busy.add(key)
             turn = secrets.token_urlsafe(9)
             self.stops[key] = (turn, threading.Event())
-            return Ticket(key, resumed, chosen, turn)
+            return Ticket(key, resumed, chosen, base.effort if effort is None else effort, turn)
 
     def cancel(self, key: str, turn: str | None = None) -> bool:
         """Give up ``key``'s turn, wherever it is: not started in the engine yet, it never is;
@@ -364,6 +385,7 @@ class Pool:
             schema_file=self.keyed.output_schema,
             context=context,
             history=history,
+            effort=ticket.effort,
             stop=stop,
         )
         converse = getattr(worker.runtime, "converse")  # noqa: B009 - optional on the port

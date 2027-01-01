@@ -45,6 +45,8 @@ class Entry:
     """Every transcript the key has had, by id: the model it runs on."""
     records: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
     """By model: that engine's record, kept while a transcript of another model is current."""
+    effort: str = ""
+    """How long its model is told to think, as the last message said (``""``: the model's own)."""
 
     def dormant(self, reason: str) -> Entry:
         return replace(self, state=DORMANT, reason=reason)

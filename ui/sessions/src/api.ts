@@ -221,9 +221,11 @@ export function listSkills(connection: Connection, engine: string, cwd: string):
   return call(connection, "GET", `/v1/skills?${place(engine, cwd)}`, MACHINE_TIMEOUT_MS);
 }
 
+// chat-ui's, as its model panel takes it (2027-01-01).
+export type { ModelChoice } from "chat-ui";
+import type { ModelChoice } from "chat-ui";
 /** What a session in a folder can run on, and what it gets when nobody chooses ("": its program
  * does not say). */
-export type ModelChoice = { id: string; label: string; efforts?: string[] };
 export type SessionModels = { default: string; default_effort?: string; models: ModelChoice[] };
 
 export function sessionModels(connection: Connection, engine: string, cwd: string): Promise<SessionModels> {

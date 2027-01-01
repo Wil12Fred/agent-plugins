@@ -887,6 +887,7 @@ class CodexRuntime:
                     sid,
                     settings,
                     stop=getattr(exchange, "stop", None),
+                    effort=str(getattr(exchange, "effort", "") or ""),
                 )
             else:
                 argv = structured.command(
@@ -999,6 +1000,7 @@ def app_server_turn(
     sid: str,
     settings: Any,
     stop: threading.Event | None = None,
+    effort: str = "",
 ) -> Iterator[dict[str, Any]]:
     """The lines of one turn on the worker's kept ``codex app-server`` for ``key``
     (:mod:`codex_sessions.appserver`); a process that fails is dropped, so the next turn
@@ -1038,6 +1040,7 @@ def app_server_turn(
             timeout=settings.timeout,
             servers=servers,
             stop=stop,
+            effort=effort,
         ):
             failed = failed or line.get("type") == "exited"
             yield line
