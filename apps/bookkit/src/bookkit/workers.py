@@ -31,9 +31,11 @@ from typing import Any
 
 ATTEMPTS = 3
 TIMEOUT_S = 900
-EMPTY_CWD = Path("/var/tmp/bookkit-workers")
-STATE = Path("/var/tmp/bookkit-runs")
-"""A run's requests, answers and claims, by default, under ``<STATE>/<what it narrates>``."""
+STATE_ENV = "BOOKKIT_STATE"
+STATE = Path(os.environ.get(STATE_ENV) or "/var/tmp/bookkit-runs")
+"""A run's requests, answers, claims and locks, under ``<STATE>/<what it narrates>``:
+``BOOKKIT_STATE``, else ``/var/tmp/bookkit-runs``."""
+EMPTY_CWD = STATE / "cwd"
 """The worker command runs in this empty folder, outside any repository."""
 
 
@@ -81,7 +83,8 @@ def worker_dir(name: str, given: Path | None = None) -> Path:
     """The worker's folder: ``given``, or ``workers/<name>`` of the checkout bookkit runs from."""
 
     if given is not None:
-        found = given
+        # The folder of workers is taken too: workers/ for workers/<name>.
+        found = given / name if (given / name / f"{name}.md").is_file() else given
     else:
         here = Path(__file__).resolve()
         found = next(

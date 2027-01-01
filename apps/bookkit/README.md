@@ -908,7 +908,7 @@ under a lock on the file. The report gives each section `passed`, `passed on att
 `written with problems` (and its problems) or `not written` (never answered); `--json` gives
 `{book, lang, sections: [{locator, status, attempts, written, problems, warnings}], skipped}`.
 `--dry-run` lists the sections and batches it would send. Requests, answers and claims are kept
-under `--state` (by default `/var/tmp/bookkit-runs/book-<the book's path>-<lang>`): a section is
+under `--state` (by default `$BOOKKIT_STATE/book-<the book's path>-<lang>`, `BOOKKIT_STATE` being `/var/tmp/bookkit-runs` unless set): a section is
 claimed, by its locator and source, just before it is sent, so several runs on the same
 chapters share them out; the claim is released once the section is done (written or not), and
 a claim whose process died is taken over, so a later run, or `--redo`, takes it again. Each

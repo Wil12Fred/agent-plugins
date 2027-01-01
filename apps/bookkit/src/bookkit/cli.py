@@ -388,6 +388,13 @@ def narration_check_command(
         raise ValidationError(f"{total} problem(s) in the narration of {', '.join(failed)}")
 
 
+def _unwritable(exc: OSError) -> str:
+    return (
+        f"cannot write {exc.filename} ({exc.strerror}): a run keeps its state under "
+        f"{workers.STATE}; set {workers.STATE_ENV} to a folder that can be written"
+    )
+
+
 @app.command("narrate-exercises")
 def narrate_exercises(
     bank: Annotated[Path, typer.Argument(help="The exercise bank: a JSON list of exercises.")],
@@ -428,7 +435,12 @@ def narrate_exercises(
         typer.Option("--guide", help="A house guide sent with each request; repeatable."),
     ] = None,
     worker: Annotated[
-        Path | None, typer.Option("--worker-dir", help="The exercise-narrator worker's folder.")
+        Path | None,
+        typer.Option(
+            "--worker-dir",
+            help="The exercise-narrator worker's folder, or workers/ that holds it; "
+            "default this checkout's.",
+        ),
     ] = None,
     dry_run: Annotated[
         bool, typer.Option("--dry-run", help="Only say what would be narrated.")
@@ -475,6 +487,8 @@ def narrate_exercises(
         )
     except ValueError as exc:
         raise ValidationError(str(exc)) from None
+    except OSError as exc:  # the runs' state, or the map, cannot be written
+        raise ValidationError(_unwritable(exc)) from None
     failed = [r for r in results if r.problems]
     lines = [f"{len(results) - len(failed)} of {len(results)} narrated into {out}"]
     lines += [f"left out {r.key}: {'; '.join(r.problems)}" for r in failed]
@@ -596,7 +610,12 @@ def narrate_command(
         bool, typer.Option("--redo", help="Narrate again sections with a fresh entry.")
     ] = False,
     worker: Annotated[
-        Path | None, typer.Option("--worker-dir", help="The book-narrator worker's folder.")
+        Path | None,
+        typer.Option(
+            "--worker-dir",
+            help="The book-narrator worker's folder, or workers/ that holds it; "
+            "default this checkout's.",
+        ),
     ] = None,
     state: Annotated[
         Path | None,
@@ -668,6 +687,8 @@ def narrate_command(
         )
     except ValueError as exc:
         raise ValidationError(str(exc)) from None
+    except OSError as exc:  # the runs' state, or the map, cannot be written
+        raise ValidationError(_unwritable(exc)) from None
     lines = [
         f"{r.locator}: {r.status}" + (f": {'; '.join(r.problems)}" if r.problems else "")
         for r in results

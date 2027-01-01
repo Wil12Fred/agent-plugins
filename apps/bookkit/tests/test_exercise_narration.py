@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -305,3 +308,27 @@ def test_the_answer_is_the_commands_json(tmp_path):
     failing.write_text("#!/bin/sh\nexit 3\n")
     failing.chmod(0o755)
     assert workers.ask(workers.Model.parse(None, None, str(failing)), tmp_path, {}) is None
+
+
+def test_the_folder_of_workers_is_taken_for_the_worker(tmp_path: Path) -> None:
+    worker = tmp_path / "workers" / "exercise-narrator"
+    worker.mkdir(parents=True)
+    (worker / "exercise-narrator.md").write_text("x", encoding="utf-8")
+    (worker / "exercise-narrator.schema.json").write_text("{}", encoding="utf-8")
+    assert workers.worker_dir("exercise-narrator", tmp_path / "workers") == worker
+    assert workers.worker_dir("exercise-narrator", worker) == worker
+
+
+def test_the_state_folder_is_bookkit_state_when_set(tmp_path: Path) -> None:
+    shown = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "from bookkit import workers; print(workers.STATE, workers.EMPTY_CWD)",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+        env={**os.environ, "BOOKKIT_STATE": str(tmp_path)},
+    )
+    assert shown.stdout.split() == [str(tmp_path), str(tmp_path / "cwd")]
