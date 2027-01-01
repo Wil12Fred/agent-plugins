@@ -26,6 +26,7 @@ from bookkit import (
     config,
     contents,
     epub,
+    exercise_audio,
     exercise_narration,
     knowledge,
     narrate,
@@ -484,6 +485,70 @@ def narrate_exercises(
             "left_out": [{"id": r.key, "problems": r.problems} for r in failed],
         },
         human="\n".join(lines),
+    )
+
+
+@app.command("exercise-audio")
+def exercise_audio_command(
+    bank: Annotated[Path, typer.Argument(help="The exercise bank: a JSON list of exercises.")],
+    out: Annotated[
+        Path, typer.Option("--out", help="Where the .ogg files and manifest.json go (not in git).")
+    ],
+    lang: Annotated[
+        str, typer.Option("--lang", help="The spoken map's language (spoken/<lang>.json).")
+    ] = "en",
+    where: Annotated[
+        list[str] | None,
+        typer.Option("--where", help="FIELD=VALUE (FIELD may be a|b, any of them); repeatable."),
+    ] = None,
+    exercise: Annotated[
+        list[str] | None,
+        typer.Option("--id", help="Only this exercise, again for more; the others are kept."),
+    ] = None,
+    voice: Annotated[
+        str, typer.Option("--voice", help="Passed to the command as --voice; none by default.")
+    ] = "",
+    tts_command: Annotated[
+        str | None,
+        typer.Option("--tts-command", help=f"As in `audio`; default ${bookkit_audio.TTS_ENV}."),
+    ] = None,
+    bitrate: Annotated[
+        str, typer.Option("--bitrate", help="The Opus bitrate of each file, like 48k (default).")
+    ] = "48k",
+) -> None:
+    """Each exercise's spoken text (its spoken map, from narrate-exercises) said by the
+    audiobook's voice: one Ogg Opus file per exercise, OUT/<id>.ogg, and manifest.json with
+    each file's length, hashes and sentences. Only what changed is said and encoded again."""
+    if not bank.is_file():
+        raise NotFoundError(f"no exercise bank at {bank}")
+    wanted: dict[str, str] = {}
+    for one in where or []:
+        field_name, equals, value = one.partition("=")
+        if not equals or not field_name:
+            raise ValidationError(f"--where takes FIELD=VALUE, not {one!r}")
+        wanted[field_name] = value
+    try:
+        built = exercise_audio.build(
+            bank,
+            out,
+            lang=lang,
+            where=wanted,
+            ids=exercise or None,
+            voice=voice,
+            tts=tts_command,
+            bitrate=bitrate,
+            log=lambda line: print(line, file=sys.stderr, flush=True),
+        )
+    except ValueError as exc:
+        raise ValidationError(str(exc)) from None
+    items = built.manifest["items"]
+    seconds = sum(i["seconds"] for i in items)
+    get_output().result(
+        {**built.manifest, "said": built.said, "encoded": built.encoded, "removed": built.removed},
+        human=(
+            f"{len(items)} exercise file(s) in {out}, {seconds / 60:.1f} min; "
+            f"{built.said} sentence(s) said, {built.encoded} file(s) encoded"
+        ),
     )
 
 

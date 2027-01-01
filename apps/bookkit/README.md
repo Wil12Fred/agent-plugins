@@ -26,6 +26,7 @@ bookkit narrate-exercises bank.json --lang es [--where type=choice] --guide G.md
                                               # what a voice says to set each exercise
 bookkit audio-sample books/<book> --section 01-x.md#1.2 --out one.ogg  # one section, to a file
 bookkit audio books/<book> --out dir [--lang es] [--per section|chapter|book] [--voice V]
+bookkit exercise-audio bank.json --out dir [--lang en] [--where cefr=A1] [--id ID]
                                               # the audiobook: Ogg Opus files and manifest.json
 bookkit audiences books/<book> [--topic T]   # who may know what (a topic: who may know it)
 bookkit skill <book-or-library> --out dir [--name N] [--audience A] [--lang L] [--check]
@@ -971,6 +972,14 @@ whose `text_sha256` changed is stale, and one with `unsaid` 0 is ready.
 narration included, into that one file: what to listen to before building a book. It plays
 nothing, refuses without `--out`, and leaves no cache or manifest; a subsection is said in its
 section.
+
+`bookkit exercise-audio bank.json --out dir` says an exercise bank's spoken map (what
+`narrate-exercises` wrote, `spoken/<lang>.json`) with the same command, cache and encoding:
+one `OUT/<id>.ogg` per exercise matching `--where` and still speakable, and `manifest.json`
+with each file's length, hashes and sentences. It is said a sentence at a time; an option's
+letter and its text apart, the text as a mention when it is one word ("Option A:", then "a"
+in full). Only what changed is said again; `--id` says only those, keeping the others, and
+otherwise a file of an exercise no longer chosen is removed.
 
 ## EPUB
 
