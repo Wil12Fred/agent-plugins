@@ -20,7 +20,7 @@ bookkit spoken-check books/<book> [--lang es] # what the spoken text cannot say,
 bookkit narration-source books/<book> [--lang es] [--chapter 01-x.md]  # what a narrator works from
 bookkit narration-check books/<book> [--lang es] [--chapter 01-x.md]   # all that is wrong with it
 bookkit narrate books/<book> --lang es (--chapter 01-x.md | --section 01-x.md#1.2 ...) --guide G.md
-    [--model claude:opus] [--effort high] [--batch 10] [--workers 3] [--until HH:MM] [--redo]
+    [--model M] [--effort high] [--worker-command CMD] [--batch 10] [--workers 3] [--until HH:MM] [--redo]
                                               # narration written by a model, checked by script
 bookkit narrate-exercises bank.json --lang es [--where type=choice] --guide G.md
                                               # what a voice says to set each exercise
@@ -878,8 +878,15 @@ the guides given with `--guide` (sent whole, in the order given: the house style
 content repository's, not bookkit's), and each section's place (chapter, parents), title,
 text without its exercises, the book's own text when the language is a translation, what the
 player reads today (`narration-source`), its exercise count and its word range, the lengths
-`narration-check` does not fail. The model is `--model claude:opus` (the worker's default) or
-`codex:<model>`, with `--effort`.
+`narration-check` does not fail.
+
+bookkit names no agent: a **worker command** (`--worker-command`, else `BOOKKIT_WORKER_COMMAND`;
+unset, it refuses, naming the variable) asks the worker, called without a shell as
+`CMD --worker DIR [--model M] [--effort E]` with the request as JSON on stdin, and writes the
+worker's answer as JSON on stdout. `--model` is passed as is (none: the command's default).
+This repository's `workers/ask` is one: `--model codex:<model>` runs `codex exec` read-only in
+an empty folder, `claude:<model>` runs `claude -p` with no tools; without `--model`, the
+worker's `profile.toml` default (`claude:opus` for `book-narrator`).
 
 Each entry is checked: every sentence at most about 200 characters; the word range; nothing
 the narration file reads wrong (a span as in prose, a comment, a mark, a line break, Markdown

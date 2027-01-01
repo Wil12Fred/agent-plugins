@@ -187,6 +187,33 @@ def test_only_the_failed_are_sent_again_and_one_failing_three_times_is_left_out(
     assert sorted(one.key for one in redone) == ["ex-bus", "ex-cat"]
 
 
+def test_the_exercises_words_come_before_its_options_and_none_is_added():
+    pick = {
+        "id": "ex-pick",
+        "type": "choice",
+        "prompt": "Complete the sentence: I want ____ apple. (a / an)",
+        "options": [{"id": "A", "text": "a"}, {"id": "B", "text": "an"}],
+    }
+    assert (
+        en.check(
+            pick, "Complete the sentence: I want blank apple. Option A: a. Option B: an.", "en"
+        )
+        == []
+    )
+    changed = en.check(
+        pick,
+        "Complete the sentence: I want blank apple. At or an? Option A: a. Option B: an.",
+        "en",
+    )
+    assert any("adds words" in one and "at" in one for one in changed)
+    lost = en.check(
+        CHOICE,
+        "Complete the sentence: The bus blank. Option A: at. Option B: in. Option C: on.",
+        "en",
+    )
+    assert any("before its options" in one for one in lost)
+
+
 def test_a_retry_is_never_told_the_answer():
     problems = en.check(FILL, "Complete the sentence: The cat sits on the red sofa.", "en")
     assert problems and not any("sits" in one for one in problems)
@@ -232,7 +259,49 @@ def test_a_deadline_is_hh_mm(text):
         workers.deadline(text)
 
 
-def test_a_model_is_codex_or_claude():
-    assert str(workers.Model.parse("codex:gpt-5.6-luna", "low")) == "codex:gpt-5.6-luna (low)"
-    with pytest.raises(ValueError):
-        workers.Model.parse("luna")
+def test_the_worker_command_is_asked_with_the_worker_the_model_and_the_effort(
+    tmp_path, monkeypatch
+):
+    monkeypatch.delenv(workers.COMMAND_ENV, raising=False)
+    with pytest.raises(ValueError, match=workers.COMMAND_ENV):
+        workers.Model.parse("m").argv(tmp_path)
+    monkeypatch.setenv(workers.COMMAND_ENV, "ask --x")
+    assert workers.Model.parse("m", "low").argv(tmp_path) == [
+        "ask",
+        "--x",
+        "--worker",
+        str(tmp_path),
+        "--model",
+        "m",
+        "--effort",
+        "low",
+    ]
+    assert workers.Model.parse(None, None, "other").argv(tmp_path) == [
+        "other",
+        "--worker",
+        str(tmp_path),
+    ]
+
+
+def test_the_answer_is_the_commands_json(tmp_path):
+    command = tmp_path / "echo-worker"
+    command.write_text(
+        "#!/usr/bin/env python3\nimport json, sys\n"
+        "request = json.load(sys.stdin)\n"
+        "print(json.dumps({'entries': [{'id': one['id'], 'spoken': 'x', 'notes': None}"
+        " for one in request['exercises']], 'argv': sys.argv[1:]}))\n"
+    )
+    command.chmod(0o755)
+    answer = workers.ask(
+        workers.Model.parse("m", None, str(command)),
+        tmp_path,
+        {"exercises": [{"id": "e1"}]},
+        keep=tmp_path / "runs" / "one",
+    )
+    assert answer is not None and answer["entries"][0]["id"] == "e1"
+    assert answer["argv"] == ["--worker", str(tmp_path), "--model", "m"]
+    assert (tmp_path / "runs" / "one.answer.json").is_file()
+    failing = tmp_path / "failing"
+    failing.write_text("#!/bin/sh\nexit 3\n")
+    failing.chmod(0o755)
+    assert workers.ask(workers.Model.parse(None, None, str(failing)), tmp_path, {}) is None

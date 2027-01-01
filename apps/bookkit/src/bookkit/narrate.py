@@ -41,8 +41,6 @@ from bookkit.book import Book, Node, fenced_lines, lang_span_problems
 
 WORKER = "book-narrator"
 FORMAT = "book-narrator.request/1"
-DEFAULT_MODEL = "claude:opus"
-"""The worker's own default (its ``profile.toml``)."""
 BATCH_CHARS = 60_000
 """A batch's sections, their text, original and reading together, stay under this."""
 SENTENCE_MAX = 200

@@ -30,12 +30,12 @@ copied exactly, its `spoken` text and `notes` (null unless something was unclear
 - **A blank** (`____`, `{{1}}`, a word cut short like `m___`) is said as the word "blank" in
   English ("espacio" in Spanish): "The cat, blank, on the red sofa." A word cut short is said by
   its letters and the blank: "m, blank".
-- **Options** are said each in its own sentence, in order, with its letter: "Option A: at.
-  Option B: in. Option C: on." In Spanish: "Opción A: ...". Copy each option's text exactly.
+- **Options** are said each in its own sentence, in order, with its letter: "Option A: red.
+  Option B: blue." In Spanish: "Opción A: ...". Copy each option's text exactly.
 - **A dialogue** is said line by line with who speaks: "Sam says: Hello, my name is Sam. Then you
   say: blank."
 - **Words in brackets** that list choices or give the verb to use are said as part of the item:
-  "(at / in / on)" becomes "At, in or on?"; "(`jump`)" becomes "Use the verb jump."
+  "(red / blue)" becomes "Red or blue?", each word exactly as written; "(`jump`)" becomes "Use the verb jump."
 - **No marks a voice cannot say**: no Markdown, backticks, asterisks, underscores, slashes used as
   "or", brackets or symbols. Write them as words.
 - **Never give the answer**, never hint at it, and never say which option is right.

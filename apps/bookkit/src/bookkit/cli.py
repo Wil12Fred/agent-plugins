@@ -398,8 +398,16 @@ def narrate_exercises(
         typer.Option("--where", help="FIELD=VALUE (FIELD may be a|b, any of them); repeatable."),
     ] = None,
     model: Annotated[
-        str, typer.Option("--model", help="codex:<model> or claude:<model>.")
-    ] = "codex:gpt-5.6-luna",
+        str | None,
+        typer.Option("--model", help="The model, as the worker command names it; default its own."),
+    ] = None,
+    worker_command: Annotated[
+        str | None,
+        typer.Option(
+            "--worker-command",
+            help="The command that asks the worker (default $BOOKKIT_WORKER_COMMAND).",
+        ),
+    ] = None,
     effort: Annotated[
         str | None, typer.Option("--effort", help="The model's reasoning effort.")
     ] = "low",
@@ -439,7 +447,7 @@ def narrate_exercises(
             raise ValidationError(f"--where takes FIELD=VALUE, not {one!r}")
         wanted[field_name] = value
     try:
-        chosen = workers.Model.parse(model, effort)
+        chosen = workers.Model.parse(model, effort, worker_command)
         items = exercise_narration.todo(bank, lang, wanted, redo=redo, limit=limit)
     except ValueError as exc:
         raise ValidationError(str(exc)) from None
@@ -495,8 +503,16 @@ def narrate_command(
         typer.Option("--section", help="A section (01-x.md#1.2) to narrate; repeatable."),
     ] = None,
     model: Annotated[
-        str, typer.Option("--model", help="codex:<model> or claude:<model>.")
-    ] = narrate.DEFAULT_MODEL,
+        str | None,
+        typer.Option("--model", help="The model, as the worker command names it; default its own."),
+    ] = None,
+    worker_command: Annotated[
+        str | None,
+        typer.Option(
+            "--worker-command",
+            help="The command that asks the worker (default $BOOKKIT_WORKER_COMMAND).",
+        ),
+    ] = None,
     effort: Annotated[
         str | None, typer.Option("--effort", help="The model's reasoning effort.")
     ] = None,
@@ -571,7 +587,7 @@ def narrate_command(
         if not one.is_file():
             raise NotFoundError(f"no guide at {one}")
     try:
-        chosen = workers.Model.parse(model, effort)
+        chosen = workers.Model.parse(model, effort, worker_command)
         results = narrate.narrate(
             found,
             language,

@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+"""Ask a worker of this folder once: a worker command for `bookkit narrate` and `narrate-exercises`.
+
+    workers/ask --worker workers/<name> [--model codex:<model>|claude:<model>] [--effort E]
+
+The request is read as JSON on stdin; the worker's answer, following `<name>.schema.json`, is
+written as JSON on stdout. The worker's instructions are `<name>.md`. Without `--model`, the
+worker's `profile.toml` default is used. Codex runs `codex exec` read-only in an empty folder;
+Claude runs `claude -p` with no tools, the worker's settings and its empty MCP configuration.
+Exits 1 with the reason on stderr when there is no answer.
+
+Set `BOOKKIT_WORKER_COMMAND=<this checkout>/workers/ask` so that bookkit uses it.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+import tomllib
+
+EMPTY = Path("/var/tmp/bookkit-workers")
+TIMEOUT_S = 900
+
+
+def default_model(worker: Path) -> str | None:
+    profile = worker / "profile.toml"
+    if not profile.is_file():
+        return None
+    tables = tomllib.loads(profile.read_text(encoding="utf-8")).get("profile", {})
+    return tables.get(worker.name, {}).get("default")
+
+
+def codex(name: str, effort: str | None, worker: Path, sent: str) -> object:
+    with tempfile.TemporaryDirectory(prefix="worker-") as scratch:
+        out = Path(scratch) / "answer.json"
+        command = ["codex", "exec", "-m", name]
+        if effort:
+            command += ["-c", f"model_reasoning_effort={effort}"]
+        command += [
+            "-c", f"model_instructions_file={worker / f'{worker.name}.md'}",
+            "-c", "features.memories=false",
+            "--output-schema", str(worker / f"{worker.name}.schema.json"),
+            "-s", "read-only", "--skip-git-repo-check", "-C", str(EMPTY), "-o", str(out), "-",
+        ]
+        done = subprocess.run(command, input=sent, capture_output=True, text=True, cwd=EMPTY,
+                              timeout=TIMEOUT_S, check=False)
+        if not out.is_file():
+            raise RuntimeError(f"codex wrote no answer: {done.stderr.strip()[-300:]}")
+        return json.loads(out.read_text(encoding="utf-8"))
+
+
+def claude(name: str, effort: str | None, worker: Path, sent: str) -> object:
+    command = ["claude", "-p", "--model", name]
+    if effort:
+        command += ["--effort", effort]
+    command += [
+        "--output-format", "json",
+        "--json-schema", (worker / f"{worker.name}.schema.json").read_text(encoding="utf-8"),
+        "--system-prompt", (worker / f"{worker.name}.md").read_text(encoding="utf-8"),
+        "--tools", "", "--strict-mcp-config",
+        "--mcp-config", str(worker / f"{worker.name}.mcp.json"),
+        "--setting-sources", "project", "--settings", str(worker / f"{worker.name}.settings.json"),
+        "--permission-mode", "dontAsk",
+    ]
+    done = subprocess.run(command, input=sent, capture_output=True, text=True, cwd=EMPTY,
+                          timeout=TIMEOUT_S, check=False)
+    told = json.loads(done.stdout)
+    return told.get("structured_output") or json.loads(told["result"])
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("--worker", type=Path, required=True)
+    parser.add_argument("--model")
+    parser.add_argument("--effort")
+    given = parser.parse_args()
+    worker = given.worker.resolve()
+    model = given.model or default_model(worker)
+    if not model:
+        print(f"ask: no --model, and {worker.name} has no default", file=sys.stderr)
+        return 1
+    engine, _, name = model.partition(":")
+    if engine not in ("codex", "claude") or not name:
+        print(f"ask: a model is codex:<name> or claude:<name>, not {model!r}", file=sys.stderr)
+        return 1
+    EMPTY.mkdir(parents=True, exist_ok=True)
+    sent = sys.stdin.read()
+    try:
+        answer = (codex if engine == "codex" else claude)(name, given.effort, worker, sent)
+    except (OSError, subprocess.SubprocessError, RuntimeError, ValueError, KeyError) as exc:
+        print(f"ask: {exc}", file=sys.stderr)
+        return 1
+    if not isinstance(answer, dict):
+        print("ask: the answer is not a JSON object", file=sys.stderr)
+        return 1
+    json.dump(answer, sys.stdout, ensure_ascii=False)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

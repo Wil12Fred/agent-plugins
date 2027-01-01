@@ -1,9 +1,11 @@
 """Batches of work for a model worker: ask, check by script, retry only what failed.
 
-A worker is a folder of this repository's ``workers/<name>/``: its instructions (``<name>.md``),
-the JSON schema its answer must follow (``<name>.schema.json``) and, for Claude, the settings
-and MCP configuration that keep every tool away (``<name>.settings.json``, ``<name>.mcp.json``).
-A request is one JSON document on the model's standard input; the answer is the schema's JSON.
+A worker is a folder of this repository's ``workers/<name>/``: its instructions (``<name>.md``)
+and the JSON schema its answer must follow (``<name>.schema.json``). bookkit names no agent: a
+**worker command** (``--worker-command``, else ``BOOKKIT_WORKER_COMMAND``; unset, it refuses,
+naming the variable) is called without a shell as ``CMD --worker DIR [--model M] [--effort E]``,
+with the request as JSON on stdin, and writes the answer as JSON on stdout. ``workers/ask``
+in this repository is one.
 
 :func:`run` sends batches of items, several at once; checks each item's entry with the caller's
 ``check`` (scripts, never a model); sends again only the items that failed, each with its
@@ -18,8 +20,8 @@ import datetime as dt
 import json
 import os
 import re
+import shlex
 import subprocess
-import tempfile
 import threading
 from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor
@@ -32,26 +34,47 @@ TIMEOUT_S = 900
 EMPTY_CWD = Path("/var/tmp/bookkit-workers")
 STATE = Path("/var/tmp/bookkit-runs")
 """A run's requests, answers and claims, by default, under ``<STATE>/<what it narrates>``."""
-"""The model runs in this empty folder (Codex needs one outside any repository)."""
+"""The worker command runs in this empty folder, outside any repository."""
+
+
+COMMAND_ENV = "BOOKKIT_WORKER_COMMAND"
+"""The worker command, when ``--worker-command`` is not given."""
 
 
 @dataclass(frozen=True)
 class Model:
-    """``codex:<model>`` or ``claude:<model>``, with a reasoning effort or none."""
+    """The model the worker command is asked to use (its own name for it, passed as is; none:
+    the command's default), its reasoning effort, and the command itself (none: from
+    :data:`COMMAND_ENV`)."""
 
-    engine: str
-    name: str
+    name: str | None = None
     effort: str | None = None
+    command: tuple[str, ...] = ()
 
     @classmethod
-    def parse(cls, text: str, effort: str | None = None) -> Model:
-        engine, _, name = text.partition(":")
-        if engine not in ("codex", "claude") or not name:
-            raise ValueError(f"a model is codex:<name> or claude:<name>, not {text!r}")
-        return cls(engine, name, effort or None)
+    def parse(
+        cls, text: str | None, effort: str | None = None, command: str | None = None
+    ) -> Model:
+        return cls(text or None, effort or None, tuple(shlex.split(command)) if command else ())
 
     def __str__(self) -> str:
-        return f"{self.engine}:{self.name}" + (f" ({self.effort})" if self.effort else "")
+        return (self.name or "the command's default") + (f" ({self.effort})" if self.effort else "")
+
+    def argv(self, worker: Path) -> list[str]:
+        """The command line that asks ``worker``: ``CMD --worker DIR [--model M] [--effort E]``."""
+
+        command = list(self.command) or shlex.split(os.environ.get(COMMAND_ENV, ""))
+        if not command:
+            raise ValueError(
+                f"no worker command: give --worker-command, or set {COMMAND_ENV} (a command "
+                "that reads the request on stdin and writes the worker's answer as JSON)"
+            )
+        argv = [*command, "--worker", str(worker)]
+        if self.name:
+            argv += ["--model", self.name]
+        if self.effort:
+            argv += ["--effort", self.effort]
+        return argv
 
 
 def worker_dir(name: str, given: Path | None = None) -> Path:
@@ -73,57 +96,22 @@ def worker_dir(name: str, given: Path | None = None) -> Path:
 def ask(
     model: Model, worker: Path, request: dict[str, Any], keep: Path | None = None
 ) -> dict[str, Any] | None:
-    """One request to the worker on ``model``; its answer, or None when there is none.
+    """One request to the worker, through the worker command: the request as JSON on its
+    standard input, its answer (the worker's schema) as JSON on its standard output. None when
+    it gives none (it failed, timed out, or wrote no JSON object).
 
     ``keep``: where the request and the answer are kept (``<keep>.request.json`` and
     ``.answer.json``), for a reader of the run."""
 
-    name = worker.name
-    instructions = worker / f"{name}.md"
-    schema = worker / f"{name}.schema.json"
-    EMPTY_CWD.mkdir(parents=True, exist_ok=True)
+    argv = model.argv(worker)
     sent = json.dumps(request, ensure_ascii=False)
     if keep is not None:
         keep.parent.mkdir(parents=True, exist_ok=True)
         Path(f"{keep}.request.json").write_text(sent, encoding="utf-8")
+    EMPTY_CWD.mkdir(parents=True, exist_ok=True)
     try:
-        if model.engine == "codex":
-            answer = _codex(model, instructions, schema, sent)
-        else:
-            answer = _claude(model, worker, instructions, schema, sent)
-    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError):
-        return None
-    if keep is not None and answer is not None:
-        Path(f"{keep}.answer.json").write_text(
-            json.dumps(answer, ensure_ascii=False), encoding="utf-8"
-        )
-    return answer
-
-
-def _codex(model: Model, instructions: Path, schema: Path, sent: str) -> dict[str, Any] | None:
-    with tempfile.TemporaryDirectory(prefix="bookkit-") as scratch:
-        out = Path(scratch) / "answer.json"
-        command = ["codex", "exec", "-m", model.name]
-        if model.effort:
-            command += ["-c", f"model_reasoning_effort={model.effort}"]
-        command += [
-            "-c",
-            f"model_instructions_file={instructions}",
-            "-c",
-            "features.memories=false",
-            "--output-schema",
-            str(schema),
-            "-s",
-            "read-only",
-            "--skip-git-repo-check",
-            "-C",
-            str(EMPTY_CWD),
-            "-o",
-            str(out),
-            "-",
-        ]
-        subprocess.run(
-            command,
+        done = subprocess.run(
+            argv,
             input=sent,
             capture_output=True,
             text=True,
@@ -131,50 +119,16 @@ def _codex(model: Model, instructions: Path, schema: Path, sent: str) -> dict[st
             timeout=TIMEOUT_S,
             check=False,
         )
-        if not out.is_file():
-            return None
-        answer = json.loads(out.read_text(encoding="utf-8"))
-        return answer if isinstance(answer, dict) else None
-
-
-def _claude(
-    model: Model, worker: Path, instructions: Path, schema: Path, sent: str
-) -> dict[str, Any] | None:
-    name = worker.name
-    command = ["claude", "-p", "--model", model.name]
-    if model.effort:
-        command += ["--effort", model.effort]
-    command += [
-        "--output-format",
-        "json",
-        "--json-schema",
-        schema.read_text(encoding="utf-8"),
-        "--system-prompt",
-        instructions.read_text(encoding="utf-8"),
-        "--tools",
-        "",
-        "--strict-mcp-config",
-        "--mcp-config",
-        str(worker / f"{name}.mcp.json"),
-        "--setting-sources",
-        "project",
-        "--settings",
-        str(worker / f"{name}.settings.json"),
-        "--permission-mode",
-        "dontAsk",
-    ]
-    done = subprocess.run(
-        command,
-        input=sent,
-        capture_output=True,
-        text=True,
-        cwd=EMPTY_CWD,
-        timeout=TIMEOUT_S,
-        check=False,
-    )
-    told = json.loads(done.stdout)
-    answer = told.get("structured_output") or json.loads(told["result"])
-    return answer if isinstance(answer, dict) else None
+        answer = json.loads(done.stdout) if done.returncode == 0 else None
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    if not isinstance(answer, dict):
+        return None
+    if keep is not None:
+        Path(f"{keep}.answer.json").write_text(
+            json.dumps(answer, ensure_ascii=False), encoding="utf-8"
+        )
+    return answer
 
 
 class Claims:

@@ -42,6 +42,82 @@ UNSAYABLE = re.compile(r"[`*_#|<>{}\[\]]|\\")
 SENTENCE_MAX = 220
 BLANK_WORD = {"en": "blank", "es": "espacio"}
 OPTION_WORD = {"en": "option", "es": "opción"}
+SAYING = {
+    "en": frozenset(
+        [
+            "say",
+            "says",
+            "then",
+            "you",
+            "or",
+            "and",
+            "use",
+            "the",
+            "verb",
+            "word",
+            "words",
+            "letter",
+            "letters",
+            "complete",
+            "sentence",
+            "choose",
+            "right",
+            "correct",
+            "form",
+            "write",
+            "question",
+            "mark",
+            "option",
+            "to",
+            "hyphen",
+            "dash",
+            "slash",
+            "plus",
+            "comma",
+            "apostrophe",
+            "quote",
+            "unquote",
+        ]
+    ),
+    "es": frozenset(
+        [
+            "dice",
+            "dices",
+            "luego",
+            "tú",
+            "o",
+            "y",
+            "usa",
+            "el",
+            "la",
+            "los",
+            "las",
+            "verbo",
+            "palabra",
+            "palabras",
+            "letra",
+            "letras",
+            "completa",
+            "oración",
+            "frase",
+            "elige",
+            "correcta",
+            "correcto",
+            "forma",
+            "escribe",
+            "pregunta",
+            "opción",
+            "guion",
+            "barra",
+            "más",
+            "coma",
+            "apóstrofo",
+            "comillas",
+        ]
+    ),
+}
+"""The words a spoken exercise may add before its options, to say who speaks, a mark, or the
+instruction in spoken words; any other word not in the exercise is added."""
 GIVEAWAY = {
     "en": (
         "the answer is",
@@ -203,13 +279,38 @@ def check(item: dict[str, Any], words: str, lang: str) -> list[str]:
     blanks = len(BLANK.findall(prompt))
     if blanks and sum(1 for word in said if word.startswith(blank)) < blanks:
         problems.append(f'the exercise has {blanks} blank(s): say each as "{blank}"')
-    missing = _in_order(_words(_item_text(prompt)), said)
+    label = OPTION_WORD.get(lang, "option")
+    # The exercise's own words come before its options: an option's words do not stand in for
+    # them (a "(a / an)" said as "At or an?" would pass on "Option A: a").
+    first = options(item)[0]["id"].lower() if options(item) else None
+    before = said
+    if first is not None:
+        cut = next(
+            (k for k in range(len(said) - 1) if said[k] == label and said[k + 1] == first), None
+        )
+        before = said[:cut] if cut is not None else said
+    item_text = _item_text(prompt)
+    offered = {word for one in options(item) for word in _words(one["text"])}
+    for group in re.findall(r"\(([^()]*)\)", item_text):
+        if offered and set(_words(group)) <= offered:
+            item_text = item_text.replace(f"({group})", " ")  # it only repeats the options
+    missing = _in_order(_words(item_text), before)
+    exercise_words = set(_words(prompt + " " + " ".join(one["text"] for one in options(item))))
+    answer_words = {word for answer in _answers(item) for word in _words(answer)}
+    # A word of the answer is reported as a giveaway below, never named here.
+    added = sorted(
+        set(before) - exercise_words - answer_words - {blank} - SAYING.get(lang, frozenset())
+    )
+    if added:
+        problems.append(
+            "it adds words that are not in the exercise, before its options: "
+            + ", ".join(added[:8])
+        )
     if missing:
         problems.append(
-            "these words of the exercise are not said, or not in their order: "
-            + ", ".join(missing[:8])
+            "these words of the exercise are not said before its options, or not in their "
+            "order: " + ", ".join(missing[:8])
         )
-    label = OPTION_WORD.get(lang, "option")
     at = 0
     plain = " ".join(said)
     for one in options(item):

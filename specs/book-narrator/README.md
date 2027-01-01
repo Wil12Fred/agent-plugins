@@ -3,8 +3,9 @@
 Status: **phase 1 done** (2026-12-30): the worker is defined (`workers/book-narrator/`) and checked
 with `agent-sessions routes check`. **Phase 2 done** (2026-12-31): `bookkit narrate`
 (`apps/bookkit/src/bookkit/narrate.py`, tests in `apps/bookkit/tests/test_narrate.py`, described
-in bookkit's README, *Narration*). It calls the model directly (`codex exec` or `claude -p` with
-the worker's instructions and schema, `bookkit.workers`), not through the session manager.
+in bookkit's README, *Narration*). bookkit names no agent (its layer rule): it asks the worker through
+a worker command (`BOOKKIT_WORKER_COMMAND`), and `workers/ask` is the one here, which runs
+`codex exec` or `claude -p` with the worker's instructions and schema, not the session manager.
 
 Owner (2026-12-30, translated from Spanish): *a command, in bookkit or the session tools, that takes
 the files or sections to narrate as arguments; inside, it structures the request, talks to the model
