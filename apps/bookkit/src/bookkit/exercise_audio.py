@@ -31,6 +31,8 @@ from bookkit.spoken import Segment
 
 FORMAT = "bookkit.exercise-audio"
 VERSION = 1
+CACHE = ".cache"
+"""Each sentence's WAV, kept in OUT under its hash: a rebuild only says what changed."""
 SPLIT = 2
 """How the words are cut into what the voice is given: a change says every exercise again."""
 SENTENCE = re.compile(r"(?<=[.?!])\s+")
@@ -143,7 +145,7 @@ def build(
     if not made:
         raise NotFoundError(f"no exercise of {bank} matches and has spoken words in {lang}")
     out.mkdir(parents=True, exist_ok=True)
-    cache = out / audio.CACHE
+    cache = out / CACHE
     cache.mkdir(exist_ok=True)
     before, last = _previous(out, voice, argv, lang, bitrate)
     if ids and last is not None and not before:
