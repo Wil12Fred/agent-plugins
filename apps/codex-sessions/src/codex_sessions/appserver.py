@@ -282,16 +282,25 @@ MCP_WAIT = 60.0
 fails and says why, rather than thinking until its own timeout."""
 
 
-def mcp_ready(connection: Connection, sid: str, servers: Sequence[str], deadline: float) -> None:
+def mcp_ready(
+    connection: Connection,
+    sid: str,
+    servers: Sequence[str],
+    deadline: float,
+    stop: threading.Event | None = None,
+) -> None:
     """Wait until each of ``servers`` has started for the thread ``sid`` just loaded. The
     app-server does not wait: a turn sent before its MCP servers are ready runs without
     their tools, and says nothing of it (measured 2026-12-31, a cold tutor server: 1-14 s).
     The servers are the process's: once started for its first thread, a later thread is told
     nothing, so only those this process has not started yet are waited for.
     A server that failed is said in the log and the turn goes on without it, as ``exec``'s
-    would; raises :class:`Failed` past ``deadline`` or when the process ends."""
+    would; raises :class:`Failed` past ``deadline`` or when the process ends. Returns at once
+    once ``stop`` is set: the turn is given up, and is not started."""
     waiting = set(servers) - connection.mcp_settled
     while waiting:
+        if stop is not None and stop.is_set():
+            return
         left = deadline - time.monotonic()
         if left <= 0:
             raise Failed(f"MCP server(s) {', '.join(sorted(waiting))} not ready in time")
@@ -355,7 +364,7 @@ def turn_lines(
                 if not sid:
                     raise Failed("thread/start gave no thread id")
             if loading:
-                mcp_ready(connection, sid, servers, min(began + timeout, began + MCP_WAIT))
+                mcp_ready(connection, sid, servers, min(began + timeout, began + MCP_WAIT), stop)
         except Failed as exc:
             message = str(exc)
             if "no rollout found" in message or "not found" in message:

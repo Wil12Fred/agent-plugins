@@ -420,7 +420,9 @@ def test_a_turn_given_up_reaches_its_engine_and_one_not_begun_never_does(world: 
     world.talker.gate = lambda: None
     asked = len(world.talker.exchanges)
     ticket = pool.begin("u1")
-    assert pool.cancel("u1") is True
+    # By its id only: another turn's id (one that ended) gives this one up never.
+    assert ticket.turn and pool.cancel("u1", "an-ended-turn") is False
+    assert pool.cancel("u1", ticket.turn) is True
     events: list[tuple[str, Any]] = []
     pool.run(ticket, "hello", None, lambda n, d: events.append((n, d)))
     assert [name for name, _ in events] == ["start", "error"]

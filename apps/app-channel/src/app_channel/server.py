@@ -23,7 +23,9 @@
 ``PUT    /v1/apps/<profile>/presence/<key>``           ``{"online": bool}`` -> ``{"state"}``
 ``GET    /v1/apps/<profile>/sessions``                 ``{"sessions": [{key, state,
                                                        last_message_at, last_seen_at, …}]}``
-``DELETE /v1/apps/<profile>/sessions/<key>/turn``      give the key's turn up, wherever it is:
+``DELETE /v1/apps/<profile>/sessions/<key>/turn``      give the key's turn up (``?turn=``: only
+                                                       that one, its stream's ``x-turn``) wherever
+                                                       it is:
                                                        ``{"cancelled": bool}`` (false: none);
                                                        its stream ends ``error {code:
                                                        "cancelled"}`` when the engine stops it
@@ -46,7 +48,7 @@ from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from logging import getLogger
 from typing import Any
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from opscore import sse
 from opscore.errors import ConfigError
@@ -132,10 +134,12 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(payload)
 
-    def _stream(self, chunks: Iterator[bytes]) -> None:
+    def _stream(self, chunks: Iterator[bytes], turn: str = "") -> None:
         self.streaming = True
         self.send_response(200)
         self.send_header("content-type", "text/event-stream")
+        if turn:
+            self.send_header("x-turn", turn)
         self.send_header("cache-control", "no-cache")
         self.send_header("transfer-encoding", "chunked")
         self.end_headers()
@@ -197,7 +201,7 @@ class Handler(BaseHTTPRequestHandler):
             except BaseException:
                 pool.abandon(ticket)
                 raise
-            self._stream(chunks)
+            self._stream(chunks, ticket.turn)
         elif method == "POST" and (found := RESUME.match(path)):
             expected = 'expected {"transcript": "<id>"} (null: a new conversation, "model"?)'
             if not isinstance(body, dict) or not isinstance(body.get("transcript"), str | None):
@@ -218,7 +222,9 @@ class Handler(BaseHTTPRequestHandler):
         elif method == "GET" and (found := SESSIONS.match(path)):
             self._json(200, {"sessions": channel.pool(found.group(1)).rows()})
         elif method == "DELETE" and (found := TURN.match(path)):
-            self._json(200, {"cancelled": channel.pool(found.group(1)).cancel(found.group(2))})
+            turn = parse_qs(urlsplit(self.path).query).get("turn", [None])[0]
+            pool = channel.pool(found.group(1))
+            self._json(200, {"cancelled": pool.cancel(found.group(2), turn)})
         elif method == "DELETE" and (found := SESSION.match(path)):
             forgotten, kept = channel.pool(found.group(1)).forget(found.group(2))
             said = {"state": "none", "forgotten": forgotten}

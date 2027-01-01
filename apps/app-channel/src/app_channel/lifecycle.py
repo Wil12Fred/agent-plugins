@@ -31,6 +31,7 @@ earlier transcript resumes it on its own model. Each model's engine record is ke
 from __future__ import annotations
 
 import json
+import secrets
 import threading
 import time
 from collections.abc import Callable, Mapping
@@ -73,6 +74,9 @@ class Ticket:
     key: str
     resumed: bool
     model: str = ""
+    turn: str = ""
+    """This turn's own id (given in the stream's ``x-turn`` header): what gives it up, and no
+    later turn of the key."""
 
 
 class Pool:
@@ -92,8 +96,8 @@ class Pool:
         self.begun: dict[str, str] = {}
         """The conversation each busy key's turn is in, from its ``start`` until it is recorded: a
         first answer takes its time, and whoever lists the sessions sees it already."""
-        self.stops: dict[str, threading.Event] = {}
-        """Each busy key's stop: set by :meth:`cancel`, read by the engine."""
+        self.stops: dict[str, tuple[str, threading.Event]] = {}
+        """Each busy key's turn id and stop: set by :meth:`cancel`, read by the engine."""
 
     @property
     def name(self) -> str:
@@ -240,17 +244,20 @@ class Pool:
                 )
             )
             self.busy.add(key)
-            self.stops[key] = threading.Event()
-            return Ticket(key, resumed, chosen)
+            turn = secrets.token_urlsafe(9)
+            self.stops[key] = (turn, threading.Event())
+            return Ticket(key, resumed, chosen, turn)
 
-    def cancel(self, key: str) -> bool:
+    def cancel(self, key: str, turn: str | None = None) -> bool:
         """Give up ``key``'s turn, wherever it is: not started in the engine yet, it never is;
-        running, an engine that can stops it (it ends ``cancelled``). False with no turn."""
+        running, an engine that can stops it (it ends ``cancelled``). With ``turn``, only that
+        turn (one that ended is not another's to give up). False with no such turn."""
         _session(self.name, key)
         with self.lock:
-            stop = self.stops.get(key) if key in self.busy else None
-        if stop is None:
+            found = self.stops.get(key) if key in self.busy else None
+        if found is None or (turn is not None and found[0] != turn):
             return False
+        stop = found[1]
         stop.set()
         _log.info("%s/%s: turn given up", self.name, key)
         return True
@@ -300,7 +307,8 @@ class Pool:
         record: Mapping[str, Any] | None = None
         session_id = ""
         with self.lock:
-            stop = self.stops.get(ticket.key)
+            held = self.stops.get(ticket.key)
+        stop = held[1] if held is not None else None
         try:
             if stop is not None and stop.is_set():
                 # Given up before the engine was asked: it never is.

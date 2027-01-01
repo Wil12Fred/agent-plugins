@@ -283,6 +283,8 @@ def test_delete_turn_gives_the_running_turn_up_and_says_when_there_is_none(
     )
     first.start()
     assert inside.wait(5)
+    other = call(url, "DELETE", "/v1/apps/tutor/sessions/u1/turn?turn=not-this-one")
+    assert other.json() == {"cancelled": False}
     given = call(url, "DELETE", "/v1/apps/tutor/sessions/u1/turn")
     stop = world.talker.exchanges[-1][2].stop
     release.set()
