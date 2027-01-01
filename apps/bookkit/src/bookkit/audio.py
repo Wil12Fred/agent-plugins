@@ -100,7 +100,8 @@ def tts_command(given: str | None) -> list[str]:
     """The command to call, from ``--tts-command`` or ``BOOKKIT_TTS``; refused when neither
     says one: there is no default voice."""
     shown = given if given is not None else os.environ.get(TTS_ENV, "")
-    argv = shlex.split(shown)
+    # Without a shell, so ~ is expanded here (~/voice/speak.py).
+    argv = [os.path.expanduser(one) if one.startswith("~") else one for one in shlex.split(shown)]
     if not argv:
         raise ConfigError(
             f"no text-to-speech command: set {TTS_ENV} or pass --tts-command "
@@ -134,7 +135,8 @@ def guard_out(out: Path) -> None:
     if inside.returncode != 0 or inside.stdout.strip() != "true":
         return
     ignored = subprocess.run(
-        [git, "-C", str(probe), "check-ignore", "-q", str(out.resolve())],
+        # With a trailing slash: an OUT not made yet is matched by a folder's pattern (out/).
+        [git, "-C", str(probe), "check-ignore", "-q", str(out.resolve()) + "/"],
         capture_output=True,
         check=False,
     )
