@@ -43,8 +43,11 @@ def list_sessions(
             "sid": s.sid,
             "short": s.sid[:8],
             "status": (
-                "busy" if s.sid in matched and turn_states.get(s.sid, False)
-                else "idle" if s.sid in matched else "closed"
+                "busy"
+                if s.sid in matched and turn_states.get(s.sid, False)
+                else "idle"
+                if s.sid in matched
+                else "closed"
             ),
             "started": time.strftime("%m-%d %H:%M", time.localtime(s.mtime)),
             "title": shorten(s.first_user or s.last_response or "(untitled)", 100),

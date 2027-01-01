@@ -45,7 +45,7 @@ import subprocess
 import tempfile
 import threading
 import time
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 from queue import Empty, Queue
 from typing import IO, Any
@@ -98,6 +98,8 @@ class Connection:
         self.next_id = 0
         self.loaded: set[str] = set()
         self.mcp_settled: set[str] = set()
+        self.efforts: dict[str, str] = {}
+        """The effort last told to each thread: it keeps it for its later turns."""
         """MCP servers this process has started (ready or failed): they serve every thread of
         it, and a later thread is told nothing of them (measured 2026-12-31)."""
         self.used = time.monotonic()
@@ -346,6 +348,7 @@ def turn_lines(
     servers: Sequence[str] = (),
     stop: threading.Event | None = None,
     effort: str = "",
+    default_effort: Callable[[], str] = lambda: "",
 ) -> Iterator[dict[str, Any]]:
     """One turn on ``connection``, as ``exec --json`` lines (see the module's docstring).
 
@@ -395,6 +398,9 @@ def turn_lines(
             return
         connection.loaded.add(sid)
         yield {"type": "thread.started", "thread_id": sid}
+        # A thread keeps the effort it was told: "" after another is the model's own again, told.
+        told = effort or (default_effort() if connection.efforts.get(sid) else "")
+        connection.efforts[sid] = effort
         waiting = connection.send(
             "turn/start",
             {
@@ -402,7 +408,7 @@ def turn_lines(
                 "input": [{"type": "text", "text": prompt, "text_elements": []}],
                 "outputSchema": schema,
                 # For this turn and the thread's later ones; "": the thread's own.
-                **({"effort": effort} if effort else {}),
+                **({"effort": told} if told else {}),
             },
         )
         usage: Mapping[str, Any] = {}

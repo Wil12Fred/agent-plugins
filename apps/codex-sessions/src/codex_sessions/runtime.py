@@ -888,6 +888,7 @@ class CodexRuntime:
                     settings,
                     stop=getattr(exchange, "stop", None),
                     effort=str(getattr(exchange, "effort", "") or ""),
+                    default_effort=lambda: default_effort(spec.model or ""),
                 )
             else:
                 argv = structured.command(
@@ -1001,6 +1002,7 @@ def app_server_turn(
     settings: Any,
     stop: threading.Event | None = None,
     effort: str = "",
+    default_effort: Callable[[], str] = lambda: "",
 ) -> Iterator[dict[str, Any]]:
     """The lines of one turn on the worker's kept ``codex app-server`` for ``key``
     (:mod:`codex_sessions.appserver`); a process that fails is dropped, so the next turn
@@ -1041,6 +1043,7 @@ def app_server_turn(
             servers=servers,
             stop=stop,
             effort=effort,
+            default_effort=default_effort,
         ):
             failed = failed or line.get("type") == "exited"
             yield line
@@ -1082,6 +1085,21 @@ def login_status() -> tuple[bool, str]:
     return True, ""
 
 
+_CATALOG: tuple[float, list[dict[str, Any]]] = (0.0, [])
+CATALOG_KEPT = 600.0
+"""Seconds the catalog is kept for :func:`default_effort` (it runs the CLI)."""
+
+
+def default_effort(model: str) -> str:
+    """``model``'s own effort, as the CLI's catalog says it (``""`` when it does not)."""
+    global _CATALOG
+    at, rows = _CATALOG
+    if not rows or time.monotonic() - at > CATALOG_KEPT:
+        rows = model_catalog()
+        _CATALOG = (time.monotonic(), rows)
+    return next((str(m.get("default_effort") or "") for m in rows if m["slug"] == model), "")
+
+
 def model_catalog() -> list[dict[str, Any]]:
     """The models the CLI lists (``codex debug models``: its catalog, refreshed for the
     signed-in account; ``visibility = "list"`` only), by priority. ``[]`` when unreadable."""
@@ -1102,6 +1120,7 @@ def model_catalog() -> list[dict[str, Any]]:
             "slug": str(m["slug"]),
             "label": str(m.get("display_name") or ""),
             "context_window": effective_window(m),
+            "default_effort": str(m.get("default_reasoning_level") or ""),
             "efforts": [
                 str(e["effort"])
                 for e in m.get("supported_reasoning_levels") or []

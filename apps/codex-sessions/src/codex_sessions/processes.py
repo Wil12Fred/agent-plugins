@@ -160,9 +160,7 @@ def match_clients(sessions: list[CodexSession], processes: list[Process]) -> dic
     # The file is not held by a plain client that delegates to Codex's app-server daemon.  That
     # one exceptional case keeps the old evidence/start matching: it identifies the interactive
     # client, but does not claim that the daemon's descriptor proves liveness.
-    fallback_processes = [
-        p for p in processes if not held[p[0]] and terminal_pid(p[0]) is not None
-    ]
+    fallback_processes = [p for p in processes if not held[p[0]] and terminal_pid(p[0]) is not None]
     fallback_sessions = [s for s in sessions if s.sid not in certain]
     fallback = match_without_rollout(fallback_sessions, fallback_processes)
     return {**fallback, **certain}

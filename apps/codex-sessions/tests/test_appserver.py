@@ -427,11 +427,21 @@ def test_a_turn_given_up_in_the_mcp_wait_leaves_the_next_one_its_tools(
     assert len(requests(fake_codex, "thread/resume")) == 1
 
 
-def test_a_turns_effort_is_told_to_the_app_server(tmp_path: Path, fake_codex: Path) -> None:
-    """2027-01-01: the exchange's effort goes in ``turn/start``; none, no ``effort``."""
+def test_a_turns_effort_is_told_to_the_app_server(
+    tmp_path: Path, fake_codex: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """2027-01-01: the exchange's effort goes in ``turn/start``; none on a thread never told one,
+    no ``effort``; none after one, the model's own (the thread keeps what it was told)."""
+    from codex_sessions import runtime
+
+    monkeypatch.setattr(runtime, "default_effort", lambda model: "low")
+    spec = worker(tmp_path)
+    plain, _ = converse(spec, {})
     exchange = Exchange("Name one.")
     exchange.effort = "high"
-    RUNTIME.converse(worker(tmp_path), {}, exchange, lambda n, d: None)
-    converse(worker(tmp_path), {})
-    first, second = requests(fake_codex, "turn/start")
-    assert first["effort"] == "high" and "effort" not in second
+    told = RUNTIME.converse(spec, plain.record, exchange, lambda n, d: None)
+    converse(spec, told.record)
+    converse(spec, told.record)
+    first, second, third, fourth = requests(fake_codex, "turn/start")
+    assert "effort" not in first and second["effort"] == "high"
+    assert third["effort"] == "low" and "effort" not in fourth

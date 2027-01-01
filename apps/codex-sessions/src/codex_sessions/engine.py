@@ -214,11 +214,11 @@ class CodexEngine:
                 "That model is not available in this Codex installation.", "codex.switch_bad"
             )
         if effort:
-            efforts = selected.get("efforts", []) if selected else [
-                effort_name
-                for item in models
-                for effort_name in item.get("efforts", [])
-            ]
+            efforts = (
+                selected.get("efforts", [])
+                if selected
+                else [effort_name for item in models for effort_name in item.get("efforts", [])]
+            )
             if efforts and effort not in efforts:
                 return False, said(
                     "That model or effort is not available in this Codex installation.",

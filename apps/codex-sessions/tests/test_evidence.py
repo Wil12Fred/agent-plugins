@@ -220,9 +220,7 @@ def test_a_subagent_rollout_is_not_the_displayed_session(
     assert processes.match_clients([parent, child], [(PID, world.cwd, T - 4000.0)]) == {"a": PID}
 
 
-def test_fdinfo_read_only_is_not_open_but_read_write_is(
-    world: World, tmp_path: Path
-) -> None:
+def test_fdinfo_read_only_is_not_open_but_read_write_is(world: World, tmp_path: Path) -> None:
     """Rule: an editor's read-only descriptor does not make a closed thread live; Codex's
     read-write descriptor does. Failure: counting every fd made inspection tools look like
     active clients."""

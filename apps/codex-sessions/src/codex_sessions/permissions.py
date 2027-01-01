@@ -37,11 +37,7 @@ def _asked(lines: list[str]) -> tuple[str, str, bool] | None:
     tool_at = tools[-1] if tools else None
     if command is not None and (tool_at is None or command > tool_at):
         dollar = next(
-            (
-                i
-                for i in range(command + 1, len(before))
-                if before[i].lstrip().startswith("$ ")
-            ),
+            (i for i in range(command + 1, len(before)) if before[i].lstrip().startswith("$ ")),
             None,
         )
         if dollar is None:
@@ -55,13 +51,10 @@ def _asked(lines: list[str]) -> tuple[str, str, bool] | None:
             None,
         )
         reason = (
-            "\n".join(x.strip() for x in before[reason_at:dollar])
-            if reason_at is not None
-            else ""
+            "\n".join(x.strip() for x in before[reason_at:dollar]) if reason_at is not None else ""
         )
         cmd = "\n".join(
-            x.lstrip()[2:] if x.lstrip().startswith("$ ") else x.strip()
-            for x in before[dollar:]
+            x.lstrip()[2:] if x.lstrip().startswith("$ ") else x.strip() for x in before[dollar:]
         )
         return "command", (cmd + (f"\n{reason}" if reason else "")).strip(), True
     if tool_at is not None:
