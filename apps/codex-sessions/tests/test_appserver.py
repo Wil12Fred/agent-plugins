@@ -404,3 +404,23 @@ def test_a_turn_given_up_before_it_starts_is_never_started(
     answer, _ = converse(worker(tmp_path), {}, stop=stop)
     assert answer.error == "cancelled"
     assert requests(fake_codex, "turn/start") == []
+
+
+def test_a_turn_given_up_in_the_mcp_wait_leaves_the_next_one_its_tools(
+    tmp_path: Path, fake_codex: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review, 2027-01-01: given up while the MCP servers start, the thread is not taken as
+    loaded, and the servers' late "ready" is kept for the process: the next turn on the thread
+    neither runs without them nor waits for a notice that never comes again."""
+    spec = with_mcp(tmp_path, monkeypatch)
+    stop = threading.Event()
+    threading.Timer(0.1, stop.set).start()
+    answer, _ = converse(spec, {}, stop=stop)
+    assert answer.error == "cancelled"
+    assert requests(fake_codex, "turn/start") == []
+    time.sleep(0.5)  # the fake says "ready" 0.3 s after the thread
+    began = time.monotonic()
+    again, _ = converse(spec, answer.record)
+    assert again.error == "", again.message
+    assert time.monotonic() - began < 5
+    assert len(requests(fake_codex, "thread/resume")) == 1

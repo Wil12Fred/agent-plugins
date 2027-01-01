@@ -311,15 +311,28 @@ def mcp_ready(
         if message is ENDED:
             raise Failed("codex app-server ended" + connection.last_words())
         params = message.get("params") or {}
-        if message.get("method") != "mcpServer/startupStatus/updated":
-            continue
         if not isinstance(params, Mapping) or params.get("threadId") not in (sid, None):
             continue
-        if params.get("status") in MCP_SETTLED:
-            connection.mcp_settled.add(str(params.get("name") or ""))
-            waiting.discard(str(params.get("name") or ""))
-            if params.get("status") == "failed":
-                _log.warning("MCP server %s failed: %s", params.get("name"), params.get("error"))
+        if name := _settled(connection, message):
+            waiting.discard(name)
+
+
+def _settled(connection: Connection, message: Any) -> str:
+    """An MCP server's startup settled (ready or failed): kept as the process's, its name; else
+    ``""``."""
+    if (
+        not isinstance(message, Mapping)
+        or message.get("method") != "mcpServer/startupStatus/updated"
+    ):
+        return ""
+    params = message.get("params") or {}
+    if not isinstance(params, Mapping) or params.get("status") not in MCP_SETTLED:
+        return ""
+    name = str(params.get("name") or "")
+    connection.mcp_settled.add(name)
+    if params.get("status") == "failed":
+        _log.warning("MCP server %s failed: %s", params.get("name"), params.get("error"))
+    return name
 
 
 def turn_lines(
@@ -343,12 +356,14 @@ def turn_lines(
     began = time.monotonic()
     with connection.lock:
         connection.used = time.monotonic()
-        # Notifications of an earlier turn that ended early (a timeout) are not this turn's.
+        # Notifications of an earlier turn that ended early (a timeout, or given up) are not this
+        # turn's; but an MCP server settling is the process's, and kept (one given up in the wait).
         while True:
             try:
-                connection.inbox.get_nowait()
+                early = connection.inbox.get_nowait()
             except Empty:
                 break
+            _settled(connection, early)
         try:
             loading = resume not in connection.loaded if resume else True
             if resume and loading:
@@ -371,11 +386,14 @@ def turn_lines(
                 message = f"no rollout found: {message}"
             yield {"type": "exited", "code": None, "stderr": message, "timed_out": False}
             return
-        connection.loaded.add(sid)
-        yield {"type": "thread.started", "thread_id": sid}
         if stop is not None and stop.is_set():
+            # Given up, maybe in the MCP wait: not counted as loaded, so the next turn on it
+            # waits for what has not settled yet.
+            yield {"type": "thread.started", "thread_id": sid}
             yield {"type": "turn.cancelled"}
             return
+        connection.loaded.add(sid)
+        yield {"type": "thread.started", "thread_id": sid}
         waiting = connection.send(
             "turn/start",
             {
