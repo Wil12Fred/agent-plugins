@@ -11,7 +11,7 @@ from opscore.skills import up_to_repository
 
 from claude_sessions import config, paths
 from claude_sessions.runtime import RUNTIME
-from claude_sessions.switch import EFFORTS
+from claude_sessions.switch import efforts_of
 
 
 def default(cwd: Path) -> str:
@@ -53,7 +53,7 @@ def available(cwd: Path) -> dict[str, Any]:
     """``{default, default_effort, models: [{id, label, efforts?}]}``; ``id`` is what
     ``--model`` takes."""
     vendor = [
-        {"id": str(m["id"]), "label": str(m["label"]), "efforts": list(EFFORTS)}
+        {"id": str(m["id"]), "label": str(m["label"]), "efforts": list(efforts_of(str(m["id"])))}
         for m in RUNTIME.models()
         if m["available"]
     ]

@@ -23,6 +23,32 @@ from opscore.said import Said, said
 from claude_sessions import live, noted, paths, transcripts
 
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
+"""Every level ``claude --effort`` takes."""
+
+MODEL_EFFORTS: dict[str, tuple[str, ...]] = {
+    "opus": EFFORTS,  # claude-opus-5-6
+    "sonnet": EFFORTS,  # claude-sonnet-5-6
+    "haiku": EFFORTS,  # claude-haiku-5-5
+    "fable": EFFORTS,  # claude-fable-5-2
+    "claude-opus-4-6": ("low", "medium", "high", "max"),
+    "claude-sonnet-4-6": ("low", "medium", "high", "max"),
+    "claude-haiku-4-5": (),
+}
+"""The effort levels each model takes, by the name ``--model`` is given. Written down by
+hand: on a subscription nothing lists them - ``claude`` has no models command, and the
+Models API (``capabilities.effort.<level>.supported``) needs API credentials. Taken from
+Anthropic's model docs and checked on 2027-01-01 with Claude Code 2.1.358: ``claude -p
+--model <alias> --effort xhigh`` and ``max`` answered for opus (claude-opus-5-6), sonnet
+(claude-sonnet-5-6) and haiku (claude-haiku-5-5). ``xhigh`` came with Opus 4.7, so the 4.6
+models stop at ``max`` without it; Haiku 4.5 takes no effort. When an alias moves to a new
+model, check its row again."""
+
+
+def efforts_of(model: str) -> tuple[str, ...]:
+    """The levels ``model`` takes; all of them for a model this table does not know."""
+    return MODEL_EFFORTS.get(model, EFFORTS)
+
+
 ANSWER = re.compile(r"<local-command-stdout>(.*?)</local-command-stdout>", re.DOTALL)
 NAME = re.compile(r"[\w.:\[\]-]{1,80}")
 ASKED_AFTER, PATIENCE, STEP = 1.5, 8.0, 0.25
@@ -40,7 +66,7 @@ def switch_open(sid: str, model: str = "", effort: str = "") -> tuple[bool, str]
         )
     if live.prompt_open(sid):
         return False, live.prompt_is_open()
-    if (model and not NAME.fullmatch(model)) or (effort and effort not in EFFORTS):
+    if (model and not NAME.fullmatch(model)) or (effort and effort not in efforts_of(model)):
         return False, Said("That model or effort is not one Claude Code has.", "claude.switch_bad")
     transcript = transcripts.find_session(sid)
     now = noted.held(transcript).model if transcript else ""

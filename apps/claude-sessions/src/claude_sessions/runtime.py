@@ -609,6 +609,8 @@ class ClaudeRuntime:
         sid = str(record.get("sid") or "")
         fresh = "" if sid else str(uuid.uuid4())
         effort = str(getattr(exchange, "effort", "") or "")
+        if effort not in switch.efforts_of(spec.model or ""):
+            effort = ""  # a level the model does not take: the client's own instead
         with keyed_mcp_config(spec, str(getattr(exchange, "key", "") or "")) as flags:
             # How long it thinks on this turn (2027-01-01); "": the client's own.
             flags = [*flags, "--effort", effort] if effort else flags
@@ -689,7 +691,7 @@ class ClaudeRuntime:
                 "available": found,
                 "reason": reason,
                 "context_window": self._windows.get(alias),
-                "efforts": list(switch.EFFORTS),
+                "efforts": list(switch.efforts_of(alias)),
                 **({"category": category} if category else {}),
             }
             for alias, label in MODEL_ALIASES
