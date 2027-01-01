@@ -225,7 +225,7 @@ class Pool:
         _session(self.name, key)
         if model is not None:
             self._offered(model)
-        if effort is not None and not EFFORT.fullmatch(effort):
+        if effort and not EFFORT.fullmatch(effort):  # "": the model's own again
             raise ChannelError("invalid_request", f"effort {effort!r} is not one", 400)
         with self.lock:
             now = self.clock()

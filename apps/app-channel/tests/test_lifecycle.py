@@ -444,6 +444,9 @@ def test_a_messages_effort_goes_to_its_turn_and_stays_the_keys(world: World) -> 
     pool.run(ticket, "hello", None, lambda n, d: None)
     assert world.talker.exchanges[-1][2].effort == "low"
     assert pool.store.get("u1").effort == "low"
+    say_again = pool.begin("u1", None, "")
+    pool.run(say_again, "hello", None, lambda n, d: None)
+    assert world.talker.exchanges[-1][2].effort == "" and pool.store.get("u1").effort == ""
     with pytest.raises(ChannelError) as bad:
         pool.begin("u1", None, "Very High!")
     assert bad.value.status == 400
