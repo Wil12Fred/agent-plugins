@@ -92,6 +92,8 @@ class Pool:
         self.begun: dict[str, str] = {}
         """The conversation each busy key's turn is in, from its ``start`` until it is recorded: a
         first answer takes its time, and whoever lists the sessions sees it already."""
+        self.stops: dict[str, threading.Event] = {}
+        """Each busy key's stop: set by :meth:`cancel`, read by the engine."""
 
     @property
     def name(self) -> str:
@@ -238,7 +240,20 @@ class Pool:
                 )
             )
             self.busy.add(key)
+            self.stops[key] = threading.Event()
             return Ticket(key, resumed, chosen)
+
+    def cancel(self, key: str) -> bool:
+        """Give up ``key``'s turn, wherever it is: not started in the engine yet, it never is;
+        running, an engine that can stops it (it ends ``cancelled``). False with no turn."""
+        _session(self.name, key)
+        with self.lock:
+            stop = self.stops.get(key) if key in self.busy else None
+        if stop is None:
+            return False
+        stop.set()
+        _log.info("%s/%s: turn given up", self.name, key)
+        return True
 
     def _make_room(self, key: str) -> None:
         live = [e for e in self.store if e.state == LIVE and e.key != key]
@@ -284,8 +299,15 @@ class Pool:
 
         record: Mapping[str, Any] | None = None
         session_id = ""
+        with self.lock:
+            stop = self.stops.get(ticket.key)
         try:
-            answer = self._converse(ticket, text, context, relay, history)
+            if stop is not None and stop.is_set():
+                # Given up before the engine was asked: it never is.
+                relay("start", {"session_id": "", "resumed": ticket.resumed})
+                emit("error", _error("cancelled", "the turn was given up", False))
+                return
+            answer = self._converse(ticket, text, context, relay, history, stop)
             record, session_id = answer.record, str(answer.session_id or "")
             if not started:
                 relay("start", {"session_id": answer.session_id, "resumed": answer.resumed})
@@ -316,7 +338,13 @@ class Pool:
         self._end(ticket, None)
 
     def _converse(
-        self, ticket: Ticket, text: str, context: Any, emit: Emit, history: History
+        self,
+        ticket: Ticket,
+        text: str,
+        context: Any,
+        emit: Emit,
+        history: History,
+        stop: threading.Event | None = None,
     ) -> Any:
         with self.lock:
             entry = self.store.get(ticket.key)
@@ -328,6 +356,7 @@ class Pool:
             schema_file=self.keyed.output_schema,
             context=context,
             history=history,
+            stop=stop,
         )
         converse = getattr(worker.runtime, "converse")  # noqa: B009 - optional on the port
         return converse(worker.spec, dict(entry.record) if entry else {}, exchange, emit)
@@ -336,6 +365,7 @@ class Pool:
         with self.lock:
             self.busy.discard(ticket.key)
             self.begun.pop(ticket.key, None)
+            self.stops.pop(ticket.key, None)
             entry = self.store.get(ticket.key)
             if entry is None or record is None:
                 return

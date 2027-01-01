@@ -322,12 +322,15 @@ def turn_lines(
     schema: Any,
     timeout: float,
     servers: Sequence[str] = (),
+    stop: threading.Event | None = None,
 ) -> Iterator[dict[str, Any]]:
     """One turn on ``connection``, as ``exec --json`` lines (see the module's docstring).
 
     ``thread``: what ``thread/start`` and ``thread/resume`` are given (cwd, model, sandbox,
     approvals, instructions); ``resume``: the thread to continue, ``""`` for a new one;
-    ``servers``: the MCP servers a thread loaded here starts, waited for before the turn."""
+    ``servers``: the MCP servers a thread loaded here starts, waited for before the turn.
+    ``stop``, once set, gives the turn up: before ``turn/start`` it is never started; after, it is
+    interrupted (``turn/interrupt``); either way the last line is ``turn.cancelled``."""
     began = time.monotonic()
     with connection.lock:
         connection.used = time.monotonic()
@@ -361,6 +364,9 @@ def turn_lines(
             return
         connection.loaded.add(sid)
         yield {"type": "thread.started", "thread_id": sid}
+        if stop is not None and stop.is_set():
+            yield {"type": "turn.cancelled"}
+            return
         waiting = connection.send(
             "turn/start",
             {
@@ -371,7 +377,12 @@ def turn_lines(
         )
         usage: Mapping[str, Any] = {}
         turn_id = ""
+        interrupted = False
         while True:
+            if stop is not None and stop.is_set() and turn_id and not interrupted:
+                # Its end comes as `turn/completed`, status "interrupted".
+                connection.send("turn/interrupt", {"threadId": sid, "turnId": turn_id})
+                interrupted = True
             left = timeout - (time.monotonic() - began)
             if left <= 0:
                 if turn_id:
@@ -429,8 +440,10 @@ def turn_lines(
             elif method == "turn/completed":
                 turn = params.get("turn") or {}
                 status = turn.get("status") if isinstance(turn, Mapping) else None
-                if status == "completed":
+                if status == "completed" and not interrupted:
                     yield {"type": "turn.completed", "usage": _usage(usage)}
+                elif interrupted:
+                    yield {"type": "turn.cancelled"}
                 else:
                     error = (turn.get("error") if isinstance(turn, Mapping) else None) or {}
                     said = error.get("message") if isinstance(error, Mapping) else error

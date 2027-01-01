@@ -10,6 +10,8 @@ import json
 import os
 import stat
 import sys
+import threading
+import time
 from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
@@ -71,11 +73,17 @@ for line in sys.stdin:
         else:
             say({{"id": ident, "result": {{"thread": {{"id": params["threadId"]}}}}}})
             mcp(params["threadId"])
+    elif method == "turn/interrupt":
+        say({{"id": ident, "result": {{}}}})
+        say({{"method": "turn/completed", "params": {{"threadId": params["threadId"],
+             "turn": {{"id": params["turnId"], "status": "interrupted", "error": None}}}}}})
     elif method == "turn/start":
         sid = params["threadId"]
         say({{"id": ident, "result": {{"turn": {{"id": "turn-1", "status": "inProgress"}}}}}})
         if scenario == "crash":
             sys.exit(3)
+        if scenario == "slow":
+            continue  # answered only when interrupted
         # An approval the fake asks for: refused, never waited on.
         say({{"id": 900, "method": "item/commandExecution/requestApproval",
              "params": {{}}}})
@@ -148,9 +156,10 @@ def worker(tmp_path: Path, **keys: Any) -> workerspec.CodexWorker:
 
 
 class Exchange:
-    def __init__(self, text: str, key: str = "k1", history: Any = None) -> None:
+    def __init__(self, text: str, key: str = "k1", history: Any = None, stop: Any = None) -> None:
         self.key, self.text, self.context, self.history = key, text, None, history
         self.schema, self.schema_file = SCHEMA, SCHEMA_FILE
+        self.stop = stop
 
 
 def converse(spec: Any, record: Any, text: str = "Name one.", **more: Any) -> tuple[Any, list]:
@@ -361,3 +370,37 @@ def test_a_later_thread_of_the_process_does_not_wait_for_its_started_servers(
     assert answer.error == "", answer.message
     assert len(requests(fake_codex, "thread/start")) == 2
     assert order(fake_codex).count("mcp-ready") == 1
+
+
+# --- a turn given up (2027-01-01) ----------------------------------------------
+def test_a_running_turn_given_up_is_interrupted_and_answers_cancelled(
+    tmp_path: Path, fake_codex: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FAKE_CODEX_SCENARIO", "slow")
+    stop = threading.Event()
+    done: list[Any] = []
+    thread = threading.Thread(
+        target=lambda: done.append(converse(worker(tmp_path), {}, stop=stop)[0])
+    )
+    thread.start()
+    for _ in range(100):
+        if requests(fake_codex, "turn/start"):
+            break
+        time.sleep(0.05)
+    stop.set()
+    thread.join(10)
+    (answer,) = done
+    assert (answer.error, answer.retryable) == ("cancelled", False)
+    assert answer.session_id == THREAD
+    (asked,) = requests(fake_codex, "turn/interrupt")
+    assert asked == {"threadId": THREAD, "turnId": "turn-1"}
+
+
+def test_a_turn_given_up_before_it_starts_is_never_started(
+    tmp_path: Path, fake_codex: Path
+) -> None:
+    stop = threading.Event()
+    stop.set()
+    answer, _ = converse(worker(tmp_path), {}, stop=stop)
+    assert answer.error == "cancelled"
+    assert requests(fake_codex, "turn/start") == []

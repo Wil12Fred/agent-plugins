@@ -264,6 +264,33 @@ def test_a_busy_key_is_409_before_any_stream(served: tuple[World, str]) -> None:
     assert second.status_code == 409 and second.json()["error"]["code"] == "busy"
 
 
+def test_delete_turn_gives_the_running_turn_up_and_says_when_there_is_none(
+    served: tuple[World, str],
+) -> None:
+    """2027-01-01: ``DELETE .../turn`` sets the running turn's stop for its engine."""
+    world, url = served
+    none = call(url, "DELETE", "/v1/apps/tutor/sessions/u1/turn")
+    assert (none.status_code, none.json()) == (200, {"cancelled": False})
+    inside, release = threading.Event(), threading.Event()
+
+    def hold() -> None:
+        inside.set()
+        release.wait(5)
+
+    world.talker.gate = hold
+    first = threading.Thread(
+        target=call, args=(url, "POST", "/v1/apps/tutor/sessions/u1/messages", {"text": "a"})
+    )
+    first.start()
+    assert inside.wait(5)
+    given = call(url, "DELETE", "/v1/apps/tutor/sessions/u1/turn")
+    stop = world.talker.exchanges[-1][2].stop
+    release.set()
+    first.join(5)
+    assert (given.status_code, given.json()) == (200, {"cancelled": True})
+    assert stop is not None and stop.is_set()
+
+
 @pytest.mark.parametrize(
     "history",
     [

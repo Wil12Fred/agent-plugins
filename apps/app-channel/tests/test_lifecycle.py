@@ -393,3 +393,37 @@ def test_a_first_turn_says_its_conversation_before_it_ends(world: World) -> None
     after = seen[-1]
     assert after and set(seen[1:]) == {after} and len(seen) > 3
     assert listed() == after and pool.begun == {}
+
+
+def test_a_turn_given_up_reaches_its_engine_and_one_not_begun_never_does(world: World) -> None:
+    """Rule (2027-01-01): ``cancel`` sets the running turn's stop, which the engine is given; a
+    turn given up before the engine is asked ends ``cancelled`` without asking it; no turn:
+    False."""
+    pool = world.channel.pool("tutor")
+    assert pool.cancel("u1") is False
+    inside, release = threading.Event(), threading.Event()
+    seen: list[bool] = []
+
+    def hold() -> None:
+        inside.set()
+        release.wait(5)
+        seen.append(world.talker.exchanges[-1][2].stop.is_set())
+
+    world.talker.gate = hold
+    thread = threading.Thread(target=say, args=(pool, "u1"))
+    thread.start()
+    assert inside.wait(5)
+    assert pool.cancel("u1") is True
+    release.set()
+    thread.join(5)
+    assert seen == [True]
+    world.talker.gate = lambda: None
+    asked = len(world.talker.exchanges)
+    ticket = pool.begin("u1")
+    assert pool.cancel("u1") is True
+    events: list[tuple[str, Any]] = []
+    pool.run(ticket, "hello", None, lambda n, d: events.append((n, d)))
+    assert [name for name, _ in events] == ["start", "error"]
+    assert events[-1][1]["code"] == "cancelled"
+    assert len(world.talker.exchanges) == asked
+    assert pool.cancel("u1") is False

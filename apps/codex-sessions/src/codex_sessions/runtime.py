@@ -34,6 +34,7 @@ import re
 import shlex
 import signal
 import subprocess
+import threading
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
@@ -878,7 +879,15 @@ class CodexRuntime:
         prompt = content(exchange.text, exchange.context, None if sid else exchange.history)
         try:
             if spec.transport == APP_SERVER:
-                lines = app_server_turn(spec, key, prompt, exchange.schema, sid, settings)
+                lines = app_server_turn(
+                    spec,
+                    key,
+                    prompt,
+                    exchange.schema,
+                    sid,
+                    settings,
+                    stop=getattr(exchange, "stop", None),
+                )
             else:
                 argv = structured.command(
                     settings.binary,
@@ -902,6 +911,10 @@ class CodexRuntime:
         found = turn.thread or sid
         kept = _keyed_record(record, found) if found else dict(record)
         answer = functools.partial(Answer, record=kept, session_id=found, resumed=bool(sid))
+        stop = getattr(exchange, "stop", None)
+        if stop is not None and stop.is_set() and not turn.completed:
+            # Given up by the application (the app-server's turn interrupted, or never started).
+            return answer(error="cancelled", message="the turn was given up", retryable=False)
         if turn.failure:
             code, retryable = structured.classify(turn.failure)
             why = structured.readable(turn.failure)
@@ -979,7 +992,13 @@ def content(text: str, context: Any, history: Any = None) -> str:
 
 
 def app_server_turn(
-    spec: CodexWorker, key: str, prompt: str, schema: Any, sid: str, settings: Any
+    spec: CodexWorker,
+    key: str,
+    prompt: str,
+    schema: Any,
+    sid: str,
+    settings: Any,
+    stop: threading.Event | None = None,
 ) -> Iterator[dict[str, Any]]:
     """The lines of one turn on the worker's kept ``codex app-server`` for ``key``
     (:mod:`codex_sessions.appserver`); a process that fails is dropped, so the next turn
@@ -1018,6 +1037,7 @@ def app_server_turn(
             schema=schema,
             timeout=settings.timeout,
             servers=servers,
+            stop=stop,
         ):
             failed = failed or line.get("type") == "exited"
             yield line

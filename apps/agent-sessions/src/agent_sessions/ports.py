@@ -7,6 +7,7 @@ with the same fields.
 
 from __future__ import annotations
 
+import threading
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -243,6 +244,9 @@ class Exchange:
     """What was said before, as the application keeps it: ``{role, content}``, ``user`` and
     ``assistant`` in turn. ``None``: it did not say. An engine that remembers by itself needs it
     only when it starts a conversation that is not new; one that does not, every time."""
+    stop: threading.Event | None = None
+    """Set when the application gives the turn up: an engine that can stops it where it is (not
+    started yet: never started) and answers ``cancelled``; one that cannot ends it as usual."""
 
 
 @dataclass(frozen=True)

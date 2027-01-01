@@ -23,6 +23,10 @@
 ``PUT    /v1/apps/<profile>/presence/<key>``           ``{"online": bool}`` -> ``{"state"}``
 ``GET    /v1/apps/<profile>/sessions``                 ``{"sessions": [{key, state,
                                                        last_message_at, last_seen_at, …}]}``
+``DELETE /v1/apps/<profile>/sessions/<key>/turn``      give the key's turn up, wherever it is:
+                                                       ``{"cancelled": bool}`` (false: none);
+                                                       its stream ends ``error {code:
+                                                       "cancelled"}`` when the engine stops it
 ``DELETE /v1/apps/<profile>/sessions/<key>``           forget: ``{"state": "none", "forgotten"}``
 =====================================================  =========================================
 
@@ -59,6 +63,7 @@ PRESENCE = re.compile(rf"^/v1/apps/{NAME}/presence/{NAME}$")
 SESSIONS = re.compile(rf"^/v1/apps/{NAME}/sessions$")
 MODELS = re.compile(rf"^/v1/apps/{NAME}/models$")
 SESSION = re.compile(rf"^/v1/apps/{NAME}/sessions/{NAME}$")
+TURN = re.compile(rf"^/v1/apps/{NAME}/sessions/{NAME}/turn$")
 _END = object()
 
 
@@ -212,6 +217,8 @@ class Handler(BaseHTTPRequestHandler):
             self._json(200, {"state": state})
         elif method == "GET" and (found := SESSIONS.match(path)):
             self._json(200, {"sessions": channel.pool(found.group(1)).rows()})
+        elif method == "DELETE" and (found := TURN.match(path)):
+            self._json(200, {"cancelled": channel.pool(found.group(1)).cancel(found.group(2))})
         elif method == "DELETE" and (found := SESSION.match(path)):
             forgotten, kept = channel.pool(found.group(1)).forget(found.group(2))
             said = {"state": "none", "forgotten": forgotten}
