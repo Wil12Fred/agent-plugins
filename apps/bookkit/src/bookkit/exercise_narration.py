@@ -75,10 +75,14 @@ def read_map(path: Path) -> dict[str, str]:
 
 
 def keep(path: Path, exercise: str, words: str) -> None:
-    """Add one entry to the map, under a lock: several processes write the same map."""
+    """Add one entry to the map, under a lock: several processes write the same map. The lock
+    lives with the runs' state, never beside the content."""
 
     path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path.with_suffix(".lock"), "w", encoding="utf-8") as lock:
+    locks = workers.STATE / "locks"
+    locks.mkdir(parents=True, exist_ok=True)
+    name = re.sub(r"[^A-Za-z0-9]+", "-", str(path.resolve())).strip("-")
+    with open(locks / f"{name}.lock", "w", encoding="utf-8") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         current = read_map(path)
         current[exercise] = words

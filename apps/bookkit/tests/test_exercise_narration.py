@@ -159,6 +159,7 @@ def test_only_the_failed_are_sent_again_and_one_failing_three_times_is_left_out(
     assert [len(one["exercises"]) for one in sent] == [2, 1, 1]
     assert sent[1]["exercises"][0]["attempt"] == 2 and sent[1]["exercises"][0]["problems"]
     assert json.loads(en.map_path(path, "en").read_text()) == {"ex-have": GOOD["ex-have"]}
+    assert sorted(one.name for one in en.map_path(path, "en").parent.iterdir()) == ["en.json"]
     assert {one.key: bool(one.problems) for one in results} == {"ex-have": False, "ex-any": True}
     # Narrated once, it is not narrated again; a second run on the same state takes nothing.
     assert [one["id"] for one in en.todo(path, "en", {})] == ["ex-any"]
