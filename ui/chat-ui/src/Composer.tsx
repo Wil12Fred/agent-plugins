@@ -47,8 +47,31 @@ export type ComposerProps = {
   recording?: Recording | null;
   /** Voice mode's way in: its mark in a disc beside the card, at its right, level with the card's own
    * buttons; not while the field is being written in. Absent, there is none. */
-  talk?: { onPress: () => void; name?: string; disabled?: boolean };
+  talk?: {
+    onPress: () => void;
+    name?: string;
+    disabled?: boolean;
+    /** Voice mode is being started: the card says these words, its dots going from one to three,
+     * instead of the field, and the disc is Cancel (`onCancel`) in place of the voice mark. */
+    starting?: string;
+    onCancel?: () => void;
+    cancelName?: string;
+  };
 };
+
+/** How often the starting line's dots move on. */
+const DOTS_MS = 500;
+
+function useDots(on: boolean): string {
+  const [count, setCount] = useState(1);
+  useEffect(() => {
+    if (!on) return undefined;
+    setCount(1);
+    const tick = setInterval(() => setCount((now) => (now % 3) + 1), DOTS_MS);
+    return () => clearInterval(tick);
+  }, [on]);
+  return ".".repeat(count);
+}
 
 export function Composer({ value, onChange, onSend, onStop: stop, queues = false, label, placeholder, sendLabel = "Send", sendName, stopName, editable = true, blocked = false, maxLength, attached = [], onRemove, onRetry, actions = [], onRecord, model, roomy = false, recording, talk }: ComposerProps) {
   const styles = useChatStyles(makeStyles);
@@ -72,6 +95,8 @@ export function Composer({ value, onChange, onSend, onStop: stop, queues = false
   const records = onRecord && (queues || !onStop);
   const besides = records ? 2 : 1;
   const off = blocked || !something || waiting || Boolean(recording);
+  const starting = talk?.starting ? talk.starting : "";
+  const dots = useDots(Boolean(starting));
   return (
     <View style={styles.composer}>
       {attached.length ? (
@@ -105,7 +130,16 @@ export function Composer({ value, onChange, onSend, onStop: stop, queues = false
       ) : null}
       {/* The card, and voice mode's disc beside it; always in this row, so the field keeps its place. */}
       <View style={styles.row}>
-      {recording ? (
+      {starting ? (
+        <View style={[styles.card, styles.grow, styles.line, styles.starting]} accessible accessibilityLabel={`${starting}…`} accessibilityLiveRegion="polite">
+          {/* The dots have a place of their own: the words do not move as they change. */}
+          <Text style={styles.startingText} numberOfLines={1}>
+            {starting}
+            <Text>{dots}</Text>
+            <Text style={styles.hidden}>{".".repeat(3 - dots.length)}</Text>
+          </Text>
+        </View>
+      ) : recording ? (
         <View style={[styles.card, styles.grow, styles.line]}>
           <View style={styles.dot} />
           <Text style={styles.recording} accessibilityLiveRegion="polite">{`Recording ${clock(recording.seconds)}`}</Text>
@@ -187,7 +221,18 @@ export function Composer({ value, onChange, onSend, onStop: stop, queues = false
         </View>
       )}
       {/* Gone while one writes (the keyboard up): the field has the whole width then. */}
-      {talk && !focused ? (
+      {talk && starting ? (
+        <Pressable
+          style={[styles.add, styles.talk]}
+          disabled={!talk.onCancel}
+          onPress={talk.onCancel}
+          hitSlop={6}
+          accessibilityRole="button"
+          accessibilityLabel={talk.cancelName ?? "Cancel voice mode"}
+        >
+          <Icon name="close" size={22} color={colors.accent} />
+        </Pressable>
+      ) : talk && !focused ? (
         <Pressable
           style={[styles.add, styles.talk, (talk.disabled || !editable) && styles.off]}
           disabled={talk.disabled || !editable}
@@ -276,6 +321,10 @@ const makeStyles = (c: ChatColors) =>
     grow: { flex: 1, minWidth: 0 },
     // Level with the card's buttons: as far from the row's foot as they are from the card's.
     talk: { marginBottom: EDGE + 1 },
+    // As tall as the field it stands in for, so the row does not move when voice mode starts.
+    starting: { minHeight: Math.max(54, Math.ceil(24 * PixelRatio.getFontScale()) + 30) + 2, paddingLeft: 20 },
+    startingText: { flex: 1, color: c.muted, fontSize: 16, lineHeight: 24 },
+    hidden: { opacity: 0 },
     // Where the field's own text starts: its margin and padding, on one line at its first line.
     placeholder: { position: "absolute", top: 15, color: c.muted, fontSize: 16, lineHeight: 24 },
     placeholderWide: { left: 16, right: 16, top: 14, lineHeight: 23 },

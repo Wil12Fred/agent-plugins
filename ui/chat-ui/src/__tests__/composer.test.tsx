@@ -61,3 +61,28 @@ it("hides voice mode's disc while the field is written in", async () => {
   const named = root.container.queryAll((node: TestInstance) => typeof node.type === "string" && node.props.accessibilityLabel === "Voice mode");
   expect(named).toHaveLength(0);
 });
+
+// 2027-01-01 (owner): while voice mode starts, the field is gone, a line says so with its dots
+// moving on, and Cancel stands where the voice mark was.
+it("while voice mode starts, shows its line with moving dots and Cancel in the disc's place", async () => {
+  jest.useFakeTimers();
+  try {
+    const cancel = jest.fn();
+    await draw({ talk: { name: "Voice mode", onPress: () => {}, starting: "Starting voice mode", onCancel: cancel } });
+    const named = (name: string) => root.container.queryAll((node: TestInstance) => typeof node.type === "string" && node.props.accessibilityLabel === name);
+    expect(named("Reply")).toHaveLength(0);
+    expect(named("Voice mode")).toHaveLength(0);
+    const shown = () => texts().map((node: TestInstance) => node.children.filter((one) => typeof one === "string").join(""));
+    expect(shown()).toContain(".");
+    await act(async () => jest.advanceTimersByTime(500));
+    expect(shown()).toContain("..");
+    await act(async () => jest.advanceTimersByTime(500));
+    expect(shown()).toContain("...");
+    await act(async () => jest.advanceTimersByTime(500));
+    expect(shown()).toContain(".");
+    await act(async () => named("Cancel voice mode")[0].props.onClick?.() ?? named("Cancel voice mode")[0].props.onPress?.());
+    expect(cancel).toHaveBeenCalledTimes(1);
+  } finally {
+    jest.useRealTimers();
+  }
+});
