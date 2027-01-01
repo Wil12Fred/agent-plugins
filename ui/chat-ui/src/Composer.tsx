@@ -131,10 +131,11 @@ export function Composer({ value, onChange, onSend, onStop: stop, queues = false
       {/* The card, and voice mode's disc beside it; always in this row, so the field keeps its place. */}
       <View style={styles.row}>
       {starting ? (
-        <View style={[styles.card, styles.grow, styles.line, styles.starting]} accessible accessibilityLabel={`${starting}…`} accessibilityLiveRegion="polite">
-          {/* The dots have a place of their own: the words do not move as they change. */}
-          <Text style={styles.startingText} numberOfLines={1}>
+        <View style={[styles.card, styles.grow, styles.line, styles.starting]} accessible accessibilityLabel={`${starting}…`}>
+          {/* Said once, by its label: the moving dots are for the eye alone, never announced. */}
+          <Text style={styles.startingText} numberOfLines={1} accessible={false} importantForAccessibility="no-hide-descendants" aria-hidden>
             {starting}
+            {/* The dots have a place of their own: the words do not move as they change. */}
             <Text>{dots}</Text>
             <Text style={styles.hidden}>{".".repeat(3 - dots.length)}</Text>
           </Text>
