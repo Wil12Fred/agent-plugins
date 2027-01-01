@@ -2,14 +2,15 @@
  * talks to a model (the Sessions app and Study Tutor's tutor, owner 2027-01-01). Moved here from the
  * Sessions app's own panels. */
 
-import { useContext } from "react";
+import { useContext, type ReactNode } from "react";
 import { FlatList, Modal, Platform, Pressable, StyleSheet, Text, View } from "react-native";
 import { SafeAreaInsetsContext } from "react-native-safe-area-context";
 
 import { useChatStyles, type ChatColors } from "./theme";
 
-/** A model that can be chosen; `efforts`: how long it may be told to think, none when it cannot. */
-export type ModelChoice = { id: string; label: string; efforts?: string[] };
+/** A model that can be chosen; `efforts`: how long it may be told to think, none when it cannot.
+ * `available` false: shown, not chosen, with `reason` under it. */
+export type ModelChoice = { id: string; label: string; efforts?: string[]; available?: boolean; reason?: string | null };
 
 /** An effort's words: "xhigh" is "Extra high", any other its own word capitalised. */
 export function effortWord(effort: string): string {
@@ -31,9 +32,11 @@ export type ModelPanelProps = {
   onClose: () => void;
   /** The panel's title ("Model"). */
   title?: string;
+  /** Under the list, always in sight: a confirmation, a problem. */
+  footer?: ReactNode;
 };
 
-export function ModelPanel({ models, unchosen, chosen, note, onPick, efforts = [], effort = "", onEffort, onClose, title = "Model" }: ModelPanelProps) {
+export function ModelPanel({ models, unchosen, chosen, note, onPick, efforts = [], effort = "", onEffort, onClose, title = "Model", footer }: ModelPanelProps) {
   const styles = useChatStyles(makeStyles);
   const insets = useContext(SafeAreaInsetsContext) ?? { top: 0, bottom: Platform.OS === "web" ? 0 : 32, left: 0, right: 0 };
   return (
@@ -65,13 +68,21 @@ export function ModelPanel({ models, unchosen, chosen, note, onPick, efforts = [
           <FlatList
             data={[...(unchosen ? [{ id: "", label: unchosen }] : []), ...models]}
             keyExtractor={(one) => one.id}
-            renderItem={({ item }) => (
-              <Pressable style={[styles.row, styles.beside]} onPress={() => onPick(item.id)} accessibilityRole="radio" accessibilityState={{ checked: item.id === chosen }} aria-checked={item.id === chosen} accessibilityLabel={item.label}>
-                <Text style={[styles.name, styles.words]}>{item.label}</Text>
-                {item.id === chosen ? <Text style={styles.link}>✓</Text> : null}
-              </Pressable>
-            )}
+            renderItem={({ item }) => {
+              const off = (item as ModelChoice).available === false;
+              const why = (item as ModelChoice).reason || "Not available now.";
+              return (
+                <Pressable style={[styles.row, styles.beside]} disabled={off} onPress={() => onPick(item.id)} accessibilityRole="radio" accessibilityState={{ checked: item.id === chosen, disabled: off }} aria-checked={item.id === chosen} accessibilityLabel={off ? `${item.label}, unavailable: ${why}` : item.label}>
+                  <View style={styles.words}>
+                    <Text style={[styles.name, off && styles.off]}>{item.label}</Text>
+                    {off ? <Text style={styles.note}>{why}</Text> : null}
+                  </View>
+                  {item.id === chosen ? <Text style={styles.link}>✓</Text> : null}
+                </Pressable>
+              );
+            }}
           />
+          {footer}
         </View>
       </View>
     </Modal>
@@ -90,6 +101,7 @@ const makeStyles = (c: ChatColors) =>
     beside: { flexDirection: "row", alignItems: "center", gap: 12 },
     words: { flex: 1 },
     name: { color: c.text, fontSize: 16, fontWeight: "600" },
+    off: { color: c.muted },
     note: { color: c.muted, fontSize: 14 },
     efforts: { gap: 8, paddingBottom: 4 },
     chips: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
