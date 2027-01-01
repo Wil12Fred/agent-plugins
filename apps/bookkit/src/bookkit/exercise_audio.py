@@ -16,6 +16,7 @@ ignores it.
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 import shlex
 from collections.abc import Callable
@@ -30,8 +31,17 @@ from bookkit.spoken import Segment
 
 FORMAT = "bookkit.exercise-audio"
 VERSION = 1
+SPLIT = 2
+"""How the words are cut into what the voice is given: a change says every exercise again."""
 SENTENCE = re.compile(r"(?<=[.?!])\s+")
-OPTION = re.compile(r"^((?:Option|Opción)\s+[A-Za-z0-9]+:)\s+(.+)$", re.IGNORECASE)
+ABBREVIATION = re.compile(
+    r"(?:\b(?:Mr|Mrs|Ms|Dr|St|Jr|Sr|Prof|vs|etc|Sra|Srta|Dra)|\b(?:[a-z]\.){1,2}[a-z])\.$",
+    re.IGNORECASE,
+)
+"""A sentence piece ending here goes on: "Mr. Smith", "6:00 a.m. today"."""
+OPTION = re.compile(r"\b(Option|Opción)\s+([A-Za-z0-9])\b\s*[:,.;]?\s*", re.IGNORECASE)
+"""Where an option begins, whatever punctuation follows its letter."""
+SAFE_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,199}")
 
 
 @dataclass
@@ -46,19 +56,29 @@ def segments(words: str, lang: str) -> list[Segment]:
     """``words`` a sentence at a time, all in one paragraph (no pause is added: the voice ends
     each clip with the pause its punctuation asks for); an option's letter and its text apart,
     the text a mention when it is one word."""
-    found: list[Segment] = []
-    for sentence in SENTENCE.split(words.strip()):
-        sentence = sentence.strip()
-        if not sentence:
+    marks = list(OPTION.finditer(words))
+    head = words[: marks[0].start()] if marks else words
+    found = [Segment(lang, one, False, 0) for one in _sentences(head)]
+    for k, mark in enumerate(marks):
+        end = marks[k + 1].start() if k + 1 < len(marks) else len(words)
+        text = words[mark.end() : end].strip().rstrip(",;").strip()
+        found.append(Segment(lang, f"{mark.group(1)} {mark.group(2)}:", False, 0))
+        if not text:
             continue
-        option = OPTION.match(sentence)
-        if option:
-            label, text = option.groups()
-            found.append(Segment(lang, label, False, 0))
-            found.append(Segment(lang, text, len(text.rstrip(".?!").split()) == 1, 0))
-        else:
-            found.append(Segment(lang, sentence, False, 0))
+        if text[-1] not in ".?!":
+            text += "."
+        found.append(Segment(lang, text, len(text.rstrip(".?!").split()) == 1, 0))
     return found
+
+
+def _sentences(text: str) -> list[str]:
+    pieces: list[str] = []
+    for piece in SENTENCE.split(text.strip()):
+        if pieces and ABBREVIATION.search(pieces[-1]):
+            pieces[-1] += " " + piece
+        elif piece.strip():
+            pieces.append(piece.strip())
+    return pieces
 
 
 def chosen(
@@ -74,10 +94,14 @@ def chosen(
         )
     items = exercise_narration.load(bank)
     if ids:
-        known = {str(i["id"]) for i in items if str(i["id"]) in spoken}
+        known = {
+            str(i["id"])
+            for i in items
+            if str(i["id"]) in spoken and exercise_narration.speakable(i)
+        }
         missing = [one for one in ids if one not in known]
         if missing:
-            raise NotFoundError(f"no spoken exercise {', '.join(missing)} in {bank}")
+            raise NotFoundError(f"no speakable, spoken exercise {', '.join(missing)} in {bank}")
     made: list[audio.Item] = []
     for item in items:
         key = str(item["id"])
@@ -88,6 +112,9 @@ def chosen(
             exercise_narration.matches(item, where) and exercise_narration.speakable(item)
         ):
             continue
+        if not SAFE_ID.fullmatch(key) or ".." in key:
+            # The id names its file: never one that leaves OUT or that two ids could share.
+            raise ValidationError(f"exercise id {key!r} cannot name a file (A-Z a-z 0-9 . _ -)")
         digest = hashlib.sha256(words.encode("utf-8")).hexdigest()
         made.append(audio.Item(key, str(item.get("title") or ""), segments(words, lang), digest))
     return made
@@ -118,9 +145,17 @@ def build(
     out.mkdir(parents=True, exist_ok=True)
     cache = out / audio.CACHE
     cache.mkdir(exist_ok=True)
-    before = audio._previous(out / audio.MANIFEST, voice, argv, lang)
-    # With ids only those are said again: the others stay listed as they were.
+    before, last = _previous(out, voice, argv, lang, bitrate)
+    if ids and last is not None and not before:
+        raise ValidationError(
+            f"{out} was built with another voice, command, language, bitrate or way of cutting "
+            "the words: build it whole again, not only --id"
+        )
+    # With ids only those are said again: the others stay listed as they were, as does what
+    # chose them.
     kept = [old for key, old in before.items() if key not in set(ids)] if ids else []
+    if ids and last is not None:
+        where = dict(last.get("where") or {})
     said = encoded = 0
 
     def manifest_of(done: list[audio.Item], complete: bool) -> dict[str, Any]:
@@ -145,6 +180,8 @@ def build(
             "where": where,
             "voice": voice,
             "command": shlex.join(argv),
+            "bitrate": bitrate,
+            "split": SPLIT,
             # Kept so an earlier build is read back by audio._previous.
             "one_voice": False,
             "complete": complete,
@@ -152,7 +189,7 @@ def build(
         }
 
     for index, item in enumerate(made):
-        item.file = audio.file_name(item.locator)
+        item.file = f"{item.locator}.ogg"
         wavs, pauses, called = audio._say_item(item, argv, voice, cache)
         said += called
         target = out / item.file
@@ -175,3 +212,19 @@ def build(
     manifest = manifest_of(made, complete=True)
     audio._write_manifest(out, manifest)
     return Built(manifest, said, encoded, removed)
+
+
+def _previous(
+    out: Path, voice: str, argv: list[str], lang: str, bitrate: str
+) -> tuple[dict[str, dict[str, Any]], dict[str, Any] | None]:
+    """The last build's items, when it was made the same way (else none: all is encoded
+    again), and its manifest, when there is one."""
+    path = out / audio.MANIFEST
+    try:
+        last = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}, None
+    if not isinstance(last, dict):
+        return {}, None
+    same = (last.get("bitrate"), last.get("split")) == (bitrate, SPLIT)
+    return (audio._previous(path, voice, argv, lang) if same else {}), last

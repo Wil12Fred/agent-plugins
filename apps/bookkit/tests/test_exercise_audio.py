@@ -10,7 +10,7 @@ import shutil
 from pathlib import Path
 
 import pytest
-from opscore.errors import NotFoundError
+from opscore.errors import NotFoundError, ValidationError
 from test_audio import voice  # noqa: F401  (the fixture)
 
 from bookkit import exercise_audio
@@ -98,3 +98,63 @@ def test_one_file_per_exercise_and_only_changes_said_again(
     assert (redone.said, redone.encoded) == (1, 1)
     listed = json.loads((out / "manifest.json").read_text(encoding="utf-8"))["items"]
     assert [i["id"] for i in listed] == ["ex-a", "ex-b"]
+
+
+@pytest.mark.parametrize(
+    "words",
+    [
+        "Choose: Option A: a, Option B: an.",
+        "Choose. Option A: a; Option B: an.",
+        "Choose. Option A, a. Option B, an.",
+    ],
+)
+def test_an_option_is_found_whatever_follows_its_letter(words: str) -> None:
+    said = exercise_audio.segments(words, "en")
+    assert [(s.text, s.mention) for s in said] == [
+        ("Choose:" if words.startswith("Choose:") else "Choose.", False),
+        ("Option A:", False),
+        ("a.", True),
+        ("Option B:", False),
+        ("an.", True),
+    ]
+
+
+def test_an_abbreviation_does_not_end_a_sentence_nor_an_option() -> None:
+    said = exercise_audio.segments("Meet Mr. Smith at 6:00 a.m. today. Option A: Mr. Smith.", "en")
+    assert [(s.text, s.mention) for s in said] == [
+        ("Meet Mr. Smith at 6:00 a.m. today.", False),
+        ("Option A:", False),
+        ("Mr. Smith.", False),
+    ]
+
+
+@pytest.mark.parametrize("bad", ["../x", "a/b", "a#b"])
+def test_an_id_that_cannot_name_a_file_is_refused(tmp_path: Path, bad: str) -> None:
+    path = tmp_path / "bank.json"
+    (tmp_path / "spoken").mkdir()
+    path.write_text(json.dumps([dict(BANK[1], id=bad)]), encoding="utf-8")
+    (tmp_path / "spoken" / "en.json").write_text(json.dumps({bad: "Say it."}), encoding="utf-8")
+    with pytest.raises(ValidationError, match="cannot name a file"):
+        exercise_audio.chosen(path, "en", {})
+
+
+def test_an_id_that_cannot_be_said_is_refused(bank: Path) -> None:
+    with pytest.raises(NotFoundError, match="ex-d"):
+        exercise_audio.chosen(bank, "en", {}, ["ex-d"])
+
+
+@encodes
+def test_only_some_after_a_change_of_voice_is_refused(
+    bank: Path,
+    tmp_path: Path,
+    voice: tuple[str, Path],  # noqa: F811
+) -> None:
+    command, _log = voice
+    out = tmp_path / "audio"
+    exercise_audio.build(bank, out, lang="en", where={"cefr": "A1"}, tts=command)
+    with pytest.raises(ValidationError, match="build it whole again"):
+        exercise_audio.build(bank, out, lang="en", where={}, ids=["ex-b"], voice="Y", tts=command)
+    again = exercise_audio.build(
+        bank, out, lang="en", where={"cefr": "A1"}, bitrate="64k", tts=command
+    )
+    assert (again.said, again.encoded) == (0, 2)

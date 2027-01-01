@@ -976,10 +976,14 @@ section.
 `bookkit exercise-audio bank.json --out dir` says an exercise bank's spoken map (what
 `narrate-exercises` wrote, `spoken/<lang>.json`) with the same command, cache and encoding:
 one `OUT/<id>.ogg` per exercise matching `--where` and still speakable, and `manifest.json`
-with each file's length, hashes and sentences. It is said a sentence at a time; an option's
-letter and its text apart, the text as a mention when it is one word ("Option A:", then "a"
-in full). Only what changed is said again; `--id` says only those, keeping the others, and
-otherwise a file of an exercise no longer chosen is removed.
+with each file's length, hashes and sentences. It is said a sentence at a time (not cut
+after "Mr." or "a.m."); each option's letter and its text apart, whatever punctuation follows
+the letter, the text as a mention when it is one word ("Option A:", then "a" in full). An id
+names its file, so one with anything but letters, digits, `.`, `_` and `-` is refused. Only
+what changed is said again, and all of it after a change of voice, command, bitrate or of how
+the words are cut. `--id` says only those (speakable ones), keeping the others and what chose
+them, and is refused when the last build was made another way; otherwise a file of an
+exercise no longer chosen is removed.
 
 ## EPUB
 
