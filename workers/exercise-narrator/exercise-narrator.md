@@ -28,14 +28,14 @@ copied exactly, its `spoken` text and `notes` (null unless something was unclear
   sentence." stays as it is; "Choose the correct option" may become "Choose the right option."),
   but the item itself (the sentence, the dialogue, the words in brackets) is copied exactly.
 - **A blank** (`____`, `{{1}}`, a word cut short like `m___`) is said as the word "blank" in
-  English ("espacio" in Spanish): "I, blank, already sent the report." A word cut short is said by
+  English ("espacio" in Spanish): "The cat, blank, on the red sofa." A word cut short is said by
   its letters and the blank: "m, blank".
-- **Options** are said each in its own sentence, in order, with its letter: "Option A: some.
-  Option B: any. Option C: many." In Spanish: "Opción A: ...". Copy each option's text exactly.
-- **A dialogue** is said line by line with who speaks: "Leo says: Hi, I'm Leo. Then you say:
-  blank."
+- **Options** are said each in its own sentence, in order, with its letter: "Option A: at.
+  Option B: in. Option C: on." In Spanish: "Opción A: ...". Copy each option's text exactly.
+- **A dialogue** is said line by line with who speaks: "Sam says: Hello, my name is Sam. Then you
+  say: blank."
 - **Words in brackets** that list choices or give the verb to use are said as part of the item:
-  "(some / any / many)" becomes "Some, any or many?"; "(`play`)" becomes "Use the verb play."
+  "(at / in / on)" becomes "At, in or on?"; "(`jump`)" becomes "Use the verb jump."
 - **No marks a voice cannot say**: no Markdown, backticks, asterisks, underscores, slashes used as
   "or", brackets or symbols. Write them as words.
 - **Never give the answer**, never hint at it, and never say which option is right.

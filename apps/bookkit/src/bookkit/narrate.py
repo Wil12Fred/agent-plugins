@@ -26,6 +26,7 @@ from __future__ import annotations
 import fcntl
 import json
 import math
+import os
 import re
 import threading
 from collections.abc import Callable, Iterable, Iterator
@@ -207,6 +208,11 @@ def _folder(book: Book, lang: str) -> Path:
     return book.path if lang == book.meta.language else book.path / book.translation_folders[lang]
 
 
+MAX_LEVEL = 4
+"""The deepest heading a narration entry has (``narration.HEADING``); a deeper section is read
+with its parent's."""
+
+
 def sections(
     book: Book, lang: str, chapters: Iterable[str], only: Iterable[str] = ()
 ) -> list[dict[str, Any]]:
@@ -224,6 +230,8 @@ def sections(
         for item in spoken.narration_sources(book, lang, file):
             if wanted and item.locator not in wanted:
                 continue
+            if item.level > MAX_LEVEL:
+                continue  # a narration entry's heading goes to level 4: its parent's entry reads it
             node = nodes.get(item.locator)
             if node is None:
                 continue
@@ -498,10 +506,15 @@ def write(book: Book, lang: str, section: dict[str, Any], text: str) -> Path:
     order = list(narration.sources((_folder(book, lang) / file).read_text(encoding="utf-8")))
     rank = {anchor: k for k, anchor in enumerate(order)}
     mine = rank.get(section["_anchor"], len(order))
-    with open(target, "a+", encoding="utf-8") as handle:
-        fcntl.flock(handle, fcntl.LOCK_EX)
-        handle.seek(0)
-        lines = handle.read().splitlines()
+    # Several processes write the same file: a lock kept with the runs' state (never beside the
+    # content), and the new file written whole, then put in place, so that a run killed while
+    # writing leaves the file as it was.
+    locks = workers.STATE / "locks"
+    locks.mkdir(parents=True, exist_ok=True)
+    name = re.sub(r"[^A-Za-z0-9]+", "-", str(target.resolve())).strip("-")
+    with open(locks / f"{name}.lock", "w", encoding="utf-8") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        lines = target.read_text(encoding="utf-8").splitlines() if target.is_file() else []
         heads = [
             (k, m.group(2)) for k, line in enumerate(lines) if (m := narration.HEADING.match(line))
         ]
@@ -521,9 +534,9 @@ def write(book: Book, lang: str, section: dict[str, Any], text: str) -> Path:
                 lines += ([""] if lines else []) + new
             else:
                 lines[after:after] = [*new, ""]
-        handle.seek(0)
-        handle.truncate()
-        handle.write("\n".join(lines).rstrip("\n") + "\n")
+        scratch = target.with_name(f".{target.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+        scratch.write_text("\n".join(lines).rstrip("\n") + "\n", encoding="utf-8")
+        scratch.replace(target)
     return target
 
 

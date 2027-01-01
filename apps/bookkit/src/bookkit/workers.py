@@ -178,22 +178,50 @@ def _claude(
 
 
 class Claims:
-    """One file per item taken, under ``folder``: created atomically, so that two processes never
-    take the same item."""
+    """One file per item being worked on, under ``folder``: created atomically, so that two
+    processes never take the same item; released once the item is done (written or not), so a
+    later run may take it again. A claim whose process has died is taken over."""
 
     def __init__(self, folder: Path) -> None:
         self.folder = folder
 
+    def _file(self, key: str) -> Path:
+        return self.folder / re.sub(r"[^A-Za-z0-9.-]", "_", key)[:200]
+
     def take(self, key: str) -> bool:
         self.folder.mkdir(parents=True, exist_ok=True)
-        name = re.sub(r"[^A-Za-z0-9.-]", "_", key)[:200]
-        try:
-            fd = os.open(self.folder / name, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-        except FileExistsError:
-            return False
-        os.write(fd, f"{os.getpid()} {dt.datetime.now():%H:%M:%S}\n".encode())
-        os.close(fd)
+        path = self._file(key)
+        for _ in range(2):
+            try:
+                fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            except FileExistsError:
+                if _alive(path):
+                    return False
+                path.unlink(missing_ok=True)  # its process died: the item is free again
+                continue
+            os.write(fd, f"{os.getpid()} {dt.datetime.now():%H:%M:%S}\n".encode())
+            os.close(fd)
+            return True
+        return False
+
+    def release(self, key: str) -> None:
+        self._file(key).unlink(missing_ok=True)
+
+
+def _alive(claim: Path) -> bool:
+    """Whether the process that wrote ``claim`` still runs (an unreadable claim counts as live)."""
+
+    try:
+        pid = int(claim.read_text(encoding="utf-8").split()[0])
+    except (OSError, ValueError, IndexError):
         return True
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
 
 
 @dataclass
@@ -223,6 +251,9 @@ class Job:
     log: Callable[[str], None] = print
     keep_failed: bool = True
     """An entry that still fails after the last attempt is written (a book's section), or not."""
+    wanted: Callable[[dict[str, Any]], bool] | None = None
+    """Asked just before an item is taken: False when it needs no work any more (another run did
+    it since this one listed it)."""
 
 
 def batch(job: Job, items: list[dict[str, Any]], tag: str) -> list[Outcome]:
@@ -268,6 +299,8 @@ def run(
     """Every batch of ``groups``, ``workers`` at once, until ``until`` (no batch starts after it).
     Items another process has taken are left out."""
 
+    if workers < 1:
+        raise ValueError("--workers must be at least 1")
     claims = Claims(job.state / "claims")
     seats = threading.Semaphore(workers)
     results: list[Outcome] = []
@@ -279,11 +312,15 @@ def run(
                 seats.release()
                 job.log("deadline reached: no more batches")
                 break
-            mine = [item for item in group if claims.take(job.key(item))]
+            mine = [
+                item
+                for item in group
+                if (job.wanted is None or job.wanted(item)) and claims.take(job.key(item))
+            ]
             if not mine:
                 seats.release()
                 continue
-            future = pool.submit(batch, job, mine, f"{name}-{os.getpid()}-{number:04d}")
+            future = pool.submit(_claimed, job, claims, mine, f"{name}-{os.getpid()}-{number:04d}")
             future.add_done_callback(lambda _done: seats.release())
             futures.append(future)
         for future in futures:
@@ -291,12 +328,31 @@ def run(
     return results
 
 
+def _claimed(job: Job, claims: Claims, items: list[dict[str, Any]], tag: str) -> list[Outcome]:
+    """A batch of claimed items; its claims released however it ends. A batch that fails reports
+    its items as not written, and the run goes on."""
+
+    try:
+        return batch(job, items, tag)
+    except Exception as exc:  # noqa: BLE001 - one batch's failure must not lose the others
+        job.log(f"{tag}: the batch failed: {exc}")
+        return [Outcome(job.key(item), 0, [f"the batch failed: {exc}"]) for item in items]
+    finally:
+        for item in items:
+            claims.release(job.key(item))
+
+
 def deadline(text: str | None) -> dt.datetime | None:
     """``HH:MM`` today (tomorrow when it is more than 12 hours behind), or None."""
 
     if not text:
         return None
-    hours, minutes = (int(part) for part in text.split(":"))
+    try:
+        hours, minutes = (int(part) for part in text.split(":"))
+        if not (0 <= hours <= 23 and 0 <= minutes <= 59):
+            raise ValueError
+    except ValueError:
+        raise ValueError(f"--until takes HH:MM, not {text!r}") from None
     now = dt.datetime.now()
     when = now.replace(hour=hours, minute=minutes, second=0, microsecond=0)
     return when + dt.timedelta(days=1) if when < now - dt.timedelta(hours=12) else when

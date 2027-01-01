@@ -109,14 +109,16 @@ SCREEN_INPUT = ("tiles", "letters")
 
 def speakable(item: dict[str, Any], types: Iterable[str] = SPEAKABLE) -> bool:
     """A voice can set it and a spoken answer can answer it: a type of ``types``, no picture or
-    recording, nothing to arrange on a screen, and not a template (a new sentence each time,
-    made where it is shown)."""
+    recording, nothing to arrange on a screen, no passage to read first, and not a template (a new
+    sentence each time, made where it is shown)."""
 
     return (
         item.get("type") in set(types)
         and not item.get("media")
         and item.get("input") not in SCREEN_INPUT
         and not item.get("template")
+        and not item.get("passage")
+        and not item.get("passage_from")
         and bool(str(item.get("prompt") or "").strip())
     )
 
@@ -232,7 +234,9 @@ def check(item: dict[str, Any], words: str, lang: str) -> list[str]:
             and f" {spoken_answer} " in f" {plain} "
             and f" {spoken_answer} " not in f" {known} "
         ):
-            problems.append(f"it gives the answer away ({answer!r}); never say the answer")
+            problems.append(
+                "it says the answer; never say it (nor any word that answers the blank)"
+            )
     lowered = text.lower()
     for phrase in GIVEAWAY.get(lang, ()):
         if phrase in lowered and phrase not in prompt.lower():
@@ -280,9 +284,11 @@ def narrate(
     guides: Iterable[Path] = (),
     worker: Path | None = None,
     state: Path | None = None,
+    redo: bool = False,
     log: Any = print,
 ) -> list[workers.Outcome]:
-    """Narrate ``items`` into the bank's spoken map, ``parallel`` batches at once."""
+    """Narrate ``items`` into the bank's spoken map, ``parallel`` batches at once. Without
+    ``redo``, an item another run has put in the map since it was listed is left alone."""
 
     folder = workers.worker_dir("exercise-narrator", worker)
     out = map_path(bank, lang)
@@ -323,6 +329,7 @@ def narrate(
         / ("exercises-" + re.sub(r"[^A-Za-z0-9]+", "-", str(out.resolve())).strip("-")),
         log=log,
         keep_failed=False,
+        wanted=None if redo else (lambda item: str(item["id"]) not in read_map(out)),
     )
     groups = [items[at : at + batch] for at in range(0, len(items), batch)]
     return workers.run(job, groups, workers=parallel, until=until, name="ex")

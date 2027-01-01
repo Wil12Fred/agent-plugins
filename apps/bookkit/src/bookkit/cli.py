@@ -450,18 +450,22 @@ def narrate_exercises(
             human=f"{len(items)} exercise(s) to narrate into {out}",
         )
         return
-    results = exercise_narration.narrate(
-        bank,
-        lang,
-        items,
-        chosen,
-        batch=batch,
-        parallel=parallel,
-        until=workers.deadline(until),
-        guides=guides or (),
-        worker=worker,
-        log=lambda line: print(line, file=sys.stderr, flush=True),
-    )
+    try:
+        results = exercise_narration.narrate(
+            bank,
+            lang,
+            items,
+            chosen,
+            batch=batch,
+            parallel=parallel,
+            until=workers.deadline(until),
+            guides=guides or (),
+            worker=worker,
+            redo=redo,
+            log=lambda line: print(line, file=sys.stderr, flush=True),
+        )
+    except ValueError as exc:
+        raise ValidationError(str(exc)) from None
     failed = [r for r in results if r.problems]
     lines = [f"{len(results) - len(failed)} of {len(results)} narrated into {out}"]
     lines += [f"left out {r.key}: {'; '.join(r.problems)}" for r in failed]

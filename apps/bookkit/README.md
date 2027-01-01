@@ -902,12 +902,21 @@ under a lock on the file. The report gives each section `passed`, `passed on att
 `--dry-run` lists the sections and batches it would send. Requests, answers and claims are kept
 under `--state` (by default `/var/tmp/bookkit-runs/book-<the book's path>-<lang>`): a section is
 claimed, by its locator and source, just before it is sent, so several runs on the same
-chapters share them out; to narrate the same sections again with `--redo`, give a new
-`--state`.
+chapters share them out; the claim is released once the section is done (written or not), and
+a claim whose process died is taken over, so a later run, or `--redo`, takes it again. Each
+chapter file is written whole and put in place under a lock kept with the runs' state. A
+section below heading level 4 is read with its parent's entry, and not narrated alone.
 
 **`narrate-exercises`** does the same for an exercise bank (a JSON list of exercises), with the
 `exercise-narrator` worker: what a voice says to set each exercise, into `spoken/<lang>.json`
-beside the bank; one that still fails after the third attempt is left out, and listed.
+beside the bank; one that still fails after the third attempt is left out, and listed. Only
+what a voice can set is taken: a type a spoken answer can answer (choice, fill-blank, correction,
+transform, dialogue and the like), with no picture or recording, no passage to read first,
+nothing to arrange on a screen (tiles, letters) and no template. The worker is never sent the
+answer, nor told it on a retry. The checks: every word of the item said in order, each blank
+said as a blank, each option with its letter and whole, no mark a voice cannot say, no answer
+given away, sentences of at most about 220 characters. `--where FIELD=VALUE` (FIELD may be
+`a|b`) chooses the exercises, `--redo` narrates again those in the map, `--dry-run` lists them.
 
 An audience's view (*Audiences*) of a book that declares audiences leaves its narrations
 out: with `--audience` such a book is read as written.
