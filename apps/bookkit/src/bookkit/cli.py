@@ -28,6 +28,7 @@ from bookkit import (
     epub,
     exercise_narration,
     knowledge,
+    narrate,
     narration_check,
     rules,
     scaffold,
@@ -469,6 +470,135 @@ def narrate_exercises(
             "map": str(out),
             "narrated": [r.key for r in results if not r.problems],
             "left_out": [{"id": r.key, "problems": r.problems} for r in failed],
+        },
+        human="\n".join(lines),
+    )
+
+
+@app.command("narrate")
+def narrate_command(
+    book: BookArg,
+    lang: Annotated[
+        str | None,
+        typer.Option("--lang", help="The narration's language: the book's or a translation's."),
+    ] = None,
+    chapters: Annotated[
+        list[str] | None,
+        typer.Option("--chapter", help="A chapter file (01-x.md) to narrate; repeatable."),
+    ] = None,
+    section_locators: Annotated[
+        list[str] | None,
+        typer.Option("--section", help="A section (01-x.md#1.2) to narrate; repeatable."),
+    ] = None,
+    model: Annotated[
+        str, typer.Option("--model", help="codex:<model> or claude:<model>.")
+    ] = narrate.DEFAULT_MODEL,
+    effort: Annotated[
+        str | None, typer.Option("--effort", help="The model's reasoning effort.")
+    ] = None,
+    batch: Annotated[int, typer.Option("--batch", help="Sections per request.")] = 10,
+    parallel: Annotated[int, typer.Option("--workers", help="Requests at once.")] = 3,
+    until: Annotated[
+        str | None, typer.Option("--until", help="HH:MM: no batch starts after it.")
+    ] = None,
+    guides: Annotated[
+        list[Path] | None,
+        typer.Option(
+            "--guide", help="A narration guide, sent whole, in the order given; repeatable."
+        ),
+    ] = None,
+    redo: Annotated[
+        bool, typer.Option("--redo", help="Narrate again sections with a fresh entry.")
+    ] = False,
+    worker: Annotated[
+        Path | None, typer.Option("--worker-dir", help="The book-narrator worker's folder.")
+    ] = None,
+    state: Annotated[
+        Path | None,
+        typer.Option("--state", help="Where the run's requests, answers and claims are kept."),
+    ] = None,
+    dry_run: Annotated[
+        bool, typer.Option("--dry-run", help="Only say what would be narrated.")
+    ] = False,
+) -> None:
+    """Narrate a book's sections into `narration/<lang>/` with the book-narrator worker:
+    batches in book order, several at once, each entry checked by script, only the sections
+    that failed sent again (three attempts in all); one that still fails after the third is
+    written as it came, and listed. Without `--redo`, a section with a fresh entry is left
+    as it is. Several runs on the same sections share the work out."""
+    found = _book(book)
+    language = lang or found.meta.language
+    if language not in spoken.languages(found):
+        raise NotFoundError(f"{found.meta.id} is not in {language!r}")
+    if bool(chapters) == bool(section_locators):
+        raise ValidationError("give --chapter or --section (one of them, repeatable)")
+    text = found.text if language == found.meta.language else found.translations[language]
+    known = [c.file for c in text.chapters]
+    wanted = list(section_locators or [])
+    files = list(dict.fromkeys(chapters or [one.partition("#")[0] for one in wanted]))
+    for file in files:
+        if file not in known:
+            raise NotFoundError(f"{found.meta.id} has no chapter {file}")
+    files = [file for file in known if file in files]
+    chosen_sections = narrate.sections(found, language, files, wanted)
+    missing = sorted(set(wanted) - {one["locator"] for one in chosen_sections})
+    if missing:
+        raise NotFoundError(f"{found.meta.id} has no section {', '.join(missing)}")
+    todo = narrate.todo(found, language, chosen_sections, redo=redo)
+    pending = {one["locator"] for one in todo}
+    skipped = [one["locator"] for one in chosen_sections if one["locator"] not in pending]
+    if dry_run:
+        batches = list(narrate.groups(todo, batch))
+        get_output().result(
+            {
+                "book": found.meta.id,
+                "lang": language,
+                "sections": [one["locator"] for one in todo],
+                "batches": [[one["locator"] for one in group] for group in batches],
+                "skipped": skipped,
+            },
+            human=f"{len(todo)} section(s) to narrate in {len(batches)} batch(es), "
+            f"{len(skipped)} with a fresh entry left as they are",
+        )
+        return
+    if not guides:
+        raise ValidationError("give the book's narration guides: --guide FILE (repeatable)")
+    for one in guides:
+        if not one.is_file():
+            raise NotFoundError(f"no guide at {one}")
+    try:
+        chosen = workers.Model.parse(model, effort)
+        results = narrate.narrate(
+            found,
+            language,
+            todo,
+            chosen,
+            guides,
+            batch=batch,
+            parallel=parallel,
+            until=workers.deadline(until),
+            worker=worker,
+            state=state,
+            log=lambda line: print(line, file=sys.stderr, flush=True),
+        )
+    except ValueError as exc:
+        raise ValidationError(str(exc)) from None
+    lines = [
+        f"{r.locator}: {r.status}" + (f": {'; '.join(r.problems)}" if r.problems else "")
+        for r in results
+    ]
+    written = [r for r in results if r.written]
+    passed = [r for r in written if not r.problems]
+    lines.append(
+        f"{len(passed)} passed, {len(written) - len(passed)} written with problems, "
+        f"{len(results) - len(written)} not written, {len(skipped)} left as they are"
+    )
+    get_output().result(
+        {
+            "book": found.meta.id,
+            "lang": language,
+            "sections": [r.as_dict() for r in results],
+            "skipped": skipped,
         },
         human="\n".join(lines),
     )

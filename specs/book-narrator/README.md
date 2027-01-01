@@ -1,7 +1,10 @@
 # Book narrator: a worker, and the bookkit command that drives it
 
 Status: **phase 1 done** (2026-12-30): the worker is defined (`workers/book-narrator/`) and checked
-with `agent-sessions routes check`. Phase 2, `bookkit narrate`, is not built.
+with `agent-sessions routes check`. **Phase 2 done** (2026-12-31): `bookkit narrate`
+(`apps/bookkit/src/bookkit/narrate.py`, tests in `apps/bookkit/tests/test_narrate.py`, described
+in bookkit's README, *Narration*). It calls the model directly (`codex exec` or `claude -p` with
+the worker's instructions and schema, `bookkit.workers`), not through the session manager.
 
 Owner (2026-12-30, translated from Spanish): *a command, in bookkit or the session tools, that takes
 the files or sections to narrate as arguments; inside, it structures the request, talks to the model
@@ -33,11 +36,12 @@ the content repository's and nothing private lives in this public repository. Pa
 lists of sentences so the caller can check each sentence, and write the entry in the content
 repository's own format.
 
-## Phase 2: `bookkit narrate` (to build)
+## Phase 2: `bookkit narrate` (built)
 
 ```
 bookkit narrate <book> --lang es (--chapter 01-x.md | --section 01-x.md#1.2 ...)
-    [--model claude:opus] [--effort high] [--batch 10] [--guides NARRATION.md,...]
+    [--model claude:opus] [--effort high] [--batch 10] [--workers 3] [--until HH:MM]
+    [--guide NARRATION.md ...] [--redo] [--dry-run]
 ```
 
 1. **Build** one request per batch of sections, in book order, as the input schema says.

@@ -19,6 +19,11 @@ bookkit spoken books/<book> --out dir [--lang es]  # dir/NN-slug.txt, the text a
 bookkit spoken-check books/<book> [--lang es] # what the spoken text cannot say, by locator
 bookkit narration-source books/<book> [--lang es] [--chapter 01-x.md]  # what a narrator works from
 bookkit narration-check books/<book> [--lang es] [--chapter 01-x.md]   # all that is wrong with it
+bookkit narrate books/<book> --lang es (--chapter 01-x.md | --section 01-x.md#1.2 ...) --guide G.md
+    [--model claude:opus] [--effort high] [--batch 10] [--workers 3] [--until HH:MM] [--redo]
+                                              # narration written by a model, checked by script
+bookkit narrate-exercises bank.json --lang es [--where type=choice] --guide G.md
+                                              # what a voice says to set each exercise
 bookkit audio-sample books/<book> --section 01-x.md#1.2 --out one.ogg  # one section, to a file
 bookkit audio books/<book> --out dir [--lang es] [--per section|chapter|book] [--voice V]
                                               # the audiobook: Ogg Opus files and manifest.json
@@ -861,6 +866,48 @@ gives `{book, problems, languages: [{lang, ok, entries: [{locator, state, words,
 source_words, ratio}], problems, warnings, missing, unsaid}]}`, `state` being `fresh`,
 `stale`, `unstamped` or `unknown`; the outer `problems` are the files of no language or
 chapter of the book, reported when neither `--lang` nor `--chapter` is given.
+
+**`narrate` writes narrations with a model** (the `book-narrator` worker of this repository's
+`workers/`), and holds each to what a script can measure, never to a model's judgment. It
+takes the chapters (`--chapter`, repeatable) or the sections (`--section 01-x.md#1.2`,
+repeatable) of one language, leaves out a section whose entry is fresh (unless `--redo`), and
+sends the rest in batches: in book order, one chapter each, at most `--batch` sections and
+about 60 000 characters, `--workers` at once, none started after `--until HH:MM`. Each request
+is the worker's input schema (`book-narrator.input.schema.json`): the book, the two languages,
+the guides given with `--guide` (sent whole, in the order given: the house style is the
+content repository's, not bookkit's), and each section's place (chapter, parents), title,
+text without its exercises, the book's own text when the language is a translation, what the
+player reads today (`narration-source`), its exercise count and its word range, the lengths
+`narration-check` does not fail. The model is `--model claude:opus` (the worker's default) or
+`codex:<model>`, with `--effort`.
+
+Each entry is checked: every sentence at most about 200 characters; the word range; nothing
+the narration file reads wrong (a span as in prose, a comment, a mark, a line break, Markdown
+or a formula sign, IPA); no pointing at the page; every example of the section (its typed
+blocks' `examples`, `wrong` and `right`, whole sentences in emphasis or in a span of another
+language) copied whole, in a span when the narration is a translation's; not the section's
+label, nor a list in one span, a summary the section lacks, or the book's Wrong/Right labels
+read out; no paragraph ending on a colon; a lead-in when the section has exercises. The
+phrases these look for are small tables in English and Spanish. Only the sections that failed
+are sent again, each with its problems and its last entry as it would be written, up to three
+attempts in all; one that still fails after the third is written as it came. Warnings
+(English left unmarked, a colon missing before a quoted sentence, "For example" twice in a
+paragraph) are reported and never block.
+
+An entry is written as above, heading of the book's level and anchor, stamp, paragraphs, then
+its lead-in and `[[exercises]]`: in place of the entry of its anchor, else in book order,
+under a lock on the file. The report gives each section `passed`, `passed on attempt N`,
+`written with problems` (and its problems) or `not written` (never answered); `--json` gives
+`{book, lang, sections: [{locator, status, attempts, written, problems, warnings}], skipped}`.
+`--dry-run` lists the sections and batches it would send. Requests, answers and claims are kept
+under `--state` (by default `/var/tmp/bookkit-runs/book-<the book's path>-<lang>`): a section is
+claimed, by its locator and source, just before it is sent, so several runs on the same
+chapters share them out; to narrate the same sections again with `--redo`, give a new
+`--state`.
+
+**`narrate-exercises`** does the same for an exercise bank (a JSON list of exercises), with the
+`exercise-narrator` worker: what a voice says to set each exercise, into `spoken/<lang>.json`
+beside the bank; one that still fails after the third attempt is left out, and listed.
 
 An audience's view (*Audiences*) of a book that declares audiences leaves its narrations
 out: with `--audience` such a book is read as written.
