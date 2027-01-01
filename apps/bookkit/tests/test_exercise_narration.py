@@ -89,8 +89,29 @@ def bank(tmp_path: Path) -> Path:
         "prompt": "Look at the picture.",
         "media": [{"kind": "image"}],
     }
+    tiles = {
+        "id": "ex-tiles",
+        "type": "transform",
+        "prompt": "Put the words in order.",
+        "input": "tiles",
+    }
+    made = {
+        "id": "ex-made",
+        "type": "choice",
+        "prompt": "A new sentence each time.",
+        "template": {"slots": {}},
+    }
     path.write_text(
-        json.dumps([CHOICE, FILL, seen, {"id": "ex-match", "type": "match", "prompt": "Match."}])
+        json.dumps(
+            [
+                CHOICE,
+                FILL,
+                seen,
+                tiles,
+                made,
+                {"id": "ex-match", "type": "match", "prompt": "Match."},
+            ]
+        )
     )
     return path
 

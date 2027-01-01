@@ -99,10 +99,20 @@ def matches(item: dict[str, Any], where: dict[str, str]) -> bool:
     return True
 
 
+SCREEN_INPUT = ("tiles", "letters")
+"""Answered by arranging pieces on a screen: not said."""
+
+
 def speakable(item: dict[str, Any], types: Iterable[str] = SPEAKABLE) -> bool:
+    """A voice can set it and a spoken answer can answer it: a type of ``types``, no picture or
+    recording, nothing to arrange on a screen, and not a template (a new sentence each time,
+    made where it is shown)."""
+
     return (
         item.get("type") in set(types)
         and not item.get("media")
+        and item.get("input") not in SCREEN_INPUT
+        and not item.get("template")
         and bool(str(item.get("prompt") or "").strip())
     )
 
