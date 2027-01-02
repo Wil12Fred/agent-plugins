@@ -13,7 +13,7 @@ branch. The row on main tracks the proposal's status on main.
 | `bookkit-worker` | idea | Define the agent, launch profile, and prompt for the worker that owns BookKit. See [Agents and workers](../agents-and-workers/README.md). |
 | `codex/rows` | idea | Share one transcript-tail read per Claude listing row across activity, forms, permissions, mode, and context while preserving the returned fields. See the [Claude sessions package](../../apps/claude-sessions/README.md). |
 | `feat/alternative-covered` | idea | Declare which primary-engine restrictions an alternative covers externally, validate the declaration, and report it when selecting the alternative. See the [Agent Sessions guide](../../apps/agent-sessions/README.md). |
-| `feat/app-channel-activity` | idea | Expose turn activity, describe the running turn when a key is busy, and let clients follow it. See the [App Channel contract](../app-channel/README.md). |
+| `feat/app-channel-activity` | done | Expose turn activity, describe the running turn when a key is busy, and let clients follow it. See the [App Channel contract](../app-channel/README.md). |
 | `feat/starting-a-repository` | idea | Add a skill for choosing the audience and language of a repository and writing its initial rules and docs. See the [agent toolkit](../../plugins/agent-toolkit/README.md). |
 | `feat/where-agents-work` | idea | Add a skill that locates worktrees, local notes, delegated task files, and caches. See the [agent toolkit](../../plugins/agent-toolkit/README.md). |
 | `finish/slack-scope` | idea | Complete per-client session and event scoping and reconcile the changes with main. See the [Sessions API guide](../../apps/sessions-api/README.md) and the separate [Agent Store proposal](../agent-store/README.md). |

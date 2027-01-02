@@ -81,10 +81,41 @@ def test_the_stream_becomes_start_json_deltas_and_usage() -> None:
     names = [n for n, _ in events]
     assert names[:2] == ["start", "status"] and names[-1] == "usage"
     assert events[1][1]["stage"] == "prompt" and names.count("status") == 1
-    assert set(names[2:-1]) == {"json.delta"}
+    assert set(names[2:-1]) == {"json.delta", "activity"}
+    assert [d for n, d in events if n == "activity"] == [{"kind": "writing"}]
     assert events[0][1] == {"session_id": SID, "resumed": False}
     assert events[-2][1] == {"partial": {"reply": "Hello! 3", "n": 3}}
     assert all(d.get("text") != "Hello! 3" for _, d in events)
+
+
+def _block(index: int, block: dict[str, Any]) -> dict[str, Any]:
+    event = {"type": "content_block_start", "index": index, "content_block": block}
+    return {"type": "stream_event", "session_id": SID, "event": event}
+
+
+def test_the_model_moving_on_is_one_activity_per_change() -> None:
+    """Rule: a thinking block is ``thinking``, a call of one of the model's tools is ``tool``
+    with its name, the StructuredOutput call is ``writing``; two alike in a row are one.
+    Control: the same tool after a thinking block is said again. The lines follow the API's
+    stream shape; the recorded turns have no tool calls or thinking."""
+    init, *rest = lines()
+    search = {"type": "tool_use", "id": "t1", "name": "mcp__kb__knowledge_search", "input": {}}
+    moves = [
+        _block(0, {"type": "thinking", "thinking": ""}),
+        _block(1, search),
+        _block(2, {**search, "id": "t2"}),
+        _block(0, {"type": "thinking", "thinking": ""}),
+        _block(1, {**search, "id": "t3"}),
+    ]
+    events: list[tuple[str, Any]] = []
+    structured.relay([init, *moves, *rest], lambda n, d: events.append((n, d)), resumed=False)
+    tool = {"kind": "tool", "tool": "mcp__kb__knowledge_search"}
+    thinking = {"kind": "thinking"}
+    assert [d for n, d in events if n == "activity"] == [
+        thinking, tool, thinking, tool, {"kind": "writing"}
+    ]
+    names = [n for n, _ in events]
+    assert names.index("start") < names.index("activity") < names.index("json.delta")
 
 
 def test_a_first_message_creates_a_session_with_the_schema(

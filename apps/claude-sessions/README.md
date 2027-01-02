@@ -180,7 +180,7 @@ file `CLAUDE_SESSIONS_CONFIG` names) → default. Each key's variable is
 | `noted` | a conversation held elsewhere, kept as a session |
 | `sessions` | one name for `paths`, `transcripts`, `live`, `archive`, `delivery`, `listing` |
 | `runtime` | `RUNTIME`: deliver / ensure / inspect / restart / doctor / converse (`agent_sessions.workers`) |
-| `structured` | a headless keyed turn's stream-json read as `start`, `json.delta`, `usage` |
+| `structured` | a headless keyed turn's stream-json read as `start`, `activity` (thinking, a tool's call, writing), `json.delta`, `usage` |
 | `engine` | `ENGINE`: an agent a session manager can talk to (`agent_sessions.engines`) |
 | `workerspec`, `worker`, `tmuxworker`, `restart`, `cleanenv`, `doctor` | what `RUNTIME` is made of |
 | `scratch` | the guards of `scratch-clean`: own session id, inside its scratchpad, links never followed |

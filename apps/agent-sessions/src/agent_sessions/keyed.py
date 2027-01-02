@@ -46,7 +46,7 @@ MODEL_KEYS = frozenset({"allow", "default", "models"})
 """A keyed profile's keys for offering several models instead of one ``engine``."""
 KEYS = (
     frozenset({"keyed", "output_schema", "archive_offline_after", "archive_idle_after"})
-    | frozenset({"sessions_in", "answer_field"})
+    | frozenset({"sessions_in", "answer_field", "activity_labels"})
     | MODEL_KEYS
 )
 """A profile's own keys for this; all but ``keyed`` are refused on a profile that is not."""
@@ -145,6 +145,10 @@ class Keyed:
     """The profile's ``cwd``: the project those sessions belong to."""
     answer_field: str = ""
     """The text field of the answer that is kept there as what was said; ``""``: all of it."""
+    activity_labels: Mapping[str, str] = field(default_factory=dict)
+    """What a turn's ``activity`` events say: a tool's name (whole, or after its last ``__``)
+    to the words shown for it, and ``thinking``, ``writing`` and ``*`` (any other tool).
+    Only these words leave the channel, never a tool's name."""
 
     def summary(self) -> dict[str, Any]:
         found: dict[str, Any] = {
@@ -157,6 +161,8 @@ class Keyed:
             found["answer_field"] = self.answer_field
         if self.models is not None:
             found["models"] = self.models.summary()
+        if self.activity_labels:
+            found["activity_labels"] = dict(self.activity_labels)
         return found
 
 
@@ -355,7 +361,32 @@ def parse(
         keeper=keeper,
         folder=Path(str(raw.get("cwd") or "")).expanduser(),
         answer_field=_answer_field(raw, where, loaded),
+        activity_labels=_labels(raw, where),
     )
+
+
+LABEL_MAX = 80
+
+
+def _labels(raw: Mapping[str, Any], where: str) -> dict[str, str]:
+    """``activity_labels``: a table of names to short words, one line each."""
+    found = raw.get("activity_labels", {})
+    if not isinstance(found, Mapping):
+        raise ConfigError(
+            f"{where}: key 'activity_labels' must be a table",
+            detail='e.g. activity_labels = { knowledge_search = "Searching the lessons" }',
+        )
+    for name, label in found.items():
+        if not isinstance(label, str) or not label.strip() or "\n" in label:
+            raise ConfigError(
+                f"{where}: activity_labels.{name} is {label!r}", detail="expected one line of words"
+            )
+        if len(label) > LABEL_MAX:
+            raise ConfigError(
+                f"{where}: activity_labels.{name} is {len(label)} characters",
+                detail=f"at most {LABEL_MAX}",
+            )
+    return {str(k): v.strip() for k, v in found.items()}
 
 
 def _keeper(raw: Mapping[str, Any], where: str, runtimes: Mapping[str, Any]) -> tuple[str, Any]:

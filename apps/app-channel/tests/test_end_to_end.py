@@ -128,7 +128,8 @@ gateway_profile = "local"
         server.shutdown()
         server.server_close()
     one, two = events(first.text), events(second.text)
-    assert [n for n, _ in one] == ["start", "json.delta", "json.delta", "usage", "done"]
+    said = [n for n, _ in one if n != "activity"]
+    assert said == ["start", "json.delta", "json.delta", "usage", "done"]
     assert one[-1][1]["output"] == {"verdict": "incorrect", "explanation": "Use have with I."}
     assert one[0][1]["resumed"] is False and two[0][1]["resumed"] is True
     assert one[0][1]["session_id"] == two[0][1]["session_id"]
@@ -213,6 +214,6 @@ gateway_profile = "local"
         upstream.shutdown()
         upstream.server_close()
     found = events(answer.text)
-    assert [n for n, _ in found][:4] == ["start", "status", "status", "status"]
+    assert [n for n, _ in found if n != "activity"][:4] == ["start", "status", "status", "status"]
     assert [d for n, d in found if n == "status"] == STAGES
     assert found[0][1]["session_id"] and found[-1][0] == "done"

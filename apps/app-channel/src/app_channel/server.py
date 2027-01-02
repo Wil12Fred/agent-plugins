@@ -7,12 +7,18 @@
                                                        event stream: ``start {session_id,
                                                        resumed}``, ``status {stage, …}``…
                                                        (the engine's, unchanged),
+                                                       ``activity {kind, label, at}``…,
                                                        ``json.delta {partial}``…,
                                                        ``usage`` (with ``context_tokens``
                                                        and ``context_window`` when the engine
                                                        knows them), then ``done {output}``
                                                        (validated) or ``error {code, message,
                                                        retryable}``
+``GET    /v1/apps/<profile>/sessions/<key>/turn``      the key's running turn, followed: its
+                                                       ``start``, last ``activity`` and last
+                                                       ``json.delta`` again, then the rest of
+                                                       the stream up to ``done`` or ``error``;
+                                                       ``404 no_turn`` when none runs
 ``POST   /v1/apps/<profile>/sessions/<key>/resume``    ``{"transcript": "<id>" | null,
                                                        "model"?}`` -> ``{"session_id",
                                                        "previous", "model"}``: an earlier
@@ -47,7 +53,7 @@ import json
 import queue
 import re
 import threading
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from logging import getLogger
 from typing import Any
@@ -56,7 +62,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from opscore import sse
 from opscore.errors import ConfigError
 
-from app_channel.lifecycle import Channel, ChannelError, History, Pool, Ticket
+from app_channel.lifecycle import OWN_EVENTS, Channel, ChannelError, History, Pool, Ticket
 
 _log = getLogger(__name__)
 MAX_BODY = 1024 * 1024
@@ -64,11 +70,11 @@ PING = b": ping\n\n"
 NAME = r"([A-Za-z0-9_.-]+)"
 MESSAGES = re.compile(rf"^/v1/apps/{NAME}/sessions/{NAME}/messages$")
 RESUME = re.compile(rf"^/v1/apps/{NAME}/sessions/{NAME}/resume$")
+TURN = re.compile(rf"^/v1/apps/{NAME}/sessions/{NAME}/turn$")
 PRESENCE = re.compile(rf"^/v1/apps/{NAME}/presence/{NAME}$")
 SESSIONS = re.compile(rf"^/v1/apps/{NAME}/sessions$")
 MODELS = re.compile(rf"^/v1/apps/{NAME}/models$")
 SESSION = re.compile(rf"^/v1/apps/{NAME}/sessions/{NAME}$")
-TURN = re.compile(rf"^/v1/apps/{NAME}/sessions/{NAME}/turn$")
 _END = object()
 
 
@@ -96,6 +102,30 @@ def turn_events(
             yield item
 
     return drain()
+
+
+def watched_events(pool: Pool, key: str) -> tuple[Iterator[bytes], str]:
+    """A running turn of ``key`` as SSE bytes, from what it said so far to its end, and the
+    turn's id (the stream's ``x-turn``, so that a follower gives up this turn only). Raises
+    ``404 no_turn`` before any byte when none runs; a client that goes away stops following,
+    never the turn."""
+    box: queue.Queue[Any] = queue.Queue()
+
+    def put(name: str, data: Mapping[str, Any]) -> None:
+        box.put(sse.event(name, data))
+        if name in OWN_EVENTS:
+            box.put(_END)
+
+    stop, turn = pool.following(key, put)
+
+    def drain() -> Iterator[bytes]:
+        try:
+            while (item := box.get()) is not _END:
+                yield item
+        finally:
+            stop()
+
+    return drain(), turn
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -205,6 +235,8 @@ class Handler(BaseHTTPRequestHandler):
                 pool.abandon(ticket)
                 raise
             self._stream(chunks, ticket.turn)
+        elif method == "GET" and (found := TURN.match(path)):
+            self._stream(*watched_events(channel.pool(found.group(1)), found.group(2)))
         elif method == "POST" and (found := RESUME.match(path)):
             expected = 'expected {"transcript": "<id>"} (null: a new conversation, "model"?)'
             if not isinstance(body, dict) or not isinstance(body.get("transcript"), str | None):
